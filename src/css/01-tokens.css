@@ -11,6 +11,7 @@
   --sage: #3F5E53;
   --sage-hover: #314A41;
   --sage-ink: #3F5E53;
+  --focus-ring: #3F5E53;
   --sage-clock: #314A41;
   --sage-soft: #EDF2F0;
   --sage-soft-hover: #E1ECE8;
@@ -72,8 +73,9 @@ html[data-theme="dark"] {
   --muted: #A29F96;
 
   --sage: #486E60;
-  --sage-hover: #558070;
+  --sage-hover: #3D5F53;
   --sage-ink: #8BC0AC;
+  --focus-ring: #8BC0AC;
   --sage-clock: #96CCB8;
   --sage-soft: #1F2E28;
   --sage-soft-hover: #273B33;
@@ -90,7 +92,7 @@ html[data-theme="dark"] {
   --track-line: #34495E;
 
   --terra: #B35634;
-  --terra-hover: #C76440;
+  --terra-hover: #9B482A;
   --terra-ink: #E59678;
   --terra-soft: #2E1F1A;
   --terra-soft-hover: #3B2821;

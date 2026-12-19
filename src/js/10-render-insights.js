@@ -45,8 +45,8 @@ let defaultRhythmReadout = '';
 
 function renderDayInspector(selectedKey) {
   const isRef = viewUi.inspTab === 'reflections';
-  setActiveTab('ins-insp-tab-day', !isRef);
-  setActiveTab('ins-insp-tab-ref', isRef);
+  setActiveTab('ins-insp-tab-day', !isRef, 'aria-pressed');
+  setActiveTab('ins-insp-tab-ref', isRef, 'aria-pressed');
 
   const body = byId('ins-inspector-body');
   const titleEl = byId('ins-inspector-title');
@@ -120,7 +120,7 @@ function renderDayInspector(selectedKey) {
       return el('div', { className: 'insp-sess-row between' },
         el('div', { className: 'min-w-0 flex-1' },
           el('div', { className: 'log-task', title }, title),
-          el('div', { className: 'txt-xs muted' }, `${s.time || ''} · ${gName}${s.intent ? ` · ${dName}` : ''}`)
+          el('div', { className: 'txt-xs muted' }, [s.time, gName, s.intent ? dName : ''].filter(Boolean).join(' · '))
         ),
         el('div', { className: 'row gap-xs' },
           typeof s.rating === 'number' && el('span', { className: 'tag-pill tag-domain' }, `${s.rating}/5`),
@@ -137,8 +137,15 @@ function updateHeatmapSelection(key) {
   if (!d) return;
   byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
   const wrap = byId('ins-heatmap-wrap');
-  wrap.querySelectorAll('.heat-selected').forEach((n) => n.classList.remove('heat-selected'));
-  wrap.querySelector(`[data-heat-key="${key}"]`)?.classList.add('heat-selected');
+  wrap.querySelectorAll('.heat-selected').forEach((n) => {
+    n.classList.remove('heat-selected');
+    n.setAttribute('aria-pressed', 'false');
+  });
+  const selCell = wrap.querySelector(`[data-heat-key="${key}"]`);
+  if (selCell) {
+    selCell.classList.add('heat-selected');
+    selCell.setAttribute('aria-pressed', 'true');
+  }
   renderDayInspector(key);
 }
 
@@ -150,6 +157,9 @@ function renderHeatmapSvg(data) {
   const hadSvg = wrap.childElementCount > 0;
   lastHeatmapMap = new Map(days.map((d) => [d.key, d]));
   lastRecentReviews = data.recentReviews;
+  if (viewUi.selectedHeatKey && !lastHeatmapMap.has(viewUi.selectedHeatKey)) {
+    viewUi.selectedHeatKey = null;
+  }
 
   const cell = 14;
   const gap = 3;
@@ -160,7 +170,7 @@ function renderHeatmapSvg(data) {
   const firstDow = days[0].dow;
   const totalSlots = firstDow + days.length;
   const cols = Math.ceil(totalSlots / 7);
-  const width = padL + cols * step + 4;
+  const width = padL + cols * step + 18;
   const height = padT + 7 * step + 4;
 
   const svg = svgEl('svg', {
@@ -187,21 +197,30 @@ function renderHeatmapSvg(data) {
     const slot = firstDow + idx;
     const col = Math.floor(slot / 7);
     const row = slot % 7;
-    if (d.monthShort !== lastLabeledMonth && (col - lastLabelCol) >= 2) {
+    const minColGap = d.monthShort.length > 3 ? 3 : 2;
+    if (d.monthShort !== lastLabeledMonth && (col - lastLabelCol) >= minColGap) {
       svg.append(svgEl('text', { x: padL + col * step, y: 12, class: 'svg-lbl-heat' }, d.monthShort));
       lastLabeledMonth = d.monthShort;
       lastLabelCol = col;
     }
 
-    const cls = `heat-cell heat-l${d.level}${d.isToday ? ' heat-today' : ''}${viewUi.selectedHeatKey === d.key ? ' heat-selected' : ''}`;
+    const isSelected = viewUi.selectedHeatKey === d.key;
+    const summary = formatHeatDaySummary(d);
+    const cls = `heat-cell heat-l${d.level}${d.isToday ? ' heat-today' : ''}${isSelected ? ' heat-selected' : ''}`;
     const rect = svgEl('rect', {
       x: padL + col * step,
       y: padT + row * step,
       width: cell,
       height: cell,
+      rx: 2.5,
+      ry: 2.5,
+      role: 'button',
+      tabindex: '0',
+      'aria-label': summary,
+      'aria-pressed': String(isSelected),
       class: cls,
       'data-heat-key': d.key
-    }, svgEl('title', null, formatHeatDaySummary(d)));
+    }, svgEl('title', null, summary));
     svg.append(rect);
   });
 
@@ -324,19 +343,23 @@ function renderTimeOfDaySvg(data) {
 
     if (b.focus > 0) {
       const yF = Math.max(padT, padT + plotH - drawnFocusH);
+      const focusLbl = `${b.span}: ${b.focus} steady focus block(s)${b.avgRating !== null ? ` · avg focus ${b.avgRating}/5` : ''}`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yF.toFixed(1), width: barW, height: Math.min(plotH, drawnFocusH).toFixed(1),
-        rx: 2.5, class: 'svg-bar-focus svg-hit', 'data-tod-idx': String(b.idx)
-      }, svgEl('title', null, `${b.span}: ${b.focus} steady focus block(s)${b.avgRating !== null ? ` · avg focus ${b.avgRating}/5` : ''}`)));
+        rx: 2.5, role: 'button', tabindex: '0', 'aria-label': focusLbl,
+        class: 'svg-bar-focus svg-hit', 'data-tod-idx': String(b.idx)
+      }, svgEl('title', null, focusLbl)));
     }
     if (b.recovery > 0) {
       const topOfFocus = padT + plotH - drawnFocusH;
       const yR = Math.max(padT, topOfFocus - drawnRecH);
       const hR = Math.max(2, topOfFocus - yR);
+      const recLbl = `${b.span}: ${b.recovery} recovery sprint(s)`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yR.toFixed(1), width: barW, height: hR.toFixed(1),
-        rx: 2.5, class: 'svg-bar-recovery svg-hit', 'data-tod-idx': String(b.idx)
-      }, svgEl('title', null, `${b.span}: ${b.recovery} recovery sprint(s)`)));
+        rx: 2.5, role: 'button', tabindex: '0', 'aria-label': recLbl,
+        class: 'svg-bar-recovery svg-hit', 'data-tod-idx': String(b.idx)
+      }, svgEl('title', null, recLbl)));
     }
     if (i % 2 === 0) {
       svg.append(svgEl('text', {
@@ -352,7 +375,10 @@ function renderTimeOfDaySvg(data) {
   defaultRhythmReadout = defBucket
     ? `${defBucket.span} · ${defBucket.focus} focus, ${defBucket.recovery} recovery (${formatDurationCompact(defBucket.minutes)})${defBucket.avgRating !== null ? ` · avg ${defBucket.avgRating}/5` : ''}`
     : 'Hover or tap a bar to inspect a 2-hour window.';
-  readout.textContent = defaultRhythmReadout;
+  const pinnedH = viewUi.pinnedRhythmKey ? lastHourMap.get(viewUi.pinnedRhythmKey) : null;
+  readout.textContent = pinnedH
+    ? `${pinnedH.span} · ${pinnedH.focus} focus, ${pinnedH.recovery} recovery (${formatDurationCompact(pinnedH.minutes)})${pinnedH.avgRating !== null ? ` · avg ${pinnedH.avgRating}/5` : ''}`
+    : defaultRhythmReadout;
 
   const notes = [];
   if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'block' : 'blocks'}).`);
@@ -422,10 +448,12 @@ function renderWeekdayRhythmSvg(data) {
       const h = Math.max(3, (w.avgMinutes / yMax) * plotH);
       const y = Math.max(padT, padT + plotH - h);
       const cls = (w.avgMinutes >= overallAvg ? 'svg-bar-focus' : 'svg-bar-partial') + ' svg-hit';
+      const wdLbl = `${w.name}: avg ${formatDurationCompact(w.avgMinutes)}/d · ${w.avgBlocks} blk/d (floor ${w.configuredFloor})`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: y.toFixed(1), width: barW, height: Math.min(plotH, h).toFixed(1),
-        rx: 3, class: cls, 'data-wd-key': w.key
-      }, svgEl('title', null, `${w.name}: avg ${formatDurationCompact(w.avgMinutes)}/d · ${w.avgBlocks} blk/d (floor ${w.configuredFloor})`)));
+        rx: 3, role: 'button', tabindex: '0', 'aria-label': wdLbl,
+        class: cls, 'data-wd-key': w.key
+      }, svgEl('title', null, wdLbl)));
     }
     if (w.isCustomFloor) {
       svg.append(svgEl('circle', { cx: (x + barW / 2).toFixed(1), cy: (padT + 4).toFixed(1), r: 3.2, class: 'svg-tpl-dot' },
@@ -442,7 +470,10 @@ function renderWeekdayRhythmSvg(data) {
   defaultRhythmReadout = bestWd
     ? `${bestWd.name} · avg ${formatDurationCompact(bestWd.avgMinutes)} (${bestWd.avgBlocks} blk/d) · floor ${bestWd.configuredFloor} · ${bestWd.days}d logged`
     : 'Hover or tap a weekday bar to inspect.';
-  readout.textContent = defaultRhythmReadout;
+  const pinnedW = viewUi.pinnedRhythmKey ? lastWeekdayMap.get(viewUi.pinnedRhythmKey) : null;
+  readout.textContent = pinnedW
+    ? `${pinnedW.name} · avg ${formatDurationCompact(pinnedW.avgMinutes)} (${pinnedW.avgBlocks} blk/d) · floor ${pinnedW.configuredFloor} · ${pinnedW.days}d logged`
+    : defaultRhythmReadout;
 
   callout.hidden = !bestWd;
   if (bestWd && dipWd && bestWd.key !== dipWd.key && activeWds.length >= 2) {
@@ -456,8 +487,8 @@ function renderWeekdayRhythmSvg(data) {
 
 function renderRhythmCard(data) {
   const isWeek = viewUi.rhythmTab === 'weekday';
-  setActiveTab('ins-rhy-hour', !isWeek);
-  setActiveTab('ins-rhy-week', isWeek);
+  setActiveTab('ins-rhy-hour', !isWeek, 'aria-pressed');
+  setActiveTab('ins-rhy-week', isWeek, 'aria-pressed');
   byId('ins-rhy-legend-hour').hidden = isWeek;
   byId('ins-rhy-legend-week').hidden = !isWeek;
   byId('ins-rhy-sub').textContent = isWeek
@@ -576,10 +607,12 @@ function renderWeeklyBaseline(data) {
       const h = Math.max(3, (d.minutes / yMax) * plotH);
       const y = Math.max(padT, padT + plotH - h);
       const cls = (d.floorMet ? 'svg-bar-focus' : 'svg-bar-partial') + (d.isToday ? ' svg-bar-today' : '') + ' svg-hit';
+      const baseLbl = formatBaselineDaySummary(d);
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: y.toFixed(1), width: barW, height: Math.min(plotH, h).toFixed(1),
-        rx: 2.5, class: cls, 'data-base-key': d.key
-      }, svgEl('title', null, formatBaselineDaySummary(d))));
+        rx: 2.5, role: 'button', tabindex: '0', 'aria-label': baseLbl,
+        class: cls, 'data-base-key': d.key
+      }, svgEl('title', null, baseLbl)));
     }
     if (idx % 2 === 1 || d.isToday) {
       let tickTxt = d.isToday ? 'Now' : String(d.dayNum);
@@ -596,7 +629,8 @@ function renderWeeklyBaseline(data) {
   wrap.replaceChildren(svg);
   readout.hidden = false;
   defaultBaselineReadout = formatBaselineDaySummary(last14Days[last14Days.length - 1]);
-  readout.textContent = defaultBaselineReadout;
+  const pinnedB = viewUi.pinnedBaseKey ? lastBaselineMap.get(viewUi.pinnedBaseKey) : null;
+  readout.textContent = pinnedB ? formatBaselineDaySummary(pinnedB) : defaultBaselineReadout;
 
   callout.hidden = false;
   if (!usualBand.ready) {
@@ -809,7 +843,7 @@ function renderInsightsView() {
   const data = computeInsights(state, viewUi.range, activeDateKey, viewUi.heatSpan);
 
   // Timeframe tabs & caption
-  byId('ins-range-tabs').querySelectorAll('[data-ins-range]').forEach((btn) => setActiveTab(btn, btn.dataset.insRange === viewUi.range));
+  byId('ins-range-tabs').querySelectorAll('[data-ins-range]').forEach((btn) => setActiveTab(btn, btn.dataset.insRange === viewUi.range, 'aria-pressed'));
   const rangeLabel = viewUi.range === 'all'
     ? `All recorded history (${formatDateNice(data.startKey, false)} – Today)`
     : `Last ${data.spanDays} days (${formatDateNice(data.startKey, false)} – Today)`;
@@ -893,8 +927,8 @@ function renderInsightsView() {
   }
 
   const activeScope = viewUi.domainScope === 'active';
-  setActiveTab('ins-dom-scope-active', activeScope);
-  setActiveTab('ins-dom-scope-all', !activeScope);
+  setActiveTab('ins-dom-scope-active', activeScope, 'aria-pressed');
+  setActiveTab('ins-dom-scope-all', !activeScope, 'aria-pressed');
 
   const domList = activeScope ? data.domainAlloc.filter((d) => d.goalId === data.activeGoal.id) : data.domainAlloc;
   const domBars = byId('ins-domain-bars');
@@ -924,7 +958,8 @@ function renderInsightsView() {
     );
     const topDom = domList[0];
     const topPct = Math.round((topDom.minutes / denom) * 100);
-    if (activeScope && getActiveDomains(data.activeGoal).length >= 2 && topPct >= 65 && data.totalBlocks >= 4) {
+    const domListBlocks = domList.reduce((acc, d) => acc + d.blocks, 0);
+    if (activeScope && getActiveDomains(data.activeGoal).length >= 2 && topPct >= 65 && domListBlocks >= 4) {
       domCallout.hidden = false;
       domCallout.className = 'ins-callout is-terra';
       domCallout.textContent = `${topDom.name} represents ${topPct}% of ${data.activeGoal.name} time — consider rotating other domains.`;
@@ -935,8 +970,8 @@ function renderInsightsView() {
 
   // 3. 30/90-Day Consistency Heatmap + Day Inspector
   byId('ins-heat-title').textContent = `${data.heatSpan}-Day Consistency Heatmap`;
-  setActiveTab('ins-heat-30', data.heatSpan === 30);
-  setActiveTab('ins-heat-90', data.heatSpan === 90);
+  setActiveTab('ins-heat-30', data.heatSpan === 30, 'aria-pressed');
+  setActiveTab('ins-heat-90', data.heatSpan === 90, 'aria-pressed');
   byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
   renderHeatmapSvg(data);
 

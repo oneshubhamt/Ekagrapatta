@@ -13,6 +13,7 @@ function setActiveTab(elOrId, active, ariaAttr = 'aria-selected') {
   if (!node) return;
   node.classList.toggle('is-active', active);
   node.setAttribute(ariaAttr, String(active));
+  if (ariaAttr === 'aria-selected') node.setAttribute('tabindex', active ? '0' : '-1');
 }
 function downloadFile(filename, content, mime) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));

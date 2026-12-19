@@ -12,8 +12,7 @@ function renderGoalManager(syncInputs = true) {
     const dotCls = g.status === 'active' ? (isTrack ? 'dot is-track' : 'dot') : 'dot is-muted';
     return el('button', {
       type: 'button',
-      role: 'tab',
-      'aria-selected': String(sel),
+      'aria-pressed': String(sel),
       className: 'gm-tab row gap-xs' + (isTrack ? ' is-track' : '') + (sel ? ' is-selected' : '') + (g.status === 'archived' ? ' is-archived' : ''),
       dataset: { gmGoalId: g.id }
     },

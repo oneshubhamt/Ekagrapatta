@@ -33,8 +33,12 @@ button {
 }
 button:active { transform: translateY(1px); }
 button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
 
 /* Composable layout, spacing & typography primitives */
 .row { display: flex; align-items: center; gap: 8px; }
@@ -52,7 +56,7 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
 .flex-1 { flex: 1; }
 .min-w-0 { min-width: 0; }
 .goal-name, .goal-status, .phase-label-text, .status-line, .log-task, .gm-domain-name, .ins-bar-label, .stale-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-scroll, .gm-rail { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.chip-scroll, .gm-rail { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding: 3px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .chip-scroll::-webkit-scrollbar, .gm-rail::-webkit-scrollbar { display: none; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
@@ -91,7 +95,9 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
   .btn-ghost:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
   .btn-ghost.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
   .btn-link:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
-  .goal-card:hover { opacity: 1; background: var(--surface); border-color: var(--sage-line); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
+  .live-jump-pill:hover:not(:disabled) { background: var(--sage-hover); border-color: transparent; color: #FFF; }
+  .live-jump-pill.is-paused:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
+  .goal-card:hover { background: var(--surface); border-color: var(--sage-line); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
   .goal-card.is-track:hover { border-color: var(--track-line); box-shadow: inset 3px 0 0 var(--track), var(--sh-xs); }
   .goal-card.is-active:hover { border-color: var(--sage); }
   .goal-card.is-track.is-active:hover { border-color: var(--track); }

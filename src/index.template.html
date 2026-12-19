@@ -11,15 +11,14 @@
 <title>Anchor v20 — Focus &amp; Habit Reset</title>
 <script>
 (() => {
-  try {
-    const hint = localStorage.getItem('anchor.v16.theme');
-    const dark = hint === 'dark' || (hint !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-    if (dark) {
-      document.documentElement.setAttribute('data-theme', 'dark');
-      document.getElementById('meta-theme-color')?.setAttribute('content', '#131514');
-      document.getElementById('meta-apple-bar')?.setAttribute('content', 'black');
-    }
-  } catch (_err) { /* ignore */ }
+  let hint = null;
+  try { hint = localStorage.getItem('anchor.v16.theme'); } catch (_err) { /* ignore */ }
+  const dark = hint === 'dark' || (hint !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  if (dark) {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    document.getElementById('meta-theme-color')?.setAttribute('content', '#131514');
+    document.getElementById('meta-apple-bar')?.setAttribute('content', 'black');
+  }
 })();
 </script>
 <style>
@@ -43,8 +42,8 @@
       </div>
 
       <nav class="view-nav" role="tablist" aria-label="Workspace View">
-        <button id="nav-tab-focus" type="button" class="view-tab is-active" role="tab" aria-selected="true" aria-controls="main-view-focus">Focus</button>
-        <button id="nav-tab-insights" type="button" class="view-tab" role="tab" aria-selected="false" aria-controls="main-view-insights">Insights</button>
+        <button id="nav-tab-focus" type="button" class="view-tab is-active" role="tab" tabindex="0" aria-selected="true" aria-controls="main-view-focus">Focus</button>
+        <button id="nav-tab-insights" type="button" class="view-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="main-view-insights">Insights</button>
       </nav>
 
       <div class="header-controls row">
@@ -109,7 +108,7 @@
   <main class="container col">
 
     <!-- PRIMARY VIEW 1: FOCUS WORKSPACE -->
-    <div id="main-view-focus" class="col gap-lg">
+    <div id="main-view-focus" class="col gap-lg" role="tabpanel" aria-labelledby="nav-tab-focus">
 
     <!-- 1. GOAL / TRACK FOCUS STRIP (One Active Focus + Quiet Parked Cards) -->
     <section id="goal-strip-section" aria-labelledby="goal-strip-heading">
@@ -128,14 +127,14 @@
         <div class="stage-bar between-wrap">
           <div class="row-wrap">
             <div class="seg-tabs" role="tablist" aria-label="Session Mode">
-              <button id="tab-focus" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Timer</button>
-              <button id="tab-rest" type="button" class="seg-tab" role="tab" aria-selected="false"><span class="lbl-full">Active Rest</span><span class="lbl-short">Rest</span></button>
+              <button id="tab-focus" type="button" class="seg-tab is-active" role="tab" tabindex="0" aria-selected="true" aria-controls="view-focus">Timer</button>
+              <button id="tab-rest" type="button" class="seg-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="view-rest"><span class="lbl-full">Active Rest</span><span class="lbl-short">Rest</span></button>
             </div>
             <button id="btn-back-to-focus" type="button" class="btn-sage-soft btn-sm" hidden><span class="lbl-full">← Back to Focus</span><span class="lbl-short">← Focus</span></button>
           </div>
 
           <div class="row-wrap">
-            <button id="btn-toggle-intervals" type="button" class="interval-trigger row gap-sm" aria-expanded="false" title="Customize Focus and Rest durations">
+            <button id="btn-toggle-intervals" type="button" class="interval-trigger row gap-sm" aria-expanded="false" aria-controls="interval-drawer" title="Customize Focus and Rest durations">
               <span id="intervals-summary" class="mono">25 / 5m</span>
               <span id="intervals-caret" class="muted" aria-hidden="true">▾</span>
             </button>
@@ -286,7 +285,7 @@
               <div class="between align-start gap-md">
                 <div>
                   <p class="rest-featured-kicker">Suggested for This Rest</p>
-                  <h3 id="rest-featured-title" class="rest-featured-title">Leave Chair &amp; Pace</h3>
+                  <h2 id="rest-featured-title" class="rest-featured-title">Leave Chair &amp; Pace</h2>
                 </div>
                 <label id="rest-done-pill" class="done-pill row gap-sm">
                   <input id="chk-rest-done" type="checkbox">
@@ -376,7 +375,7 @@
           <div class="meter-track" aria-hidden="true"><div id="friction-meter-fill" class="meter-fill"></div></div>
           <div id="friction-locked-bar" class="friction-locked between" hidden>
             <span>All 7 guardrails locked ✓</span>
-            <button id="btn-friction-toggle" type="button" class="btn-link">Review</button>
+            <button id="btn-friction-toggle" type="button" class="btn-link" aria-expanded="true" aria-controls="friction-list">Review</button>
           </div>
           <ul id="friction-list" class="checklist col"></ul>
         </section>
@@ -398,7 +397,7 @@
             <button id="btn-toggle-nap" type="button" class="btn-sm">Mark Nap Taken</button>
           </div>
 
-          <button id="btn-toggle-groggy" type="button" class="btn-terra-soft groggy-trigger between" aria-expanded="false">
+          <button id="btn-toggle-groggy" type="button" class="btn-terra-soft groggy-trigger between" aria-expanded="false" aria-controls="groggy-rescue">
             <span>Feeling Groggy / Want to Lie Down</span>
             <span id="groggy-label">Show Rescue</span>
           </button>
@@ -467,7 +466,7 @@
     </div><!-- /#main-view-focus -->
 
     <!-- PRIMARY VIEW 2: LONG-TERM INSIGHTS (Quiet Rear-View Mirror) -->
-    <div id="main-view-insights" class="insights-view col" hidden>
+    <div id="main-view-insights" class="insights-view col" role="tabpanel" aria-labelledby="nav-tab-insights" hidden>
       <div class="insights-head between-wrap">
         <div class="row-wrap gap-md">
           <div>
@@ -477,11 +476,11 @@
           <button id="insights-live-pill" type="button" class="live-mini-pill live-jump-pill" hidden title="Return to active Focus timer">Focus · 25:00</button>
         </div>
 
-        <div id="ins-range-tabs" class="seg-tabs" role="tablist" aria-label="Insights Timeframe">
-          <button type="button" class="seg-tab" role="tab" aria-selected="false" data-ins-range="7d">7d</button>
-          <button type="button" class="seg-tab is-active" role="tab" aria-selected="true" data-ins-range="30d">30d</button>
-          <button type="button" class="seg-tab" role="tab" aria-selected="false" data-ins-range="90d">90d</button>
-          <button type="button" class="seg-tab" role="tab" aria-selected="false" data-ins-range="all">All</button>
+        <div id="ins-range-tabs" class="seg-tabs" role="group" aria-label="Insights Timeframe">
+          <button type="button" class="seg-tab" aria-pressed="false" data-ins-range="7d">7d</button>
+          <button type="button" class="seg-tab is-active" aria-pressed="true" data-ins-range="30d">30d</button>
+          <button type="button" class="seg-tab" aria-pressed="false" data-ins-range="90d">90d</button>
+          <button type="button" class="seg-tab" aria-pressed="false" data-ins-range="all">All</button>
         </div>
       </div>
 
@@ -580,9 +579,9 @@
               <h2>Allocation by Focus Domain</h2>
               <p>Spot neglected areas before blind spots grow.</p>
             </div>
-            <div class="seg-tabs" role="tablist" aria-label="Domain Scope">
-              <button id="ins-dom-scope-active" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Active Goal</button>
-              <button id="ins-dom-scope-all" type="button" class="seg-tab" role="tab" aria-selected="false">All</button>
+            <div class="seg-tabs" role="group" aria-label="Domain Scope">
+              <button id="ins-dom-scope-active" type="button" class="seg-tab is-active" aria-pressed="true">Active Goal</button>
+              <button id="ins-dom-scope-all" type="button" class="seg-tab" aria-pressed="false">All</button>
             </div>
           </div>
           <div id="ins-domain-bars" class="ins-bars col"></div>
@@ -598,9 +597,9 @@
             <p>Paper-and-ink record of daily floors, sessions, and 1-line reflections.</p>
           </div>
           <div class="row-wrap gap-sm">
-            <div class="seg-tabs" role="tablist" aria-label="Heatmap Span">
-              <button id="ins-heat-30" type="button" class="seg-tab" role="tab" aria-selected="false">30d</button>
-              <button id="ins-heat-90" type="button" class="seg-tab is-active" role="tab" aria-selected="true">90d</button>
+            <div class="seg-tabs" role="group" aria-label="Heatmap Span">
+              <button id="ins-heat-30" type="button" class="seg-tab" aria-pressed="false">30d</button>
+              <button id="ins-heat-90" type="button" class="seg-tab is-active" aria-pressed="true">90d</button>
             </div>
             <span id="ins-heat-summary" class="count-pill">0/90 floors</span>
           </div>
@@ -620,9 +619,9 @@
           <div class="heat-inspector col">
             <div class="between-wrap gap-xs">
               <span id="ins-inspector-title" class="kicker">Day Inspector</span>
-              <div class="seg-tabs" role="tablist" aria-label="Inspector Mode">
-                <button id="ins-insp-tab-day" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Selected Day</button>
-                <button id="ins-insp-tab-ref" type="button" class="seg-tab" role="tab" aria-selected="false">Reflections</button>
+              <div class="seg-tabs" role="group" aria-label="Inspector Mode">
+                <button id="ins-insp-tab-day" type="button" class="seg-tab is-active" aria-pressed="true">Selected Day</button>
+                <button id="ins-insp-tab-ref" type="button" class="seg-tab" aria-pressed="false">Reflections</button>
               </div>
             </div>
             <div id="ins-inspector-body" class="inspector-body col"></div>
@@ -639,9 +638,9 @@
               <p id="ins-rhy-sub">Steady focus hours vs. slip-recovery sprint hours.</p>
             </div>
             <div class="row-wrap gap-xs">
-              <div class="seg-tabs" role="tablist" aria-label="Rhythm View">
-                <button id="ins-rhy-hour" type="button" class="seg-tab is-active" role="tab" aria-selected="true">By Hour</button>
-                <button id="ins-rhy-week" type="button" class="seg-tab" role="tab" aria-selected="false">Mon–Sun</button>
+              <div class="seg-tabs" role="group" aria-label="Rhythm View">
+                <button id="ins-rhy-hour" type="button" class="seg-tab is-active" aria-pressed="true">By Hour</button>
+                <button id="ins-rhy-week" type="button" class="seg-tab" aria-pressed="false">Mon–Sun</button>
               </div>
               <span id="ins-peak-pill" class="count-pill count-pill-sage">No data</span>
             </div>
@@ -726,7 +725,7 @@
 
       <!-- Goal / Track Selector Rail -->
       <div class="between gap-sm">
-        <div id="gm-goal-list" class="gm-rail flex-1" role="tablist" aria-label="Goals and Tracks"></div>
+        <div id="gm-goal-list" class="gm-rail flex-1" role="group" aria-label="Goals and Tracks"></div>
         <button id="btn-gm-new" type="button" class="btn-sage-soft btn-sm">+ New</button>
       </div>
 
@@ -814,7 +813,7 @@
           <div id="gm-domain-list" class="col gap-xs"></div>
 
           <div class="row gap-xs">
-            <input id="gm-add-domain-input" type="text" class="text-field gm-domain-input flex-1" maxlength="40" enterkeyhint="done" placeholder="Add Focus Domain…">
+            <input id="gm-add-domain-input" type="text" class="text-field gm-domain-input flex-1" maxlength="40" enterkeyhint="done" aria-label="New Focus Domain name" placeholder="Add Focus Domain…">
             <button id="btn-gm-add-posture" type="button" class="btn-sm" title="Default posture for new domain">Seated</button>
             <button id="btn-gm-add-domain" type="button" class="btn-sage-soft btn-sm">Add</button>
           </div>
@@ -859,8 +858,8 @@
 
       <div class="between-wrap gap-sm">
         <div class="seg-tabs" role="tablist" aria-label="Note Mode">
-          <button id="tab-notes-scratch" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Scratchpad</button>
-          <button id="tab-notes-domain" type="button" class="seg-tab" role="tab" aria-selected="false">Domain Note</button>
+          <button id="tab-notes-scratch" type="button" class="seg-tab is-active" role="tab" tabindex="0" aria-selected="true" aria-controls="notes-textarea">Scratchpad</button>
+          <button id="tab-notes-domain" type="button" class="seg-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="notes-textarea">Domain Note</button>
         </div>
         <button id="btn-notes-jump-active" type="button" class="btn-link" hidden>Jump to Active</button>
       </div>

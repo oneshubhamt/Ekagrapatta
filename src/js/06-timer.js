@@ -52,6 +52,8 @@ const viewUi = {
   domainScope: 'active', // 'active' | 'all'
   heatSpan: 90,          // 30 | 90
   selectedHeatKey: null,
+  pinnedBaseKey: null,
+  pinnedRhythmKey: null,
   inspTab: 'day',        // 'day' | 'reflections'
   rhythmTab: 'hour',     // 'hour' | 'weekday'
   frictionExpanded: false,

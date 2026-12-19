@@ -73,7 +73,19 @@ function renderStageChrome() {
 
   const idle = isTimerIdle();
   const showNudges = isFocus && idle && !timer.isRecoverySprint;
-  byId('btn-nudge-minus').hidden = byId('btn-nudge-plus').hidden = !showNudges;
+  const minusBtn = byId('btn-nudge-minus');
+  const plusBtn = byId('btn-nudge-plus');
+  minusBtn.hidden = plusBtn.hidden = !showNudges;
+  if (showNudges) {
+    const mStep = state.focusMin > 10 ? 5 : 1;
+    const pStep = state.focusMin >= 10 ? 5 : 1;
+    minusBtn.textContent = `−${mStep}m`;
+    minusBtn.title = `Subtract ${mStep} focus ${mStep === 1 ? 'minute' : 'minutes'}`;
+    minusBtn.disabled = state.focusMin <= 1;
+    plusBtn.textContent = `+${pStep}m`;
+    plusBtn.title = `Add ${pStep} focus ${pStep === 1 ? 'minute' : 'minutes'}`;
+    plusBtn.disabled = state.focusMin >= 180;
+  }
   byId('btn-reset').hidden = isFocus && idle && !timer.isRecoverySprint;
   byId('btn-rest-reset').hidden = !isFocus && idle;
   byId('status-line').textContent = timer.statusMsg;
@@ -228,7 +240,8 @@ function renderGoalStrip(scrollActiveIntoView = false) {
         el('span', { className: 'goal-countdown' }, formatGoalCountdown(g))
       ),
       el('div', { className: 'goal-sub between' },
-        el('span', { className: 'goal-status', title: subParts.join(' · ') }, subParts.join(' · '))
+        el('span', { className: 'goal-status', title: subParts.join(' · ') }, subParts.join(' · ')),
+        isTrack && el('span', { className: 'goal-kind-tag', 'aria-hidden': 'true' }, 'Track')
       )
     );
     if (active) activeBtn = btn;
@@ -355,8 +368,11 @@ function renderGuardrails() {
   fCount.classList.toggle('count-pill-sage', allLocked);
   byId('friction-meter-fill').style.width = `${Math.round((doneCount / FRICTION_RULES.length) * 100)}%`;
   byId('friction-locked-bar').hidden = !allLocked;
-  byId('friction-list').hidden = allLocked && !viewUi.frictionExpanded;
-  byId('btn-friction-toggle').textContent = viewUi.frictionExpanded ? 'Collapse' : 'Review';
+  const frictionListHidden = allLocked && !viewUi.frictionExpanded;
+  byId('friction-list').hidden = frictionListHidden;
+  const frictionToggleBtn = byId('btn-friction-toggle');
+  frictionToggleBtn.textContent = viewUi.frictionExpanded ? 'Collapse' : 'Review';
+  frictionToggleBtn.setAttribute('aria-expanded', String(!frictionListHidden));
 
   byId('nap-dot').classList.toggle('is-warn', !day.napFree);
   byId('nap-title').textContent = day.napFree ? 'Zero Daytime Naps Today' : 'Daytime Nap Logged';
@@ -416,6 +432,7 @@ function renderSessionLog() {
             className: 'btn-log-rate' + (hasRating ? ' is-rated' : ''),
             dataset: { rateSessionKey: rowKey },
             'aria-expanded': String(ratingOpen),
+            'aria-controls': ratingOpen ? 'log-rate-bar-active' : null,
             title: hasRating ? `Focus quality ${s.rating}/5 — tap to change` : 'Rate focus quality (1–5)'
           }, hasRating ? `${s.rating}/5` : 'Rate'),
           el('span', { className: 'log-mins' }, `${s.minutes}m`),
@@ -428,7 +445,7 @@ function renderSessionLog() {
           }, armed ? 'Del?' : '×')
         )
       ),
-      ratingOpen && el('div', { className: 'log-rate-bar between-wrap gap-xs' },
+      ratingOpen && el('div', { id: 'log-rate-bar-active', className: 'log-rate-bar between-wrap gap-xs' },
         el('span', { className: 'muted txt-xs' }, 'Focus quality (tap active to clear):'),
         el('div', { className: 'rating-pills row gap-xs', role: 'group', 'aria-label': `Rate ${headline} session 1 to 5` },
           ...buildRatingPills(s.rating, 'pickSessionRating', { sessionIdx: String(idx) })

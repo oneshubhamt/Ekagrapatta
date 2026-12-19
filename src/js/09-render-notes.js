@@ -133,7 +133,7 @@ function renderNotesDrawer(syncTextarea = true) {
     const orderedGoals = orderedGoalsList();
     const groups = [];
     for (const g of orderedGoals) {
-      const domOpts = g.domains.filter((d) => !d.archived || state.notes[domainNoteKey(d.id)]).map((d) => {
+      const domOpts = g.domains.filter((d) => !d.archived || d.id === target.domain.id || state.notes[domainNoteKey(d.id)]).map((d) => {
         const hasNote = Boolean(state.notes[domainNoteKey(d.id)]?.body?.trim());
         const label = `${d.name}${d.archived ? ' [Archived]' : ''}${hasNote ? ' •' : ''}`;
         return el('option', { value: d.id, selected: d.id === target.domain.id }, label);

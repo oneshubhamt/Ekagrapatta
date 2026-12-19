@@ -1,7 +1,7 @@
 /* Lightweight Slide-Over Notes Drawer (Zero-Distraction) */
 .drawer-backdrop {
   position: fixed; inset: 0; z-index: 50;
-  background: var(--backdrop); backdrop-filter: blur(2px);
+  background: var(--backdrop); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
   display: flex; justify-content: flex-end; align-items: stretch;
   overscroll-behavior: contain;
 }

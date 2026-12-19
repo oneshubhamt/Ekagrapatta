@@ -8,6 +8,7 @@ function wireEvents() {
     const btn = ev.target.closest('[data-ins-range]');
     if (!btn || btn.dataset.insRange === viewUi.range) return;
     viewUi.range = btn.dataset.insRange;
+    viewUi.pinnedRhythmKey = null;
     renderInsightsView();
   });
   onClick('ins-dom-scope-active', () => {
@@ -47,42 +48,85 @@ function wireEvents() {
   onClick('ins-rhy-hour', () => {
     if (viewUi.rhythmTab === 'hour') return;
     viewUi.rhythmTab = 'hour';
+    viewUi.pinnedRhythmKey = null;
     renderInsightsView();
   });
   onClick('ins-rhy-week', () => {
     if (viewUi.rhythmTab === 'weekday') return;
     viewUi.rhythmTab = 'weekday';
+    viewUi.pinnedRhythmKey = null;
     renderInsightsView();
   });
-  const syncBaselineBar = (ev) => {
+  const formatBaseReadout = (key) => {
+    const d = lastBaselineMap.get(key);
+    return d ? formatBaselineDaySummary(d) : null;
+  };
+  const syncBaselineBar = (ev, pin = false) => {
     const bar = ev.target.closest('[data-base-key]');
     if (!bar) return;
-    const d = lastBaselineMap.get(bar.dataset.baseKey);
-    if (d) byId('ins-baseline-readout').textContent = formatBaselineDaySummary(d);
+    const key = bar.dataset.baseKey;
+    const txt = formatBaseReadout(key);
+    if (!txt) return;
+    if (pin) viewUi.pinnedBaseKey = key;
+    byId('ins-baseline-readout').textContent = txt;
   };
-  onClick('ins-baseline-wrap', syncBaselineBar);
-  byId('ins-baseline-wrap').addEventListener('mouseover', syncBaselineBar);
-  byId('ins-baseline-wrap').addEventListener('mouseleave', () => {
-    if (defaultBaselineReadout) byId('ins-baseline-readout').textContent = defaultBaselineReadout;
+  const restoreBaselineReadout = () => {
+    const txt = (viewUi.pinnedBaseKey && formatBaseReadout(viewUi.pinnedBaseKey)) || defaultBaselineReadout;
+    if (txt) byId('ins-baseline-readout').textContent = txt;
+  };
+  onClick('ins-baseline-wrap', (ev) => syncBaselineBar(ev, true));
+  byId('ins-baseline-wrap').addEventListener('mouseover', (ev) => syncBaselineBar(ev, false));
+  byId('ins-baseline-wrap').addEventListener('focusin', (ev) => syncBaselineBar(ev, false));
+  byId('ins-baseline-wrap').addEventListener('mouseleave', restoreBaselineReadout);
+  byId('ins-baseline-wrap').addEventListener('focusout', restoreBaselineReadout);
+  byId('ins-baseline-wrap').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    if (!ev.target.closest('[data-base-key]')) return;
+    ev.preventDefault();
+    syncBaselineBar(ev, true);
   });
-  const syncRhythmBar = (ev) => {
-    const hBar = ev.target.closest('[data-tod-idx]');
+
+  const formatRhythmReadout = (elTarget) => {
+    const hBar = elTarget.closest('[data-tod-idx]');
     if (hBar) {
       const b = lastHourMap.get(hBar.dataset.todIdx);
-      if (b) byId('ins-tod-readout').textContent = `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
-      return;
+      return b ? { key: hBar.dataset.todIdx, text: `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}` } : null;
     }
-    const wBar = ev.target.closest('[data-wd-key]');
+    const wBar = elTarget.closest('[data-wd-key]');
     if (wBar) {
       const w = lastWeekdayMap.get(wBar.dataset.wdKey);
-      if (w) byId('ins-tod-readout').textContent = `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged`;
+      return w ? { key: wBar.dataset.wdKey, text: `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged` } : null;
     }
+    return null;
   };
-  onClick('ins-tod-wrap', syncRhythmBar);
-  byId('ins-tod-wrap').addEventListener('mouseover', syncRhythmBar);
-  byId('ins-tod-wrap').addEventListener('mouseleave', () => {
-    if (defaultRhythmReadout) byId('ins-tod-readout').textContent = defaultRhythmReadout;
+  const syncRhythmBar = (ev, pin = false) => {
+    const res = formatRhythmReadout(ev.target);
+    if (!res) return;
+    if (pin) viewUi.pinnedRhythmKey = res.key;
+    byId('ins-tod-readout').textContent = res.text;
+  };
+  const restoreRhythmReadout = () => {
+    let txt = defaultRhythmReadout;
+    if (viewUi.pinnedRhythmKey) {
+      const b = lastHourMap.get(viewUi.pinnedRhythmKey);
+      const w = lastWeekdayMap.get(viewUi.pinnedRhythmKey);
+      if (viewUi.rhythmTab === 'hour' && b) txt = `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
+      else if (viewUi.rhythmTab === 'weekday' && w) txt = `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged`;
+    }
+    if (txt) byId('ins-tod-readout').textContent = txt;
+  };
+  onClick('ins-tod-wrap', (ev) => syncRhythmBar(ev, true));
+  byId('ins-tod-wrap').addEventListener('mouseover', (ev) => syncRhythmBar(ev, false));
+  byId('ins-tod-wrap').addEventListener('focusin', (ev) => syncRhythmBar(ev, false));
+  byId('ins-tod-wrap').addEventListener('mouseleave', restoreRhythmReadout);
+  byId('ins-tod-wrap').addEventListener('focusout', restoreRhythmReadout);
+  byId('ins-tod-wrap').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    if (!ev.target.closest('[data-tod-idx], [data-wd-key]')) return;
+    ev.preventDefault();
+    syncRhythmBar(ev, true);
   });
+
   onClick('ins-heat-30', () => {
     if (viewUi.heatSpan === 30) return;
     viewUi.heatSpan = 30;
@@ -93,24 +137,37 @@ function wireEvents() {
     viewUi.heatSpan = 90;
     renderInsightsView();
   });
-  onClick('ins-heatmap-wrap', (ev) => {
-    const cell = ev.target.closest('[data-heat-key]');
-    if (!cell) return;
+  const selectHeatCell = (cell) => {
     viewUi.selectedHeatKey = cell.dataset.heatKey;
     viewUi.inspTab = 'day';
     updateHeatmapSelection(viewUi.selectedHeatKey);
+  };
+  const restoreHeatReadout = () => {
+    const picked = (viewUi.selectedHeatKey && lastHeatmapMap.get(viewUi.selectedHeatKey))
+      || lastHeatmapMap.get(activeDateKey);
+    if (picked) byId('ins-heat-readout').textContent = formatHeatDaySummary(picked);
+  };
+  onClick('ins-heatmap-wrap', (ev) => {
+    const cell = ev.target.closest('[data-heat-key]');
+    if (cell) selectHeatCell(cell);
   });
-  byId('ins-heatmap-wrap').addEventListener('mouseover', (ev) => {
+  byId('ins-heatmap-wrap').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const cell = ev.target.closest('[data-heat-key]');
+    if (!cell) return;
+    ev.preventDefault();
+    selectHeatCell(cell);
+  });
+  const previewHeatCell = (ev) => {
     const cell = ev.target.closest('[data-heat-key]');
     if (!cell) return;
     const d = lastHeatmapMap.get(cell.dataset.heatKey);
     if (d) byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
-  });
-  byId('ins-heatmap-wrap').addEventListener('mouseleave', () => {
-    const picked = (viewUi.selectedHeatKey && lastHeatmapMap.get(viewUi.selectedHeatKey))
-      || lastHeatmapMap.get(activeDateKey);
-    if (picked) byId('ins-heat-readout').textContent = formatHeatDaySummary(picked);
-  });
+  };
+  byId('ins-heatmap-wrap').addEventListener('mouseover', previewHeatCell);
+  byId('ins-heatmap-wrap').addEventListener('focusin', previewHeatCell);
+  byId('ins-heatmap-wrap').addEventListener('mouseleave', restoreHeatReadout);
+  byId('ins-heatmap-wrap').addEventListener('focusout', restoreHeatReadout);
   onClick('ins-stale-list', (ev) => {
     const btn = ev.target.closest('[data-ins-focus-domain]');
     if (!btn) return;
@@ -202,8 +259,12 @@ function wireEvents() {
     if (key === SCRATCH_KEY) {
       notesUi.tab = 'scratch';
     } else {
-      notesUi.tab = 'domain';
       const dId = hit.dataset.noteHitDomain;
+      if (!findDomainContext(dId)) {
+        showToast('That domain was removed — note is kept for export only.');
+        return;
+      }
+      notesUi.tab = 'domain';
       notesUi.pinnedDomainId = dId === getActiveDomain().id ? null : dId;
     }
     notesUi.searchOpen = false;
@@ -246,6 +307,8 @@ function wireEvents() {
   onClick('btn-gm-new', () => {
     gm.creating = true;
     gm.newKind = 'goal';
+    gm.confirmDeleteId = null;
+    gm.renamingDomainId = null;
     byId('gm-new-name').value = '';
     byId('gm-new-date').value = '';
     byId('gm-new-domain').value = '';
@@ -293,6 +356,8 @@ function wireEvents() {
     }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
+    renderStageChrome();
+    renderSessionLog();
   });
   onClick('gm-edit-kind-track', () => {
     const g = findGoalById(gm.selectedGoalId);
@@ -304,6 +369,8 @@ function wireEvents() {
     }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
+    renderStageChrome();
+    renderSessionLog();
   });
 
   onClick('btn-gm-save', () => {
@@ -341,6 +408,7 @@ function wireEvents() {
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status === 'active') return;
     const goalId = g.id;
+    gm.confirmDeleteId = null;
     storage.mutate(() => {
       const tgt = findGoalById(goalId);
       if (tgt && tgt.status !== 'active') tgt.status = 'archived';
@@ -354,6 +422,7 @@ function wireEvents() {
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status !== 'archived') return;
     const goalId = g.id;
+    gm.confirmDeleteId = null;
     storage.mutate(() => {
       const tgt = findGoalById(goalId);
       if (tgt && tgt.status === 'archived') tgt.status = 'parked';
@@ -368,8 +437,11 @@ function wireEvents() {
     if (!g || g.status !== 'archived' || state.goals.length <= 1) return;
     if (gm.confirmDeleteId !== g.id) {
       gm.confirmDeleteId = g.id;
+      const noteCnt = g.domains.filter((d) => state.notes[domainNoteKey(d.id)]?.body?.trim()).length;
       renderGoalManager(false);
-      showToast('Tap "Confirm Delete" again to permanently remove this archived item.');
+      showToast(noteCnt > 0
+        ? `Tap "Confirm Delete" again to permanently remove this item and its ${noteCnt} domain ${noteCnt === 1 ? 'note' : 'notes'}.`
+        : 'Tap "Confirm Delete" again to permanently remove this archived item.');
       return;
     }
     const goalId = g.id;
@@ -413,6 +485,7 @@ function wireEvents() {
         tgt.defaultPosture = nextPosture;
         if (goalId === state.activeGoalId && domId === state.activeDomainId) state.posture = nextPosture;
       }, { meta: true, goals: true, immediate: true });
+      if (timer.running && goalId === state.activeGoalId && domId === state.activeDomainId) writeLiveAnchor();
       renderGoalManager(false);
       renderDomainAndIntent();
       renderStageChrome();
@@ -441,6 +514,7 @@ function wireEvents() {
       if (!dom) return;
       const goalId = g.id;
       const domName = dom.name;
+      const wasActiveDom = goalId === state.activeGoalId && domId === state.activeDomainId;
       storage.mutate(() => {
         const tgtGoal = findGoalById(goalId);
         const tgtDom = tgtGoal?.domains.find((d) => d.id === domId);
@@ -448,9 +522,14 @@ function wireEvents() {
         tgtDom.archived = true;
         syncActiveDomainPosture(tgtGoal);
       }, { meta: true, goals: true, immediate: true });
+      if (wasActiveDom && timer.phase === 'focus' && timer.running) {
+        timer.statusMsg = buildActiveFocusStatus();
+        writeLiveAnchor();
+      }
       renderGoalManager(false);
       renderDomainAndIntent();
       renderStageChrome();
+      renderRestView();
       showToast(`Archived domain "${domName}".`);
     }
   });
@@ -711,7 +790,7 @@ function wireEvents() {
     const val = dayRevInp.value.trim().slice(0, 200);
     if ((state.days[key]?.review || '') === val) return;
     storage.mutate(() => { ensureDay(state, key).review = val; }, { meta: false, dayKey: key, immediate });
-    byId('day-review-status').textContent = val ? 'Saved' : '';
+    byId('day-review-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
   };
   dayRevInp.addEventListener('focus', () => { reviewDateKey = getActiveDateKey(); });
   dayRevInp.addEventListener('input', () => saveDayReview(false));
@@ -735,6 +814,27 @@ function wireEvents() {
   onClick('btn-export', exportBackup);
   onClick('btn-import', () => byId('input-import-file').click());
   byId('input-import-file').addEventListener('change', (ev) => { importBackup(ev.target.files[0]); ev.target.value = ''; });
+
+  // WAI-ARIA arrow/Home/End keyboard navigation across true role="tablist" groups
+  document.addEventListener('keydown', (ev) => {
+    const tab = ev.target?.closest?.('[role="tab"]');
+    if (!tab) return;
+    const list = tab.closest('[role="tablist"]');
+    if (!list) return;
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]')).filter((t) => !t.disabled && !t.hidden);
+    if (tabs.length < 2) return;
+    const idx = tabs.indexOf(tab);
+    let nextIdx = -1;
+    if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx >= 0) {
+      ev.preventDefault();
+      tabs[nextIdx].focus();
+      tabs[nextIdx].click();
+    }
+  });
 
   // Global shortcuts, Shared Modal Tab Focus Trap & Lifecycle Sync
   document.addEventListener('keydown', (ev) => {
@@ -772,7 +872,7 @@ function wireEvents() {
     }
 
     const tag = ev.target?.tagName || '';
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || openModalEl) return;
+    if (ev.repeat || ev.target?.isContentEditable || ev.ctrlKey || ev.metaKey || ev.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || openModalEl) return;
     if (ev.key === 'n' || ev.key === 'N') {
       ev.preventDefault();
       openNotesDrawer();

@@ -25,6 +25,7 @@ function closeModal(id, opts = {}) {
     notesUi.searchOpen = false;
     notesUi.searchQuery = '';
     byId('notes-search-input').value = '';
+    renderNotesSearch();
     const btn = byId('btn-open-notes');
     btn.setAttribute('aria-expanded', 'false');
     btn.classList.remove('is-on');
@@ -80,7 +81,11 @@ function insertScratchStamp() {
   const end = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : val.length;
   const prefix = (start > 0 && val[start - 1] !== '\n') ? '\n' : '';
   const stamp = `${prefix}[${formatTimeNow()}] `;
-  const next = (val.slice(0, start) + stamp + val.slice(end)).slice(0, NOTE_MAX_CHARS);
+  if (val.length - (end - start) + stamp.length > NOTE_MAX_CHARS) {
+    showToast('Scratchpad is at the 50,000-character limit.');
+    return;
+  }
+  const next = val.slice(0, start) + stamp + val.slice(end);
   ta.value = next;
   const pos = Math.min(next.length, start + stamp.length);
   ta.setSelectionRange(pos, pos);
@@ -176,9 +181,11 @@ function openGoalManager(focusAddDomain = false) {
   gm.renamingDomainId = null;
   gm.confirmDeleteId = null;
   byId('gm-add-domain-input').value = '';
-  openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name');
+  const modal = byId('goal-manager-modal');
+  modal.hidden = false;
   renderGoalManager();
-  if (focusAddDomain) byId('gm-add-domain-input').focus();
+  modal.hidden = true;
+  openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name');
 }
 
 function syncActiveDomainPosture(goal) {
@@ -216,7 +223,17 @@ function saveDomainRename(domainId) {
   const g = findGoalById(gm.selectedGoalId);
   const inp = byId('gm-domain-list').querySelector(`[data-gm-rename-input="${domainId}"]`);
   const nextName = inp ? inp.value.trim().slice(0, 40) : '';
-  if (!g || !nextName) { gm.renamingDomainId = null; renderGoalManager(false); return; }
+  if (!g || !nextName) {
+    if (g && !nextName) showToast('Domain name cannot be empty — rename cancelled.');
+    gm.renamingDomainId = null;
+    renderGoalManager(false);
+    return;
+  }
+  if (g.domains.some((d) => !d.archived && d.id !== domainId && d.name.toLowerCase() === nextName.toLowerCase())) {
+    showToast('Another active Focus Domain already has that name.');
+    inp?.focus();
+    return;
+  }
   const goalId = g.id;
   if (g.domains.some((d) => d.id === domainId)) {
     storage.mutate(() => {
@@ -228,6 +245,7 @@ function saveDomainRename(domainId) {
   renderGoalManager(false);
   renderDomainAndIntent();
   renderStageChrome();
+  renderRestView();
   renderSessionLog();
 }
 
@@ -318,16 +336,35 @@ function openManualLogModal() {
 
 function saveManualLog() {
   const todayKey = getActiveDateKey();
-  const rawMin = byId('ml-minutes').value.trim();
-  const mins = clampInt(rawMin === '' ? NaN : rawMin, 1, 180, mlUi.minutes);
+  const minInp = byId('ml-minutes');
+  const rawMin = minInp.value.trim();
+  const parsedMin = Number(rawMin);
+  if (!rawMin || !Number.isInteger(parsedMin) || parsedMin < 1 || parsedMin > 180) {
+    showToast('Enter a whole number of minutes between 1 and 180.');
+    minInp.focus();
+    return;
+  }
+  const mins = parsedMin;
   const intent = byId('ml-intent').value.trim().slice(0, 100);
-  const timeStr = byId('ml-time').value.trim();
-  let ts = Date.now();
-  const m = /^(\d{2}):(\d{2})$/.exec(timeStr);
-  if (m) {
+  const timeInp = byId('ml-time');
+  const timeStr = timeInp.value.trim();
+  const nowMs = Date.now();
+  let ts = nowMs;
+  if (timeStr) {
+    const m = /^(\d{2}):(\d{2})$/.exec(timeStr);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
+      showToast('Enter a valid time (HH:MM).');
+      timeInp.focus();
+      return;
+    }
     const dt = parseIsoDate(todayKey) || new Date();
     dt.setHours(Number(m[1]), Number(m[2]), 0, 0);
-    if (Number.isFinite(dt.getTime())) ts = Math.min(Date.now(), dt.getTime());
+    if (dt.getTime() > nowMs + 60000) {
+      showToast('Finish time cannot be in the future.');
+      timeInp.focus();
+      return;
+    }
+    ts = Math.min(nowMs, dt.getTime());
   }
   const goal = findGoalById(mlUi.goalId) || getActiveGoal();
   const dom = findDomainById(goal.id, mlUi.domainId) || getActiveDomains(goal)[0] || getActiveDomain();
@@ -462,6 +499,8 @@ function applyBackupJsonText(rawText) {
     notesUi.searchQuery = '';
     byId('notes-search-input').value = '';
     viewUi.selectedHeatKey = null;
+    viewUi.pinnedBaseKey = null;
+    viewUi.pinnedRhythmKey = null;
     viewUi.inspTab = 'day';
     viewUi.rhythmTab = 'hour';
     viewUi.frictionExpanded = false;

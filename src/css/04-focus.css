@@ -2,10 +2,10 @@
 .goal-card {
   text-align: left; padding: 10px 13px; border-radius: var(--r-lg);
   background: var(--goal-parked); box-shadow: inset 3px 0 0 var(--sage-line);
-  opacity: 0.82; gap: 5px;
+  gap: 5px;
 }
 .goal-card.is-track { box-shadow: inset 3px 0 0 var(--track-line); }
-.goal-card.is-active { background: var(--surface); border-color: var(--sage); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); opacity: 1; }
+.goal-card.is-active { background: var(--surface); border-color: var(--sage); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
 .goal-card.is-track.is-active { border-color: var(--track); box-shadow: inset 3px 0 0 var(--track), var(--sh-xs); }
 .goal-name { margin: 0; font-size: 13.5px; font-weight: 600; min-width: 0; flex: 1; }
 .goal-countdown { font: 600 11.5px/1.3 var(--mono); padding: 2px 8px; border-radius: 6px; background: var(--sage-soft); border: 1px solid var(--sage-line); color: var(--sage-ink); white-space: nowrap; flex-shrink: 0; }
@@ -14,6 +14,7 @@
 .goal-card.is-track.is-active .goal-countdown { background: var(--track); border-color: var(--track); color: #FFF; }
 .goal-sub { font-size: 11.5px; color: var(--muted); }
 .goal-status { min-width: 0; }
+.goal-kind-tag { padding: 1px 5px; border-radius: 4px; background: var(--track-soft); border: 1px solid var(--track-line); color: var(--track-ink); font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; flex-shrink: 0; }
 .goal-card.is-active .goal-status { color: var(--sage-ink); font-weight: 500; }
 .goal-card.is-track.is-active .goal-status { color: var(--track-ink); }
 
@@ -129,6 +130,7 @@
 .floor-stepper { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
 .floor-stepper button { border: 0; border-radius: 0; background: transparent; padding: 3px 9px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .floor-stepper button + button { border-left: 1px solid var(--line); }
+.floor-stepper button:focus-visible { outline-offset: -2px; }
 .floor-blocks { display: flex; flex-wrap: wrap; gap: 6px; }
 .floor-block { flex: 1; min-width: 24px; height: 10px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); }
 .floor-block.is-filled { background: var(--sage); border-color: var(--sage); }
@@ -176,7 +178,7 @@
 .recovery-count { font: 600 18px var(--mono); color: var(--terra-ink); background: var(--terra-soft); border: 1px solid var(--terra-line); padding: 2px 11px; border-radius: 8px; }
 
 /* 3. Bottom Analytics */
-.log-list { flex: 1; max-height: 250px; overflow-y: auto; padding-right: 2px; gap: 7px; -webkit-overflow-scrolling: touch; }
+.log-list { flex: 1; max-height: 250px; overflow-y: auto; padding-right: 4px; gap: 7px; -webkit-overflow-scrolling: touch; }
 .log-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 22px 16px; border-radius: var(--r-lg); background: var(--stage); border: 1px dashed var(--line); text-align: center; font-size: 12px; color: var(--muted); }
 .log-empty-sub { margin: 4px 0 0; font-size: 11px; }
 .log-row { padding: 9px 12px; border-radius: 10px; background: var(--stage); border: 1px solid var(--line); }
