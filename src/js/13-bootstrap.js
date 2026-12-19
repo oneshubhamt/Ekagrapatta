@@ -5,7 +5,9 @@ wireEvents();
 renderAll();
 startCalendarGuard();
 storage.hydrate().then(() => {
-  timer.selectedRestIdx = state.lastRestIdx;
-  if (!restoreLiveTimer() && isTimerIdle() && !timer.isRecoverySprint) syncTimerClock();
+  if (!timer.running && isTimerIdle() && !timer.isRecoverySprint) {
+    timer.selectedRestIdx = state.lastRestIdx;
+    if (!restoreLiveTimer()) syncTimerClock();
+  }
   renderAll();
 });

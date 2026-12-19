@@ -16,10 +16,10 @@ function openModal(id, focusSelector) {
   target?.focus();
 }
 
-function closeModal(id) {
+function closeModal(id, opts = {}) {
   const modal = byId(id);
   if (!modal || modal.hidden) return;
-  if (id === 'notes-drawer') void storage.flushNotesNow();
+  if (id === 'notes-drawer' && !opts.skipFlush) void storage.flushNotesNow();
   modal.hidden = true;
   if (id === 'notes-drawer') {
     notesUi.searchOpen = false;
@@ -201,7 +201,11 @@ function addDomainToSelectedGoal() {
     return;
   }
   const newDom = { id: makeId('dom'), name, defaultPosture: gm.addDomainPosture, archived: false };
-  storage.mutate(() => { g.domains.push(newDom); }, { meta: false, goals: true, immediate: true });
+  const goalId = g.id;
+  storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (tgt) tgt.domains.push(newDom);
+  }, { meta: false, goals: true, immediate: true });
   inp.value = '';
   renderGoalManager(false);
   renderDomainAndIntent();
@@ -213,9 +217,12 @@ function saveDomainRename(domainId) {
   const inp = byId('gm-domain-list').querySelector(`[data-gm-rename-input="${domainId}"]`);
   const nextName = inp ? inp.value.trim().slice(0, 40) : '';
   if (!g || !nextName) { gm.renamingDomainId = null; renderGoalManager(false); return; }
-  const dom = g.domains.find((d) => d.id === domainId);
-  if (dom) {
-    storage.mutate(() => { dom.name = nextName; }, { meta: false, goals: true, immediate: true });
+  const goalId = g.id;
+  if (g.domains.some((d) => d.id === domainId)) {
+    storage.mutate(() => {
+      const tgt = findDomainById(goalId, domainId);
+      if (tgt) tgt.name = nextName;
+    }, { meta: false, goals: true, immediate: true });
   }
   gm.renamingDomainId = null;
   renderGoalManager(false);
@@ -413,6 +420,15 @@ async function copyBackupJson() {
   showToast(ok ? 'Copied full JSON backup to clipboard.' : 'Clipboard blocked — use Export JSON instead.');
 }
 
+function hasAnchorBackupSignature(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const hasVersion = typeof parsed.version === 'number' && Number.isInteger(parsed.version) && parsed.version >= 1;
+  const hasGoals = Array.isArray(parsed.goals);
+  const hasDays = Boolean(parsed.days && typeof parsed.days === 'object' && !Array.isArray(parsed.days));
+  const hasNotes = Boolean(parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes));
+  return hasVersion || hasGoals || hasDays || hasNotes;
+}
+
 function applyBackupJsonText(rawText) {
   const trimmed = String(rawText || '').trim();
   if (!trimmed) {
@@ -421,8 +437,8 @@ function applyBackupJsonText(rawText) {
   }
   try {
     const parsed = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      showToast('Invalid JSON backup payload.');
+    if (!hasAnchorBackupSignature(parsed)) {
+      showToast('Not a valid Anchor Focus backup JSON.');
       return false;
     }
     const nextState = sanitizeState(parsed);
@@ -437,7 +453,7 @@ function applyBackupJsonText(rawText) {
     );
     if (!ok) return false;
 
-    MODAL_IDS.forEach((id) => closeModal(id));
+    MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: true }));
     const prevSeq = state.seq;
     state = nextState;
     state.seq = Math.max(prevSeq, state.seq);
@@ -458,9 +474,14 @@ function applyBackupJsonText(rawText) {
     gm.confirmDeleteId = null;
     clearLiveAnchor();
     storage.mutate(null, { replaceAll: true, immediate: true });
-    resetTimer();
+    resetTimer({ resetPhase: true });
     renderAll();
-    showToast('Backup imported into IndexedDB.');
+    const storageMode = storage.getMode();
+    showToast(storageMode === 'idb'
+      ? 'Backup imported into IndexedDB.'
+      : (storageMode === 'readonly'
+          ? 'Storage is read-only — backup was not saved.'
+          : 'Backup imported into emergency journal.'));
     return true;
   } catch (_err) {
     showToast('Invalid JSON backup payload.');
@@ -471,6 +492,7 @@ function applyBackupJsonText(rawText) {
 function importBackup(file) {
   if (!file) return;
   const reader = new FileReader();
+  reader.onerror = () => { showToast('Could not read the selected backup file.'); };
   reader.onload = () => { applyBackupJsonText(String(reader.result || '')); };
   reader.readAsText(file);
 }

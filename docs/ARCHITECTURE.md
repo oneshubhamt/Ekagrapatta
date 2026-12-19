@@ -43,7 +43,7 @@ src/
 │   ├── 06-notes.css         # Slide-over Dual Notes drawer
 │   ├── 07-insights.css      # View switcher, KPIs, heatmaps, charts, quality, correlations
 │   └── 08-responsive.css    # Coarse-pointer targets, iOS 16px guard, 680px/420px/959px breakpoints
-└── js/                      # Ordered vanilla JS modules (13 files, 5,299 lines)
+└── js/                      # Ordered vanilla JS modules (13 files, 5,553 lines)
     ├── 01-constants.js      # APP_VERSION, SCHEMA_VERSION, storage keys, presets, weekdays, starter goals
     ├── 02-utils.js          # DOM helpers (el, svgEl, byId), lsGet/lsSet/lsDel, date/duration/download helpers
     ├── 03-schema.js         # Default state, sanitization, weekday floor resolution, goal/domain/note lookups
@@ -58,7 +58,7 @@ src/
     ├── 12-events.js         # Delegated event listeners and keyboard/visibility/storage guards (wireEvents)
     └── 13-bootstrap.js      # wires events, initial render, calendar guard, async storage.hydrate() + live timer restore
 tests/
-├── behavioral.mjs           # Zero-dependency Node 18+ VM behavioral tests (9 suites)
+├── behavioral.mjs           # Zero-dependency Node 18+ VM behavioral tests (12 suites)
 └── qa_full.py               # Zero-dependency full QA suite (invoked by build.py --check)
 ```
 

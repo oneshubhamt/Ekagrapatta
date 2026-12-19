@@ -13,6 +13,7 @@ const timer = {
   totalSec: 25 * 60,
   remainingSec: 25 * 60,
   endsAt: 0,
+  startedDateKey: null,
   intervalId: null,
   overrideFocusMin: null,
   activeBlockMinutes: 25,
@@ -114,10 +115,11 @@ function buildActiveFocusStatus() {
 
 function startTimer() {
   if (timer.running) return;
-  if (state.chime && !audioCtx) {
-    try { const Ctx = window.AudioContext || window.webkitAudioContext; if (Ctx) audioCtx = new Ctx(); } catch (_err) { /* ignore */ }
-  }
+  if (state.chime) ensureAudioCtx();
   if (timer.remainingSec <= 0.5) syncTimerClock();
+  if (!timer.startedDateKey || Math.abs(timer.remainingSec - timer.totalSec) < 0.5) {
+    timer.startedDateKey = getActiveDateKey();
+  }
   timer.running = true;
   timer.endsAt = Date.now() + timer.remainingSec * 1000;
   timer.statusMsg = timer.phase === 'focus'
@@ -145,13 +147,20 @@ function pauseTimer() {
 
 const toggleTimer = () => (timer.running ? pauseTimer() : startTimer());
 
-function resetTimer() {
+function resetTimer(opts = {}) {
   timer.running = false;
+  timer.startedDateKey = null;
   stopInterval();
   clearLiveAnchor();
   releaseWakeLock();
   timer.isRecoverySprint = false;
   timer.overrideFocusMin = null;
+  if (opts.resetPhase) {
+    timer.phase = 'focus';
+    timer.restPreviewOpen = false;
+    timer.restDone = false;
+    timer.selectedRestIdx = state.lastRestIdx;
+  }
   syncTimerClock();
   timer.statusMsg = 'Timer reset.';
   renderStageChrome();
@@ -160,6 +169,7 @@ function resetTimer() {
 
 function switchPhase(nextPhase, opts = {}) {
   timer.running = false;
+  timer.startedDateKey = null;
   stopInterval();
   clearLiveAnchor();
   releaseWakeLock();
@@ -220,16 +230,18 @@ function logFocusBlock(dateKey, mins, isRecovery, snapOverride) {
   };
   storage.mutate(() => {
     const day = ensureDay(state, key);
-    day.blocks += 1;
-    day.focusMinutes += cleanMins;
-    if (session.posture === 'standing') day.standingBlocks += 1;
+    day.blocks = Math.min(100, day.blocks + 1);
+    day.focusMinutes = Math.min(1440, day.focusMinutes + cleanMins);
+    if (session.posture === 'standing') day.standingBlocks = Math.min(100, day.standingBlocks + 1);
     day.sessions.unshift(session);
-    if (session.isManual) day.sessions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    if (session.isManual || snapOverride?.ts != null) day.sessions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    if (day.sessions.length > 100) day.sessions.length = 100;
   }, { meta: true, dayKey: key, immediate: true });
   return cleanMins;
 }
 
 function restoreLiveTimer() {
+  if (timer.running || !isTimerIdle()) return false;
   const live = readLiveAnchor();
   if (!live) return false;
   const now = Date.now();
@@ -238,11 +250,14 @@ function restoreLiveTimer() {
   const remSec = (live.endsAt - now) / 1000;
   if (remSec > 0.5) {
     timer.phase = live.phase;
+    timer.startedDateKey = parseIsoDate(live.startedDateKey) ? live.startedDateKey : getActiveDateKey();
     timer.totalSec = Math.max(60, Number(live.totalSec) || phaseMinutes(live.phase) * 60);
     timer.remainingSec = Math.min(timer.totalSec, remSec);
     timer.activeBlockMinutes = clampInt(live.activeBlockMinutes, 1, 180, state.focusMin);
     timer.isRecoverySprint = Boolean(live.isRecoverySprint);
-    timer.overrideFocusMin = typeof live.overrideFocusMin === 'number' ? clampInt(live.overrideFocusMin, 1, 60, 10) : null;
+    timer.overrideFocusMin = (typeof live.overrideFocusMin === 'number' && Number.isFinite(live.overrideFocusMin))
+      ? clampInt(live.overrideFocusMin, 1, 60, 10)
+      : null;
     startTimer();
     showToast(`Resumed active ${timer.phase} timer after reload.`);
     return true;
@@ -260,12 +275,13 @@ function restoreLiveTimer() {
 }
 
 function completeCurrentPhase(skipped) {
-  const todayKey = getActiveDateKey();
+  const attributionKey = parseIsoDate(timer.startedDateKey) ? timer.startedDateKey : getActiveDateKey();
+  const completionTs = timer.endsAt > 0 ? Math.min(Date.now(), timer.endsAt) : Date.now();
   clearLiveAnchor();
   releaseWakeLock();
   if (timer.phase === 'focus') {
     if (!skipped) {
-      const mins = logFocusBlock(todayKey, timer.activeBlockMinutes, timer.isRecoverySprint);
+      const mins = logFocusBlock(attributionKey, timer.activeBlockMinutes, timer.isRecoverySprint, { ts: completionTs });
       playChime('focus-done');
       showToast(`Block logged (+${mins}m). Screen-free rest is active.`);
     }

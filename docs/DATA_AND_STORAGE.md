@@ -33,7 +33,7 @@ Every write goes through the single `lsSet()` helper in [`src/js/02-utils.js`](.
 | `anchor.v16.live` | `LIVE_KEY` | Active running timer anchor (`phase`, `endsAt`, `totalSec`, `startedDateKey`, `goalId`, `domainId`, `posture`, `intent`) for reload restoration (`LIVE_MAX_STALE_MS = 12h`). |
 | `anchor.v16.theme` | `THEME_HINT_KEY` | Pre-paint `'light'` / `'dark'` theme hint read by the inline `<head>` script before first paint. |
 
-If IndexedDB is unavailable or fails to open, `storage` drops into `'fallback'` mode using the lean `localStorage` journals, updates `#storage-status-text`, and notifies the user to export backups regularly.
+If IndexedDB is unavailable or fails to open, `storage` drops into `'fallback'` mode using the lean `localStorage` journals, updates `#storage-status-text`, and notifies the user to export backups regularly. If an existing IndexedDB `meta.version` is newer than `SCHEMA_VERSION`, `storage` opens in `'readonly'` mode without overwriting IDB or `localStorage` journals.
 
 ## State shape (`SCHEMA_VERSION = 16`)
 
@@ -85,7 +85,7 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
       recoveryWins: number,           // 0..50
       review: string,                 // max 200 chars
       friction: Record<ruleId, true>, // keys from FRICTION_RULES
-      sessions: [                     // max 60 per day
+      sessions: [                     // max 100 per day (aligned with blocks cap)
         {
           ts: numberEpochMs,
           time: string,               // 'HH:MM'

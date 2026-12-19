@@ -286,14 +286,22 @@ function wireEvents() {
   onClick('gm-edit-kind-goal', () => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
-    storage.mutate(() => { g.kind = 'goal'; }, { meta: false, goals: true, immediate: true });
+    const goalId = g.id;
+    storage.mutate(() => {
+      const tgt = findGoalById(goalId);
+      if (tgt) tgt.kind = 'goal';
+    }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
   });
   onClick('gm-edit-kind-track', () => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
-    storage.mutate(() => { g.kind = 'track'; }, { meta: false, goals: true, immediate: true });
+    const goalId = g.id;
+    storage.mutate(() => {
+      const tgt = findGoalById(goalId);
+      if (tgt) tgt.kind = 'track';
+    }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
   });
@@ -301,15 +309,18 @@ function wireEvents() {
   onClick('btn-gm-save', () => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
+    const goalId = g.id;
     const name = byId('gm-edit-name').value.trim().slice(0, 48);
     if (!name) { showToast('Name cannot be empty.'); byId('gm-edit-name').focus(); return; }
     const rawDate = byId('gm-edit-date').value;
     const targetDate = parseIsoDate(rawDate) ? rawDate : '';
     const tentative = byId('gm-edit-tentative').value.trim().slice(0, 40);
     storage.mutate(() => {
-      g.name = name;
-      g.targetDate = targetDate;
-      g.tentative = tentative;
+      const tgt = findGoalById(goalId);
+      if (!tgt) return;
+      tgt.name = name;
+      tgt.targetDate = targetDate;
+      tgt.tentative = tentative;
     }, { meta: false, goals: true, immediate: true });
     renderGoalManager();
     renderGoalStrip();
@@ -329,7 +340,11 @@ function wireEvents() {
   onClick('btn-gm-archive', () => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status === 'active') return;
-    storage.mutate(() => { g.status = 'archived'; }, { meta: false, goals: true, immediate: true });
+    const goalId = g.id;
+    storage.mutate(() => {
+      const tgt = findGoalById(goalId);
+      if (tgt && tgt.status !== 'active') tgt.status = 'archived';
+    }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
     showToast(`Archived "${g.name}".`);
@@ -338,7 +353,11 @@ function wireEvents() {
   onClick('btn-gm-restore', () => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status !== 'archived') return;
-    storage.mutate(() => { g.status = 'parked'; }, { meta: false, goals: true, immediate: true });
+    const goalId = g.id;
+    storage.mutate(() => {
+      const tgt = findGoalById(goalId);
+      if (tgt && tgt.status === 'archived') tgt.status = 'parked';
+    }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
     showToast(`Restored "${g.name}" to Parked.`);
@@ -353,11 +372,12 @@ function wireEvents() {
       showToast('Tap "Confirm Delete" again to permanently remove this archived item.');
       return;
     }
+    const goalId = g.id;
     const name = g.name;
     const orphanNoteKeys = g.domains.map((d) => domainNoteKey(d.id));
     gm.confirmDeleteId = null;
     storage.mutate(() => {
-      state.goals = state.goals.filter((item) => item.id !== g.id);
+      state.goals = state.goals.filter((item) => item.id !== goalId);
     }, { meta: false, goals: true, immediate: true });
     storage.deleteNotes(orphanNoteKeys);
     gm.selectedGoalId = getActiveGoal().id;
@@ -382,12 +402,16 @@ function wireEvents() {
 
     const postBtn = ev.target.closest('[data-gm-toggle-posture]');
     if (postBtn) {
-      const dom = g.domains.find((d) => d.id === postBtn.dataset.gmTogglePosture);
+      const domId = postBtn.dataset.gmTogglePosture;
+      const dom = g.domains.find((d) => d.id === domId);
       if (!dom) return;
+      const goalId = g.id;
       const nextPosture = dom.defaultPosture === 'standing' ? 'seated' : 'standing';
       storage.mutate(() => {
-        dom.defaultPosture = nextPosture;
-        if (g.id === state.activeGoalId && dom.id === state.activeDomainId) state.posture = nextPosture;
+        const tgt = findDomainById(goalId, domId);
+        if (!tgt) return;
+        tgt.defaultPosture = nextPosture;
+        if (goalId === state.activeGoalId && domId === state.activeDomainId) state.posture = nextPosture;
       }, { meta: true, goals: true, immediate: true });
       renderGoalManager(false);
       renderDomainAndIntent();
@@ -412,16 +436,22 @@ function wireEvents() {
     const arcBtn = ev.target.closest('[data-gm-archive-domain]');
     if (arcBtn) {
       if (getActiveDomains(g).length <= 1) return;
-      const dom = g.domains.find((d) => d.id === arcBtn.dataset.gmArchiveDomain);
+      const domId = arcBtn.dataset.gmArchiveDomain;
+      const dom = g.domains.find((d) => d.id === domId);
       if (!dom) return;
+      const goalId = g.id;
+      const domName = dom.name;
       storage.mutate(() => {
-        dom.archived = true;
-        syncActiveDomainPosture(g);
+        const tgtGoal = findGoalById(goalId);
+        const tgtDom = tgtGoal?.domains.find((d) => d.id === domId);
+        if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
+        tgtDom.archived = true;
+        syncActiveDomainPosture(tgtGoal);
       }, { meta: true, goals: true, immediate: true });
       renderGoalManager(false);
       renderDomainAndIntent();
       renderStageChrome();
-      showToast(`Archived domain "${dom.name}".`);
+      showToast(`Archived domain "${domName}".`);
     }
   });
 
@@ -436,12 +466,18 @@ function wireEvents() {
     const resBtn = ev.target.closest('[data-gm-restore-domain]');
     if (!resBtn) return;
     const g = findGoalById(gm.selectedGoalId);
-    const dom = g?.domains.find((d) => d.id === resBtn.dataset.gmRestoreDomain);
+    const domId = resBtn.dataset.gmRestoreDomain;
+    const dom = g?.domains.find((d) => d.id === domId);
     if (!dom) return;
-    storage.mutate(() => { dom.archived = false; }, { meta: false, goals: true, immediate: true });
+    const goalId = g.id;
+    const domName = dom.name;
+    storage.mutate(() => {
+      const tgtDom = findDomainById(goalId, domId);
+      if (tgtDom) tgtDom.archived = false;
+    }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderDomainAndIntent();
-    showToast(`Restored domain "${dom.name}".`);
+    showToast(`Restored domain "${domName}".`);
   });
 
   // Stage bar & in-situ view switching
@@ -669,15 +705,17 @@ function wireEvents() {
   });
 
   const dayRevInp = byId('input-day-review');
+  let reviewDateKey = null;
   const saveDayReview = (immediate) => {
-    const key = getActiveDateKey();
+    const key = reviewDateKey || getActiveDateKey();
     const val = dayRevInp.value.trim().slice(0, 200);
     if ((state.days[key]?.review || '') === val) return;
     storage.mutate(() => { ensureDay(state, key).review = val; }, { meta: false, dayKey: key, immediate });
     byId('day-review-status').textContent = val ? 'Saved' : '';
   };
+  dayRevInp.addEventListener('focus', () => { reviewDateKey = getActiveDateKey(); });
   dayRevInp.addEventListener('input', () => saveDayReview(false));
-  dayRevInp.addEventListener('blur', () => saveDayReview(true));
+  dayRevInp.addEventListener('blur', () => { saveDayReview(true); reviewDateKey = null; });
   dayRevInp.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveDayReview(true); ev.target.blur(); }
   });
@@ -703,10 +741,20 @@ function wireEvents() {
     const openModalEl = getOpenModal();
     if (openModalEl && ev.key === 'Tab') {
       const nodes = getVisibleFocusables(openModalEl);
-      if (nodes.length > 0) {
-        const [first, last] = [nodes[0], nodes[nodes.length - 1]];
-        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
-        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      if (nodes.length === 0) {
+        ev.preventDefault();
+        return;
+      }
+      const [first, last] = [nodes[0], nodes[nodes.length - 1]];
+      if (!openModalEl.contains(document.activeElement)) {
+        ev.preventDefault();
+        (ev.shiftKey ? last : first).focus();
+      } else if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
       }
       return;
     }

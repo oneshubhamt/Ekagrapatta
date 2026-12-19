@@ -31,11 +31,13 @@ assert.ok(bootIdx > 0, 'Could not locate bootstrap section in app script');
 const coreCode = appScript.slice(0, bootIdx) + `
   globalThis.__ANCHOR__ = {
     APP_VERSION, SCHEMA_VERSION, WEEKDAYS,
-    createDefaultState, createEmptyDay, sanitizeState, sanitizeDay, sanitizeWeekdayFloors,
+    parseIsoDate, clampInt,
+    createDefaultState, createEmptyDay, sanitizeState, sanitizeDay, sanitizeGoals, sanitizeNotes, sanitizeWeekdayFloors,
     getFloorForDate, getDayReadOnly, ensureDay, getActiveGoal, getActiveDomain,
     computePercentile, buildLedgerDays, computeInsights,
-    extractMeta, extractDay, formatCsvCell, buildCsvExport,
+    extractMeta, extractDay, formatCsvCell, buildCsvExport, hasAnchorBackupSignature,
     logFocusBlock, adjustFloor, stepWeekdayFloor, resetWeekdayFloors,
+    timer, resetTimer, restoreLiveTimer, readLiveAnchor, writeLiveAnchor,
     getState: () => state,
     setState: (s) => { state = s; },
     setActiveDateKey: (k) => { activeDateKey = k; }
@@ -113,15 +115,18 @@ test('1. Version lock: APP_VERSION=20, SCHEMA_VERSION=16', () => {
   assert.equal(A.SCHEMA_VERSION, 16);
 });
 
+// Normalize VM-realm plain objects into host realm so assert/strict deepEqual passes.
+const deepEq = (actual, expected) => assert.deepEqual(structuredClone(actual), expected);
+
 test('2. sanitizeWeekdayFloors & getFloorForDate resolution', () => {
   const clean = A.sanitizeWeekdayFloors({ '0': 2, '6': 5.6, '1': 0, '9': 4, '3': 'bad' });
-  assert.deepEqual(clean, { '0': 2, '6': 6 });
+  deepEq(clean, { '0': 2, '6': 6 });
   const s = A.sanitizeState({ dailyFloor: 4, weekdayFloors: { '0': 2, '6': 6 } });
   // 2026-12-19 is Saturday (6), 2026-12-20 is Sunday (0), 2026-12-21 is Monday (1)
   assert.equal(A.getFloorForDate(s, '2026-12-19'), 6);
   assert.equal(A.getFloorForDate(s, '2026-12-20'), 2);
   assert.equal(A.getFloorForDate(s, '2026-12-21'), 4);
-  assert.deepEqual(A.extractMeta(s).weekdayFloors, { '0': 2, '6': 6 });
+  deepEq(A.extractMeta(s).weekdayFloors, { '0': 2, '6': 6 });
 });
 
 test('3. logFocusBlock logs selected active domain & respects weekday floor', () => {
@@ -202,7 +207,8 @@ test('5. computeInsights Weekly Recap, 14d Usual Band (p25-p75), and Focus Quali
   assert.equal(ins.usualBand.p75, 120);
   assert.equal(ins.usualBand.status, 'above');
   assert.equal(ins.focusQuality.ratedCount, 9);
-  assert.equal(ins.focusQuality.bestHour.span, '08:00–10:00');
+  // Raw averages with ratingCount >= 2: 10:00–12:00 (4.5, n=2) > 08:00–10:00 (4.3, n=6).
+  assert.equal(ins.focusQuality.bestHour.span, '10:00–12:00');
   assert.equal(ins.focusQuality.byPosture.standing.count, 5);
   assert.equal(ins.focusQuality.byNap.napTaken.count, 1);
 });
@@ -216,19 +222,23 @@ test('6. formatCsvCell neutralizes spreadsheet formula injection', () => {
 });
 
 test('7. stepWeekdayFloor & resetWeekdayFloors update overrides and today cleanly', () => {
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayDow = String(now.getDay());
+  const otherDow = String((now.getDay() + 1) % 7);
   const s = A.createDefaultState();
   A.setState(s);
-  A.setActiveDateKey('2026-12-19'); // Saturday (6)
-  A.stepWeekdayFloor('6', 2);
-  assert.equal(A.getState().weekdayFloors['6'], 6);
-  assert.equal(A.getState().days['2026-12-19'].floor, 6);
-  A.stepWeekdayFloor('6', -2);
-  assert.equal(A.getState().weekdayFloors['6'], undefined);
-  A.stepWeekdayFloor('0', -2);
-  assert.equal(A.getState().weekdayFloors['0'], 2);
+  A.setActiveDateKey(todayKey);
+  A.stepWeekdayFloor(todayDow, 2);
+  assert.equal(A.getState().weekdayFloors[todayDow], 6);
+  assert.equal(A.getState().days[todayKey].floor, 6);
+  A.stepWeekdayFloor(todayDow, -2);
+  assert.equal(A.getState().weekdayFloors[todayDow], undefined);
+  A.stepWeekdayFloor(otherDow, -2);
+  assert.equal(A.getState().weekdayFloors[otherDow], 2);
   A.resetWeekdayFloors();
-  assert.deepEqual(A.getState().weekdayFloors, {});
-  assert.equal(A.getState().days['2026-12-19'].floor, 4);
+  deepEq(A.getState().weekdayFloors, {});
+  assert.equal(A.getState().days[todayKey].floor, 4);
 });
 
 test('8. afv17 payload hydrates losslessly & adjustFloor prunes matching weekday overrides', () => {
@@ -251,18 +261,18 @@ test('8. afv17 payload hydrates losslessly & adjustFloor prunes matching weekday
     notes: { scratch: { key: 'scratch', body: 'Formula check', updatedAt: 1734500000000 } }
   };
   const s = A.sanitizeState(v17Payload);
-  assert.deepEqual(s.weekdayFloors, {});
+  deepEq(s.weekdayFloors, {});
   assert.equal(s.days['2026-12-18'].review, '');
   assert.equal(s.days['2026-12-18'].sessions[0].isManual, false);
   assert.equal(s.days['2026-12-18'].sessions[0].rating, null);
   assert.equal(s.notes.scratch.body, 'Formula check');
 
-  s.weekdayFloors = { '6': 5 }; // Saturday = 5
+  const otherDow = String((new Date().getDay() + 1) % 7);
+  s.weekdayFloors = { [otherDow]: 5 }; // non-today weekday = 5
   A.setState(s);
-  A.setActiveDateKey('2026-12-21'); // Monday (1), uses default 4
-  A.adjustFloor(1); // default becomes 5 -> redundant Saturday override 5 pruned
+  A.adjustFloor(1); // default becomes 5 -> redundant override pruned
   assert.equal(A.getState().dailyFloor, 5);
-  assert.deepEqual(A.getState().weekdayFloors, {});
+  deepEq(A.getState().weekdayFloors, {});
 });
 
 test('9. afv20 Insights: single-target drift, New vs Stale, weekdayProfile, domain quality, synthesis', () => {
@@ -291,6 +301,81 @@ test('9. afv20 Insights: single-target drift, New vs Stale, weekdayProfile, doma
   assert.equal(ins.weekdayProfile.length, 7);
   const sat = ins.weekdayProfile.find((w) => w.key === '6');
   assert.equal(sat.avgMinutes, 15);
+});
+
+test('10. Pass 1 validators: parseIsoDate, clampInt, sanitizeWeekdayFloors booleans', () => {
+  assert.equal(A.parseIsoDate('2027-02-31'), null);
+  assert.equal(A.parseIsoDate('2027-13-01'), null);
+  assert.equal(A.parseIsoDate('2026-12-19').getFullYear(), 2026);
+  assert.equal(A.parseIsoDate('0050-01-01').getFullYear(), 50);
+  assert.equal(A.clampInt('', 1, 180, 25), 25);
+  assert.equal(A.clampInt('   ', 1, 180, 25), 25);
+  assert.equal(A.clampInt(null, 1, 180, 25), 25);
+  assert.equal(A.clampInt(undefined, 1, 180, 25), 25);
+  assert.equal(A.clampInt(true, 1, 180, 25), 25);
+  assert.equal(A.clampInt(false, 1, 180, 25), 25);
+  assert.equal(A.clampInt('30', 1, 180, 25), 30);
+  deepEq(A.sanitizeWeekdayFloors({ '0': true, '1': false, '2': '', '3': '5', '4': 6 }), { '3': 5, '4': 6 });
+});
+
+test('11. Pass 1 schema integrity: global domain IDs, safe IDs, day sessions, notes filtering', () => {
+  const res = A.sanitizeGoals([
+    { id: 'goal.bad', name: 'G1', status: 'active', domains: [{ id: 'dup_id', name: 'D1' }, { id: 'bad:id', name: 'D2' }] },
+    { id: 'goal_2', name: 'G2', status: 'parked', domains: [{ id: 'dup_id', name: 'D3' }] }
+  ]);
+  const allDomIds = res.goals.flatMap((g) => g.domains.map((d) => d.id));
+  assert.equal(new Set(allDomIds).size, allDomIds.length);
+  assert.ok(allDomIds.every((id) => /^[a-zA-Z0-9_-]{1,48}$/.test(id)));
+  assert.ok(res.goals.every((g) => /^[a-zA-Z0-9_-]{1,48}$/.test(g.id)));
+
+  const manySess = [null, 'bad', ...Array.from({ length: 65 }, (_, i) => ({
+    ts: i + 1, time: '09:00', goalId: 'g1', domainId: 'd1', minutes: 10
+  }))];
+  const day = A.sanitizeDay({ sessions: manySess, blocks: 65, focusMinutes: 650 }, 4);
+  assert.equal(day.sessions.length, 65);
+  assert.equal(day.blocks, 65);
+
+  const rawNotes = { bad_key: { key: 'bad_key', body: 'skip' } };
+  for (let i = 0; i < 125; i += 1) {
+    rawNotes[`domain:d${i}`] = { key: `domain:d${i}`, body: `note ${i}`, updatedAt: i + 1 };
+  }
+  assert.equal(Object.keys(A.sanitizeNotes(rawNotes)).length, 125);
+});
+
+test('12. Pass 1 backup signature, timer phase reset, and live anchor guards', () => {
+  assert.equal(A.hasAnchorBackupSignature({}), false);
+  assert.equal(A.hasAnchorBackupSignature({ foo: 1 }), false);
+  assert.equal(A.hasAnchorBackupSignature([]), false);
+  assert.equal(A.hasAnchorBackupSignature(null), false);
+  assert.equal(A.hasAnchorBackupSignature({ version: 16 }), true);
+  assert.equal(A.hasAnchorBackupSignature({ goals: [] }), true);
+  assert.equal(A.hasAnchorBackupSignature({ days: {} }), true);
+  assert.equal(A.hasAnchorBackupSignature({ notes: {} }), true);
+
+  lsStore.set('anchor.v16.live', JSON.stringify({
+    v: 16, phase: 'focus', endsAt: Date.now() + 60000, totalSec: 0,
+    activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: '2026-12-19'
+  }));
+  assert.equal(A.readLiveAnchor(), null);
+
+  lsStore.set('anchor.v16.live', JSON.stringify({
+    v: 16, phase: 'rest', endsAt: Date.now() + 60000, totalSec: 300,
+    activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: '2026-12-19'
+  }));
+  A.timer.running = true;
+  A.timer.phase = 'focus';
+  assert.equal(A.restoreLiveTimer(), false);
+  assert.equal(A.timer.phase, 'focus');
+
+  A.timer.running = false;
+  A.timer.phase = 'rest';
+  A.timer.restPreviewOpen = true;
+  A.timer.restDone = true;
+  A.resetTimer({ resetPhase: true });
+  assert.equal(A.timer.phase, 'focus');
+  assert.equal(A.timer.restPreviewOpen, false);
+  assert.equal(A.timer.restDone, false);
+  assert.equal(A.timer.startedDateKey, null);
 });
 
 console.log(`Behavioral JS tests passed: ${passed}/${passed}`);

@@ -41,11 +41,20 @@ function createDefaultState() {
   };
 }
 
-function sanitizeDomain(raw, fallbackId) {
+function cleanSafeId(rawId, fallbackId, prefix) {
+  const candidate = String(rawId || fallbackId || '').trim().slice(0, 48);
+  return /^[a-zA-Z0-9_-]{1,48}$/.test(candidate) ? candidate : makeId(prefix);
+}
+
+function sanitizeDomain(raw, fallbackId, seenDomIds = null) {
   if (!raw || typeof raw !== 'object') return null;
   const name = String(raw.name || '').trim().slice(0, 40);
   if (!name) return null;
-  const id = String(raw.id || fallbackId || makeId('dom')).slice(0, 48);
+  let id = cleanSafeId(raw.id, fallbackId, 'dom');
+  if (seenDomIds) {
+    while (seenDomIds.has(id)) id = makeId('dom');
+    seenDomIds.add(id);
+  }
   return {
     id,
     name,
@@ -56,29 +65,30 @@ function sanitizeDomain(raw, fallbackId) {
 
 function sanitizeGoals(rawGoals, preferredActiveId) {
   const seenGoalIds = new Set();
+  const seenDomIds = new Set();
   const out = [];
   if (Array.isArray(rawGoals)) {
     for (const raw of rawGoals.slice(0, 40)) {
       if (!raw || typeof raw !== 'object') continue;
       const name = String(raw.name || '').trim().slice(0, 48);
       if (!name) continue;
-      let id = String(raw.id || makeId('goal')).slice(0, 48);
-      if (seenGoalIds.has(id)) id = makeId('goal');
+      let id = cleanSafeId(raw.id, '', 'goal');
+      while (seenGoalIds.has(id)) id = makeId('goal');
       seenGoalIds.add(id);
 
-      const seenDomIds = new Set();
       const domains = [];
       if (Array.isArray(raw.domains)) {
         for (const dRaw of raw.domains.slice(0, 30)) {
-          const d = sanitizeDomain(dRaw);
+          const d = sanitizeDomain(dRaw, '', seenDomIds);
           if (!d) continue;
-          if (seenDomIds.has(d.id)) d.id = makeId('dom');
-          seenDomIds.add(d.id);
           domains.push(d);
         }
       }
       if (!domains.some((d) => !d.archived)) {
-        domains.unshift({ id: makeId('dom'), name: 'Core Focus', defaultPosture: 'seated', archived: false });
+        let coreId = makeId('dom');
+        while (seenDomIds.has(coreId)) coreId = makeId('dom');
+        seenDomIds.add(coreId);
+        domains.unshift({ id: coreId, name: 'Core Focus', defaultPosture: 'seated', archived: false });
       }
 
       const status = raw.status === 'active' || raw.status === 'archived' ? raw.status : 'parked';
@@ -117,7 +127,7 @@ function sanitizeDay(raw, defaultFloor) {
     }
   }
   const sessions = Array.isArray(raw.sessions)
-    ? raw.sessions.slice(0, 60).filter((s) => s && typeof s === 'object').map((s) => ({
+    ? raw.sessions.filter((s) => s && typeof s === 'object').slice(0, 100).map((s) => ({
         ts: clampInt(s.ts, 0, Number.MAX_SAFE_INTEGER, 0),
         time: String(s.time || '').slice(0, 12),
         goalId: String(s.goalId || '').slice(0, 48),
@@ -172,9 +182,14 @@ function sanitizeNotes(rawNotes) {
   const entries = Array.isArray(rawNotes)
     ? rawNotes.map((r) => [r?.key, r])
     : Object.entries(rawNotes);
-  for (const [k, v] of entries.slice(0, 120)) {
+  let count = 0;
+  for (const [k, v] of entries) {
+    if (count >= 1201) break;
     const clean = sanitizeNote(k, v);
-    if (clean) out[clean.key] = clean;
+    if (clean) {
+      if (!out[clean.key]) count += 1;
+      out[clean.key] = clean;
+    }
   }
   return out;
 }
@@ -184,7 +199,8 @@ function sanitizeWeekdayFloors(rawMap) {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
   for (const wd of WEEKDAYS) {
     const val = rawMap[wd.key];
-    if (val === null || val === undefined || val === '') continue;
+    if (typeof val !== 'number' && typeof val !== 'string') continue;
+    if (typeof val === 'string' && val.trim() === '') continue;
     const n = Math.round(Number(val));
     if (Number.isFinite(n) && n >= 1 && n <= 16) out[wd.key] = n;
   }

@@ -20,7 +20,7 @@ function downloadFile(filename, content, mime) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_err) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (_err) { return false; } };
@@ -94,6 +94,8 @@ function makeId(prefix) {
 }
 
 function clampInt(val, min, max, fallback) {
+  if (val === null || val === undefined || typeof val === 'boolean') return fallback;
+  if (typeof val === 'string' && val.trim() === '') return fallback;
   const n = Math.round(Number(val));
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
@@ -104,7 +106,14 @@ function localDateKey(d = new Date()) {
 
 function parseIsoDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(0);
+  dt.setFullYear(y, mo - 1, d);
+  dt.setHours(0, 0, 0, 0);
+  return (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) ? dt : null;
 }
 
 const daysUntil = (iso) => daysBetweenIso(localDateKey(), iso);

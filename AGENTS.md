@@ -86,7 +86,7 @@ Stop and ask before you:
 | `src/js/05-storage.js`–`06-timer.js` | IndexedDB v2 + lean `localStorage` WAL engine (isolated notes pipeline), WakeLock, chime audio, and timer state engine |
 | `src/js/07-render-focus.js`–`10-render-insights.js` | View renderers for Focus workspace, Goal/Domain Manager, Dual Notes drawer, and Insights SVGs/header controls |
 | `src/js/11-actions.js`–`13-bootstrap.js` | Modal controller, CSV/JSON/Markdown exports, delegated event wiring, and startup hydration |
-| `tests/behavioral.mjs` | Zero-dependency Node 18+ VM behavioral test harness (9 suites covering schema, floors, logging, Insights, CSV neutralization) |
+| `tests/behavioral.mjs` | Zero-dependency Node 18+ VM behavioral test harness (12 suites covering schema, validators, floors, logging, Insights, backup/timer guards, CSV neutralization) |
 | `tests/qa_full.py` | Zero-dependency full QA suite (runs `behavioral.mjs`, contract symmetry, `data-*` pairing, WCAG AA Day/Night/Gray, 360px mobile, math invariants) |
 | `dist/afv20.html` | Generated 100% offline single-file app (gitignored) |
 

@@ -32,7 +32,9 @@ function renderNotesStatus() {
   const len = rec ? rec.body.length : 0;
   const statusEl = byId('notes-meta-status');
 
-  if (storage.isNotePending(target.key)) {
+  if (storage.isNoteWriteFailed()) {
+    statusEl.textContent = len > 0 ? `${len.toLocaleString()} chars · Journal full — Export` : 'Journal full — Export';
+  } else if (storage.isNotePending(target.key)) {
     statusEl.textContent = len > 0 ? `${len.toLocaleString()} chars · Saving…` : 'Clearing…';
   } else if (len > 0) {
     const savedAt = formatTimeFromTs(rec.updatedAt);

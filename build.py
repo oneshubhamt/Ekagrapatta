@@ -424,7 +424,8 @@ def main(argv: list[str] | None = None) -> int:
 
     html_text, css_files, js_files = assemble()
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(html_text, encoding="utf-8", newline="\n")
+    with args.out.open("w", encoding="utf-8", newline="\n") as out_file:
+        out_file.write(html_text)
 
     print(f"Built {args.out} ({len(html_text.encode('utf-8')):,} bytes, {len(html_text.splitlines()):,} lines)")
     print(f"  CSS modules ({len(css_files)}): " + ", ".join(p.name for p in css_files))

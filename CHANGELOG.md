@@ -2,6 +2,12 @@
 
 Notable changes to **Anchor Focus** are recorded here alongside current-state documentation in `docs/`.
 
+## Unreleased — Pass 1 (data integrity, runtime safety & green baseline)
+
+- Fixed Python 3.9 compatibility in `build.py` (`args.out.open("w", encoding="utf-8", newline="\n")`).
+- Fixed `tests/behavioral.mjs` cross-realm VM `deepEqual` assertions via `structuredClone`, aligned Test #5 `bestHour.span` expectation to `'10:00–12:00'` (raw averages with `ratingCount >= 2`), made Tests #7–#8 weekday-independent, and added Tests #10–#12 covering validators, schema integrity, backup signatures, and live-timer guards (`12/12` passing).
+- Hardened `src/js/02-utils.js` (`parseIsoDate` calendar round-trip & `<100` year handling, `clampInt` rejecting empty/`null`/boolean inputs, deferred `URL.revokeObjectURL`), `src/js/03-schema.js` (global safe domain IDs, `while` duplicate retries, filter-before-slice for `sanitizeDay` up to `100` sessions and `sanitizeNotes` up to `1201`, boolean rejection in `sanitizeWeekdayFloors`), `src/js/05-storage.js` (pre-hydrate flush guard, `clearNoteWalIfSafe`, `noteEpoch` vs `replaceAll`, shared `ensureDb()`, `onclose`/`InvalidStateError` recovery, `readonly` forward-schema protection, fallback `isReplaceAll` + delete tombstones, `noteWriteFailed` reporting, `acquireWakeLock` race guard, `ensureAudioCtx()` with `onended` cleanup), `src/js/06-timer.js` (`startedDateKey` midnight attribution, `restoreLiveTimer()` running/non-idle + `Number.isFinite` guards, `resetTimer({ resetPhase })`, session sorting & cap), `src/js/09-render-notes.js` (honest journal-full status), `src/js/11-actions.js` (`hasAnchorBackupSignature`, `skipFlush`, `resetTimer({ resetPhase: true })`, storage-mode toast, `reader.onerror`, ID re-resolution), `src/js/12-events.js` (modal `Tab` trap fallback, midnight `reviewDateKey`, ID re-resolution in Goal Manager mutations), and `src/js/13-bootstrap.js` (safe pre-start hydration sync).
+
 ## Unreleased (repository foundation)
 
 - Initialized Git repository with `main` holding the original **Anchor Focus** `v20` (`afv20`) baseline and active development on `working`, keeping zero-dependency `build.py` and existing `anchor_db` / `anchor.v16.*` storage keys intact.

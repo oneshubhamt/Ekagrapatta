@@ -14,15 +14,16 @@
 - Static QA in `build.py` and `tests/qa_full.py` enforces DOM/CSS/JS hygiene, WCAG AA contrast across Day/Night/Grayscale, `360px` mobile rules, `MODAL_IDS` symmetry, `data-*` pairing, and `localStorage` write boundaries.
 - `README.txt` remains at the repo root alongside `README.md` to preserve the original `afv20` release note text verbatim.
 
-## Known baseline environment issues (observed, not yet modified)
+## Pass 1 completed (data integrity, runtime safety & green baseline)
 
-- **`build.py` (line 427) on Python 3.9.6:** `Path.write_text(..., newline="\n")` raises `TypeError` because the `newline` parameter requires Python 3.10+.
-- **`tests/behavioral.mjs` (line 118) under Node `v24.21.0`:** `assert.deepEqual` (from `node:assert/strict`) fails across `node:vm` realm prototypes (`Values have same structure but are not reference-equal`). Static checks in `tests/qa_full.py` pass (`WCAG 128/128`, `min 4.89:1`, `Mobile 360px 12/12`, `Modals 5`, `Delegates 29`).
+- Fixed Python 3.9 compatibility in `build.py` (`args.out.open("w", encoding="utf-8", newline="\n")`) and cross-realm VM assertions + date-independent floor tests (#7, #8) + Test #5 `'10:00–12:00'` expectation in `tests/behavioral.mjs`.
+- Fixed IndexedDB/WAL races (`hydrate()` pre-hydrate flush guard, `clearNoteWalIfSafe`, `noteEpoch` vs `replaceAll`, shared `ensureDb()`, `onclose`/`InvalidStateError` recovery, `readonly` forward-schema guard, fallback tombstones and `isReplaceAll` handling, `noteWriteFailed` honest status), `acquireWakeLock` race, `ensureAudioCtx()` reuse/disconnect, and `restoreLiveTimer()` / `startedDateKey` midnight consistency.
+- Fixed backup import signature validation (`hasAnchorBackupSignature`), `skipFlush` + `resetTimer({ resetPhase: true })` + storage-mode toast + `reader.onerror`, modal `Tab` focus trap when focus leaves the dialog, midnight `reviewDateKey` capture, detached `preHydrateOps` closures in Goal Manager, `parseIsoDate` calendar round-trip, `clampInt` empty/null/boolean rejection, cross-goal domain ID hygiene, `sanitizeDay`/`sanitizeNotes` filtering before cap, and deferred `URL.revokeObjectURL`.
 
-## Optional future maintenance scope (not planned/unbuilt)
+## Optional future maintenance scope (not yet executed)
 
-- Fix Python 3.9 compatibility in `build.py` (`args.out.open("w", encoding="utf-8", newline="\n")`) and cross-realm object equality in `tests/behavioral.mjs`.
-- Expand `tests/behavioral.mjs` as new analytics, timer recovery, or Notes edge cases are added.
+- **Pass 2:** UI/accessibility/contrast/mobile fixes (Day `#insights-live-pill` hover, Night hover/`:focus-visible` contrast, `360px` `.wf-grid` overflow, keyboard-accessible SVG cells/bars, WAI-ARIA tablists/labels/`aria-controls`, opacity-dimming contrast, focus-outline clipping, `.pref-btn` touch-target cascade, grayscale Goal/Track cues, `prefers-reduced-motion`, Goal Manager/Notes/Manual Log fixes, pinned chart readouts, heatmap label padding).
+- **Pass 3:** `build.py` lexer / `tests/qa_full.py` hardening, CLEER JS/CSS consolidation, dead-code removal, and real-browser QA across Day, Night, Grayscale, `360px` mobile, and desktop.
 - Run periodic real-browser QA checks on `dist/afv20.html` across desktop and mobile (`360px`) viewports (Day, Night, Grayscale, offline `file://` hydration).
 - Only consider migrating to ES modules, TypeScript, or PWA packaging if the owner explicitly decides to trade away the zero-dependency single-file `build.py` design.
 

@@ -29,6 +29,7 @@ function extractNotesList(notesMap) {
 
 const storage = (() => {
   let db = null;
+  let openingDbPromise = null;
   let mode = 'init';
   let hydrated = false;
   let debounceId = null;
@@ -44,9 +45,12 @@ const storage = (() => {
   let noteDebounceId = null;
   let noteInFlightBusy = false;
   let noteReplaceAllPending = false;
+  let noteEpoch = 0;
+  let noteWriteFailed = false;
   let onNoteCommitted = null;
   const notePending = new Set();
   const noteInFlight = new Set();
+  const fallbackDeletedNotes = new Set();
   const preHydrateNotes = new Map(); // key -> record | null (null = deleted)
 
   function setStatus(label, warn) {
@@ -74,6 +78,9 @@ const storage = (() => {
     return p && typeof p === 'object' && p.v === SCHEMA_VERSION && p.entries && typeof p.entries === 'object' ? p : null;
   }
   const clearNoteWal = () => lsDel(NOTE_WAL_KEY);
+  const clearNoteWalIfSafe = () => {
+    if (!pending.replaceAll && !inFlight.replaceAll && !noteReplaceAllPending) clearNoteWal();
+  };
 
   function writeNoteWal(fullSnapshot, isReplaceAll = false) {
     try {
@@ -81,6 +88,12 @@ const storage = (() => {
       if (fullSnapshot) {
         for (const [k, rec] of Object.entries(state.notes)) {
           if (rec && rec.body) entries[k] = { ...rec };
+        }
+        if (!isReplaceAll) {
+          const ts = Date.now();
+          for (const k of fallbackDeletedNotes) {
+            if (!state.notes[k]) entries[k] = { key: k, deleted: true, updatedAt: ts };
+          }
         }
       } else {
         const unionKeys = new Set([...noteInFlight, ...notePending]);
@@ -97,9 +110,21 @@ const storage = (() => {
         replaceAll: Boolean(isReplaceAll),
         entries
       });
-      if (json.length <= NOTE_WAL_MAX_BYTES) return lsSet(NOTE_WAL_KEY, json);
+      if (json.length <= NOTE_WAL_MAX_BYTES) {
+        const ok = lsSet(NOTE_WAL_KEY, json);
+        noteWriteFailed = !ok;
+        if (!ok) setStatus('Storage: Notes Journal Write Failed — Export Backups', true);
+        return ok;
+      }
+      noteWriteFailed = true;
+      if (isReplaceAll) clearNoteWal();
+      setStatus('Storage: Notes Exceed Journal Cap — Export Backups', true);
       return false;
-    } catch (_err) { return false; }
+    } catch (_err) {
+      noteWriteFailed = true;
+      if (isReplaceAll) clearNoteWal();
+      return false;
+    }
   }
 
   function hasUncommitted() {
@@ -119,30 +144,33 @@ const storage = (() => {
     return out;
   }
 
-  function writeJournal(fullFallback) {
+  function writeJournal(fullFallback, isReplaceAll = false) {
     try {
       const payload = { v: SCHEMA_VERSION, seq: state.seq, ts: state.updatedAt || Date.now(), fallback: Boolean(fullFallback) };
-      if (fullFallback) {
+      if (fullFallback && !isReplaceAll) {
         payload.meta = extractMeta(state);
         payload.goals = cloneGoals(state.goals);
         payload.days = slimRecentDays();
         return lsSet(JOURNAL_KEY, JSON.stringify(payload));
       }
 
-      const replaceAll = inFlight.replaceAll || pending.replaceAll;
+      const replaceAll = isReplaceAll || inFlight.replaceAll || pending.replaceAll;
       const unionDays = new Set([...inFlight.days, ...pending.days]);
-      if (inFlight.meta || pending.meta || replaceAll) payload.meta = extractMeta(state);
-      if (inFlight.goals || pending.goals || replaceAll) payload.goals = cloneGoals(state.goals);
+      if (replaceAll || inFlight.meta || pending.meta) payload.meta = extractMeta(state);
+      if (replaceAll || inFlight.goals || pending.goals) payload.goals = cloneGoals(state.goals);
 
       if (replaceAll) {
         const allDays = {};
         for (const k of Object.keys(state.days)) allDays[k] = extractDay(k, state.days[k]);
-        const fullJson = JSON.stringify({ ...payload, replaceAll: true, days: allDays });
+        payload.replaceAll = true;
+        payload.days = allDays;
+        const fullJson = JSON.stringify(payload);
         if (fullJson.length <= WAL_MAX_BYTES) {
           return lsSet(JOURNAL_KEY, fullJson);
         }
         payload.replaceAll = false;
         payload.days = slimRecentDays();
+        setStatus('Storage: Backup Exceeds Journal Cap — Export Regularly', true);
       } else if (unionDays.size > 0) {
         payload.days = {};
         for (const k of unionDays) {
@@ -152,6 +180,19 @@ const storage = (() => {
 
       return lsSet(JOURNAL_KEY, JSON.stringify(payload));
     } catch (_err) { return false; }
+  }
+
+  function closeDbSafe(conn) {
+    if (!conn) return;
+    try { conn.close(); } catch (_err) { /* ignore */ }
+    if (db === conn) db = null;
+  }
+
+  function resetDbIfClosed(conn, err) {
+    const name = err?.name;
+    if (name === 'InvalidStateError' || name === 'TransactionInactiveError') {
+      closeDbSafe(conn);
+    }
   }
 
   function openDb() {
@@ -171,12 +212,26 @@ const storage = (() => {
       };
       req.onsuccess = () => {
         const d = req.result;
-        d.onversionchange = () => { d.close(); db = null; };
+        d.onversionchange = () => { closeDbSafe(d); };
+        d.onclose = () => { if (db === d) db = null; };
         resolve(d);
       };
       req.onerror = () => reject(req.error || new Error('IDB open failed'));
       req.onblocked = () => reject(new Error('IDB open blocked'));
     });
+  }
+
+  async function ensureDb() {
+    if (db) return db;
+    if (!openingDbPromise) {
+      openingDbPromise = openDb().then((d) => {
+        db = d;
+        return d;
+      }).finally(() => {
+        openingDbPromise = null;
+      });
+    }
+    return openingDbPromise;
   }
 
   function readIdb(d) {
@@ -251,25 +306,30 @@ const storage = (() => {
 
   async function flushNow() {
     if (debounceId !== null) { clearTimeout(debounceId); debounceId = null; }
+    if (!hydrated || mode === 'readonly') return false;
     if (!pending.meta && !pending.goals && pending.days.size === 0 && !pending.replaceAll) return true;
 
     if (mode === 'fallback') {
+      const wasReplace = pending.replaceAll;
       pending.meta = pending.goals = pending.replaceAll = false;
       pending.days.clear();
-      return writeJournal(true);
+      return writeJournal(true, wasReplace);
     }
 
     if (inFlightBusy) return false;
-    if (!db) {
-      try { db = await openDb(); } catch (_err) {
-        writeJournal(false);
-        setStatus('Storage: IDB Reopen Queued · Journal Armed', true);
-        return false;
-      }
+    inFlightBusy = true;
+    let activeDb = null;
+    try {
+      activeDb = await ensureDb();
+    } catch (_err) {
+      inFlightBusy = false;
+      writeJournal(false);
+      setStatus('Storage: IDB Reopen Queued · Journal Armed', true);
+      return false;
     }
 
-    inFlightBusy = true;
     const targetSeq = state.seq;
+    const targetNoteEpoch = noteEpoch;
     inFlight.meta = pending.meta;
     inFlight.goals = pending.goals;
     inFlight.replaceAll = pending.replaceAll;
@@ -288,21 +348,24 @@ const storage = (() => {
 
     setStatus('Storage: IndexedDB · Syncing…', false);
     try {
-      await commitIdb(db, batch);
+      await commitIdb(activeDb, batch);
       const committedReplaceAll = inFlight.replaceAll;
       inFlight.meta = inFlight.goals = inFlight.replaceAll = false;
       inFlight.days.clear();
       inFlightBusy = false;
 
-      if (committedReplaceAll && !hasUncommittedNotes()) {
+      if (committedReplaceAll && targetNoteEpoch === noteEpoch && !hasUncommittedNotes()) {
         noteReplaceAllPending = false;
-        clearNoteWal();
+        noteWriteFailed = false;
+        fallbackDeletedNotes.clear();
+        clearNoteWalIfSafe();
       }
       if (pending.meta || pending.goals || pending.days.size > 0 || pending.replaceAll) return flushNow();
       if (state.seq === targetSeq) clearJournal();
-      if (!hasUncommittedNotes()) setStatus('Storage: IndexedDB · Journal Standby', false);
+      if (!hasUncommittedNotes() && !noteWriteFailed) setStatus('Storage: IndexedDB · Journal Standby', false);
       return true;
-    } catch (_err) {
+    } catch (err) {
+      resetDbIfClosed(activeDb, err);
       const failedReplaceAll = inFlight.replaceAll;
       pending.meta = true;
       pending.goals = pending.goals || inFlight.goals;
@@ -320,26 +383,36 @@ const storage = (() => {
 
   async function flushNotesNow() {
     if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
+    if (!hydrated || mode === 'readonly') return false;
     if (notePending.size === 0 && !noteReplaceAllPending) return true;
 
     if (mode === 'fallback') {
       const committed = Array.from(notePending);
+      const wasReplace = noteReplaceAllPending;
       notePending.clear();
       noteReplaceAllPending = false;
-      writeNoteWal(true);
-      if (onNoteCommitted) onNoteCommitted(committed);
-      return true;
+      const ok = writeNoteWal(true, wasReplace);
+      if (onNoteCommitted) onNoteCommitted(committed, ok);
+      return ok;
     }
 
     if (noteInFlightBusy) return false;
-    if (!db) {
-      try { db = await openDb(); } catch (_err) {
-        writeNoteWal(noteReplaceAllPending, noteReplaceAllPending);
-        return false;
-      }
+    noteInFlightBusy = true;
+    const startEpoch = noteEpoch;
+    let activeDb = null;
+    try {
+      activeDb = await ensureDb();
+    } catch (_err) {
+      noteInFlightBusy = false;
+      if (startEpoch === noteEpoch) writeNoteWal(noteReplaceAllPending, noteReplaceAllPending);
+      return false;
     }
 
-    noteInFlightBusy = true;
+    if (startEpoch !== noteEpoch) {
+      noteInFlightBusy = false;
+      return false;
+    }
+
     const clearFirst = noteReplaceAllPending;
     noteReplaceAllPending = false;
     const keys = clearFirst ? Object.keys(state.notes) : Array.from(notePending);
@@ -352,26 +425,35 @@ const storage = (() => {
     });
 
     try {
-      await commitNotesIdb(db, ops, clearFirst);
+      await commitNotesIdb(activeDb, ops, clearFirst);
       noteInFlight.clear();
       noteInFlightBusy = false;
 
+      if (startEpoch !== noteEpoch) {
+        if (notePending.size > 0 || noteReplaceAllPending) return flushNotesNow();
+        return false;
+      }
+
+      noteWriteFailed = false;
+      for (const k of keys) fallbackDeletedNotes.delete(k);
       if (notePending.size > 0 || noteReplaceAllPending) return flushNotesNow();
-      clearNoteWal();
-      if (onNoteCommitted) onNoteCommitted(keys);
+      clearNoteWalIfSafe();
+      if (onNoteCommitted) onNoteCommitted(keys, true);
       return true;
-    } catch (_err) {
-      if (clearFirst) noteReplaceAllPending = true;
-      keys.forEach((k) => notePending.add(k));
+    } catch (err) {
+      resetDbIfClosed(activeDb, err);
       noteInFlight.clear();
       noteInFlightBusy = false;
+      if (startEpoch !== noteEpoch) return false;
+      if (clearFirst) noteReplaceAllPending = true;
+      keys.forEach((k) => notePending.add(k));
       writeNoteWal(clearFirst, clearFirst);
       return false;
     }
   }
 
   function saveNote(key, body, meta = {}, immediate = false) {
-    if (!isValidNoteKey(key)) return;
+    if (mode === 'readonly' || !isValidNoteKey(key)) return;
     const cleanBody = String(body || '').slice(0, NOTE_MAX_CHARS);
     const now = Date.now();
 
@@ -382,9 +464,11 @@ const storage = (() => {
         if (meta.goalId) rec.goalId = String(meta.goalId).slice(0, 48);
       }
       state.notes[key] = rec;
+      fallbackDeletedNotes.delete(key);
       if (!hydrated) preHydrateNotes.set(key, { ...rec });
     } else {
       delete state.notes[key];
+      fallbackDeletedNotes.add(key);
       if (!hydrated) preHydrateNotes.set(key, null);
     }
 
@@ -392,8 +476,8 @@ const storage = (() => {
 
     if (mode === 'fallback') {
       notePending.clear();
-      writeNoteWal(true);
-      if (onNoteCommitted) onNoteCommitted([key]);
+      const ok = writeNoteWal(true, false);
+      if (onNoteCommitted) onNoteCommitted([key], ok);
       return;
     }
 
@@ -419,6 +503,7 @@ const storage = (() => {
   }
 
   function mutate(fn, opts = {}) {
+    if (mode === 'readonly') return;
     if (fn) fn();
     state.seq += 1;
     state.updatedAt = Date.now();
@@ -429,6 +514,9 @@ const storage = (() => {
     }
 
     if (opts.replaceAll) {
+      noteEpoch += 1;
+      noteWriteFailed = false;
+      fallbackDeletedNotes.clear();
       pending.replaceAll = pending.meta = pending.goals = true;
       notePending.clear();
       noteReplaceAllPending = false;
@@ -441,8 +529,7 @@ const storage = (() => {
     }
 
     if (mode === 'fallback') {
-      writeJournal(true);
-      if (opts.replaceAll) writeNoteWal(true);
+      writeJournal(true, Boolean(opts.replaceAll));
       pending.meta = pending.goals = pending.replaceAll = false;
       pending.days.clear();
       return;
@@ -466,15 +553,16 @@ const storage = (() => {
   function flushEmergencySync() {
     if (debounceId !== null) { clearTimeout(debounceId); debounceId = null; }
     if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
+    if (mode === 'readonly') return;
     if (hasUncommitted()) {
-      writeJournal(mode === 'fallback');
-      if (mode === 'idb' && db && !inFlightBusy) void flushNow();
+      writeJournal(mode === 'fallback', Boolean(pending.replaceAll || inFlight.replaceAll));
+      if (hydrated && mode === 'idb' && db && !inFlightBusy) void flushNow();
     }
     if (pending.replaceAll || inFlight.replaceAll) {
       writeNoteWal(true, true);
     } else if (hasUncommittedNotes() || noteReplaceAllPending) {
       writeNoteWal(mode === 'fallback' || noteReplaceAllPending, noteReplaceAllPending);
-      if (mode === 'idb' && db && !noteInFlightBusy) void flushNotesNow();
+      if (hydrated && mode === 'idb' && db && !noteInFlightBusy) void flushNotesNow();
     }
   }
 
@@ -482,10 +570,25 @@ const storage = (() => {
     const journal = readJournal();
     const noteWal = readNoteWal();
     try {
-      db = await openDb();
-      mode = 'idb';
+      const opened = await ensureDb();
+      const snap = await readIdb(opened);
 
-      const snap = await readIdb(db);
+      if (snap.meta && typeof snap.meta.version === 'number' && snap.meta.version > SCHEMA_VERSION) {
+        closeDbSafe(opened);
+        state = sanitizeState({ ...snap.meta, goals: snap.goals, days: snap.days, notes: snap.notes });
+        mode = 'readonly';
+        hydrated = true;
+        pending.meta = pending.goals = pending.replaceAll = false;
+        pending.days.clear();
+        notePending.clear();
+        preHydrateOps.length = 0;
+        preHydrateNotes.clear();
+        setStatus(`Storage: Read-Only (DB v${snap.meta.version} > app v${SCHEMA_VERSION})`, true);
+        showToast('Newer database version detected — opened read-only to protect your data.');
+        return;
+      }
+
+      mode = 'idb';
       const hasStore = Boolean(snap.meta && snap.meta.version === SCHEMA_VERSION);
       let base = hasStore
         ? sanitizeState({ ...snap.meta, goals: snap.goals, days: snap.days, notes: snap.notes })
@@ -576,7 +679,7 @@ const storage = (() => {
 
       let notesCommitted = true;
       if (notePending.size > 0 || noteReplaceAllPending) notesCommitted = await flushNotesNow();
-      else clearNoteWal();
+      else if (committed) clearNoteWalIfSafe();
 
       if (committed && notesCommitted) {
         const anyRec = recovered || notesRecovered;
@@ -584,6 +687,7 @@ const storage = (() => {
         if (anyRec) showToast('Recovered unsaved changes from emergency journal into IndexedDB.');
       }
     } catch (_err) {
+      closeDbSafe(db);
       if (!preHydrateReplaced) {
         const fallbackNotes = noteWal ? sanitizeNotes(noteWal.entries) : {};
         if (journal) {
@@ -598,19 +702,28 @@ const storage = (() => {
         } else if (Object.keys(fallbackNotes).length > 0) {
           state.notes = fallbackNotes;
         }
+        const prevSeq = state.seq;
         for (const op of preHydrateOps) op();
+        if (preHydrateOps.length > 0) {
+          state.seq = Math.max(prevSeq, state.seq) + 1;
+          state.updatedAt = Date.now();
+        }
         for (const [k, rec] of preHydrateNotes.entries()) {
-          if (rec) state.notes[k] = rec;
-          else delete state.notes[k];
+          if (rec) { state.notes[k] = rec; fallbackDeletedNotes.delete(k); }
+          else { delete state.notes[k]; fallbackDeletedNotes.add(k); }
         }
       }
+      pending.meta = pending.goals = pending.replaceAll = false;
+      pending.days.clear();
+      notePending.clear();
+      noteReplaceAllPending = false;
       preHydrateOps.length = 0;
       preHydrateNotes.clear();
       hydrated = true;
       mode = 'fallback';
       setStatus('Storage: Emergency Journal Only (IDB unavailable)', true);
-      writeJournal(true);
-      writeNoteWal(true);
+      writeJournal(true, preHydrateReplaced);
+      writeNoteWal(true, preHydrateReplaced);
       if (!fallbackNotified) {
         fallbackNotified = true;
         showToast('IndexedDB unavailable — using lean emergency journal. Export backups regularly.');
@@ -620,7 +733,9 @@ const storage = (() => {
 
   return {
     hydrate, mutate, saveNote, deleteNotes, flushNotesNow, flushEmergencySync,
+    getMode: () => mode,
     isNotePending: (k) => notePending.has(k) || noteInFlight.has(k),
+    isNoteWriteFailed: () => noteWriteFailed,
     setNoteCommitListener: (fn) => { onNoteCommitted = fn; }
   };
 })();
@@ -632,7 +747,7 @@ function writeLiveAnchor() {
   lsSet(LIVE_KEY, JSON.stringify({
     v: SCHEMA_VERSION, phase: timer.phase, endsAt: timer.endsAt, totalSec: timer.totalSec,
     activeBlockMinutes: timer.activeBlockMinutes, isRecoverySprint: timer.isRecoverySprint,
-    overrideFocusMin: timer.overrideFocusMin, startedDateKey: getActiveDateKey(),
+    overrideFocusMin: timer.overrideFocusMin, startedDateKey: timer.startedDateKey || getActiveDateKey(),
     goalId: g.id, domainId: d.id, posture: state.posture,
     intent: state.intentText.trim().slice(0, 100)
   }));
@@ -643,17 +758,30 @@ function readLiveAnchor() {
     const raw = lsGet(LIVE_KEY);
     const p = raw ? JSON.parse(raw) : null;
     if (!p || p.v !== SCHEMA_VERSION || (p.phase !== 'focus' && p.phase !== 'rest')) return null;
-    return (Number.isFinite(p.endsAt) && Number.isFinite(p.totalSec)) ? p : null;
+    return (Number.isFinite(p.endsAt) && p.endsAt > 0 && Number.isFinite(p.totalSec) && p.totalSec > 0) ? p : null;
   } catch (_err) { return null; }
 }
 
 let wakeLock = null;
+let wakeLockPending = false;
 async function acquireWakeLock() {
-  if (!timer.running || document.hidden || wakeLock || !navigator.wakeLock?.request) return;
+  if (!timer.running || document.hidden || wakeLock || wakeLockPending || !navigator.wakeLock?.request) return;
+  wakeLockPending = true;
   try {
-    wakeLock = await navigator.wakeLock.request('screen');
-    wakeLock.addEventListener('release', () => { wakeLock = null; });
-  } catch (_err) { wakeLock = null; }
+    const sentinel = await navigator.wakeLock.request('screen');
+    if (!timer.running || document.hidden || wakeLock) {
+      sentinel.release().catch(() => {});
+      return;
+    }
+    wakeLock = sentinel;
+    sentinel.addEventListener('release', () => {
+      if (wakeLock === sentinel) wakeLock = null;
+    });
+  } catch (_err) {
+    /* ignore */
+  } finally {
+    wakeLockPending = false;
+  }
 }
 function releaseWakeLock() {
   if (!wakeLock) return;
@@ -663,24 +791,35 @@ function releaseWakeLock() {
 }
 
 let audioCtx = null;
+function ensureAudioCtx() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') {
+      const p = audioCtx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+    return audioCtx;
+  } catch (_err) { return null; }
+}
 function playChime(kind) {
   if (!state.chime) return;
   try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const now = audioCtx.currentTime;
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
     (kind === 'focus-done' ? [523.25, 659.25] : [440]).forEach((freq, i) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.22);
       gain.gain.setValueAtTime(0.0001, now + i * 0.22);
       gain.gain.exponentialRampToValueAtTime(0.13, now + i * 0.22 + 0.04);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 1.25);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(ctx.destination);
+      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
       osc.start(now + i * 0.22);
       osc.stop(now + i * 0.22 + 1.3);
     });
