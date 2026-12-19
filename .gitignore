@@ -1,0 +1,19 @@
+.DS_Store
+Thumbs.db
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+__pycache__/
+*.py[cod]
+*.log
+.tmp/
+.cache/
+.idea/
+.vscode/
+
+# Local configuration, credentials and personal backup exports
+.env
+.env.*
+!.env.example
