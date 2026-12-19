@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta id="meta-theme-color" name="theme-color" content="#F6F5F1">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta id="meta-apple-bar" name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Anchor">
+<title>Anchor v20 — Focus &amp; Habit Reset</title>
+<script>
+(() => {
+  try {
+    const hint = localStorage.getItem('anchor.v16.theme');
+    const dark = hint === 'dark' || (hint !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    if (dark) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.getElementById('meta-theme-color')?.setAttribute('content', '#131514');
+      document.getElementById('meta-apple-bar')?.setAttribute('content', 'black');
+    }
+  } catch (_err) { /* ignore */ }
+})();
+</script>
+<style>
+{{CSS}}
+</style>
+</head>
+<body>
+
+  <!-- STICKY HEADER -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand row gap-sm">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="5" r="2.5"></circle>
+            <line x1="12" y1="7.5" x2="12" y2="21"></line>
+            <path d="M5 13H2a10 10 0 0 0 20 0h-3"></path>
+          </svg>
+        </div>
+        <h1>Anchor</h1>
+      </div>
+
+      <nav class="view-nav" role="tablist" aria-label="Workspace View">
+        <button id="nav-tab-focus" type="button" class="view-tab is-active" role="tab" aria-selected="true" aria-controls="main-view-focus">Focus</button>
+        <button id="nav-tab-insights" type="button" class="view-tab" role="tab" aria-selected="false" aria-controls="main-view-insights">Insights</button>
+      </nav>
+
+      <div class="header-controls row">
+        <button id="btn-open-notes" type="button" class="pill-toggle row gap-xs" aria-expanded="false" aria-controls="notes-drawer" aria-label="Open Notes (Scratchpad &amp; Domain Note)" title="Open Scratchpad &amp; Domain Notes">
+          <svg class="icon txt-sage" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+          <span class="lbl-full">Notes</span>
+        </button>
+
+        <div class="pref-cluster" role="group" aria-label="Display and Audio Preferences">
+          <button id="btn-theme" type="button" class="pref-btn" aria-pressed="false" aria-label="Theme: Day (switch to Night)" title="Theme: Day — switch to Night">
+            <svg id="icon-theme-day" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <line x1="12" y1="2" x2="12" y2="5"></line>
+              <line x1="12" y1="19" x2="12" y2="22"></line>
+              <line x1="4.93" y1="4.93" x2="7.05" y2="7.05"></line>
+              <line x1="16.95" y1="16.95" x2="19.07" y2="19.07"></line>
+              <line x1="2" y1="12" x2="5" y2="12"></line>
+              <line x1="19" y1="12" x2="22" y2="12"></line>
+              <line x1="4.93" y1="19.07" x2="7.05" y2="16.95"></line>
+              <line x1="16.95" y1="7.05" x2="19.07" y2="4.93"></line>
+            </svg>
+            <svg id="icon-theme-night" class="icon" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+
+          <button id="btn-grayscale" type="button" class="pref-btn" aria-pressed="false" aria-label="Grayscale: Off" title="Grayscale: Off">
+            <span class="gray-dot" aria-hidden="true"></span>
+          </button>
+
+          <button id="btn-sound" type="button" class="pref-btn is-on" aria-pressed="true" aria-label="Chime: On" title="Chime: On">
+            <svg id="icon-sound-on" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <svg id="icon-sound-off" class="icon" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+          </button>
+        </div>
+
+        <button id="btn-open-recovery" type="button" class="btn-terra-soft btn-sm btn-recovery-hdr row gap-xs" title="Open Slip &amp; Urge Recovery (10m/15m non-destructive sprint)">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span class="lbl-full">Urge / Slip</span>
+          <span class="lbl-short">Slip</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="container col">
+
+    <!-- PRIMARY VIEW 1: FOCUS WORKSPACE -->
+    <div id="main-view-focus" class="col gap-lg">
+
+    <!-- 1. GOAL / TRACK FOCUS STRIP (One Active Focus + Quiet Parked Cards) -->
+    <section id="goal-strip-section" aria-labelledby="goal-strip-heading">
+      <div class="strip-head between-wrap">
+        <h2 id="goal-strip-heading" class="kicker">Active Goal · One Primary Focus at a Time</h2>
+        <button id="btn-manage-goals" type="button" class="btn-link">Manage Goals &amp; Domains</button>
+      </div>
+      <div id="goal-cards-grid" class="goal-grid"></div>
+    </section>
+
+    <!-- 2. BALANCED 7/12 + 5/12 PRIMARY WORKSPACE -->
+    <div class="workspace-grid">
+
+      <!-- LEFT COLUMN (7/12): UNIFIED IN-SITU SESSION STAGE -->
+      <section id="session-stage" class="card session-stage" aria-label="Focus and Rest Session Stage">
+        <div class="stage-bar between-wrap">
+          <div class="row-wrap">
+            <div class="seg-tabs" role="tablist" aria-label="Session Mode">
+              <button id="tab-focus" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Timer</button>
+              <button id="tab-rest" type="button" class="seg-tab" role="tab" aria-selected="false"><span class="lbl-full">Active Rest</span><span class="lbl-short">Rest</span></button>
+            </div>
+            <button id="btn-back-to-focus" type="button" class="btn-sage-soft btn-sm" hidden><span class="lbl-full">← Back to Focus</span><span class="lbl-short">← Focus</span></button>
+          </div>
+
+          <div class="row-wrap">
+            <button id="btn-toggle-intervals" type="button" class="interval-trigger row gap-sm" aria-expanded="false" title="Customize Focus and Rest durations">
+              <span id="intervals-summary" class="mono">25 / 5m</span>
+              <span id="intervals-caret" class="muted" aria-hidden="true">▾</span>
+            </button>
+            <button id="btn-rest-menu" type="button" class="btn-ghost btn-sm" title="Browse or pre-pick screen-free rest activities">Rest Menu</button>
+            <button id="btn-focus-mode" type="button" class="btn-ghost btn-sm row gap-xs" aria-pressed="false" aria-label="Distraction-Free Focus Mode (F)" title="Distraction-Free Focus Mode (F)">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+                <path d="M21 8V5a2 2 0 0 0-2-2h-3"></path>
+                <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+                <path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>
+              </svg>
+              <span id="focus-mode-label" class="lbl-full">Focus Mode</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inline Collapsible Interval Tuner -->
+        <div id="interval-drawer" class="interval-drawer col" hidden>
+          <div class="between-wrap">
+            <span class="kicker">Focus &amp; Rest Length</span>
+            <span id="preset-status" class="muted txt-sm">25/5 Classic</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="stepper-card">
+              <div class="stepper-head between"><span>Focus (minutes)</span><span class="mono">1–180</span></div>
+              <div class="row gap-sm">
+                <button id="btn-focus-dec" type="button" class="stepper-btn" aria-label="Decrease focus minutes">−</button>
+                <input id="input-focus-min" type="number" class="stepper-input" min="1" max="180" inputmode="numeric" aria-label="Focus duration in minutes">
+                <button id="btn-focus-inc" type="button" class="stepper-btn" aria-label="Increase focus minutes">+</button>
+              </div>
+            </div>
+
+            <div class="stepper-card">
+              <div class="stepper-head between"><span>Rest (minutes)</span><span class="mono">1–60</span></div>
+              <div class="row gap-sm">
+                <button id="btn-rest-dec" type="button" class="stepper-btn" aria-label="Decrease rest minutes">−</button>
+                <input id="input-rest-min" type="number" class="stepper-input" min="1" max="60" inputmode="numeric" aria-label="Rest duration in minutes">
+                <button id="btn-rest-inc" type="button" class="stepper-btn" aria-label="Increase rest minutes">+</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="preset-strip" class="row-wrap gap-sm" aria-label="Quick Interval Presets"></div>
+
+          <div class="duration-foot between-wrap">
+            <label class="check-inline row gap-sm">
+              <input id="chk-auto-rest" type="checkbox">
+              <span>Auto-start rest when focus finishes</span>
+            </label>
+            <span id="duration-note">Updates timer immediately</span>
+          </div>
+        </div>
+
+        <!-- In-Situ Stage Body -->
+        <div class="stage-body col">
+
+          <!-- VIEW A: FOCUS -->
+          <div id="view-focus" class="col gap-lg">
+            <div id="focus-hero-canvas" class="focus-hero col">
+              <div class="row-wrap center">
+                <div class="phase-badge row gap-sm">
+                  <span id="phase-dot" class="dot"></span>
+                  <span id="phase-label" class="phase-label-text">Focus · XAT 2027 · Decision Making</span>
+                </div>
+                <button id="btn-posture-pill" type="button" class="posture-pill row gap-sm" title="Click to toggle Seated vs Standing posture">
+                  <span id="posture-live-text">Seated · Desk</span>
+                  <span aria-hidden="true">⇄</span>
+                </button>
+              </div>
+
+              <div class="clock-row row">
+                <button id="btn-nudge-minus" type="button" class="nudge-btn" title="Subtract 5 focus minutes">−5m</button>
+                <div id="clock-display" class="clock-readout">25:00</div>
+                <button id="btn-nudge-plus" type="button" class="nudge-btn" title="Add 5 focus minutes">+5m</button>
+              </div>
+
+              <div class="progress-track" aria-hidden="true"><div id="progress-fill" class="progress-fill"></div></div>
+              <p id="status-line" class="status-line">Ready when you are. Phone in another room before pressing Start.</p>
+
+              <div class="timer-actions row-wrap center">
+                <button id="btn-start-pause" type="button" class="btn-sage btn-start">Start Focus</button>
+                <button id="btn-reset" type="button" class="btn-sec">Reset</button>
+              </div>
+            </div>
+
+            <!-- Compact Pre-Flight Strip: Domain -> Optional Intent -> Posture -->
+            <div class="col gap-md">
+              <div class="col gap-sm">
+                <div class="between">
+                  <span class="kicker">Focus Domain</span>
+                  <button id="btn-stage-edit-domains" type="button" class="btn-link">Edit Domains</button>
+                </div>
+                <div id="domain-chips" class="chip-scroll" role="group" aria-label="Focus Domains"></div>
+              </div>
+
+              <div class="col gap-sm">
+                <div class="between">
+                  <label for="input-intent" class="kicker">Block Intent (Optional)</label>
+                  <span class="muted txt-xs">One concrete slice for this block</span>
+                </div>
+                <input id="input-intent" type="text" class="text-field" maxlength="100" enterkeyhint="done" placeholder="e.g., 2024 PYQ Set 3 (or leave blank)">
+              </div>
+
+              <div class="posture-seg" role="group" aria-label="Posture Lock (Off the Bed)">
+                <button id="btn-posture-seated" type="button" class="posture-seg-btn is-active" aria-pressed="true" title="Seated at desk: Quant, DI, DM, timed drills">
+                  <span class="posture-dot" aria-hidden="true"></span>
+                  <span>Seated · Pen &amp; Paper</span>
+                </button>
+
+                <button id="btn-posture-standing" type="button" class="posture-seg-btn" aria-pressed="false" title="Standing or pacing: Passages, notes — stays off bed">
+                  <span class="posture-dot" aria-hidden="true"></span>
+                  <span>Standing · Reading</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- VIEW B & C: IN-SITU REST / REST MENU -->
+          <div id="view-rest" class="rest-view col" hidden>
+            <div id="rest-clock-bar" class="rest-clock-bar col">
+              <div class="between-wrap gap-md">
+                <div class="row align-base gap-md">
+                  <span id="rest-clock-display" class="rest-clock-num">05:00</span>
+                  <span class="kicker txt-sage">Screen-Free Cool-Down</span>
+                </div>
+                <div class="row-wrap gap-sm">
+                  <button id="btn-rest-start-pause" type="button" class="btn-sage btn-sm">Start Rest</button>
+                  <button id="btn-rest-reset" type="button" class="btn-sm">Reset</button>
+                </div>
+              </div>
+              <div class="progress-track" aria-hidden="true"><div id="rest-progress-fill" class="progress-fill"></div></div>
+            </div>
+
+            <div id="rest-preview-banner" class="rest-preview-banner between-wrap" hidden>
+              <div>
+                <strong class="txt-md">Rest Menu Preview</strong>
+                <span class="muted rest-preview-sub">Pre-pick your next screen-free break</span>
+              </div>
+              <span id="preview-focus-pill" class="live-mini-pill" hidden>Focus · 25:00</span>
+            </div>
+
+            <p id="rest-cue-text" class="rest-cue">
+              Boredom resets your dopamine baseline. Tolerate 5 quiet minutes — no YouTube, Instagram, phone, or bed.
+            </p>
+
+            <div id="rest-featured-box" class="rest-featured col">
+              <div class="between align-start gap-md">
+                <div>
+                  <p class="rest-featured-kicker">Suggested for This Rest</p>
+                  <h3 id="rest-featured-title" class="rest-featured-title">Leave Chair &amp; Pace</h3>
+                </div>
+                <label id="rest-done-pill" class="done-pill row gap-sm">
+                  <input id="chk-rest-done" type="checkbox">
+                  <span>Done</span>
+                </label>
+              </div>
+              <p id="rest-featured-desc" class="rest-featured-desc"></p>
+            </div>
+
+            <div class="between-wrap">
+              <span class="kicker">All 5 Screen-Free Defaults (Tap to Switch)</span>
+              <button id="btn-shuffle-rest" type="button" class="btn-sm row gap-xs">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"></polyline>
+                  <polyline points="1 20 1 14 7 14"></polyline>
+                  <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                </svg>
+                <span>Shuffle</span>
+              </button>
+            </div>
+
+            <div id="rest-options-list" class="col gap-xs"></div>
+
+            <div id="rest-takeaway-box" class="rest-takeaway col" hidden>
+              <div id="rest-rating-row" class="rest-rating-row between-wrap gap-xs" hidden>
+                <span id="rest-rating-label" class="kicker">Rate Last Block (Optional)</span>
+                <div id="rest-rating-pills" class="rating-pills row gap-xs" role="group" aria-label="Rate last focus block from 1 to 5"></div>
+              </div>
+              <div class="between gap-sm">
+                <label id="rest-takeaway-label" for="input-rest-takeaway" class="kicker">Quick Takeaway → Domain Note</label>
+                <button id="btn-rest-open-note" type="button" class="btn-link">Open Note</button>
+              </div>
+              <div class="row gap-xs">
+                <input id="input-rest-takeaway" type="text" class="text-field rest-takeaway-input flex-1" maxlength="240" enterkeyhint="done" placeholder="Optional 1-line takeaway or breadcrumb for next block…">
+                <button id="btn-rest-takeaway-save" type="button" class="btn-sage-soft btn-sm">Save</button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Integrated Daily Floor Dock -->
+        <div class="floor-dock col" aria-label="Daily Low-Floor Tracker">
+          <div class="between-wrap">
+            <span class="kicker">Daily Low-Floor Tracker</span>
+            <div class="row-wrap gap-xs">
+              <button id="btn-toggle-weekday-floors" type="button" class="btn-ghost btn-xs" aria-expanded="false" aria-controls="weekday-floor-drawer" title="Optional per-weekday floor templates (e.g., lighter Sunday or mock day)">By Day</button>
+              <span id="floor-label" class="mono txt-md fw-600">0 / 4 Floor</span>
+              <div class="floor-stepper">
+                <button id="btn-floor-dec" type="button" aria-label="Decrease daily floor">−</button>
+                <button id="btn-floor-inc" type="button" aria-label="Increase daily floor">+</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="weekday-floor-drawer" class="wf-drawer col" hidden>
+            <div class="between-wrap gap-xs">
+              <span id="wf-default-note" class="muted txt-xs">Default: 4 blocks/day</span>
+              <button id="btn-reset-weekday-floors" type="button" class="btn-link" hidden>Reset All</button>
+            </div>
+            <div id="weekday-floor-grid" class="wf-grid" role="group" aria-label="Weekday floor templates"></div>
+          </div>
+
+          <div id="floor-blocks" class="floor-blocks" aria-label="Daily floor progress blocks"></div>
+
+          <div class="floor-sub between-wrap">
+            <span id="floor-status">Hit your floor first to rebuild self-trust.</span>
+            <div class="row-wrap gap-sm">
+              <span id="metric-blocks" class="mini-metric">0 blocks</span>
+              <span id="metric-mins" class="mini-metric">0m focused</span>
+              <span id="metric-standing" class="mini-metric">0 standing</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT SIDEBAR (5/12 on desktop, 2-col on iPad portrait, 1-col on phone) -->
+      <aside class="sidebar-stack col">
+        <section class="card" aria-label="Environment and Bed-Rule Guardrails">
+          <div class="card-head between">
+            <div>
+              <h2>Environment &amp; Bed-Rule Guardrails</h2>
+              <p>Mechanical friction beats willpower.</p>
+            </div>
+            <span id="friction-count" class="count-pill">0/7</span>
+          </div>
+          <div class="meter-track" aria-hidden="true"><div id="friction-meter-fill" class="meter-fill"></div></div>
+          <div id="friction-locked-bar" class="friction-locked between" hidden>
+            <span>All 7 guardrails locked ✓</span>
+            <button id="btn-friction-toggle" type="button" class="btn-link">Review</button>
+          </div>
+          <ul id="friction-list" class="checklist col"></ul>
+        </section>
+
+        <section class="card" aria-label="Sleep Pressure, Anti-Nap Guard and Recovery Wins">
+          <div class="card-head">
+            <h2>Sleep Pressure &amp; Anti-Nap Guard</h2>
+            <p>Stay upright all day to protect 7–8 hrs of night sleep.</p>
+          </div>
+
+          <div class="nap-box between">
+            <div class="row gap-md min-w-0">
+              <span id="nap-dot" class="dot" aria-hidden="true"></span>
+              <div class="min-w-0">
+                <p id="nap-title" class="nap-title">Zero Daytime Naps Today</p>
+                <p id="nap-sub" class="nap-sub">Clean &amp; upright — night sleep protected</p>
+              </div>
+            </div>
+            <button id="btn-toggle-nap" type="button" class="btn-sm">Mark Nap Taken</button>
+          </div>
+
+          <button id="btn-toggle-groggy" type="button" class="btn-terra-soft groggy-trigger between" aria-expanded="false">
+            <span>Feeling Groggy / Want to Lie Down</span>
+            <span id="groggy-label">Show Rescue</span>
+          </button>
+
+          <div id="groggy-rescue" class="rescue-card" hidden>
+            <p>Don't lie down "just for 10 mins."</p>
+            <ol>
+              <li>Splash cold water on your face and drink a full glass of water right now.</li>
+              <li>Pace the room for 5 minutes or do 10–15 push-ups to raise alertness.</li>
+              <li>Run a <strong>Standing</strong> 15-minute block and protect tonight's 7–8 hr sleep pressure.</li>
+            </ol>
+          </div>
+
+          <div class="recovery-inline between">
+            <div>
+              <p class="kicker">Today's Recovery Wins</p>
+              <p class="muted recovery-sub">Scroll urges broken instead of writing off the day.</p>
+            </div>
+            <div id="recovery-wins-val" class="recovery-count">0</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- 3. BOTTOM 6/12 + 6/12 ANALYTICS -->
+    <div class="bottom-grid">
+      <section class="card" aria-label="Today's Session Log">
+        <div class="card-head between">
+          <div>
+            <h2>Today's Session Log</h2>
+            <p id="today-date-label">Completed focus blocks</p>
+          </div>
+          <div class="row gap-xs">
+            <span id="today-mins-pill" class="count-pill count-pill-sage">0 min focused</span>
+            <button id="btn-open-manual-log" type="button" class="btn-sage-soft btn-xs" title="Quick-log an offline or untimed focus session">+ Log</button>
+          </div>
+        </div>
+        <div id="session-log-list" class="log-list col"></div>
+        <div class="day-review-bar col gap-xs">
+          <div class="between">
+            <label for="input-day-review" class="kicker">1-Line Day Review (Optional)</label>
+            <span id="day-review-status" class="muted txt-xs"></span>
+          </div>
+          <input id="input-day-review" type="text" class="text-field rest-takeaway-input" maxlength="200" enterkeyhint="done" placeholder="What helped or broke focus today? (optional 1-line note)">
+        </div>
+      </section>
+
+      <section class="card" aria-label="7-Day Self-Trust Ledger">
+        <div class="card-head between">
+          <div>
+            <h2>7-Day Self-Trust Ledger</h2>
+            <p>Consistency over intensity. Small floors stacked daily.</p>
+          </div>
+          <span id="ledger-summary" class="count-pill">0/7 floors</span>
+        </div>
+        <div id="ledger-grid" class="ledger-grid"></div>
+        <div class="ledger-legend row-wrap">
+          <span class="row gap-xs"><span class="swatch swatch-met"></span> Floor Met</span>
+          <span class="row gap-xs"><span class="swatch swatch-prog"></span> In Progress</span>
+          <span class="row gap-xs"><strong class="flag-u">U</strong> Nap-Free</span>
+          <span class="row gap-xs"><strong class="flag-r">R</strong> Recovery Win</span>
+        </div>
+      </section>
+    </div>
+
+    </div><!-- /#main-view-focus -->
+
+    <!-- PRIMARY VIEW 2: LONG-TERM INSIGHTS (Quiet Rear-View Mirror) -->
+    <div id="main-view-insights" class="insights-view col" hidden>
+      <div class="insights-head between-wrap">
+        <div class="row-wrap gap-md">
+          <div>
+            <h2 class="insights-title">Long-Term Insights</h2>
+            <p id="ins-range-caption" class="insights-sub">Quiet rear-view mirror — check what actually drives steady blocks.</p>
+          </div>
+          <button id="insights-live-pill" type="button" class="live-mini-pill live-jump-pill" hidden title="Return to active Focus timer">Focus · 25:00</button>
+        </div>
+
+        <div id="ins-range-tabs" class="seg-tabs" role="tablist" aria-label="Insights Timeframe">
+          <button type="button" class="seg-tab" role="tab" aria-selected="false" data-ins-range="7d">7d</button>
+          <button type="button" class="seg-tab is-active" role="tab" aria-selected="true" data-ins-range="30d">30d</button>
+          <button type="button" class="seg-tab" role="tab" aria-selected="false" data-ins-range="90d">90d</button>
+          <button type="button" class="seg-tab" role="tab" aria-selected="false" data-ins-range="all">All</button>
+        </div>
+      </div>
+
+      <!-- 0. 1-Line Period Synthesis -->
+      <div id="ins-synthesis" class="ins-synthesis" role="status">Quiet rear-view mirror ready — complete your first block in Focus to start building personal baselines.</div>
+
+      <!-- 1. Overview Metrics Strip (Swiss-Instrument KPIs) -->
+      <section class="ins-stat-grid" aria-label="Summary Metrics">
+        <div class="ins-stat col">
+          <div class="between align-start">
+            <span class="kicker">Focused Time</span>
+            <div id="ins-kpi-spark" class="kpi-visual" aria-hidden="true"></div>
+          </div>
+          <span id="ins-stat-time" class="ins-stat-val">0m</span>
+          <span id="ins-stat-time-sub" class="ins-stat-sub">No blocks yet</span>
+        </div>
+        <div class="ins-stat col">
+          <div class="between align-start">
+            <span class="kicker">Completed Blocks</span>
+            <span id="ins-stat-depth" class="kpi-badge mono" hidden>0m avg</span>
+          </div>
+          <span id="ins-stat-blocks" class="ins-stat-val">0</span>
+          <span id="ins-stat-blocks-sub" class="ins-stat-sub">0 recovery wins</span>
+        </div>
+        <div class="ins-stat col">
+          <div class="between align-start">
+            <span class="kicker">Daily Floor Hit Rate</span>
+            <div id="ins-kpi-ring" class="kpi-visual" aria-hidden="true"></div>
+          </div>
+          <span id="ins-stat-floor" class="ins-stat-val">—</span>
+          <span id="ins-stat-floor-sub" class="ins-stat-sub">0 tracked days</span>
+        </div>
+        <div class="ins-stat col">
+          <div class="between align-start">
+            <span class="kicker">Floor Streak</span>
+            <div id="ins-kpi-dots" class="kpi-dots row" aria-hidden="true"></div>
+          </div>
+          <span id="ins-stat-streak" class="ins-stat-val">0d</span>
+          <span id="ins-stat-streak-sub" class="ins-stat-sub">Best: 0d</span>
+        </div>
+      </section>
+
+      <!-- 1B. Weekly Floor/Minutes Recap + 14-Day Usual Band + Focus Quality -->
+      <div class="ins-grid-2">
+        <section class="card" aria-label="Weekly Recap and 14-Day Usual Baseline Band">
+          <div class="card-head between">
+            <div>
+              <h2>Weekly Recap &amp; 14-Day Baseline</h2>
+              <p>Last 7 days vs. prior week, overlaid on your 25th–75th percentile range.</p>
+            </div>
+            <span id="ins-week-pill" class="count-pill">0/7 floors</span>
+          </div>
+          <div id="ins-week-strip" class="week-recap-grid"></div>
+          <div id="ins-baseline-wrap" class="svg-scroll"></div>
+          <div id="ins-baseline-readout" class="ins-chart-readout mono" hidden></div>
+          <div class="ledger-legend row-wrap">
+            <span class="row gap-xs"><span class="swatch swatch-met"></span> Floor Met</span>
+            <span class="row gap-xs"><span class="swatch swatch-partial"></span> Below Floor</span>
+            <span id="ins-band-legend" class="row gap-xs" hidden><span class="swatch swatch-band"></span> Usual 25–75% Band</span>
+          </div>
+          <div id="ins-baseline-callout" class="ins-callout" hidden></div>
+        </section>
+
+        <section class="card" aria-label="Focus Quality Breakdown">
+          <div class="card-head between">
+            <div>
+              <h2>Focus Quality Breakdown</h2>
+              <p>Optional 1–5 session ratings across posture, rest discipline, domains, and hours.</p>
+            </div>
+            <span id="ins-qual-pill" class="count-pill">Unrated</span>
+          </div>
+          <div id="ins-qual-dist" class="qual-dist col"></div>
+          <div id="ins-qual-pairs" class="qual-pairs" hidden></div>
+          <div id="ins-qual-domains" class="qual-domains col" hidden></div>
+          <div id="ins-qual-callout" class="ins-callout" hidden></div>
+        </section>
+      </div>
+
+      <!-- 2. Allocation Breakdown: Goal/Track + Focus Domain -->
+      <div class="ins-grid-2">
+        <section class="card" aria-label="Allocation by Goal and Track">
+          <div class="card-head between">
+            <div>
+              <h2>Allocation by Goal &amp; Track</h2>
+              <p>Verify whether your hours match your primary focus.</p>
+            </div>
+            <span id="ins-goal-pill" class="count-pill">0 goals</span>
+          </div>
+          <div id="ins-goal-bars" class="ins-bars col"></div>
+          <div id="ins-goal-callout" class="ins-callout" hidden></div>
+        </section>
+
+        <section class="card" aria-label="Allocation by Focus Domain">
+          <div class="card-head between-wrap">
+            <div>
+              <h2>Allocation by Focus Domain</h2>
+              <p>Spot neglected areas before blind spots grow.</p>
+            </div>
+            <div class="seg-tabs" role="tablist" aria-label="Domain Scope">
+              <button id="ins-dom-scope-active" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Active Goal</button>
+              <button id="ins-dom-scope-all" type="button" class="seg-tab" role="tab" aria-selected="false">All</button>
+            </div>
+          </div>
+          <div id="ins-domain-bars" class="ins-bars col"></div>
+          <div id="ins-domain-callout" class="ins-callout" hidden></div>
+        </section>
+      </div>
+
+      <!-- 3. 30/90-Day Consistency Heatmap + Day Inspector & Reflections -->
+      <section class="card" aria-label="Consistency Heatmap and Day Inspector">
+        <div class="card-head between-wrap">
+          <div>
+            <h2 id="ins-heat-title">90-Day Consistency Heatmap</h2>
+            <p>Paper-and-ink record of daily floors, sessions, and 1-line reflections.</p>
+          </div>
+          <div class="row-wrap gap-sm">
+            <div class="seg-tabs" role="tablist" aria-label="Heatmap Span">
+              <button id="ins-heat-30" type="button" class="seg-tab" role="tab" aria-selected="false">30d</button>
+              <button id="ins-heat-90" type="button" class="seg-tab is-active" role="tab" aria-selected="true">90d</button>
+            </div>
+            <span id="ins-heat-summary" class="count-pill">0/90 floors</span>
+          </div>
+        </div>
+        <div class="heat-layout">
+          <div class="heat-left col">
+            <div id="ins-heatmap-wrap" class="svg-scroll heat-svg-box"></div>
+            <div id="ins-heat-readout" class="ins-heat-readout mono">Tap or hover any day square to inspect its record.</div>
+            <div class="ledger-legend row-wrap">
+              <span class="row gap-xs"><span class="swatch swatch-h0"></span> 0</span>
+              <span class="row gap-xs"><span class="swatch swatch-h1"></span> Started</span>
+              <span class="row gap-xs"><span class="swatch swatch-h2"></span> Halfway</span>
+              <span class="row gap-xs"><span class="swatch swatch-met"></span> Floor Met</span>
+              <span class="row gap-xs"><span class="swatch swatch-h4"></span> Above Floor</span>
+            </div>
+          </div>
+          <div class="heat-inspector col">
+            <div class="between-wrap gap-xs">
+              <span id="ins-inspector-title" class="kicker">Day Inspector</span>
+              <div class="seg-tabs" role="tablist" aria-label="Inspector Mode">
+                <button id="ins-insp-tab-day" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Selected Day</button>
+                <button id="ins-insp-tab-ref" type="button" class="seg-tab" role="tab" aria-selected="false">Reflections</button>
+              </div>
+            </div>
+            <div id="ins-inspector-body" class="inspector-body col"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Study Rhythm (By Hour | Mon-Sun) + Domain Staleness Radar -->
+      <div class="ins-grid-2">
+        <section class="card" aria-label="Study Rhythm">
+          <div class="card-head between-wrap gap-sm">
+            <div>
+              <h2>Study Rhythm</h2>
+              <p id="ins-rhy-sub">Steady focus hours vs. slip-recovery sprint hours.</p>
+            </div>
+            <div class="row-wrap gap-xs">
+              <div class="seg-tabs" role="tablist" aria-label="Rhythm View">
+                <button id="ins-rhy-hour" type="button" class="seg-tab is-active" role="tab" aria-selected="true">By Hour</button>
+                <button id="ins-rhy-week" type="button" class="seg-tab" role="tab" aria-selected="false">Mon–Sun</button>
+              </div>
+              <span id="ins-peak-pill" class="count-pill count-pill-sage">No data</span>
+            </div>
+          </div>
+          <div id="ins-tod-wrap" class="svg-scroll"></div>
+          <div id="ins-tod-readout" class="ins-chart-readout mono" hidden></div>
+          <div id="ins-rhy-legend-hour" class="ledger-legend row-wrap">
+            <span class="row gap-xs"><span class="swatch swatch-met"></span> Steady Focus</span>
+            <span class="row gap-xs"><span class="swatch swatch-terra"></span> Recovery Sprint</span>
+          </div>
+          <div id="ins-rhy-legend-week" class="ledger-legend row-wrap" hidden>
+            <span class="row gap-xs"><span class="swatch swatch-met"></span> Strong Weekday</span>
+            <span class="row gap-xs"><span class="swatch swatch-partial"></span> Lighter Weekday</span>
+            <span class="row gap-xs"><span class="swatch swatch-tpl"></span> Custom Floor Day</span>
+          </div>
+          <div id="ins-tod-callout" class="ins-callout" hidden></div>
+        </section>
+
+        <section class="card" aria-label="Active Goal Domain Staleness Radar">
+          <div class="card-head between">
+            <div>
+              <h2>Domain Staleness Radar</h2>
+              <p id="ins-stale-sub">Active Goal domains untouched for 5+ days.</p>
+            </div>
+            <span id="ins-stale-pill" class="count-pill">All fresh</span>
+          </div>
+          <div id="ins-stale-list" class="stale-list col"></div>
+        </section>
+      </div>
+
+      <!-- 5. Habit-to-Output Correlations -->
+      <section class="card" aria-label="Habit-to-Output Correlations">
+        <div class="card-head between">
+          <div>
+            <h2>Habit-to-Output Correlations</h2>
+            <p>Empirical proof from your own logs — guardrails vs. daily focus output.</p>
+          </div>
+          <span id="ins-corr-pill" class="count-pill">0 active days</span>
+        </div>
+        <div id="ins-corr-grid" class="corr-grid"></div>
+      </section>
+    </div><!-- /#main-view-insights -->
+
+    <!-- FOOTER UTILITY BAR -->
+    <footer class="footer-bar between-wrap">
+      <div class="row-wrap gap-md">
+        <span id="storage-pill" class="storage-pill row gap-sm" title="IndexedDB primary storage with lean localStorage emergency journal">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="storage-status-text">Storage: Connecting IndexedDB…</span>
+        </span>
+        <span>Anchor v20 · Offline<span class="shortcuts-hint"> · <strong>Space</strong> Play, <strong>R</strong> Reset, <strong>F</strong> Focus, <strong>N</strong> Notes, <strong>Esc</strong> Close</span></span>
+      </div>
+      <div class="footer-actions row-wrap">
+        <div class="action-cluster" role="group" aria-label="Backup and Export Actions">
+          <button id="btn-export-csv" type="button" class="cluster-btn" title="Export session &amp; day history as spreadsheet CSV">CSV</button>
+          <button id="btn-copy-json" type="button" class="cluster-btn" title="Copy full JSON backup to clipboard">Copy</button>
+          <button id="btn-paste-json" type="button" class="cluster-btn" title="Restore backup from pasted JSON text">Paste</button>
+          <button id="btn-export" type="button" class="cluster-btn" title="Download full JSON backup file">Export</button>
+          <button id="btn-import" type="button" class="cluster-btn" title="Import JSON backup file">Import</button>
+        </div>
+        <input id="input-import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </footer>
+
+  </main>
+
+  <!-- GOAL / TRACK & FOCUS DOMAIN MANAGER MODAL -->
+  <div id="goal-manager-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="gm-modal-title">
+    <div class="card modal modal-wide col">
+      <div class="between align-start">
+        <div>
+          <span class="badge-sage">One Active Focus · Durable Domain Keys</span>
+          <h2 id="gm-modal-title">Manage Goals, Tracks &amp; Domains</h2>
+        </div>
+        <button id="btn-close-goals" type="button" class="modal-close" aria-label="Close manager">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Goal / Track Selector Rail -->
+      <div class="between gap-sm">
+        <div id="gm-goal-list" class="gm-rail flex-1" role="tablist" aria-label="Goals and Tracks"></div>
+        <button id="btn-gm-new" type="button" class="btn-sage-soft btn-sm">+ New</button>
+      </div>
+
+      <!-- New Goal / Track Creation Panel -->
+      <div id="gm-create-panel" class="gm-panel col" hidden>
+        <div class="between">
+          <span class="kicker txt-sage">New Goal or Track</span>
+          <div class="seg-tabs" role="group" aria-label="New item type">
+            <button id="gm-new-kind-goal" type="button" class="seg-tab is-active" aria-pressed="true">Goal</button>
+            <button id="gm-new-kind-track" type="button" class="seg-tab" aria-pressed="false">Track</button>
+          </div>
+        </div>
+
+        <div class="field-group col">
+          <label for="gm-new-name">Name</label>
+          <input id="gm-new-name" type="text" class="text-field" maxlength="48" enterkeyhint="next" placeholder="e.g., XAT 2027 or Daily Reading">
+        </div>
+
+        <div class="grid-2">
+          <div class="field-group col">
+            <label for="gm-new-date">Target Date (optional)</label>
+            <input id="gm-new-date" type="date" class="date-input">
+          </div>
+          <div class="field-group col">
+            <label for="gm-new-domain">First Focus Domain</label>
+            <input id="gm-new-domain" type="text" class="text-field" maxlength="40" enterkeyhint="done" placeholder="e.g., Core Practice">
+          </div>
+        </div>
+
+        <div class="field-group col">
+          <label for="gm-new-tentative">Subtitle / Tentative Note (optional)</label>
+          <input id="gm-new-tentative" type="text" class="text-field" maxlength="40" enterkeyhint="done" placeholder="e.g., Expected Mar 2027 or 30m/day">
+        </div>
+
+        <div class="row-wrap">
+          <button id="btn-gm-create-save" type="button" class="btn-sage btn-sm">Create &amp; Edit</button>
+          <button id="btn-gm-create-cancel" type="button" class="btn-sm">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Existing Goal / Track Editor Panel -->
+      <div id="gm-edit-panel" class="gm-panel col">
+        <div class="between-wrap gap-sm">
+          <span id="gm-status-label" class="kicker txt-sage">Active Goal</span>
+          <div class="seg-tabs" role="group" aria-label="Goal or Track type">
+            <button id="gm-edit-kind-goal" type="button" class="seg-tab is-active" aria-pressed="true">Goal</button>
+            <button id="gm-edit-kind-track" type="button" class="seg-tab" aria-pressed="false">Track</button>
+          </div>
+        </div>
+
+        <div class="field-group col">
+          <label for="gm-edit-name">Name</label>
+          <input id="gm-edit-name" type="text" class="text-field" maxlength="48" enterkeyhint="done">
+        </div>
+
+        <div class="grid-2">
+          <div class="field-group col">
+            <label for="gm-edit-date">Target Date (optional)</label>
+            <input id="gm-edit-date" type="date" class="date-input">
+          </div>
+          <div class="field-group col">
+            <label for="gm-edit-tentative">Subtitle / Tentative Note</label>
+            <input id="gm-edit-tentative" type="text" class="text-field" maxlength="40" enterkeyhint="done" placeholder="e.g., Expected Mar 2027">
+          </div>
+        </div>
+
+        <div class="between-wrap gap-sm">
+          <button id="btn-gm-save" type="button" class="btn-sage btn-sm">Save Details</button>
+          <div class="row-wrap gap-xs">
+            <button id="btn-gm-activate" type="button" class="btn-sage-soft btn-sm" hidden>Set Active</button>
+            <button id="btn-gm-archive" type="button" class="btn-sm" hidden>Archive</button>
+            <button id="btn-gm-restore" type="button" class="btn-sm" hidden>Restore to Parked</button>
+            <button id="btn-gm-delete" type="button" class="btn-terra-soft btn-sm" hidden>Delete</button>
+          </div>
+        </div>
+
+        <hr class="gm-divider">
+
+        <!-- Focus Domains for Selected Goal / Track -->
+        <div class="col gap-sm">
+          <div class="between">
+            <span class="kicker">Focus Domains (Posture Default &amp; Stable Key)</span>
+            <span id="gm-domain-count" class="count-pill">0</span>
+          </div>
+          <div id="gm-domain-list" class="col gap-xs"></div>
+
+          <div class="row gap-xs">
+            <input id="gm-add-domain-input" type="text" class="text-field gm-domain-input flex-1" maxlength="40" enterkeyhint="done" placeholder="Add Focus Domain…">
+            <button id="btn-gm-add-posture" type="button" class="btn-sm" title="Default posture for new domain">Seated</button>
+            <button id="btn-gm-add-domain" type="button" class="btn-sage-soft btn-sm">Add</button>
+          </div>
+
+          <div id="gm-archived-domains" class="gm-archived-box col" hidden></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIGHTWEIGHT SLIDE-OVER NOTES DRAWER (Scratchpad + Domain Note) -->
+  <div id="notes-drawer" class="drawer-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="notes-drawer-title">
+    <aside class="notes-panel">
+      <div class="between align-start gap-sm">
+        <div class="min-w-0">
+          <div class="row gap-sm">
+            <h2 id="notes-drawer-title" class="m-0 txt-md fw-600">Notes</h2>
+            <span id="notes-live-pill" class="live-mini-pill" hidden>Focus · 25:00</span>
+          </div>
+          <p id="notes-drawer-sub" class="muted txt-xs m-0">Rough parking lot &amp; durable domain notes</p>
+        </div>
+        <div class="row gap-xs">
+          <button id="btn-notes-search" type="button" class="modal-close" aria-expanded="false" aria-controls="notes-search-wrap" aria-label="Search Notes" title="Search across Scratchpad and all Domain Notes">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+          </button>
+          <button id="btn-close-notes" type="button" class="modal-close" aria-label="Close Notes">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="notes-search-wrap" class="notes-search-wrap col" hidden>
+        <input id="notes-search-input" type="search" class="text-field rest-takeaway-input" maxlength="80" enterkeyhint="search" aria-label="Search notes" placeholder="Search Scratchpad &amp; all Domain Notes…">
+        <div id="notes-search-results" class="notes-search-results col" hidden></div>
+      </div>
+
+      <div class="between-wrap gap-sm">
+        <div class="seg-tabs" role="tablist" aria-label="Note Mode">
+          <button id="tab-notes-scratch" type="button" class="seg-tab is-active" role="tab" aria-selected="true">Scratchpad</button>
+          <button id="tab-notes-domain" type="button" class="seg-tab" role="tab" aria-selected="false">Domain Note</button>
+        </div>
+        <button id="btn-notes-jump-active" type="button" class="btn-link" hidden>Jump to Active</button>
+      </div>
+
+      <div id="notes-domain-bar" class="notes-domain-bar row" hidden>
+        <select id="notes-domain-select" class="notes-select" aria-label="Select Focus Domain note"></select>
+      </div>
+
+      <textarea id="notes-textarea" class="notes-editor" maxlength="50000" spellcheck="true" aria-label="Note content" placeholder="Park stray thoughts, urges, formulas, or to-dos here — stay in your block."></textarea>
+
+      <div class="notes-foot col gap-sm">
+        <div class="between-wrap gap-xs">
+          <span id="notes-meta-status" class="notes-status mono">Empty</span>
+          <div class="row-wrap gap-xs">
+            <button id="btn-notes-stamp" type="button" class="btn-ghost btn-xs" title="Insert [HH:MM] timestamp at cursor">+ Time</button>
+            <button id="btn-notes-move" type="button" class="btn-sage-soft btn-xs" title="Append highlighted text (or entire Scratchpad) to active Domain Note">→ Domain Note</button>
+            <button id="btn-notes-export-md" type="button" class="btn-xs" title="Download current note as Markdown (.md)">Export .md</button>
+            <button id="btn-notes-export-all-md" type="button" class="btn-ghost btn-xs" hidden title="Download Scratchpad and all Domain Notes as one Markdown file">All .md</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MANUAL QUICK-LOG MODAL -->
+  <div id="manual-log-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="manual-log-modal-title">
+    <div class="card modal col">
+      <div class="between align-start">
+        <div>
+          <span class="badge-sage">Offline / Untimed Study</span>
+          <h2 id="manual-log-modal-title">Quick-Log Focus Session</h2>
+        </div>
+        <button id="btn-close-manual-log" type="button" class="modal-close" aria-label="Close quick-log modal">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="field-group col">
+        <label for="ml-goal-select">Goal or Track</label>
+        <select id="ml-goal-select" class="notes-select" aria-label="Goal or Track for manual session"></select>
+      </div>
+
+      <div class="field-group col">
+        <span class="kicker">Focus Domain</span>
+        <div id="ml-domain-chips" class="chip-scroll" role="group" aria-label="Focus Domain for manual session"></div>
+      </div>
+
+      <div class="field-group col">
+        <span class="kicker">Duration &amp; Finish Time</span>
+        <div id="ml-dur-presets" class="row-wrap gap-xs" aria-label="Quick duration presets"></div>
+        <div class="grid-2">
+          <div class="field-group col">
+            <label for="ml-minutes">Minutes (1–180)</label>
+            <input id="ml-minutes" type="number" class="stepper-input" min="1" max="180" inputmode="numeric" value="25">
+          </div>
+          <div class="field-group col">
+            <label for="ml-time">Finish Time (today)</label>
+            <input id="ml-time" type="time" class="date-input">
+          </div>
+        </div>
+      </div>
+
+      <div class="field-group col">
+        <label for="ml-intent">Block Intent (optional)</label>
+        <input id="ml-intent" type="text" class="text-field" maxlength="100" enterkeyhint="done" placeholder="e.g., Timed XAT Mock #2 or 20 Quant Qs">
+      </div>
+
+      <div class="field-group col">
+        <span class="kicker">Posture</span>
+        <div class="posture-seg" role="group" aria-label="Session posture">
+          <button id="ml-posture-seated" type="button" class="posture-seg-btn is-active" aria-pressed="true">
+            <span class="posture-dot" aria-hidden="true"></span>
+            <span>Seated · Desk</span>
+          </button>
+          <button id="ml-posture-standing" type="button" class="posture-seg-btn" aria-pressed="false">
+            <span class="posture-dot" aria-hidden="true"></span>
+            <span>Standing · Reading</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="between-wrap gap-xs">
+        <span class="kicker">Focus Quality (Optional 1–5)</span>
+        <div id="ml-rating-pills" class="rating-pills row gap-xs" role="group" aria-label="Optional focus quality rating from 1 to 5"></div>
+      </div>
+
+      <div class="modal-launch row-wrap gap-sm">
+        <button id="btn-ml-save" type="button" class="btn-sage btn-sm btn-modal-cta">Log Session</button>
+        <button id="btn-ml-cancel" type="button" class="btn-sm">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PASTE JSON BACKUP MODAL -->
+  <div id="paste-backup-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="paste-backup-title">
+    <div class="card modal col">
+      <div class="between align-start">
+        <div>
+          <span class="badge-sage">Clipboard Restore</span>
+          <h2 id="paste-backup-title">Paste JSON Backup</h2>
+        </div>
+        <button id="btn-close-paste-backup" type="button" class="modal-close" aria-label="Close paste backup modal">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <p class="muted modal-desc">
+        Paste JSON copied via <strong>Copy JSON</strong> or from an exported Anchor backup file. You will see a confirmation summary before replacing current data.
+      </p>
+
+      <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Anchor JSON backup here…"></textarea>
+
+      <div class="modal-launch row-wrap gap-sm">
+        <button id="btn-paste-backup-apply" type="button" class="btn-sage btn-sm btn-modal-cta">Import Pasted JSON</button>
+        <button id="btn-paste-backup-cancel" type="button" class="btn-sm">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SLIP & URGE RECOVERY MODAL (Centered dialog on desktop/iPad, Bottom Sheet on phones) -->
+  <div id="recovery-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="recovery-modal-title">
+    <div class="card modal col">
+      <div class="between align-start">
+        <div>
+          <span class="badge-terra">Kill the "Day Is Ruined" Reflex</span>
+          <h2 id="recovery-modal-title">Reset Right Now</h2>
+        </div>
+        <button id="btn-close-recovery" type="button" class="modal-close" aria-label="Close modal">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <p class="muted modal-desc">
+        A slip does not erase the day. All-or-nothing thinking turns a 20-minute scroll into a 3-day binge. Break the loop mechanically right now:
+      </p>
+
+      <div class="reset-box col">
+        <span class="kicker">Physical Reset</span>
+        <label class="reset-check"><input type="checkbox" class="recovery-check"><span>Close YouTube/Instagram/X and put phone in another room or zipped bag</span></label>
+        <label class="reset-check"><input type="checkbox" class="recovery-check"><span>Stand up, drink water, and splash cold water on your face</span></label>
+        <label class="reset-check"><input type="checkbox" class="recovery-check"><span>Commit to one tiny restart intent below (preserves your normal timer)</span></label>
+      </div>
+
+      <div class="field-group col">
+        <label for="input-recovery-intent">Tiny restart intent (optional)</label>
+        <input id="input-recovery-intent" type="text" class="text-field" maxlength="100" enterkeyhint="done" placeholder="e.g., Read 1 paragraph or solve 2 Quant questions">
+      </div>
+
+      <div class="modal-launch row-wrap gap-md">
+        <button id="btn-launch-10m" type="button" class="btn-terra btn-sm btn-modal-cta">Launch 10-Min Recovery</button>
+        <button id="btn-launch-15m" type="button" class="btn-terra-soft btn-sm btn-modal-cta">15-Min Recovery</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(() => {
+  'use strict';
+
+{{JS}}
+})();
+</script>
+</body>
+</html>

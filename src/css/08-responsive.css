@@ -1,0 +1,135 @@
+/* ==================== TOUCH & MOBILE / TABLET ERGONOMICS ==================== */
+
+/* Prevent iOS Safari input auto-zoom (<16px) on touchscreens & tablets */
+@media (pointer: coarse), (max-width: 959px) {
+  .text-field, .stepper-input, .date-input, .notes-editor, .notes-select { font-size: 16px; }
+}
+
+/* Enlarge touch targets on coarse pointers (Android / iPhone / iPad) */
+@media (pointer: coarse) {
+  .stepper-btn { width: 42px; height: 42px; font-size: 18px; }
+  .stepper-input { height: 42px; }
+  .date-input, .notes-select { min-height: 42px; }
+  .text-field { min-height: 44px; padding: 10px 13px; }
+  .seg-tab { min-height: 36px; padding: 6px 14px; }
+  .nudge-btn { min-height: 38px; padding: 6px 12px; font-size: 12.5px; }
+  .chip, .gm-tab { min-height: 36px; padding: 6px 13px; font-size: 12.5px; }
+  .preset-btn { min-height: 38px; padding: 6px 12px; font-size: 12.5px; }
+  .floor-stepper button { min-width: 40px; min-height: 38px; font-size: 16px; }
+  .wf-step { min-width: 26px; min-height: 30px; font-size: 15px; }
+  .checklist-item label { padding: 9px 8px; font-size: 13.5px; }
+  .rest-opt-btn { padding: 11px 12px; }
+  .btn-link { padding: 6px 8px; }
+  .pref-btn { width: 34px; height: 34px; }
+  .posture-seg-btn { min-height: 38px; }
+  .btn-xs { min-height: 34px; padding: 5px 10px; font-size: 12px; }
+  .cluster-btn { min-height: 34px; padding: 6px 10px; font-size: 12px; }
+  .modal-close { min-width: 40px; min-height: 40px; display: grid; place-items: center; }
+  .btn-log-del { min-width: 34px; min-height: 34px; display: grid; place-items: center; }
+  .btn-log-rate { min-height: 32px; padding: 4px 9px; font-size: 11.5px; }
+  .rating-pill { min-width: 34px; height: 34px; font-size: 12.5px; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  .shortcuts-hint { display: none; }
+}
+
+/* iPad Portrait (681px–959px) */
+@media (max-width: 959px) {
+  .workspace-grid, .ins-grid-2, .heat-layout { grid-template-columns: 1fr; }
+  .ins-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .corr-grid { grid-template-columns: 1fr; }
+  .sidebar-stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+}
+
+/* Phones & Compact Tablets (<= 680px): swipeable Goal Rail, single-row header, bottom-sheet modals */
+@media (max-width: 680px) {
+  .topbar-inner {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    padding: 8px calc(10px + var(--safe-r)) 6px calc(10px + var(--safe-l)); gap: 6px;
+  }
+  .view-nav { order: 3; flex: 1 0 100%; display: flex; border-top: 1px solid var(--line); padding-top: 4px; }
+  .view-tab { flex: 1; text-align: center; padding: 6px 10px; }
+  .header-controls { gap: 5px; }
+  .brand-mark { width: 28px; height: 28px; }
+  .lbl-full { display: none; }
+  .lbl-short { display: inline; }
+  .pill-toggle { padding: 0; width: 34px; height: 34px; justify-content: center; }
+  .pref-btn { width: 30px; height: 30px; }
+  .btn-recovery-hdr { min-height: 34px; padding: 5px 9px; font-size: 11.5px; }
+
+  .container { padding: 12px calc(14px + var(--safe-r)) calc(28px + var(--safe-b)) calc(14px + var(--safe-l)); gap: 14px; }
+  body.is-focus-mode .container { padding-top: 14px; }
+  .card { padding: 15px 15px; border-radius: 14px; }
+  .session-stage { padding: 0; }
+  .stage-bar { padding: 10px 14px; }
+  .stage-body { padding: 14px; gap: 13px; }
+  .floor-dock { padding: 12px 14px 14px; }
+  .interval-drawer { padding: 12px 14px; }
+
+  /* Horizontal snap rail for Goals/Tracks -> keeps Timer above the fold */
+  #goal-cards-grid {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 10px;
+    scroll-snap-type: x mandatory; scroll-padding-inline: 2px; -webkit-overflow-scrolling: touch;
+    scrollbar-width: none; padding-bottom: 2px;
+  }
+  #goal-cards-grid::-webkit-scrollbar { display: none; }
+  .goal-card { flex: 0 0 84%; scroll-snap-align: start; }
+  #goal-cards-grid.is-single .goal-card { flex: 1 0 100%; }
+
+  .sidebar-stack, .bottom-grid { grid-template-columns: 1fr; }
+  .ins-stat { padding: 12px 13px; }
+  .ins-stat-val { font-size: 19px; }
+  .wf-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .week-recap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .week-recap-grid > .recap-box:last-child { grid-column: 1 / -1; }
+
+  /* Thumb-friendly Focus Hero */
+  .focus-hero { padding: 15px 14px 14px; gap: 10px; }
+  .clock-row { gap: 10px; }
+  .status-line { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+  .timer-actions { flex-wrap: nowrap; }
+  .btn-start { flex: 1; min-width: 0; min-height: 46px; }
+  .btn-sec { min-height: 46px; padding: 10px 16px; }
+
+  .grid-2 { grid-template-columns: 1fr; }
+  .rest-clock-num { font-size: 28px; }
+  .rest-preview-sub { display: block; margin-left: 0; margin-top: 2px; }
+  .ledger-grid { gap: 4px; }
+  .ledger-col { padding: 5px 2px; }
+  .ledger-cell { font-size: 10.5px; padding: 6px 1px; }
+
+  /* Native bottom-sheet modals on mobile */
+  .modal-backdrop { align-items: end; padding: 0; }
+  .modal {
+    max-width: 100%; max-height: 90dvh;
+    border-radius: 20px 20px 0 0; border-bottom: 0;
+    padding: 20px 18px calc(20px + var(--safe-b));
+  }
+  .modal-launch { flex-direction: column; align-items: stretch; }
+  .btn-modal-cta { width: 100%; min-height: 46px; font-size: 13.5px; }
+
+  /* Mobile bottom-sheet Notes drawer */
+  .drawer-backdrop { align-items: flex-end; justify-content: stretch; }
+  .notes-panel {
+    max-width: 100%; height: 84dvh; max-height: 92dvh;
+    border-left: 0; border-top: 1px solid var(--line);
+    border-radius: 20px 20px 0 0;
+    padding: 16px calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
+  }
+
+  .toast { left: calc(14px + var(--safe-l)); right: calc(14px + var(--safe-r)); bottom: calc(14px + var(--safe-b)); max-width: none; text-align: center; }
+}
+
+/* Compact phones (<= 420px, incl. 360px): keep all 5 header controls on one crisp row */
+@media (max-width: 420px) {
+  .btn-recovery-hdr .icon { display: none; }
+  .brand { gap: 7px; }
+  .brand-mark { width: 26px; height: 26px; }
+  .brand h1 { font-size: 15px; }
+  .header-controls { gap: 4px; }
+  .pref-btn { width: 28px; height: 28px; }
+  .btn-recovery-hdr { padding: 5px 8px; }
+  .qual-lbl { width: 74px; font-size: 11px; }
+  .qual-pairs { grid-template-columns: 1fr; }
+  .action-cluster { flex-wrap: wrap; }
+  .cluster-btn { padding: 5px 8px; font-size: 11px; }
+}

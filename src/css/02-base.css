@@ -1,0 +1,117 @@
+[hidden] { display: none !important; }
+.sr-copy-buf { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+html.grayscale-mode { filter: grayscale(100%); }
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.48 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+body.modal-open { overflow: hidden; }
+::selection { background: var(--sage-soft); color: var(--ink); }
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button, label, input, textarea, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+button {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--r-md);
+  padding: 7px 12px;
+  font-weight: 500;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 60ms ease;
+}
+button:active { transform: translateY(1px); }
+button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+
+/* Composable layout, spacing & typography primitives */
+.row { display: flex; align-items: center; gap: 8px; }
+.row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.between-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.col { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.gap-xs { gap: 5px; }
+.gap-sm { gap: 6px; }
+.gap-md { gap: 10px; }
+.gap-lg { gap: 14px; }
+.center { justify-content: center; }
+.align-start { align-items: flex-start; }
+.align-base { align-items: baseline; }
+.flex-1 { flex: 1; }
+.min-w-0 { min-width: 0; }
+.goal-name, .goal-status, .phase-label-text, .status-line, .log-task, .gm-domain-name, .ins-bar-label, .stale-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-scroll, .gm-rail { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.chip-scroll::-webkit-scrollbar, .gm-rail::-webkit-scrollbar { display: none; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.txt-sage { color: var(--sage-ink); }
+.txt-track { color: var(--track-ink); }
+.txt-xs { font-size: 11px; }
+.txt-sm { font-size: 12px; }
+.txt-md { font-size: 13px; }
+.fw-600 { font-weight: 600; }
+.m-0 { margin: 0; }
+.icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
+.kicker { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 20px; box-shadow: var(--sh-xs); }
+
+/* Button variants */
+.btn-sm { padding: 5px 10px; font-size: 12px; }
+.btn-xs { padding: 3px 8px; font-size: 11px; }
+.btn-sage { background: var(--sage); border-color: var(--sage); color: #FFF; }
+.btn-sage-soft { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
+.btn-ink { background: var(--btn-ink-bg); border-color: var(--btn-ink-bg); color: var(--btn-ink-text); }
+.btn-terra { background: var(--terra); border-color: var(--terra); color: #FFF; }
+.btn-terra-soft { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn-ghost.is-on { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
+.btn-link { border: 1px solid transparent; background: transparent; padding: 3px 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; color: var(--muted); }
+.btn-recovery-hdr { padding: 6px 11px; }
+.btn-modal-cta { padding: 10px 14px; }
+
+@media (hover: hover) {
+  button:where(:not(:disabled)):hover { border-color: var(--line-strong); background: var(--paper); }
+  .btn-sage:hover:not(:disabled) { background: var(--sage-hover); border-color: var(--sage-hover); }
+  .btn-sage-soft:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); }
+  .btn-ink:hover:not(:disabled) { background: var(--btn-ink-hover); border-color: var(--btn-ink-hover); }
+  .btn-terra:hover:not(:disabled) { background: var(--terra-hover); border-color: var(--terra-hover); }
+  .btn-terra-soft:hover:not(:disabled) { background: var(--terra-soft-hover); border-color: var(--terra); }
+  .btn-ghost:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
+  .btn-ghost.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
+  .btn-link:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
+  .goal-card:hover { opacity: 1; background: var(--surface); border-color: var(--sage-line); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
+  .goal-card.is-track:hover { border-color: var(--track-line); box-shadow: inset 3px 0 0 var(--track), var(--sh-xs); }
+  .goal-card.is-active:hover { border-color: var(--sage); }
+  .goal-card.is-track.is-active:hover { border-color: var(--track); }
+  .view-tab:hover:not(:disabled), .pref-btn:hover:not(:disabled), .posture-seg-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
+  .pref-btn.is-on:hover:not(:disabled), .modal-close.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
+  .pill-toggle.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
+  .btn-log-del:hover:not(:disabled) { background: var(--terra-soft); border-color: transparent; color: var(--terra-ink); }
+  .btn-log-rate:hover:not(:disabled) { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
+  .rating-pill:hover:not(:disabled) { background: var(--surface); border-color: var(--sage-line); color: var(--ink); }
+  .rating-pill.is-active:hover:not(:disabled) { background: var(--sage-hover); border-color: var(--sage-hover); color: #FFF; }
+  .posture-seg-btn.is-active:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
+  .seg-tab:hover { background: var(--hover-tint); color: var(--ink); }
+  .preset-btn:hover, .nudge-btn:hover { color: var(--ink); }
+  .posture-pill:hover { background: var(--sage-soft-hover); border-color: var(--sage); }
+  .chip:hover { color: var(--ink); background: var(--surface); }
+  .chip.is-active:hover { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
+  .rest-opt-btn:hover { background: var(--surface); border-color: var(--sage-line); }
+  .floor-stepper button:hover, .wf-step:hover { color: var(--ink); background: var(--paper); }
+  .checklist-item label:hover { background: var(--paper); }
+  .modal-close:hover { background: var(--paper); color: var(--ink); }
+  .gm-tab:hover, .notes-hit-btn:hover, .ref-row:hover { color: var(--ink); background: var(--surface); }
+  .cluster-btn:hover:not(:disabled) { background: var(--paper); color: var(--ink); border-color: transparent; }
+}

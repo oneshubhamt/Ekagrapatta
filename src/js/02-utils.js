@@ -1,0 +1,152 @@
+/* =========================================================================
+ * 2. PURE UTILITIES, SAFE DOM BUILDER & STATE SANITIZATION
+ * ========================================================================= */
+const byId = (id) => document.getElementById(id);
+const onClick = (id, fn) => byId(id).addEventListener('click', fn);
+function getVisibleFocusables(root) {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll('button, input, textarea, select'))
+    .filter((n) => !n.disabled && !n.hidden && n.offsetParent !== null);
+}
+function setActiveTab(elOrId, active, ariaAttr = 'aria-selected') {
+  const node = typeof elOrId === 'string' ? byId(elOrId) : elOrId;
+  if (!node) return;
+  node.classList.toggle('is-active', active);
+  node.setAttribute(ariaAttr, String(active));
+}
+function downloadFile(filename, content, mime) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = el('a', { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_err) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (_err) { return false; } };
+const lsDel = (k) => { try { localStorage.removeItem(k); } catch (_err) { /* ignore */ } };
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  if (props) {
+    for (const [k, v] of Object.entries(props)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'className') node.className = v;
+      else if (k === 'dataset') Object.assign(node.dataset, v);
+      else if (k in node && !k.includes('-')) node[k] = v;
+      else node.setAttribute(k, String(v));
+    }
+  }
+  for (const child of children) {
+    if (child !== null && child !== undefined && child !== false) node.append(child);
+  }
+  return node;
+}
+
+function svgEl(tag, attrs, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== undefined && v !== false) node.setAttribute(k, String(v));
+    }
+  }
+  for (const child of children) {
+    if (child !== null && child !== undefined && child !== false) node.append(child);
+  }
+  return node;
+}
+
+function formatDurationCompact(totalMin) {
+  const mins = Math.max(0, Math.round(Number(totalMin) || 0));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+function parseSessionHour(session) {
+  if (session && Number.isFinite(session.ts) && session.ts > 0) {
+    const h = new Date(session.ts).getHours();
+    if (h >= 0 && h <= 23) return h;
+  }
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(session?.time || ''));
+  if (m) {
+    const h = Number(m[1]);
+    if (h >= 0 && h <= 23) return h;
+  }
+  return null;
+}
+
+function dateKeyOffset(anchorIso, deltaDays) {
+  const base = parseIsoDate(anchorIso) || new Date();
+  return localDateKey(new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays));
+}
+
+function daysBetweenIso(fromIso, toIso) {
+  const a = parseIsoDate(fromIso);
+  const b = parseIsoDate(toIso);
+  if (!a || !b) return null;
+  return Math.round((b - a) / 86400000);
+}
+
+function makeId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Math.round(Number(val));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+function localDateKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function parseIsoDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+const daysUntil = (iso) => daysBetweenIso(localDateKey(), iso);
+
+function formatDateNice(iso, withWeekday) {
+  const dt = parseIsoDate(iso);
+  return dt
+    ? dt.toLocaleDateString(undefined, withWeekday
+        ? { weekday: 'short', month: 'short', day: 'numeric' }
+        : { month: 'short', day: 'numeric', year: 'numeric' })
+    : iso;
+}
+
+function formatClock(totalSec) {
+  const safe = Math.max(0, Math.ceil(totalSec));
+  const h = Math.floor(safe / 3600);
+  const m = String(Math.floor((safe % 3600) / 60)).padStart(2, '0');
+  const s = String(safe % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+}
+
+const formatTimeNow = () => formatTimeFromTs(Date.now());
+
+function formatCsvCell(value) {
+  let str = String(value == null ? '' : value);
+  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_err) { /* fall back to textarea copy */ }
+  }
+  const ta = el('textarea', { value: text, readOnly: true, 'aria-hidden': 'true', className: 'sr-copy-buf' });
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_err) { ok = false; }
+  ta.remove();
+  return ok;
+}

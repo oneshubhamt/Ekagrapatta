@@ -1,0 +1,281 @@
+function cloneGoals(list) {
+  return list.map((g) => ({
+    id: g.id,
+    kind: g.kind === 'track' ? 'track' : 'goal',
+    name: g.name,
+    targetDate: g.targetDate || '',
+    tentative: g.tentative || '',
+    status: g.status,
+    domains: g.domains.map((d) => ({
+      id: d.id,
+      name: d.name,
+      defaultPosture: d.defaultPosture === 'standing' ? 'standing' : 'seated',
+      archived: Boolean(d.archived)
+    }))
+  }));
+}
+
+function createEmptyDay(floor = 4) {
+  return {
+    blocks: 0, focusMinutes: 0, standingBlocks: 0,
+    floor: clampInt(floor, 1, 16, 4),
+    napFree: true, recoveryWins: 0, review: '', friction: {}, sessions: []
+  };
+}
+
+const initialTheme = () => document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+
+function createDefaultState() {
+  const goals = cloneGoals(STARTER_GOALS);
+  return {
+    version: SCHEMA_VERSION, seq: 0, updatedAt: 0,
+    activeGoalId: goals[0].id,
+    activeDomainId: goals[0].domains[0].id,
+    goals,
+    focusMin: 25, restMin: 5, autoRest: true,
+    dailyFloor: 4, weekdayFloors: {}, posture: goals[0].domains[0].defaultPosture, intentText: '',
+    theme: initialTheme(),
+    grayscale: false, chime: true, lastRestIdx: 0,
+    days: {},
+    notes: {}
+  };
+}
+
+function sanitizeDomain(raw, fallbackId) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || '').trim().slice(0, 40);
+  if (!name) return null;
+  const id = String(raw.id || fallbackId || makeId('dom')).slice(0, 48);
+  return {
+    id,
+    name,
+    defaultPosture: raw.defaultPosture === 'standing' ? 'standing' : 'seated',
+    archived: Boolean(raw.archived)
+  };
+}
+
+function sanitizeGoals(rawGoals, preferredActiveId) {
+  const seenGoalIds = new Set();
+  const out = [];
+  if (Array.isArray(rawGoals)) {
+    for (const raw of rawGoals.slice(0, 40)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const name = String(raw.name || '').trim().slice(0, 48);
+      if (!name) continue;
+      let id = String(raw.id || makeId('goal')).slice(0, 48);
+      if (seenGoalIds.has(id)) id = makeId('goal');
+      seenGoalIds.add(id);
+
+      const seenDomIds = new Set();
+      const domains = [];
+      if (Array.isArray(raw.domains)) {
+        for (const dRaw of raw.domains.slice(0, 30)) {
+          const d = sanitizeDomain(dRaw);
+          if (!d) continue;
+          if (seenDomIds.has(d.id)) d.id = makeId('dom');
+          seenDomIds.add(d.id);
+          domains.push(d);
+        }
+      }
+      if (!domains.some((d) => !d.archived)) {
+        domains.unshift({ id: makeId('dom'), name: 'Core Focus', defaultPosture: 'seated', archived: false });
+      }
+
+      const status = raw.status === 'active' || raw.status === 'archived' ? raw.status : 'parked';
+      out.push({
+        id,
+        kind: raw.kind === 'track' ? 'track' : 'goal',
+        name,
+        targetDate: parseIsoDate(raw.targetDate) ? String(raw.targetDate) : '',
+        tentative: String(raw.tentative || '').trim().slice(0, 40),
+        status,
+        domains
+      });
+    }
+  }
+
+  const goals = out.length > 0 ? out : cloneGoals(STARTER_GOALS);
+
+  // Enforce invariant: EXACTLY ONE goal/track is 'active'
+  let activeGoal = goals.find((g) => g.id === preferredActiveId && g.status !== 'archived')
+    || goals.find((g) => g.status === 'active')
+    || goals.find((g) => g.status === 'parked')
+    || goals[0];
+  for (const g of goals) {
+    if (g.id === activeGoal.id) g.status = 'active';
+    else if (g.status === 'active') g.status = 'parked';
+  }
+  return { goals, activeGoalId: activeGoal.id };
+}
+
+function sanitizeDay(raw, defaultFloor) {
+  if (!raw || typeof raw !== 'object') return createEmptyDay(defaultFloor);
+  const friction = {};
+  if (raw.friction && typeof raw.friction === 'object') {
+    for (const r of FRICTION_RULES) {
+      if (raw.friction[r.id] === true) friction[r.id] = true;
+    }
+  }
+  const sessions = Array.isArray(raw.sessions)
+    ? raw.sessions.slice(0, 60).filter((s) => s && typeof s === 'object').map((s) => ({
+        ts: clampInt(s.ts, 0, Number.MAX_SAFE_INTEGER, 0),
+        time: String(s.time || '').slice(0, 12),
+        goalId: String(s.goalId || '').slice(0, 48),
+        goalName: String(s.goalName || 'Focus').slice(0, 48),
+        domainId: String(s.domainId || '').slice(0, 48),
+        domainName: String(s.domainName || 'Core Focus').slice(0, 40),
+        intent: String(s.intent || '').trim().slice(0, 100),
+        minutes: clampInt(s.minutes, 1, 240, 25),
+        posture: s.posture === 'standing' ? 'standing' : 'seated',
+        isRecovery: Boolean(s.isRecovery),
+        isManual: Boolean(s.isManual),
+        rating: (typeof s.rating === 'number' && Number.isInteger(s.rating) && s.rating >= 1 && s.rating <= 5) ? s.rating : null
+      }))
+    : [];
+
+  return {
+    blocks: clampInt(raw.blocks, 0, 100, sessions.length),
+    focusMinutes: clampInt(raw.focusMinutes, 0, 1440, sessions.reduce((a, s) => a + s.minutes, 0)),
+    standingBlocks: clampInt(raw.standingBlocks, 0, 100, sessions.filter((s) => s.posture === 'standing').length),
+    floor: clampInt(raw.floor, 1, 16, defaultFloor),
+    napFree: typeof raw.napFree === 'boolean' ? raw.napFree : true,
+    recoveryWins: clampInt(raw.recoveryWins, 0, 50, 0),
+    review: typeof raw.review === 'string' ? raw.review.trim().slice(0, 200) : '',
+    friction,
+    sessions
+  };
+}
+
+function isValidNoteKey(key) {
+  return key === SCRATCH_KEY || /^domain:[a-zA-Z0-9_-]{1,48}$/.test(String(key || ''));
+}
+
+function sanitizeNote(key, raw) {
+  if (!isValidNoteKey(key) || !raw || typeof raw !== 'object') return null;
+  const body = typeof raw.body === 'string' ? raw.body.slice(0, NOTE_MAX_CHARS) : '';
+  if (!body) return null;
+  const rec = {
+    key,
+    body,
+    updatedAt: clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, Date.now())
+  };
+  if (key !== SCRATCH_KEY) {
+    rec.domainId = key.slice(7);
+    if (typeof raw.goalId === 'string' && raw.goalId) rec.goalId = raw.goalId.slice(0, 48);
+  }
+  return rec;
+}
+
+function sanitizeNotes(rawNotes) {
+  const out = {};
+  if (!rawNotes || typeof rawNotes !== 'object') return out;
+  const entries = Array.isArray(rawNotes)
+    ? rawNotes.map((r) => [r?.key, r])
+    : Object.entries(rawNotes);
+  for (const [k, v] of entries.slice(0, 120)) {
+    const clean = sanitizeNote(k, v);
+    if (clean) out[clean.key] = clean;
+  }
+  return out;
+}
+
+function sanitizeWeekdayFloors(rawMap) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  for (const wd of WEEKDAYS) {
+    const val = rawMap[wd.key];
+    if (val === null || val === undefined || val === '') continue;
+    const n = Math.round(Number(val));
+    if (Number.isFinite(n) && n >= 1 && n <= 16) out[wd.key] = n;
+  }
+  return out;
+}
+
+function getFloorForDate(s, dateKey) {
+  const fallback = clampInt(s?.dailyFloor, 1, 16, 4);
+  const dt = parseIsoDate(dateKey);
+  if (!dt || !s?.weekdayFloors) return fallback;
+  const tpl = s.weekdayFloors[String(dt.getDay())];
+  return (typeof tpl === 'number' && Number.isInteger(tpl) && tpl >= 1 && tpl <= 16) ? tpl : fallback;
+}
+
+function sanitizeState(raw) {
+  const def = createDefaultState();
+  if (!raw || typeof raw !== 'object') return def;
+
+  const { goals, activeGoalId } = sanitizeGoals(raw.goals, raw.activeGoalId);
+  const activeGoal = goals.find((g) => g.id === activeGoalId) || goals[0];
+  const activeDomains = activeGoal.domains.filter((d) => !d.archived);
+  const chosenDomain = activeDomains.find((d) => d.id === raw.activeDomainId) || activeDomains[0];
+
+  const dailyFloor = clampInt(raw.dailyFloor, 1, 16, def.dailyFloor);
+  const weekdayFloors = sanitizeWeekdayFloors(raw.weekdayFloors);
+  const floorProbe = { dailyFloor, weekdayFloors };
+  const days = {};
+  if (raw.days && typeof raw.days === 'object') {
+    for (const [k, v] of Object.entries(raw.days)) {
+      if (parseIsoDate(k)) days[k] = sanitizeDay(v, getFloorForDate(floorProbe, k));
+    }
+  }
+
+  return {
+    version: SCHEMA_VERSION,
+    seq: clampInt(raw.seq, 0, Number.MAX_SAFE_INTEGER, 0),
+    updatedAt: clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    activeGoalId,
+    activeDomainId: chosenDomain.id,
+    goals,
+    focusMin: clampInt(raw.focusMin, 1, 180, def.focusMin),
+    restMin: clampInt(raw.restMin, 1, 60, def.restMin),
+    autoRest: typeof raw.autoRest === 'boolean' ? raw.autoRest : def.autoRest,
+    dailyFloor,
+    weekdayFloors,
+    posture: raw.posture === 'standing' ? 'standing' : (raw.posture === 'seated' ? 'seated' : chosenDomain.defaultPosture),
+    intentText: typeof raw.intentText === 'string' ? raw.intentText.slice(0, 100) : '',
+    theme: raw.theme === 'dark' ? 'dark' : (raw.theme === 'light' ? 'light' : def.theme),
+    grayscale: Boolean(raw.grayscale),
+    chime: typeof raw.chime === 'boolean' ? raw.chime : def.chime,
+    lastRestIdx: clampInt(raw.lastRestIdx, 0, REST_ACTIVITIES.length - 1, 0),
+    days,
+    notes: sanitizeNotes(raw.notes)
+  };
+}
+
+// Domain & Goal lookup helpers
+const getActiveGoal = (s = state) => s.goals.find((g) => g.id === s.activeGoalId) || s.goals[0];
+const orderedGoalsList = (s = state) => [
+  ...s.goals.filter((g) => g.status === 'active'),
+  ...s.goals.filter((g) => g.status === 'parked'),
+  ...s.goals.filter((g) => g.status === 'archived')
+];
+const getActiveDomains = (goal) => goal.domains.filter((d) => !d.archived);
+const getActiveDomain = (s = state) => {
+  const g = getActiveGoal(s);
+  const open = getActiveDomains(g);
+  return open.find((d) => d.id === s.activeDomainId) || open[0];
+};
+const findGoalById = (id, s = state) => s.goals.find((g) => g.id === id) || null;
+const findDomainById = (goalId, domainId, s = state) => {
+  const g = findGoalById(goalId, s);
+  return g ? (g.domains.find((d) => d.id === domainId) || null) : null;
+};
+function findDomainContext(domainId, s = state) {
+  for (const g of s.goals) {
+    const d = g.domains.find((item) => item.id === domainId);
+    if (d) return { goal: g, domain: d };
+  }
+  return null;
+}
+const domainNoteKey = (domainId) => `domain:${domainId}`;
+function formatTimeFromTs(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function slugifyName(str) {
+  return String(str || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'note';
+}
+
+const pickNextRestIdx = (cur) => REST_ACTIVITIES.length <= 1 ? 0 : (cur + 1 + Math.floor(Math.random() * (REST_ACTIVITIES.length - 1))) % REST_ACTIVITIES.length;
+const getDayReadOnly = (s, k) => s.days[k] || createEmptyDay(getFloorForDate(s, k));
+const ensureDay = (s, k) => (s.days[k] ||= createEmptyDay(getFloorForDate(s, k)));
