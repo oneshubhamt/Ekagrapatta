@@ -1,12 +1,12 @@
 # Product plan & notes
 
-**Status:** Repository foundation initialized on top of the **Anchor Focus** `v20` (`afv20`, `SCHEMA_VERSION = 16`) zero-dependency single-file baseline.
+**Status:** **Anchor Focus** `v21` (`afv21`, `SCHEMA_VERSION = 16`) built on the zero-dependency single-file architecture (Passes 1–3 complete).
 
 ## Baseline established
 
 - Git repository initialized with `main` pinned to the original `afv20` source baseline (`README.txt`, `build.py`, `src/`, `tests/`) and active setup/development on `working`.
 - Repository operational files added to match workspace conventions: `.editorconfig`, `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `README.md`, `CHANGELOG.md`, and `docs/` (`README.md`, `ARCHITECTURE.md`, `DATA_AND_STORAGE.md`, `PLAN.md`).
-- Zero-dependency `build.py` builder and offline single-file `dist/afv20.html` distribution preserved unchanged (no Vite, TypeScript, npm, or PWA tooling added).
+- Zero-dependency `build.py` builder and offline single-file `dist/afv21.html` distribution preserved unchanged (no Vite, TypeScript, npm, or PWA tooling added).
 
 ## Architectural notes (current state)
 
@@ -31,16 +31,16 @@
 
 - Hardened `build.py` (full token-aware `check_js_delimiters()`, `strip_js_comments()`, `AuditHTMLParser._audit_attrs()`, all-script `localStorage.setItem` guard, CSS comment stripping, bounded `is-*` modifier check, comment-stripped dead-function scan) and `tests/qa_full.py` (`timeout=30`, `DialogIDParser`, brace-matching `extract_js_function_body()`, `152` WCAG checks including hover and `--focus-ring`, `14/14` mobile checks, non-stripping percentile check).
 - Consolidated shared helpers (`isValidRating`, `resolveSessionLabels`, `countActiveFriction`, `getDayFloor`, `resetNotesSearch`, `formatHourBucketReadout`, `formatWeekdayReadout`, `renderDayViews`), replaced 5 modal backdrop listeners with a `MODAL_IDS` loop, cached unchanged `renderClockTick()` text/title writes, short-circuited non-empty note scans, removed verified redundant code/attributes, and merged shared `.badge-terra, .badge-sage` CSS rules (`dist/afv20.html`: `356,698 B` → `355,285 B`).
-- Ran headless Chrome `--dump-dom` smoke render on `dist/afv20.html` (zero JS errors, Goal Strip and `role="tabpanel"` rendered). Full interactive manual QA across Day, Night, Grayscale, `360px` mobile, and IndexedDB reload remains recommended for periodic verification.
+- Ran headless Chrome `--dump-dom` smoke render on `dist/afv20.html` (pre-bump build, same runtime code; zero JS errors, Goal Strip and `role="tabpanel"` rendered). Full interactive manual QA across Day, Night, Grayscale, `360px` mobile, and IndexedDB reload remains recommended for periodic verification.
 
 ## Optional future maintenance scope (not yet executed)
 
 - Expand interactive/automated browser QA (Day/Night/Grayscale visual screenshots, `360px` mobile check, IndexedDB reload persistence, backup import round-trip).
-- Run periodic real-browser QA checks on `dist/afv20.html` across desktop and mobile (`360px`) viewports (Day, Night, Grayscale, offline `file://` hydration).
+- Run periodic real-browser QA checks on `dist/afv21.html` across desktop and mobile (`360px`) viewports (Day, Night, Grayscale, offline `file://` hydration).
 - Only consider migrating to ES modules, TypeScript, or PWA packaging if the owner explicitly decides to trade away the zero-dependency single-file `build.py` design.
 
 ## Principles to keep
 
 - Local-first storage (`anchor_db` v2 + lean `anchor.v16.*` WAL) and transparent JSON/CSV/Markdown exports.
-- Zero required external CDN, npm, or backend runtime dependencies; 100% offline single-file portability (`dist/afv20.html`).
+- Zero required external CDN, npm, or backend runtime dependencies; 100% offline single-file portability (`dist/afv21.html`).
 - Honest focus accounting and calm, non-destructive recovery (separating `New` vs `Stale`, manual vs timer vs recovery blocks, and weekday floor overrides).

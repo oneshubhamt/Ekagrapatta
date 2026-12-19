@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Anchor v20 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * Anchor v21 — Zero-Dependency Behavioral Test Harness (Node 18+)
  * ----------------------------------------------------------------
- * Loads the compiled dist/afv20.html app script inside an isolated vm context
+ * Loads the compiled dist/afv21.html app script inside an isolated vm context
  * with minimal DOM/localStorage mocks and verifies core runtime behaviors:
  *   - Clean v16 schema sanitization & weekday floor templates
  *   - Focus & manual block logging (active domain resolution, sorting, ratings)
@@ -18,11 +18,11 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const htmlPath = path.resolve(__dirname, '..', 'dist', 'afv20.html');
+const htmlPath = path.resolve(__dirname, '..', 'dist', 'afv21.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/afv20.html');
+assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/afv21.html');
 const appScript = scriptMatches[1][1];
 
 const bootMarker = 'wireEvents();';
@@ -110,8 +110,8 @@ function test(name, fn) {
   passed += 1;
 }
 
-test('1. Version lock: APP_VERSION=20, SCHEMA_VERSION=16', () => {
-  assert.equal(A.APP_VERSION, 20);
+test('1. Version lock: APP_VERSION=21, SCHEMA_VERSION=16', () => {
+  assert.equal(A.APP_VERSION, 21);
   assert.equal(A.SCHEMA_VERSION, 16);
 });
 

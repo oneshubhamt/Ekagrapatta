@@ -42,6 +42,13 @@ When multiple agents or workers operate in parallel, each worker MUST stay stric
 
 Shared contracts (global identifiers, `SCHEMA_VERSION`, `MODAL_IDS`, `extractMeta`/`extractDay` fields, `data-*` delegation attributes) must be agreed before parallel edits; workers must never edit outside their lane without explicit handoff.
 
+## Versioning rule (mandatory)
+
+Whenever relevant code, behavior, UI, accessibility, storage, or tooling changes are made — or a release/archive is prepared and a version bump is rightfully merited:
+- Bump `APP_VERSION` (`const APP_VERSION = <N>` in `src/js/01-constants.js`) and update matching `v<N>` / `afv<N>` references across `src/index.template.html` (`<title>` and footer), `build.py` (`DEFAULT_OUT` and docstrings/CLI help), `tests/behavioral.mjs`, `tests/qa_full.py`, `AGENTS.md`, `README.md`, `docs/*.md`, and `CHANGELOG.md`. (`build.py --check` enforces alignment between `APP_VERSION`, `DEFAULT_OUT`, `<title>`, and the footer.)
+- Keep `SCHEMA_VERSION` (`16`) unchanged unless the persisted data schema breaks compatibility; add a new dated/titled section at the top of `CHANGELOG.md` summarizing the release.
+- Commit on `working` first (keeping `main` untouched unless the owner explicitly asks to propagate/merge to `main`).
+
 ## Branches
 
 - Never commit or push to `main`. Do all work on `working` (or an explicitly assigned branch).
@@ -56,7 +63,7 @@ Stop and ask before you:
 - delete, overwrite or move tracked files beyond what the requested change needs;
 - rewrite git history in any form;
 - change repository settings, branch protection, workflows, deployment configuration or release identity;
-- change `APP_VERSION` (`20`), `SCHEMA_VERSION` (`16`), the IndexedDB database/store layout (`anchor_db` v2: `meta`, `goals`, `days`, `notes`), or the `anchor.v16.*` `localStorage` keys (`journal`, `notes.wal`, `live`, `theme`), or break compatibility with existing saved data/backups;
+- change `APP_VERSION` (`21`), `SCHEMA_VERSION` (`16`), the IndexedDB database/store layout (`anchor_db` v2: `meta`, `goals`, `days`, `notes`), or the `anchor.v16.*` `localStorage` keys (`journal`, `notes.wal`, `live`, `theme`), or break compatibility with existing saved data/backups;
 - introduce npm packages, build bundlers, external runtime dependencies, or network URLs beyond the zero-dependency offline single-file `build.py` setup.
 
 ## Data and secrets
@@ -70,12 +77,12 @@ Stop and ask before you:
 
 ## This repository: Anchor Focus
 
-- **Anchor Focus** (`afv20`, `<title>Anchor v20 — Focus & Habit Reset</title>`, `APP_VERSION = 20`, `SCHEMA_VERSION = 16`) compiles modular vanilla HTML/CSS/JS via standard-library Python 3 (`build.py`) into one 100% offline single-file bundle: `dist/afv20.html`.
+- **Anchor Focus** (`afv21`, `<title>Anchor v21 — Focus & Habit Reset</title>`, `APP_VERSION = 21`, `SCHEMA_VERSION = 16`) compiles modular vanilla HTML/CSS/JS via standard-library Python 3 (`build.py`) into one 100% offline single-file bundle: `dist/afv21.html`.
 - Keep zero external URLs (only `http://www.w3.org/2000/svg` is allowed), zero inline `on*=` handlers, zero inline `style=` attributes, zero `.innerHTML` / `eval()` / `document.write()`, and exactly one `localStorage.setItem(` call (inside `lsSet`).
-- Preserve `anchor_db` (IndexedDB v2) and `anchor.v16.*` `localStorage` keys (`anchor.v16.journal`, `anchor.v16.notes.wal`, `anchor.v16.live`, `anchor.v16.theme`), plus compatibility with `afv16`–`afv19` backups.
-- `tests/` contains development-only checks (`tests/behavioral.mjs` and `tests/qa_full.py`). The compiled `dist/afv20.html` must never depend on `tests/` or `docs/`.
+- Preserve `anchor_db` (IndexedDB v2) and `anchor.v16.*` `localStorage` keys (`anchor.v16.journal`, `anchor.v16.notes.wal`, `anchor.v16.live`, `anchor.v16.theme`), plus compatibility with `afv16`–`afv20` backups.
+- `tests/` contains development-only checks (`tests/behavioral.mjs` and `tests/qa_full.py`). The compiled `dist/afv21.html` must never depend on `tests/` or `docs/`.
 
-### Current layout map (`afv20`)
+### Current layout map (`afv21`)
 
 | File / directory | Purpose |
 | --- | --- |
@@ -88,7 +95,7 @@ Stop and ask before you:
 | `src/js/11-actions.js`–`13-bootstrap.js` | Modal controller, CSV/JSON/Markdown exports, delegated event wiring, and startup hydration |
 | `tests/behavioral.mjs` | Zero-dependency Node 18+ VM behavioral test harness (12 suites covering schema, validators, floors, logging, Insights, backup/timer guards, CSV neutralization) |
 | `tests/qa_full.py` | Zero-dependency full QA suite (runs `behavioral.mjs`, contract symmetry, `data-*` pairing, WCAG AA Day/Night/Gray, 360px mobile, math invariants) |
-| `dist/afv20.html` | Generated 100% offline single-file app (gitignored) |
+| `dist/afv21.html` | Generated 100% offline single-file app (gitignored) |
 
 ## Validation
 
@@ -105,4 +112,4 @@ node tests/behavioral.mjs
 python3 tests/qa_full.py
 ```
 
-For UI, SVG chart, timer, Notes drawer, or storage changes, also open `dist/afv20.html` in a real browser across **Day**, **Night**, and **Grayscale** themes and mobile (`360px`) / desktop widths, and verify zero console errors, timer start/pause/recovery sprint, manual quick-log and ratings, Notes persistence, CSV/JSON export, and IndexedDB hydration.
+For UI, SVG chart, timer, Notes drawer, or storage changes, also open `dist/afv21.html` in a real browser across **Day**, **Night**, and **Grayscale** themes and mobile (`360px`) / desktop widths, and verify zero console errors, timer start/pause/recovery sprint, manual quick-log and ratings, Notes persistence, CSV/JSON export, and IndexedDB hydration.

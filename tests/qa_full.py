@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Anchor v20 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Anchor v21 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "afv20.html"
+DIST_HTML = ROOT / "dist" / "afv21.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 

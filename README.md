@@ -1,10 +1,10 @@
 # Anchor Focus
 
-**Anchor Focus** (`afv20`, `SCHEMA_VERSION = 16`) is a local-first, zero-dependency focus and habit-reset workspace built from modular vanilla HTML/CSS/JS and compiled with standard-library Python 3 (`build.py`) into one 100% offline single-file HTML app (`dist/afv20.html`).
+**Anchor Focus** (`afv21`, `SCHEMA_VERSION = 16`) is a local-first, zero-dependency focus and habit-reset workspace built from modular vanilla HTML/CSS/JS and compiled with standard-library Python 3 (`build.py`) into one 100% offline single-file HTML app (`dist/afv21.html`).
 
 ## Run & Rebuild
 
-Day-to-day usage requires no server, npm, or internet connection — open `dist/afv20.html` directly in any modern browser.
+Day-to-day usage requires no server, npm, or internet connection — open `dist/afv21.html` directly in any modern browser.
 
 Rebuild and verify from the repository root:
 
@@ -19,7 +19,7 @@ Optional custom output path:
 python3 build.py --out path/to/anchor.html
 ```
 
-> **Offline & zero-dependency guarantee:** `dist/afv20.html` contains zero external URLs (only the SVG XML namespace `http://www.w3.org/2000/svg`), zero third-party runtime libraries, and zero CDN requests. All data stays locally in browser IndexedDB (`anchor_db`, v2) with lean emergency write-ahead journals in `localStorage` (`anchor.v16.*`).
+> **Offline & zero-dependency guarantee:** `dist/afv21.html` contains zero external URLs (only the SVG XML namespace `http://www.w3.org/2000/svg`), zero third-party runtime libraries, and zero CDN requests. All data stays locally in browser IndexedDB (`anchor_db`, v2) with lean emergency write-ahead journals in `localStorage` (`anchor.v16.*`).
 
 ## Current features
 
@@ -28,7 +28,7 @@ python3 build.py --out path/to/anchor.html
 - **Urge / Slip Recovery (`#recovery-modal`):** Non-destructive 10m/15m recovery sprint flow without breaking day records.
 - **Dual Notes Drawer (`#notes-drawer`):** Slide-over Scratchpad and per-domain durable notes with search, debounced isolated IndexedDB persistence, and single/all Markdown (`.md`) export.
 - **Insights workspace (`#main-view-insights`):** 1-line Period Synthesis (`#ins-synthesis`) with single-target parked-goal drift detection, 4 KPI tiles with pure-SVG micro-visuals (7-day sparkline, block depth/mix, floor hit-rate ring, cadence dots), native-scale 30/90-day Heatmap paired with an interactive Day Inspector & Recent Reflections panel, 14-day Baseline (`p25`–`p75` usual range once 3+ active days exist), Study Rhythm (`By Hour` | `Mon–Sun` with weekday floor markers), Focus Quality Breakdown (including domain quality tags), Habit Correlations, and calm Domain Staleness Radar (`New` vs `Stale` at `5+` days).
-- **Themes & Data:** Day, Night, and Grayscale display modes plus Web Audio chime toggle and WakeLock during active timers; formula-neutralized CSV export, full JSON backup export/copy/paste/import (compatible with `afv16`–`afv19` stores and backups), and pre-paint theme restoration.
+- **Themes & Data:** Day, Night, and Grayscale display modes plus Web Audio chime toggle and WakeLock during active timers; formula-neutralized CSV export, full JSON backup export/copy/paste/import (compatible with `afv16`–`afv20` stores and backups), and pre-paint theme restoration.
 
 ## Verification
 
@@ -38,7 +38,7 @@ node tests/behavioral.mjs
 python3 tests/qa_full.py
 ```
 
-`python3 build.py --check` builds `dist/afv20.html`, runs the static CLEER QA suite in `build.py`, and invokes `tests/qa_full.py` (which automatically executes `tests/behavioral.mjs` when `node` is on `PATH`).
+`python3 build.py --check` builds `dist/afv21.html`, runs the static CLEER QA suite in `build.py`, and invokes `tests/qa_full.py` (which automatically executes `tests/behavioral.mjs` when `node` is on `PATH`).
 
 ## Documentation
 

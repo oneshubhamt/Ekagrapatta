@@ -10,6 +10,6 @@ Documentation is organized by enduring system concern rather than session histor
 
 Repository-level operational documents live at the root: [`README.md`](../README.md), [`README.txt`](../README.txt) (original `afv20` notes), [`AGENTS.md`](../AGENTS.md), [`CLAUDE.md`](../CLAUDE.md), and [`CHANGELOG.md`](../CHANGELOG.md).
 
-## Documentation rule
+## Documentation & versioning rule
 
-Keep these files as **current-state specifications** (with [`PLAN.md`](PLAN.md) clearly marking unbuilt or optional future scope). When behavior in `src/` or `build.py` changes, update the matching document, `CHANGELOG.md`, version constants if bumped (`APP_VERSION` / `SCHEMA_VERSION`), and `tests/`.
+Keep these files as **current-state specifications** (with [`PLAN.md`](PLAN.md) clearly marking unbuilt or optional future scope). When behavior in `src/` or `build.py` changes and a version bump is merited, bump `APP_VERSION` (and matching `v<N>` / `afv<N>` references — keeping `SCHEMA_VERSION` unchanged unless persisted data breaks compatibility), prepend an entry to `CHANGELOG.md`, update the matching docs and `tests/`, and verify `python3 build.py --check`. See the **Versioning rule** in [`AGENTS.md`](../AGENTS.md).

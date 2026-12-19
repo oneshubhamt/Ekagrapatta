@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Anchor v20 — Zero-Dependency Modular Single-File Builder
+Anchor v21 — Zero-Dependency Modular Single-File Builder
 --------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
-lexicographical order into a single, 100% offline portable dist/afv20.html.
+lexicographical order into a single, 100% offline portable dist/afv21.html.
 
 Usage:
-  python3 build.py                   # Build dist/afv20.html
+  python3 build.py                   # Build dist/afv21.html
   python3 build.py --check           # Build + run full CLEER static QA suite
   python3 build.py --out path.html   # Custom output path
 """
@@ -27,7 +27,7 @@ SRC_DIR = ROOT / "src"
 TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
-DEFAULT_OUT = ROOT / "dist" / "afv20.html"
+DEFAULT_OUT = ROOT / "dist" / "afv21.html"
 
 VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -555,6 +555,20 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if missing_mods:
         errors.append(f"JS toggles CSS state class(es) missing from CSS: {missing_mods}")
 
+    # App version alignment across constants, HTML title/footer, and DEFAULT_OUT
+    av_m = re.search(r"const\s+APP_VERSION\s*=\s*(\d+)", app_js_clean)
+    if not av_m:
+        errors.append("Missing APP_VERSION constant")
+    else:
+        app_v = av_m.group(1)
+        expected_out = f"afv{app_v}.html"
+        if DEFAULT_OUT.name != expected_out:
+            errors.append(f"DEFAULT_OUT ({DEFAULT_OUT.name}) does not match APP_VERSION ({expected_out})")
+        if f"<title>Anchor v{app_v} " not in html_skeleton:
+            errors.append(f"HTML <title> missing expected Anchor v{app_v}")
+        if f"Anchor v{app_v} · Offline" not in html_skeleton:
+            errors.append(f"Footer missing expected Anchor v{app_v} · Offline")
+
     # Schema version & pre-paint theme hint alignment check
     sv_m = re.search(r"const\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js_clean)
     if not sv_m:
@@ -584,8 +598,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file Anchor v20 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/afv20.html)")
+    ap = argparse.ArgumentParser(description="Build single-file Anchor v21 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/afv21.html)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static QA verification after build")
     args = ap.parse_args(argv)
 

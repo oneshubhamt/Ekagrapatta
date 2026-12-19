@@ -5,7 +5,7 @@ All user data stays locally in the browser. Primary durable storage uses **Index
 Constants live in [`src/js/01-constants.js`](../src/js/01-constants.js):
 
 ```js
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 const SCHEMA_VERSION = 16;
 const IDB_NAME = 'anchor_db';
 const IDB_VERSION = 2;
@@ -118,7 +118,7 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
 ## Validation, compatibility & recovery
 
 - **`sanitizeState()`** enforces schema bounds without migration shims: exactly one goal/track stays `'active'`, each goal retains at least one non-archived domain (falling back to `'Core Focus'`), invalid day keys are dropped, and `weekdayFloors` keeps integer overrides in `1..16` for keys `'0'` (Sun)–`'6'` (Sat).
-- **Backward compatibility:** `afv20` keeps `SCHEMA_VERSION = 16`, so `afv16`–`afv19` IndexedDB stores and JSON backups hydrate automatically (missing `weekdayFloors`, `review`, `isManual`, or `rating` default cleanly).
+- **Backward compatibility:** `afv21` keeps `SCHEMA_VERSION = 16`, so `afv16`–`afv20` IndexedDB stores and JSON backups hydrate automatically (missing `weekdayFloors`, `review`, `isManual`, or `rating` default cleanly).
 - **Floor resolution:** `getFloorForDate(state, dateKey)` returns the weekday override if defined, else `dailyFloor`. Adjusting `dailyFloor` prunes redundant matching entries from `weekdayFloors`.
 - **WAL recovery on startup:** During `storage.hydrate()`, any `anchor.v16.journal` entry with higher `seq`/`ts` (or missing IDB store) and any newer `anchor.v16.notes.wal` entry are merged into IndexedDB, then cleared once committed.
 - **Midnight rollover:** `startCalendarGuard()` checks every 30s (`30000ms`) so crossing midnight switches `activeDateKey` and clears transient selection state.
@@ -127,9 +127,9 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
 
 All export actions live in [`src/js/11-actions.js`](../src/js/11-actions.js) and trigger local downloads/clipboard copies:
 
-- **JSON backup (`Export` / `Copy JSON` / `Import` / `Paste JSON`):** Downloads `anchor-v20-backup-YYYY-MM-DD.json` containing the full `state` (`goals`, `days`, `notes`, settings). Importing validates via `sanitizeState()`, requires confirmation summary before replacing current data, and commits via `replaceAll` to IndexedDB + WAL.
-- **CSV export (`CSV`):** Downloads `anchor-v20-sessions-YYYY-MM-DD.csv` with columns:
+- **JSON backup (`Export` / `Copy JSON` / `Import` / `Paste JSON`):** Downloads `anchor-v21-backup-YYYY-MM-DD.json` containing the full `state` (`goals`, `days`, `notes`, settings). Importing validates via `sanitizeState()`, requires confirmation summary before replacing current data, and commits via `replaceAll` to IndexedDB + WAL.
+- **CSV export (`CSV`):** Downloads `anchor-v21-sessions-YYYY-MM-DD.csv` with columns:
   `date, time, goal, kind, domain, intent, minutes, posture, source, rating_1to5, day_blocks, day_floor, day_minutes, nap_free, recovery_wins, day_review`.
   Every cell passes through `formatCsvCell()`, which neutralizes spreadsheet formula injection prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading `'`.
 - **Markdown notes export (`Export .md` / `All .md`):** Downloads either the active Scratchpad/Domain Note or a combined Markdown file of all non-empty notes.
-- Because `file://` URLs can isolate IndexedDB/`localStorage` by path depending on browser, export a JSON backup before moving or renaming `dist/afv20.html`.
+- Because `file://` URLs can isolate IndexedDB/`localStorage` by path depending on browser, export a JSON backup before moving or renaming `dist/afv21.html`.

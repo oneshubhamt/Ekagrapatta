@@ -1,12 +1,12 @@
 # Architecture
 
-**Anchor Focus** (`afv20`) uses a zero-dependency modular vanilla HTML/CSS/JS source tree compiled by a standard-library Python 3 script ([`build.py`](../build.py)) into one 100% offline single-file HTML bundle (`dist/afv20.html`).
+**Anchor Focus** (`afv21`) uses a zero-dependency modular vanilla HTML/CSS/JS source tree compiled by a standard-library Python 3 script ([`build.py`](../build.py)) into one 100% offline single-file HTML bundle (`dist/afv21.html`).
 
 ---
 
 ## 1. Build pipeline & concatenation order
 
-`build.py` reads [`src/index.template.html`](../src/index.template.html), collects `src/css/*.css` and `src/js/*.js` in deterministic lexicographical order, and replaces the single `{{CSS}}` and `{{JS}}` markers to produce `dist/afv20.html`.
+`build.py` reads [`src/index.template.html`](../src/index.template.html), collects `src/css/*.css` and `src/js/*.js` in deterministic lexicographical order, and replaces the single `{{CSS}}` and `{{JS}}` markers to produce `dist/afv21.html`.
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
   css["src/css/01..08-*.css"]
   js["src/js/01..13-*.js"]
   bld["build.py (Python 3 stdlib)"]
-  out["dist/afv20.html (offline single-file)"]
+  out["dist/afv21.html (offline single-file)"]
   qa["build.py QA + tests/qa_full.py + tests/behavioral.mjs"]
 
   tpl --> bld
@@ -83,11 +83,11 @@ All charts and micro-visuals are rendered as pure inline SVG created safely via 
 
 ## 4. Runtime & static QA invariants
 
-`python3 build.py --check` enforces all of the following on the assembled `dist/afv20.html`:
+`python3 build.py --check` enforces all of the following on the assembled `dist/afv21.html`:
 - **Single-file structure:** Exactly 1 `<style>` block and 2 `<script>` blocks (pre-paint theme hint + app code), balanced HTML tags, no duplicate DOM IDs, and no nested interactive elements.
 - **No external runtime surface:** Only `http://www.w3.org/2000/svg` is allowed as a URL; zero inline `on*=` handlers and zero inline `style=` attributes.
 - **Safe DOM & JS hygiene:** Zero `.innerHTML`, `eval()`, or `document.write()`; balanced JS delimiters outside strings/comments/regexes/templates across both the compiled bundle and `tests/behavioral.mjs`.
 - **Zero legacy shims & dead code:** Forbids legacy identifiers (`autoStartRest`, `soundEnabled`, `raw.note`, `needsVersionBump`), checks unused/undefined CSS custom properties, unused CSS classes (excluding dynamic `heat-l0`–`4`), missing `is-*` state modifiers, and potentially dead JS functions.
 - **Storage write boundary:** `localStorage.setItem(` appears exactly once (inside `lsSet`), and `lsSet()` writes only approved key constants (`JOURNAL_KEY`, `NOTE_WAL_KEY`, `LIVE_KEY`, `THEME_HINT_KEY`).
-- **Pre-paint alignment:** Theme script in `<head>` references `anchor.v{SCHEMA_VERSION}.theme`.
+- **Version & pre-paint alignment:** `APP_VERSION` matches `DEFAULT_OUT` (`afv{APP_VERSION}.html`), `<title>`, and the footer; theme script in `<head>` references `anchor.v{SCHEMA_VERSION}.theme`.
 - **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`5`), `extractMeta()`/`extractDay()` schema fields, consumed vs produced `data-*` event-delegation attributes (`29`), WCAG contrast across `152` checks (`34` text pairs incl. hover + `4` non-text `--focus-ring` pairs × Day/Night × color/100% Grayscale; baseline min text `4.89:1`), `14` `360px` mobile/touch rules, percentile/CSV math invariants, and executes `tests/behavioral.mjs` when `node` is on `PATH`.
