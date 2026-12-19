@@ -2,6 +2,16 @@
 
 Notable changes to **Anchor Focus** are recorded here alongside current-state documentation in `docs/`.
 
+## v22 (`afv22`, `SCHEMA_VERSION = 16`) — Notes Toolbar Stability, Storage/Review Bugfixes & Chart Roving Focus
+
+- Bumped `APP_VERSION` from `21` to `22` (`SCHEMA_VERSION` stays `16` — full compatibility with `afv16`–`afv21` IndexedDB stores and JSON backups) across `src/js/01-constants.js`, `src/index.template.html`, `build.py`, `tests/behavioral.mjs`, `tests/qa_full.py`, `AGENTS.md`, `README.md`, `README.txt`, and `docs/*`.
+- **Fixed Notes drawer bottom toolbar vertical expansion (`src/index.template.html`, `src/css/06-notes.css`, `src/css/08-responsive.css`):** Placed `#notes-meta-status` on a dedicated 1-line truncated strip above a non-wrapping `.notes-actions` button row (with `.notes-move-btn` ellipsis cap and coarse-pointer `min-height: 34px`), preventing the toolbar from wrapping onto a second line or shrinking the textarea while typing.
+- **Fixed Day Review stuck `"Saving…"` & skipped blur/Enter flush (`src/js/05-storage.js`, `src/js/12-events.js`):** Added `storage.setStateCommitListener()` and a `reviewDirty` guard so debounced writes transition cleanly to `"Saved"`, `blur`/`Enter` always flush pending changes immediately, read-only mode exits early, and untouched empty blurs still never create phantom day records.
+- **Fixed unreachable IndexedDB self-healing reopen (`src/js/05-storage.js`):** Replaced `hydrated && db` guards with `hydrated && mode === 'idb'` across `saveNote()`, `mutate()`, and `flushEmergencySync()` so `ensureDb()` actually executes after `onclose`/`onversionchange`/`InvalidStateError`.
+- **Fixed read-only Backup Import state overwrite (`src/js/11-actions.js`):** Guarded `applyBackupJsonText()` at function entry when `storage.getMode() === 'readonly'` before parsing, confirming, or mutating live state.
+- **Upgraded Insights SVG keyboard navigation (`src/js/02-utils.js`, `src/js/10-render-insights.js`, `src/js/12-events.js`):** Added shared `setRovingFocus()` with roving `tabindex` (`0` on active bar/cell, `-1` on siblings) and Arrow/`Home`/`End` navigation across the Heatmap (Up/Down ±1d, Left/Right ±7d), 14-Day Baseline, and Study Rhythm charts — collapsing ~116 tab stops down to 3.
+- **Midnight rollover & QA updates (`src/js/06-timer.js`, `tests/behavioral.mjs`, `tests/qa_full.py`):** Reset `viewUi.pinnedBaseKey` and `viewUi.pinnedRhythmKey` in `checkMidnightRollover()`; added behavioral Test #13 and 4 static/UX regression guards in `tests/qa_full.py` (`18/18` mobile/UX checks, `152/152` WCAG checks).
+
 ## v21 (`afv21`, `SCHEMA_VERSION = 16`) — Hardening, Accessibility & CLEER Consolidation
 
 - Bumped `APP_VERSION` from `20` to `21` (`SCHEMA_VERSION` stays `16` — full compatibility with `afv16`–`afv20` IndexedDB stores and JSON backups) across `src/js/01-constants.js`, `src/index.template.html`, `build.py`, `tests/behavioral.mjs`, `tests/qa_full.py`, `AGENTS.md`, `README.md`, and `docs/*`.

@@ -63,7 +63,7 @@ Stop and ask before you:
 - delete, overwrite or move tracked files beyond what the requested change needs;
 - rewrite git history in any form;
 - change repository settings, branch protection, workflows, deployment configuration or release identity;
-- change `APP_VERSION` (`21`), `SCHEMA_VERSION` (`16`), the IndexedDB database/store layout (`anchor_db` v2: `meta`, `goals`, `days`, `notes`), or the `anchor.v16.*` `localStorage` keys (`journal`, `notes.wal`, `live`, `theme`), or break compatibility with existing saved data/backups;
+- change `APP_VERSION` (`22`), `SCHEMA_VERSION` (`16`), the IndexedDB database/store layout (`anchor_db` v2: `meta`, `goals`, `days`, `notes`), or the `anchor.v16.*` `localStorage` keys (`journal`, `notes.wal`, `live`, `theme`), or break compatibility with existing saved data/backups;
 - introduce npm packages, build bundlers, external runtime dependencies, or network URLs beyond the zero-dependency offline single-file `build.py` setup.
 
 ## Data and secrets
@@ -77,12 +77,12 @@ Stop and ask before you:
 
 ## This repository: Anchor Focus
 
-- **Anchor Focus** (`afv21`, `<title>Anchor v21 — Focus & Habit Reset</title>`, `APP_VERSION = 21`, `SCHEMA_VERSION = 16`) compiles modular vanilla HTML/CSS/JS via standard-library Python 3 (`build.py`) into one 100% offline single-file bundle: `dist/afv21.html`.
+- **Anchor Focus** (`afv22`, `<title>Anchor v22 — Focus & Habit Reset</title>`, `APP_VERSION = 22`, `SCHEMA_VERSION = 16`) compiles modular vanilla HTML/CSS/JS via standard-library Python 3 (`build.py`) into one 100% offline single-file bundle: `dist/afv22.html`.
 - Keep zero external URLs (only `http://www.w3.org/2000/svg` is allowed), zero inline `on*=` handlers, zero inline `style=` attributes, zero `.innerHTML` / `eval()` / `document.write()`, and exactly one `localStorage.setItem(` call (inside `lsSet`).
 - Preserve `anchor_db` (IndexedDB v2) and `anchor.v16.*` `localStorage` keys (`anchor.v16.journal`, `anchor.v16.notes.wal`, `anchor.v16.live`, `anchor.v16.theme`), plus compatibility with `afv16`–`afv20` backups.
-- `tests/` contains development-only checks (`tests/behavioral.mjs` and `tests/qa_full.py`). The compiled `dist/afv21.html` must never depend on `tests/` or `docs/`.
+- `tests/` contains development-only checks (`tests/behavioral.mjs` and `tests/qa_full.py`). The compiled `dist/afv22.html` must never depend on `tests/` or `docs/`.
 
-### Current layout map (`afv21`)
+### Current layout map (`afv22`)
 
 | File / directory | Purpose |
 | --- | --- |
@@ -95,7 +95,7 @@ Stop and ask before you:
 | `src/js/11-actions.js`–`13-bootstrap.js` | Modal controller, CSV/JSON/Markdown exports, delegated event wiring, and startup hydration |
 | `tests/behavioral.mjs` | Zero-dependency Node 18+ VM behavioral test harness (12 suites covering schema, validators, floors, logging, Insights, backup/timer guards, CSV neutralization) |
 | `tests/qa_full.py` | Zero-dependency full QA suite (runs `behavioral.mjs`, contract symmetry, `data-*` pairing, WCAG AA Day/Night/Gray, 360px mobile, math invariants) |
-| `dist/afv21.html` | Generated 100% offline single-file app (gitignored) |
+| `dist/afv22.html` | Generated 100% offline single-file app (gitignored) |
 
 ## Validation
 
@@ -112,4 +112,4 @@ node tests/behavioral.mjs
 python3 tests/qa_full.py
 ```
 
-For UI, SVG chart, timer, Notes drawer, or storage changes, also open `dist/afv21.html` in a real browser across **Day**, **Night**, and **Grayscale** themes and mobile (`360px`) / desktop widths, and verify zero console errors, timer start/pause/recovery sprint, manual quick-log and ratings, Notes persistence, CSV/JSON export, and IndexedDB hydration.
+For UI, SVG chart, timer, Notes drawer, or storage changes, also open `dist/afv22.html` in a real browser across **Day**, **Night**, and **Grayscale** themes and mobile (`360px`) / desktop widths, and verify zero console errors, timer start/pause/recovery sprint, manual quick-log and ratings, Notes persistence, CSV/JSON export, and IndexedDB hydration.

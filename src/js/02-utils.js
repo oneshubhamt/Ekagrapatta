@@ -15,6 +15,13 @@ function setActiveTab(elOrId, active, ariaAttr = 'aria-selected') {
   node.setAttribute(ariaAttr, String(active));
   if (ariaAttr === 'aria-selected') node.setAttribute('tabindex', active ? '0' : '-1');
 }
+function setRovingFocus(items, targetIdx, focusTarget = true) {
+  if (!items || items.length === 0) return null;
+  const clamped = Math.max(0, Math.min(items.length - 1, targetIdx));
+  items.forEach((n, i) => n.setAttribute('tabindex', i === clamped ? '0' : '-1'));
+  if (focusTarget) items[clamped].focus();
+  return items[clamped];
+}
 function downloadFile(filename, content, mime) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const a = el('a', { href: url, download: filename });

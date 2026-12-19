@@ -48,6 +48,7 @@ const storage = (() => {
   let noteEpoch = 0;
   let noteWriteFailed = false;
   let onNoteCommitted = null;
+  let onStateCommitted = null;
   const notePending = new Set();
   const noteInFlight = new Set();
   const fallbackDeletedNotes = new Set();
@@ -313,7 +314,9 @@ const storage = (() => {
       const wasReplace = pending.replaceAll;
       pending.meta = pending.goals = pending.replaceAll = false;
       pending.days.clear();
-      return writeJournal(true, wasReplace);
+      const ok = writeJournal(true, wasReplace);
+      if (ok && onStateCommitted) onStateCommitted();
+      return ok;
     }
 
     if (inFlightBusy) return false;
@@ -363,6 +366,7 @@ const storage = (() => {
       if (pending.meta || pending.goals || pending.days.size > 0 || pending.replaceAll) return flushNow();
       if (state.seq === targetSeq) clearJournal();
       if (!hasUncommittedNotes() && !noteWriteFailed) setStatus('Storage: IndexedDB · Journal Standby', false);
+      if (onStateCommitted) onStateCommitted();
       return true;
     } catch (err) {
       resetDbIfClosed(activeDb, err);
@@ -483,14 +487,14 @@ const storage = (() => {
 
     if (immediate) {
       writeNoteWal(false);
-      if (hydrated && db) void flushNotesNow();
+      if (hydrated && mode === 'idb') void flushNotesNow();
     } else {
       if (noteDebounceId !== null) clearTimeout(noteDebounceId);
       noteDebounceId = setTimeout(() => {
         noteDebounceId = null;
         if (notePending.size > 0) {
           writeNoteWal(false);
-          if (hydrated && db) void flushNotesNow();
+          if (hydrated && mode === 'idb') void flushNotesNow();
         }
       }, NOTE_DEBOUNCE_MS);
     }
@@ -529,22 +533,23 @@ const storage = (() => {
     }
 
     if (mode === 'fallback') {
-      writeJournal(true, Boolean(opts.replaceAll));
+      const ok = writeJournal(true, Boolean(opts.replaceAll));
       pending.meta = pending.goals = pending.replaceAll = false;
       pending.days.clear();
+      if (ok && onStateCommitted) onStateCommitted();
       return;
     }
 
     if (opts.immediate) {
       writeJournal(false);
-      if (hydrated && db) void flushNow();
+      if (hydrated && mode === 'idb') void flushNow();
     } else {
       if (debounceId !== null) clearTimeout(debounceId);
       debounceId = setTimeout(() => {
         debounceId = null;
         if (pending.meta || pending.goals || pending.days.size > 0 || pending.replaceAll) {
           writeJournal(false);
-          if (hydrated && db) void flushNow();
+          if (hydrated && mode === 'idb') void flushNow();
         }
       }, 180);
     }
@@ -556,13 +561,13 @@ const storage = (() => {
     if (mode === 'readonly') return;
     if (hasUncommitted()) {
       writeJournal(mode === 'fallback', Boolean(pending.replaceAll || inFlight.replaceAll));
-      if (hydrated && mode === 'idb' && db && !inFlightBusy) void flushNow();
+      if (hydrated && mode === 'idb' && !inFlightBusy) void flushNow();
     }
     if (pending.replaceAll || inFlight.replaceAll) {
       writeNoteWal(true, true);
     } else if (hasUncommittedNotes() || noteReplaceAllPending) {
       writeNoteWal(mode === 'fallback' || noteReplaceAllPending, noteReplaceAllPending);
-      if (hydrated && mode === 'idb' && db && !noteInFlightBusy) void flushNotesNow();
+      if (hydrated && mode === 'idb' && !noteInFlightBusy) void flushNotesNow();
     }
   }
 
@@ -736,7 +741,8 @@ const storage = (() => {
     getMode: () => mode,
     isNotePending: (k) => notePending.has(k) || noteInFlight.has(k),
     isNoteWriteFailed: () => noteWriteFailed,
-    setNoteCommitListener: (fn) => { onNoteCommitted = fn; }
+    setNoteCommitListener: (fn) => { onNoteCommitted = fn; },
+    setStateCommitListener: (fn) => { onStateCommitted = fn; }
   };
 })();
 

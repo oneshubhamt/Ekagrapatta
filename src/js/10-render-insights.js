@@ -140,10 +140,13 @@ function updateHeatmapSelection(key) {
     n.classList.remove('heat-selected');
     n.setAttribute('aria-pressed', 'false');
   });
-  const selCell = wrap.querySelector(`[data-heat-key="${key}"]`);
-  if (selCell) {
+  const cells = Array.from(wrap.querySelectorAll('[data-heat-key]'));
+  const selIdx = cells.findIndex((n) => n.dataset.heatKey === key);
+  if (selIdx >= 0) {
+    const selCell = cells[selIdx];
     selCell.classList.add('heat-selected');
     selCell.setAttribute('aria-pressed', 'true');
+    setRovingFocus(cells, selIdx, false);
   }
   renderDayInspector(key);
 }
@@ -189,6 +192,10 @@ function renderHeatmapSvg(data) {
     }, lbl));
   }
 
+  const focusHeatKey = (viewUi.selectedHeatKey && lastHeatmapMap.has(viewUi.selectedHeatKey))
+    ? viewUi.selectedHeatKey
+    : days[days.length - 1].key;
+
   // Month labels: only mark a month as labeled once rendered (prevents dropping adjacent months like Oct)
   let lastLabeledMonth = '';
   let lastLabelCol = -3;
@@ -214,7 +221,7 @@ function renderHeatmapSvg(data) {
       rx: 2.5,
       ry: 2.5,
       role: 'button',
-      tabindex: '0',
+      tabindex: d.key === focusHeatKey ? '0' : '-1',
       'aria-label': summary,
       'aria-pressed': String(isSelected),
       class: cls,
@@ -345,7 +352,7 @@ function renderTimeOfDaySvg(data) {
       const focusLbl = `${b.span}: ${b.focus} steady focus block(s)${b.avgRating !== null ? ` · avg focus ${b.avgRating}/5` : ''}`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yF.toFixed(1), width: barW, height: Math.min(plotH, drawnFocusH).toFixed(1),
-        rx: 2.5, role: 'button', tabindex: '0', 'aria-label': focusLbl,
+        rx: 2.5, role: 'button', tabindex: '-1', 'aria-label': focusLbl,
         class: 'svg-bar-focus svg-hit', 'data-tod-idx': String(b.idx)
       }, svgEl('title', null, focusLbl)));
     }
@@ -356,7 +363,7 @@ function renderTimeOfDaySvg(data) {
       const recLbl = `${b.span}: ${b.recovery} recovery sprint(s)`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yR.toFixed(1), width: barW, height: hR.toFixed(1),
-        rx: 2.5, role: 'button', tabindex: '0', 'aria-label': recLbl,
+        rx: 2.5, role: 'button', tabindex: '-1', 'aria-label': recLbl,
         class: 'svg-bar-recovery svg-hit', 'data-tod-idx': String(b.idx)
       }, svgEl('title', null, recLbl)));
     }
@@ -374,6 +381,10 @@ function renderTimeOfDaySvg(data) {
   defaultRhythmReadout = formatHourBucketReadout(defBucket);
   const pinnedH = viewUi.pinnedRhythmKey ? lastHourMap.get(viewUi.pinnedRhythmKey) : null;
   readout.textContent = pinnedH ? formatHourBucketReadout(pinnedH) : defaultRhythmReadout;
+  const todBars = Array.from(svg.querySelectorAll('[data-tod-idx]'));
+  const activeTodKey = pinnedH ? String(pinnedH.idx) : String(defBucket.idx);
+  const todIdx = todBars.findIndex((n) => n.dataset.todIdx === activeTodKey);
+  setRovingFocus(todBars, todIdx >= 0 ? todIdx : todBars.length - 1, false);
 
   const notes = [];
   if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'block' : 'blocks'}).`);
@@ -446,7 +457,7 @@ function renderWeekdayRhythmSvg(data) {
       const wdLbl = `${w.name}: avg ${formatDurationCompact(w.avgMinutes)}/d · ${w.avgBlocks} blk/d (floor ${w.configuredFloor})`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: y.toFixed(1), width: barW, height: Math.min(plotH, h).toFixed(1),
-        rx: 3, role: 'button', tabindex: '0', 'aria-label': wdLbl,
+        rx: 3, role: 'button', tabindex: '-1', 'aria-label': wdLbl,
         class: cls, 'data-wd-key': w.key
       }, svgEl('title', null, wdLbl)));
     }
@@ -465,6 +476,10 @@ function renderWeekdayRhythmSvg(data) {
   defaultRhythmReadout = formatWeekdayReadout(bestWd);
   const pinnedW = viewUi.pinnedRhythmKey ? lastWeekdayMap.get(viewUi.pinnedRhythmKey) : null;
   readout.textContent = pinnedW ? formatWeekdayReadout(pinnedW) : defaultRhythmReadout;
+  const wdBars = Array.from(svg.querySelectorAll('[data-wd-key]'));
+  const activeWdKey = pinnedW ? pinnedW.key : bestWd.key;
+  const wdIdx = wdBars.findIndex((n) => n.dataset.wdKey === activeWdKey);
+  setRovingFocus(wdBars, wdIdx >= 0 ? wdIdx : wdBars.length - 1, false);
 
   callout.hidden = !bestWd;
   if (bestWd && dipWd && bestWd.key !== dipWd.key && activeWds.length >= 2) {
@@ -601,7 +616,7 @@ function renderWeeklyBaseline(data) {
       const baseLbl = formatBaselineDaySummary(d);
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: y.toFixed(1), width: barW, height: Math.min(plotH, h).toFixed(1),
-        rx: 2.5, role: 'button', tabindex: '0', 'aria-label': baseLbl,
+        rx: 2.5, role: 'button', tabindex: '-1', 'aria-label': baseLbl,
         class: cls, 'data-base-key': d.key
       }, svgEl('title', null, baseLbl)));
     }
@@ -622,6 +637,9 @@ function renderWeeklyBaseline(data) {
   defaultBaselineReadout = formatBaselineDaySummary(last14Days[last14Days.length - 1]);
   const pinnedB = viewUi.pinnedBaseKey ? lastBaselineMap.get(viewUi.pinnedBaseKey) : null;
   readout.textContent = pinnedB ? formatBaselineDaySummary(pinnedB) : defaultBaselineReadout;
+  const baseBars = Array.from(svg.querySelectorAll('[data-base-key]'));
+  const baseIdx = pinnedB ? baseBars.findIndex((n) => n.dataset.baseKey === pinnedB.key) : baseBars.length - 1;
+  setRovingFocus(baseBars, baseIdx >= 0 ? baseIdx : baseBars.length - 1, false);
 
   callout.hidden = false;
   if (!usualBand.ready) {

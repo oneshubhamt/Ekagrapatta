@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Anchor v21 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * Anchor v22 — Zero-Dependency Behavioral Test Harness (Node 18+)
  * ----------------------------------------------------------------
- * Loads the compiled dist/afv21.html app script inside an isolated vm context
+ * Loads the compiled dist/afv22.html app script inside an isolated vm context
  * with minimal DOM/localStorage mocks and verifies core runtime behaviors:
  *   - Clean v16 schema sanitization & weekday floor templates
  *   - Focus & manual block logging (active domain resolution, sorting, ratings)
@@ -18,11 +18,11 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const htmlPath = path.resolve(__dirname, '..', 'dist', 'afv21.html');
+const htmlPath = path.resolve(__dirname, '..', 'dist', 'afv22.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/afv21.html');
+assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/afv22.html');
 const appScript = scriptMatches[1][1];
 
 const bootMarker = 'wireEvents();';
@@ -36,7 +36,7 @@ const coreCode = appScript.slice(0, bootIdx) + `
     getFloorForDate, getDayReadOnly, ensureDay, getActiveGoal, getActiveDomain,
     computePercentile, buildLedgerDays, computeInsights,
     extractMeta, extractDay, formatCsvCell, buildCsvExport, hasAnchorBackupSignature,
-    logFocusBlock, adjustFloor, stepWeekdayFloor, resetWeekdayFloors,
+    logFocusBlock, adjustFloor, stepWeekdayFloor, resetWeekdayFloors, checkMidnightRollover, viewUi, setRovingFocus,
     timer, resetTimer, restoreLiveTimer, readLiveAnchor, writeLiveAnchor,
     getState: () => state,
     setState: (s) => { state = s; },
@@ -110,8 +110,8 @@ function test(name, fn) {
   passed += 1;
 }
 
-test('1. Version lock: APP_VERSION=21, SCHEMA_VERSION=16', () => {
-  assert.equal(A.APP_VERSION, 21);
+test('1. Version lock: APP_VERSION=22, SCHEMA_VERSION=16', () => {
+  assert.equal(A.APP_VERSION, 22);
   assert.equal(A.SCHEMA_VERSION, 16);
 });
 
@@ -376,6 +376,30 @@ test('12. Pass 1 backup signature, timer phase reset, and live anchor guards', (
   assert.equal(A.timer.restPreviewOpen, false);
   assert.equal(A.timer.restDone, false);
   assert.equal(A.timer.startedDateKey, null);
+});
+
+test('13. afv22 fixes: midnight rollover clears chart pins & roving focus helper', () => {
+  A.viewUi.selectedHeatKey = '2026-12-18';
+  A.viewUi.pinnedBaseKey = '2026-12-18';
+  A.viewUi.pinnedRhythmKey = '4';
+  A.setActiveDateKey('2020-01-01');
+  A.checkMidnightRollover();
+  assert.equal(A.viewUi.selectedHeatKey, null);
+  assert.equal(A.viewUi.pinnedBaseKey, null);
+  assert.equal(A.viewUi.pinnedRhythmKey, null);
+
+  const tabs = [makeEl('a'), makeEl('b'), makeEl('c')];
+  const attrs = tabs.map((t) => {
+    const map = {};
+    t.setAttribute = (k, v) => { map[k] = v; };
+    t.focus = () => { map._focused = true; };
+    return map;
+  });
+  A.setRovingFocus(tabs, 99, true);
+  assert.equal(attrs[0].tabindex, '-1');
+  assert.equal(attrs[1].tabindex, '-1');
+  assert.equal(attrs[2].tabindex, '0');
+  assert.equal(attrs[2]._focused, true);
 });
 
 console.log(`Behavioral JS tests passed: ${passed}/${passed}`);

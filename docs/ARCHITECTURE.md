@@ -1,12 +1,12 @@
 # Architecture
 
-**Anchor Focus** (`afv21`) uses a zero-dependency modular vanilla HTML/CSS/JS source tree compiled by a standard-library Python 3 script ([`build.py`](../build.py)) into one 100% offline single-file HTML bundle (`dist/afv21.html`).
+**Anchor Focus** (`afv22`) uses a zero-dependency modular vanilla HTML/CSS/JS source tree compiled by a standard-library Python 3 script ([`build.py`](../build.py)) into one 100% offline single-file HTML bundle (`dist/afv22.html`).
 
 ---
 
 ## 1. Build pipeline & concatenation order
 
-`build.py` reads [`src/index.template.html`](../src/index.template.html), collects `src/css/*.css` and `src/js/*.js` in deterministic lexicographical order, and replaces the single `{{CSS}}` and `{{JS}}` markers to produce `dist/afv21.html`.
+`build.py` reads [`src/index.template.html`](../src/index.template.html), collects `src/css/*.css` and `src/js/*.js` in deterministic lexicographical order, and replaces the single `{{CSS}}` and `{{JS}}` markers to produce `dist/afv22.html`.
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
   css["src/css/01..08-*.css"]
   js["src/js/01..13-*.js"]
   bld["build.py (Python 3 stdlib)"]
-  out["dist/afv21.html (offline single-file)"]
+  out["dist/afv22.html (offline single-file)"]
   qa["build.py QA + tests/qa_full.py + tests/behavioral.mjs"]
 
   tpl --> bld
@@ -83,7 +83,7 @@ All charts and micro-visuals are rendered as pure inline SVG created safely via 
 
 ## 4. Runtime & static QA invariants
 
-`python3 build.py --check` enforces all of the following on the assembled `dist/afv21.html`:
+`python3 build.py --check` enforces all of the following on the assembled `dist/afv22.html`:
 - **Single-file structure:** Exactly 1 `<style>` block and 2 `<script>` blocks (pre-paint theme hint + app code), balanced HTML tags, no duplicate DOM IDs, and no nested interactive elements.
 - **No external runtime surface:** Only `http://www.w3.org/2000/svg` is allowed as a URL; zero inline `on*=` handlers and zero inline `style=` attributes.
 - **Safe DOM & JS hygiene:** Zero `.innerHTML`, `eval()`, or `document.write()`; balanced JS delimiters outside strings/comments/regexes/templates across both the compiled bundle and `tests/behavioral.mjs`.

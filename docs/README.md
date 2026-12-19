@@ -8,7 +8,7 @@ Documentation is organized by enduring system concern rather than session histor
 | [Data and storage](DATA_AND_STORAGE.md) | IndexedDB (`anchor_db` v2) stores, lean `localStorage` WAL keys (`anchor.v16.*`), state sanitization, backups, and CSV/Markdown exports. |
 | [Product plan & notes](PLAN.md) | Repository baseline status, observed architecture notes, and candidate future maintenance scope. |
 
-Repository-level operational documents live at the root: [`README.md`](../README.md), [`README.txt`](../README.txt) (original `afv20` notes), [`AGENTS.md`](../AGENTS.md), [`CLAUDE.md`](../CLAUDE.md), and [`CHANGELOG.md`](../CHANGELOG.md).
+Repository-level operational documents live at the root: [`README.md`](../README.md), [`README.txt`](../README.txt) (portable release notes), [`AGENTS.md`](../AGENTS.md), [`CLAUDE.md`](../CLAUDE.md), and [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Documentation & versioning rule
 

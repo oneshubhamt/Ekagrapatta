@@ -70,20 +70,45 @@ function wireEvents() {
     if (pin) viewUi.pinnedBaseKey = key;
     byId('ins-baseline-readout').textContent = txt;
   };
-  const restoreBaselineReadout = () => {
+  const restoreBaselineReadout = (ev) => {
+    if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-baseline-wrap').contains(ev.relatedTarget)) return;
     const txt = (viewUi.pinnedBaseKey && formatBaseReadout(viewUi.pinnedBaseKey)) || defaultBaselineReadout;
     if (txt) byId('ins-baseline-readout').textContent = txt;
   };
-  onClick('ins-baseline-wrap', (ev) => syncBaselineBar(ev, true));
+  const handleLinearChartKey = (wrapId, selector, ev, onActivate) => {
+    const item = ev.target.closest(selector);
+    if (!item) return;
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      onActivate(ev);
+      return;
+    }
+    const items = Array.from(byId(wrapId).querySelectorAll(selector));
+    const idx = items.indexOf(item);
+    if (idx < 0) return;
+    let nextIdx = null;
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') nextIdx = idx - 1;
+    else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') nextIdx = idx + 1;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = items.length - 1;
+    if (nextIdx !== null) {
+      ev.preventDefault();
+      setRovingFocus(items, nextIdx, true);
+    }
+  };
+  onClick('ins-baseline-wrap', (ev) => {
+    const bar = ev.target.closest('[data-base-key]');
+    if (!bar) return;
+    const bars = Array.from(byId('ins-baseline-wrap').querySelectorAll('[data-base-key]'));
+    setRovingFocus(bars, bars.indexOf(bar), false);
+    syncBaselineBar(ev, true);
+  });
   byId('ins-baseline-wrap').addEventListener('mouseover', (ev) => syncBaselineBar(ev, false));
   byId('ins-baseline-wrap').addEventListener('focusin', (ev) => syncBaselineBar(ev, false));
   byId('ins-baseline-wrap').addEventListener('mouseleave', restoreBaselineReadout);
   byId('ins-baseline-wrap').addEventListener('focusout', restoreBaselineReadout);
   byId('ins-baseline-wrap').addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (!ev.target.closest('[data-base-key]')) return;
-    ev.preventDefault();
-    syncBaselineBar(ev, true);
+    handleLinearChartKey('ins-baseline-wrap', '[data-base-key]', ev, (e) => syncBaselineBar(e, true));
   });
 
   const formatRhythmReadout = (elTarget) => {
@@ -105,7 +130,8 @@ function wireEvents() {
     if (pin) viewUi.pinnedRhythmKey = res.key;
     byId('ins-tod-readout').textContent = res.text;
   };
-  const restoreRhythmReadout = () => {
+  const restoreRhythmReadout = (ev) => {
+    if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-tod-wrap').contains(ev.relatedTarget)) return;
     let txt = defaultRhythmReadout;
     if (viewUi.pinnedRhythmKey) {
       const b = lastHourMap.get(viewUi.pinnedRhythmKey);
@@ -115,16 +141,19 @@ function wireEvents() {
     }
     if (txt) byId('ins-tod-readout').textContent = txt;
   };
-  onClick('ins-tod-wrap', (ev) => syncRhythmBar(ev, true));
+  onClick('ins-tod-wrap', (ev) => {
+    const bar = ev.target.closest('[data-tod-idx], [data-wd-key]');
+    if (!bar) return;
+    const bars = Array.from(byId('ins-tod-wrap').querySelectorAll('[data-tod-idx], [data-wd-key]'));
+    setRovingFocus(bars, bars.indexOf(bar), false);
+    syncRhythmBar(ev, true);
+  });
   byId('ins-tod-wrap').addEventListener('mouseover', (ev) => syncRhythmBar(ev, false));
   byId('ins-tod-wrap').addEventListener('focusin', (ev) => syncRhythmBar(ev, false));
   byId('ins-tod-wrap').addEventListener('mouseleave', restoreRhythmReadout);
   byId('ins-tod-wrap').addEventListener('focusout', restoreRhythmReadout);
   byId('ins-tod-wrap').addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (!ev.target.closest('[data-tod-idx], [data-wd-key]')) return;
-    ev.preventDefault();
-    syncRhythmBar(ev, true);
+    handleLinearChartKey('ins-tod-wrap', '[data-tod-idx], [data-wd-key]', ev, (e) => syncRhythmBar(e, true));
   });
 
   onClick('ins-heat-30', () => {
@@ -142,7 +171,8 @@ function wireEvents() {
     viewUi.inspTab = 'day';
     updateHeatmapSelection(viewUi.selectedHeatKey);
   };
-  const restoreHeatReadout = () => {
+  const restoreHeatReadout = (ev) => {
+    if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-heatmap-wrap').contains(ev.relatedTarget)) return;
     const picked = (viewUi.selectedHeatKey && lastHeatmapMap.get(viewUi.selectedHeatKey))
       || lastHeatmapMap.get(activeDateKey);
     if (picked) byId('ins-heat-readout').textContent = formatHeatDaySummary(picked);
@@ -152,11 +182,27 @@ function wireEvents() {
     if (cell) selectHeatCell(cell);
   });
   byId('ins-heatmap-wrap').addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
     const cell = ev.target.closest('[data-heat-key]');
     if (!cell) return;
-    ev.preventDefault();
-    selectHeatCell(cell);
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      selectHeatCell(cell);
+      return;
+    }
+    const cells = Array.from(byId('ins-heatmap-wrap').querySelectorAll('[data-heat-key]'));
+    const idx = cells.indexOf(cell);
+    if (idx < 0) return;
+    let nextIdx = null;
+    if (ev.key === 'ArrowUp') nextIdx = idx - 1;
+    else if (ev.key === 'ArrowDown') nextIdx = idx + 1;
+    else if (ev.key === 'ArrowLeft') nextIdx = idx - 7;
+    else if (ev.key === 'ArrowRight') nextIdx = idx + 7;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = cells.length - 1;
+    if (nextIdx !== null) {
+      ev.preventDefault();
+      setRovingFocus(cells, nextIdx, true);
+    }
   });
   const previewHeatCell = (ev) => {
     const cell = ev.target.closest('[data-heat-key]');
@@ -783,16 +829,26 @@ function wireEvents() {
 
   const dayRevInp = byId('input-day-review');
   let reviewDateKey = null;
+  let reviewDirty = false;
+  storage.setStateCommitListener(() => {
+    if (!reviewDirty) return;
+    reviewDirty = false;
+    const val = dayRevInp.value.trim().slice(0, 200);
+    byId('day-review-status').textContent = val ? 'Saved' : '';
+  });
   const saveDayReview = (immediate) => {
+    if (storage.getMode() === 'readonly') return;
     const key = reviewDateKey || getActiveDateKey();
     const val = dayRevInp.value.trim().slice(0, 200);
-    if ((state.days[key]?.review || '') === val) return;
+    const prev = state.days[key]?.review || '';
+    if (prev === val && !(immediate && reviewDirty)) return;
+    reviewDirty = !immediate;
     storage.mutate(() => { ensureDay(state, key).review = val; }, { meta: false, dayKey: key, immediate });
     byId('day-review-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
   };
   dayRevInp.addEventListener('focus', () => { reviewDateKey = getActiveDateKey(); });
   dayRevInp.addEventListener('input', () => saveDayReview(false));
-  dayRevInp.addEventListener('blur', () => { saveDayReview(true); reviewDateKey = null; });
+  dayRevInp.addEventListener('blur', () => { saveDayReview(true); reviewDateKey = null; reviewDirty = false; });
   dayRevInp.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveDayReview(true); ev.target.blur(); }
   });

@@ -1,7 +1,7 @@
 /* =========================================================================
- * 1. CONSTANTS & DEFAULTS (Clean v16 Schema / App v21 — Zero Migration Shims)
+ * 1. CONSTANTS & DEFAULTS (Clean v16 Schema / App v22 — Zero Migration Shims)
  * ========================================================================= */
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 const SCHEMA_VERSION = 16;
 const IDB_NAME = 'anchor_db';
 const IDB_VERSION = 2;

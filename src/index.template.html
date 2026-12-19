@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta id="meta-apple-bar" name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Anchor">
-<title>Anchor v21 — Focus &amp; Habit Reset</title>
+<title>Anchor v22 — Focus &amp; Habit Reset</title>
 <script>
 (() => {
   let hint = null;
@@ -691,7 +691,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="storage-status-text">Storage: Connecting IndexedDB…</span>
         </span>
-        <span>Anchor v21 · Offline<span class="shortcuts-hint"> · <strong>Space</strong> Play, <strong>R</strong> Reset, <strong>F</strong> Focus, <strong>N</strong> Notes, <strong>Esc</strong> Close</span></span>
+        <span>Anchor v22 · Offline<span class="shortcuts-hint"> · <strong>Space</strong> Play, <strong>R</strong> Reset, <strong>F</strong> Focus, <strong>N</strong> Notes, <strong>Esc</strong> Close</span></span>
       </div>
       <div class="footer-actions row-wrap">
         <div class="action-cluster" role="group" aria-label="Backup and Export Actions">
@@ -870,15 +870,13 @@
 
       <textarea id="notes-textarea" class="notes-editor" maxlength="50000" spellcheck="true" aria-label="Note content" placeholder="Park stray thoughts, urges, formulas, or to-dos here — stay in your block."></textarea>
 
-      <div class="notes-foot col gap-sm">
-        <div class="between-wrap gap-xs">
-          <span id="notes-meta-status" class="notes-status mono">Empty</span>
-          <div class="row-wrap gap-xs">
-            <button id="btn-notes-stamp" type="button" class="btn-ghost btn-xs" title="Insert [HH:MM] timestamp at cursor">+ Time</button>
-            <button id="btn-notes-move" type="button" class="btn-sage-soft btn-xs" title="Append highlighted text (or entire Scratchpad) to active Domain Note">→ Domain Note</button>
-            <button id="btn-notes-export-md" type="button" class="btn-xs" title="Download current note as Markdown (.md)">Export .md</button>
-            <button id="btn-notes-export-all-md" type="button" class="btn-ghost btn-xs" hidden title="Download Scratchpad and all Domain Notes as one Markdown file">All .md</button>
-          </div>
+      <div class="notes-foot col">
+        <span id="notes-meta-status" class="notes-status mono">Empty</span>
+        <div class="notes-actions row gap-xs">
+          <button id="btn-notes-stamp" type="button" class="btn-ghost btn-xs" title="Insert [HH:MM] timestamp at cursor">+ Time</button>
+          <button id="btn-notes-move" type="button" class="btn-sage-soft btn-xs notes-move-btn" title="Append highlighted text (or entire Scratchpad) to active Domain Note">→ Domain Note</button>
+          <button id="btn-notes-export-md" type="button" class="btn-xs" title="Download current note as Markdown (.md)">Export .md</button>
+          <button id="btn-notes-export-all-md" type="button" class="btn-ghost btn-xs" hidden title="Download Scratchpad and all Domain Notes as one Markdown file">All .md</button>
         </div>
       </div>
     </aside>

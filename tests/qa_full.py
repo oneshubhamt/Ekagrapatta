@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Anchor v21 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Anchor v22 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "afv21.html"
+DIST_HTML = ROOT / "dist" / "afv22.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 
@@ -252,6 +252,10 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Focus Mode desktop topbar stays right-aligned", "body.is-focus-mode .topbar-inner { grid-template-columns: 1fr auto; }" in html_text),
         ("Mobile Focus Mode button has aria-label", 'id="btn-focus-mode"' in html_text and 'aria-label="Distraction-Free Focus Mode (F)"' in html_text),
         ("Native-scale heatmap + inspector stack on <=959px", ".heat-layout { grid-template-columns: 1fr; }" in resp_css and "width: auto; max-width: none" in html_text),
+        ("Notes footer never wraps vertically while typing", ".notes-actions {" in html_text and "flex-wrap: nowrap" in html_text and "notes-move-btn" in html_text),
+        ("Insights SVG charts use roving tabindex", "function setRovingFocus(" in app_js and "tabindex: d.key === focusHeatKey ? '0' : '-1'" in app_js),
+        ("IndexedDB reopen ensureDb() is reachable on flush", "if (hydrated && db)" not in app_js and "hydrated && mode === 'idb' && db" not in app_js),
+        ("Read-only backup import bails out before confirm/mutate", "if (storage.getMode() === 'readonly')" in extract_js_function_body(app_js, "applyBackupJsonText")),
     ]
     for label, ok in mobile_checks:
         if not ok:

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Anchor v21 — Zero-Dependency Modular Single-File Builder
+Anchor v22 — Zero-Dependency Modular Single-File Builder
 --------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
-lexicographical order into a single, 100% offline portable dist/afv21.html.
+lexicographical order into a single, 100% offline portable dist/afv22.html.
 
 Usage:
-  python3 build.py                   # Build dist/afv21.html
+  python3 build.py                   # Build dist/afv22.html
   python3 build.py --check           # Build + run full CLEER static QA suite
   python3 build.py --out path.html   # Custom output path
 """
@@ -27,7 +27,7 @@ SRC_DIR = ROOT / "src"
 TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
-DEFAULT_OUT = ROOT / "dist" / "afv21.html"
+DEFAULT_OUT = ROOT / "dist" / "afv22.html"
 
 VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -598,8 +598,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file Anchor v21 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/afv21.html)")
+    ap = argparse.ArgumentParser(description="Build single-file Anchor v22 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/afv22.html)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static QA verification after build")
     args = ap.parse_args(argv)
 

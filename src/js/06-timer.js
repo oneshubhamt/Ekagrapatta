@@ -94,6 +94,8 @@ function checkMidnightRollover() {
   if (nowKey !== activeDateKey) {
     activeDateKey = nowKey;
     viewUi.selectedHeatKey = null;
+    viewUi.pinnedBaseKey = null;
+    viewUi.pinnedRhythmKey = null;
     viewUi.confirmDeleteSessionKey = null;
     viewUi.ratingSessionKey = null;
     renderAll();

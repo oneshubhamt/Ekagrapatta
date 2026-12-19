@@ -468,6 +468,10 @@ function hasAnchorBackupSignature(parsed) {
 }
 
 function applyBackupJsonText(rawText) {
+  if (storage.getMode() === 'readonly') {
+    showToast('Storage is read-only — cannot import backup into an older app version.');
+    return false;
+  }
   const trimmed = String(rawText || '').trim();
   if (!trimmed) {
     showToast('Paste a JSON backup first.');
@@ -517,9 +521,7 @@ function applyBackupJsonText(rawText) {
     const storageMode = storage.getMode();
     showToast(storageMode === 'idb'
       ? 'Backup imported into IndexedDB.'
-      : (storageMode === 'readonly'
-          ? 'Storage is read-only — backup was not saved.'
-          : 'Backup imported into emergency journal.'));
+      : 'Backup imported into emergency journal.');
     return true;
   } catch (_err) {
     showToast('Invalid JSON backup payload.');

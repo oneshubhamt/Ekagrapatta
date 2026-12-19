@@ -23,6 +23,7 @@
   .pref-btn { width: 34px; height: 34px; }
   .posture-seg-btn { min-height: 38px; }
   .btn-xs { min-height: 34px; padding: 5px 10px; font-size: 12px; }
+  .notes-actions { min-height: 34px; }
   .cluster-btn { min-height: 34px; padding: 6px 10px; font-size: 12px; }
   .modal-close { min-width: 40px; min-height: 40px; display: grid; place-items: center; }
   .btn-log-del { min-width: 34px; min-height: 34px; display: grid; place-items: center; }
