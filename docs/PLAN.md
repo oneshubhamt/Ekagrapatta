@@ -27,9 +27,15 @@
 - Fixed Goal Manager focus/sync/delete-toast gaps, `ev.repeat`/`isContentEditable` shortcut guards, Manual Log integer & future-time validation, dynamic nudge button labels/bounds, active-goal `domListBlocks >= 4`, heatmap month-label padding & `90d->30d` selection cleanup, pinned Baseline/Rhythm readouts, orphan note search hits & archived domain `<option>`, `insertScratchStamp()` overflow guard, drawer search hide on close, and Day Review `Saving…`/`Saved` status.
 - Note on **M18**: Kept `adjustFloor()` pruning matching weekday overrides to preserve existing `tests/behavioral.mjs` Test #8 contract.
 
+## Pass 3 completed (tooling hardening & CLEER consolidation)
+
+- Hardened `build.py` (full token-aware `check_js_delimiters()`, `strip_js_comments()`, `AuditHTMLParser._audit_attrs()`, all-script `localStorage.setItem` guard, CSS comment stripping, bounded `is-*` modifier check, comment-stripped dead-function scan) and `tests/qa_full.py` (`timeout=30`, `DialogIDParser`, brace-matching `extract_js_function_body()`, `152` WCAG checks including hover and `--focus-ring`, `14/14` mobile checks, non-stripping percentile check).
+- Consolidated shared helpers (`isValidRating`, `resolveSessionLabels`, `countActiveFriction`, `getDayFloor`, `resetNotesSearch`, `formatHourBucketReadout`, `formatWeekdayReadout`, `renderDayViews`), replaced 5 modal backdrop listeners with a `MODAL_IDS` loop, cached unchanged `renderClockTick()` text/title writes, short-circuited non-empty note scans, removed verified redundant code/attributes, and merged shared `.badge-terra, .badge-sage` CSS rules (`dist/afv20.html`: `356,698 B` → `355,285 B`).
+- Ran headless Chrome `--dump-dom` smoke render on `dist/afv20.html` (zero JS errors, Goal Strip and `role="tabpanel"` rendered). Full interactive manual QA across Day, Night, Grayscale, `360px` mobile, and IndexedDB reload remains recommended for periodic verification.
+
 ## Optional future maintenance scope (not yet executed)
 
-- **Pass 3:** `build.py` lexer / `tests/qa_full.py` hardening, CLEER JS/CSS consolidation, dead-code removal, and real-browser QA across Day, Night, Grayscale, `360px` mobile, and desktop.
+- Expand interactive/automated browser QA (Day/Night/Grayscale visual screenshots, `360px` mobile check, IndexedDB reload persistence, backup import round-trip).
 - Run periodic real-browser QA checks on `dist/afv20.html` across desktop and mobile (`360px`) viewports (Day, Night, Grayscale, offline `file://` hydration).
 - Only consider migrating to ES modules, TypeScript, or PWA packaging if the owner explicitly decides to trade away the zero-dependency single-file `build.py` design.
 

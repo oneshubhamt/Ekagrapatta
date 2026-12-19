@@ -35,6 +35,9 @@ function formatBaselineDaySummary(d) {
   return `${formatDateNice(d.key, true)} · ${formatDurationCompact(d.minutes)} · ${d.blocks}/${d.floor} blocks (${st})`;
 }
 
+const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
+const formatWeekdayReadout = (w) => `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged`;
+
 let lastHeatmapMap = new Map();
 let lastBaselineMap = new Map();
 let lastHourMap = new Map();
@@ -78,23 +81,20 @@ function renderDayInspector(selectedKey) {
   }
 
   const key = (selectedKey && (lastHeatmapMap.has(selectedKey) || Boolean(state.days[selectedKey]))) ? selectedKey : activeDateKey;
-  const rawRec = state.days[key] || null;
-  const fallbackFloor = rawRec ? (rawRec.floor || getFloorForDate(state, key)) : getFloorForDate(state, key);
-  const fallbackBlocks = rawRec ? (rawRec.blocks || 0) : 0;
-  const fallbackSess = Array.isArray(rawRec?.sessions) ? rawRec.sessions : [];
-  const fallbackRated = fallbackSess.filter((sess) => typeof sess.rating === 'number' && sess.rating >= 1 && sess.rating <= 5);
+  const rec = state.days[key] || null;
+  const fallbackFloor = rec ? (rec.floor || getFloorForDate(state, key)) : getFloorForDate(state, key);
+  const fallbackBlocks = rec ? (rec.blocks || 0) : 0;
+  const sessions = Array.isArray(rec?.sessions) ? rec.sessions : [];
+  const fallbackRated = sessions.filter((sess) => isValidRating(sess.rating));
   const d = lastHeatmapMap.get(key) || {
-    key, blocks: fallbackBlocks, floor: fallbackFloor, minutes: rawRec ? (rawRec.focusMinutes || 0) : 0,
-    floorMet: Boolean(rawRec && fallbackFloor > 0 && fallbackBlocks >= fallbackFloor),
-    napFree: rawRec ? rawRec.napFree !== false : null,
-    recoveryWins: rawRec ? (rawRec.recoveryWins || 0) : 0,
+    key, blocks: fallbackBlocks, floor: fallbackFloor, minutes: rec ? (rec.focusMinutes || 0) : 0,
+    floorMet: Boolean(rec && fallbackFloor > 0 && fallbackBlocks >= fallbackFloor),
+    napFree: rec ? rec.napFree !== false : null,
+    recoveryWins: rec ? (rec.recoveryWins || 0) : 0,
     avgRating: fallbackRated.length > 0 ? Math.round((fallbackRated.reduce((a, b) => a + b.rating, 0) / fallbackRated.length) * 10) / 10 : null,
-    review: rawRec ? (rawRec.review || '') : ''
+    review: rec ? (rec.review || '') : ''
   };
   titleEl.textContent = formatDateNice(d.key, true);
-
-  const rec = state.days[d.key] || null;
-  const sessions = Array.isArray(rec?.sessions) ? rec.sessions : [];
   const napBadge = d.napFree === null ? null : el('span', { className: 'tag-pill' + (d.napFree ? ' tag-domain' : '') }, d.napFree ? 'Nap-Free' : 'Nap Taken');
 
   const metaRow = el('div', { className: 'row-wrap gap-xs insp-head-meta' },
@@ -112,10 +112,9 @@ function renderDayInspector(selectedKey) {
     parts.push(el('div', { className: 'ins-empty' }, 'No focus sessions recorded on this day.'));
   } else {
     parts.push(el('div', { className: 'insp-sess-list col' }, ...sessions.map((s) => {
-      const liveGoal = s.goalId ? findGoalById(s.goalId) : null;
-      const liveDom = (s.goalId && s.domainId) ? findDomainById(s.goalId, s.domainId) : null;
-      const dName = liveDom ? liveDom.name : (s.domainName || 'Core Focus');
-      const gName = liveGoal ? liveGoal.name : (s.goalName || 'Focus');
+      const labels = resolveSessionLabels(s);
+      const dName = labels.domainName;
+      const gName = labels.goalName;
       const title = s.intent || dName;
       return el('div', { className: 'insp-sess-row between' },
         el('div', { className: 'min-w-0 flex-1' },
@@ -123,7 +122,7 @@ function renderDayInspector(selectedKey) {
           el('div', { className: 'txt-xs muted' }, [s.time, gName, s.intent ? dName : ''].filter(Boolean).join(' · '))
         ),
         el('div', { className: 'row gap-xs' },
-          typeof s.rating === 'number' && el('span', { className: 'tag-pill tag-domain' }, `${s.rating}/5`),
+          isValidRating(s.rating) && el('span', { className: 'tag-pill tag-domain' }, `${s.rating}/5`),
           el('span', { className: 'mono fw-600' }, `${s.minutes}m`)
         )
       );
@@ -372,13 +371,9 @@ function renderTimeOfDaySvg(data) {
   peakPill.textContent = peakFocus ? `Peak ${peakFocus.span}` : 'Recovery only';
   readout.hidden = false;
   const defBucket = peakFocus || peakRecovery;
-  defaultRhythmReadout = defBucket
-    ? `${defBucket.span} · ${defBucket.focus} focus, ${defBucket.recovery} recovery (${formatDurationCompact(defBucket.minutes)})${defBucket.avgRating !== null ? ` · avg ${defBucket.avgRating}/5` : ''}`
-    : 'Hover or tap a bar to inspect a 2-hour window.';
+  defaultRhythmReadout = formatHourBucketReadout(defBucket);
   const pinnedH = viewUi.pinnedRhythmKey ? lastHourMap.get(viewUi.pinnedRhythmKey) : null;
-  readout.textContent = pinnedH
-    ? `${pinnedH.span} · ${pinnedH.focus} focus, ${pinnedH.recovery} recovery (${formatDurationCompact(pinnedH.minutes)})${pinnedH.avgRating !== null ? ` · avg ${pinnedH.avgRating}/5` : ''}`
-    : defaultRhythmReadout;
+  readout.textContent = pinnedH ? formatHourBucketReadout(pinnedH) : defaultRhythmReadout;
 
   const notes = [];
   if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'block' : 'blocks'}).`);
@@ -467,13 +462,9 @@ function renderWeekdayRhythmSvg(data) {
   wrap.replaceChildren(svg);
   peakPill.textContent = bestWd ? `Best ${bestWd.name}` : 'No data';
   readout.hidden = false;
-  defaultRhythmReadout = bestWd
-    ? `${bestWd.name} · avg ${formatDurationCompact(bestWd.avgMinutes)} (${bestWd.avgBlocks} blk/d) · floor ${bestWd.configuredFloor} · ${bestWd.days}d logged`
-    : 'Hover or tap a weekday bar to inspect.';
+  defaultRhythmReadout = formatWeekdayReadout(bestWd);
   const pinnedW = viewUi.pinnedRhythmKey ? lastWeekdayMap.get(viewUi.pinnedRhythmKey) : null;
-  readout.textContent = pinnedW
-    ? `${pinnedW.name} · avg ${formatDurationCompact(pinnedW.avgMinutes)} (${pinnedW.avgBlocks} blk/d) · floor ${pinnedW.configuredFloor} · ${pinnedW.days}d logged`
-    : defaultRhythmReadout;
+  readout.textContent = pinnedW ? formatWeekdayReadout(pinnedW) : defaultRhythmReadout;
 
   callout.hidden = !bestWd;
   if (bestWd && dipWd && bestWd.key !== dipWd.key && activeWds.length >= 2) {

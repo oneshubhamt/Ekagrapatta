@@ -16,8 +16,11 @@ from __future__ import annotations
 import argparse
 import gzip
 import re
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parent
 SRC_DIR = ROOT / "src"
@@ -68,6 +71,155 @@ def assemble() -> tuple[str, list[Path], list[Path]]:
     return output, css_files, js_files
 
 
+REGEX_KEYWORDS = frozenset({
+    "return", "case", "throw", "typeof", "in", "of", "else",
+    "yield", "await", "void", "delete", "do", "new", "instanceof",
+})
+
+
+def strip_js_comments(js_code: str) -> str:
+    """Replace JS line/block comments with whitespace while preserving strings, templates, and regexes."""
+    out: list[str] = []
+    i = 0
+    n = len(js_code)
+    state = "code"
+    tpl_depth = 0
+    prev_token = ""
+    while i < n:
+        ch = js_code[i]
+        nxt = js_code[i + 1] if i + 1 < n else ""
+        if state == "line_comment":
+            if ch == "\n":
+                state = "code"
+                out.append("\n")
+            i += 1
+            continue
+        if state == "block_comment":
+            if ch == "*" and nxt == "/":
+                state = "code"
+                out.append(" ")
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        if state in ("sq", "dq"):
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if (state == "sq" and ch == "'") or (state == "dq" and ch == '"'):
+                state = "code"
+                prev_token = "str"
+            i += 1
+            continue
+        if state == "regex":
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "[":
+                state = "regex_class"
+            elif ch == "/":
+                state = "code"
+                prev_token = "regex"
+            i += 1
+            continue
+        if state == "regex_class":
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "]":
+                state = "regex"
+            i += 1
+            continue
+        if state == "tpl":
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "`":
+                state = "code"
+                prev_token = "tpl"
+            elif ch == "$" and nxt == "{":
+                out.append("{")
+                tpl_depth += 1
+                state = "code"
+                prev_token = "{"
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            state = "line_comment"
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            state = "block_comment"
+            i += 2
+            continue
+        if ch == "'":
+            state = "sq"
+            out.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            state = "dq"
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "`":
+            state = "tpl"
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and (prev_token in ("", "(", "[", "{", "}", ",", ";", ":", "=", "!", "?", "&", "|", "+", "-", "*", "%", "^", "~", "<", ">") or prev_token in REGEX_KEYWORDS):
+            state = "regex"
+            out.append(ch)
+            i += 1
+            continue
+        if ch.isalpha() or ch in ("_", "$"):
+            j = i + 1
+            while j < n and (js_code[j].isalnum() or js_code[j] in ("_", "$")):
+                j += 1
+            word = js_code[i:j]
+            out.append(word)
+            prev_token = word
+            i = j
+            continue
+        if ch.isdigit():
+            j = i + 1
+            while j < n and (js_code[j].isalnum() or js_code[j] == "."):
+                j += 1
+            num = js_code[i:j]
+            out.append(num)
+            prev_token = "num"
+            i = j
+            continue
+        if (ch == "+" and nxt == "+") or (ch == "-" and nxt == "-"):
+            out.append(ch + nxt)
+            prev_token = ch + nxt
+            i += 2
+            continue
+        if ch == "}" and tpl_depth > 0:
+            tpl_depth -= 1
+            state = "tpl"
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        if not ch.isspace():
+            prev_token = ch
+        i += 1
+    return "".join(out)
+
+
 def check_js_delimiters(js_code: str) -> list[str]:
     """Verify balanced (), [], {} outside strings, template literals, comments, and regexes."""
     errors: list[str] = []
@@ -80,7 +232,7 @@ def check_js_delimiters(js_code: str) -> list[str]:
     line = 1
     state = "code"
     tpl_brace_depth: list[int] = []
-    prev_non_ws = ""
+    prev_token = ""
 
     while i < n:
         ch = js_code[i]
@@ -107,16 +259,20 @@ def check_js_delimiters(js_code: str) -> list[str]:
 
         if state in ("sq", "dq"):
             if ch == "\\":
+                if nxt == "\n":
+                    line += 1
                 i += 2
                 continue
             if (state == "sq" and ch == "'") or (state == "dq" and ch == '"'):
                 state = "code"
-                prev_non_ws = ch
+                prev_token = "str"
             i += 1
             continue
 
         if state == "regex":
             if ch == "\\":
+                if nxt == "\n":
+                    line += 1
                 i += 2
                 continue
             if ch == "[":
@@ -125,7 +281,7 @@ def check_js_delimiters(js_code: str) -> list[str]:
                 continue
             if ch == "/":
                 state = "code"
-                prev_non_ws = "/"
+                prev_token = "regex"
                 i += 1
                 continue
             i += 1
@@ -133,6 +289,8 @@ def check_js_delimiters(js_code: str) -> list[str]:
 
         if state == "regex_class":
             if ch == "\\":
+                if nxt == "\n":
+                    line += 1
                 i += 2
                 continue
             if ch == "]":
@@ -142,18 +300,20 @@ def check_js_delimiters(js_code: str) -> list[str]:
 
         if state == "tpl":
             if ch == "\\":
+                if nxt == "\n":
+                    line += 1
                 i += 2
                 continue
             if ch == "`":
                 state = "code"
-                prev_non_ws = "`"
+                prev_token = "tpl"
                 i += 1
                 continue
             if ch == "$" and nxt == "{":
                 tpl_brace_depth.append(len(stack))
                 stack.append(("{", line))
                 state = "code"
-                prev_non_ws = "{"
+                prev_token = "{"
                 i += 2
                 continue
             i += 1
@@ -180,12 +340,31 @@ def check_js_delimiters(js_code: str) -> list[str]:
             state = "tpl"
             i += 1
             continue
-        if ch == "/" and prev_non_ws in ("", "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "+", "-", "*", "%", "^", "~", "<", ">", "n", "e"):
-            before = js_code[max(0, i - 10):i].rstrip()
-            if prev_non_ws not in ("n", "e") or before.endswith(("return", "case")):
-                state = "regex"
-                i += 1
-                continue
+        if ch == "/" and (prev_token in ("", "(", "[", "{", "}", ",", ";", ":", "=", "!", "?", "&", "|", "+", "-", "*", "%", "^", "~", "<", ">") or prev_token in REGEX_KEYWORDS):
+            state = "regex"
+            i += 1
+            continue
+
+        if ch.isalpha() or ch in ("_", "$"):
+            j = i + 1
+            while j < n and (js_code[j].isalnum() or js_code[j] in ("_", "$")):
+                j += 1
+            prev_token = js_code[i:j]
+            i = j
+            continue
+
+        if ch.isdigit():
+            j = i + 1
+            while j < n and (js_code[j].isalnum() or js_code[j] == "."):
+                j += 1
+            prev_token = "num"
+            i = j
+            continue
+
+        if (ch == "+" and nxt == "+") or (ch == "-" and nxt == "-"):
+            prev_token = ch + nxt
+            i += 2
+            continue
 
         if ch in pairs:
             stack.append((ch, line))
@@ -201,12 +380,12 @@ def check_js_delimiters(js_code: str) -> list[str]:
                     continue
 
         if not ch.isspace():
-            prev_non_ws = ch
+            prev_token = ch
         i += 1
 
     if stack:
         errors.append(f"Unclosed delimiters in JS: {stack[:5]}")
-    if state != "code":
+    if state not in ("code", "line_comment"):
         errors.append(f"Unterminated JS lexer state at EOF: {state}")
     return errors
 
@@ -220,49 +399,32 @@ class AuditHTMLParser(HTMLParser):
         self.inline_styles: list[str] = []
         self.nested_interactive: list[tuple[str, str]] = []
         self.errors: list[str] = []
-        self.in_svg = 0
-        self.classes: set[str] = set()
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        t = tag.lower()
-        if t == "svg":
-            self.in_svg += 1
-
+    def _audit_attrs(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         interactive = {"button", "a", "input", "select", "textarea"}
-        if t in interactive and any(p in interactive for p in self.stack):
-            self.nested_interactive.append((self.stack[-1], t))
+        if tag in interactive and any(p in interactive for p in self.stack):
+            self.nested_interactive.append((self.stack[-1], tag))
 
         for k, v in attrs:
             kl = k.lower()
             if kl == "id" and v:
                 self.ids.append(v)
             elif kl.startswith("on"):
-                self.inline_handlers.append((t, kl))
+                self.inline_handlers.append((tag, kl))
             elif kl == "style":
-                self.inline_styles.append(t)
-            elif kl == "class" and v:
-                self.classes.update(v.split())
+                self.inline_styles.append(tag)
 
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        self._audit_attrs(t, attrs)
         if t not in VOID_TAGS:
             self.stack.append(t)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        t = tag.lower()
-        for k, v in attrs:
-            kl = k.lower()
-            if kl == "id" and v:
-                self.ids.append(v)
-            elif kl.startswith("on"):
-                self.inline_handlers.append((t, kl))
-            elif kl == "style":
-                self.inline_styles.append(t)
-            elif kl == "class" and v:
-                self.classes.update(v.split())
+        self._audit_attrs(tag.lower(), attrs)
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
-        if t == "svg" and self.in_svg > 0:
-            self.in_svg -= 1
         if t in VOID_TAGS:
             return
         if not self.stack or self.stack[-1] != t:
@@ -357,12 +519,14 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         if re.search(pat, app_js):
             errors.append(f"Legacy shim remnant found: {label}")
 
-    # localStorage write boundary check
-    ls_writes = re.findall(r"lsSet\(\s*([^,\s)]+)", app_js)
+    # localStorage write boundary check (across ALL <script> blocks, comments stripped)
+    all_scripts_clean = "\n".join(strip_js_comments(s) for s in script_blocks)
+    app_js_clean = strip_js_comments(app_js)
+    ls_writes = re.findall(r"lsSet\(\s*([^,\s)]+)", all_scripts_clean)
     bad_ls = [k for k in ls_writes if k not in ALLOWED_LS_KEYS]
     if bad_ls:
         errors.append(f"Unexpected lsSet() key(s): {bad_ls}")
-    raw_ls_writes = re.findall(r"localStorage\.setItem\(", app_js)
+    raw_ls_writes = re.findall(r"localStorage\s*(?:\.\s*setItem\s*\(|\[['\"]setItem['\"]\])", all_scripts_clean)
     if len(raw_ls_writes) != 1:
         errors.append(f"Expected exactly 1 localStorage.setItem (inside lsSet helper), found {len(raw_ls_writes)}")
 
@@ -372,9 +536,10 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if beh_path.is_file():
         errors.extend(f"tests/behavioral.mjs: {e}" for e in check_js_delimiters(beh_path.read_text(encoding="utf-8")))
 
-    # Unused CSS class check (excluding dynamic heat-l0..4)
+    # Unused CSS class check (strip CSS comments; exclude dynamic heat-l0..4)
+    css_no_comments = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
     body_and_js = html_text[html_text.index("</style>"):] if "</style>" in html_text else ""
-    css_classes = {c for c in re.findall(r"\.([a-zA-Z_-][a-zA-Z0-9_-]*)", css_text) if not re.match(r"^\d", c)}
+    css_classes = {c for c in re.findall(r"\.([a-zA-Z_-][a-zA-Z0-9_-]*)", css_no_comments) if not re.match(r"^\d", c)}
     unused_classes = sorted(
         c for c in css_classes
         if not re.match(r"^heat-l[0-4]$", c) and not re.search(rf"\b{re.escape(c)}\b", body_and_js)
@@ -382,14 +547,16 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if unused_classes:
         errors.append(f"Unused CSS classes: {unused_classes}")
 
-    # Active JS modifier check (ensure toggled state classes exist in CSS)
-    js_modifiers = set(re.findall(r"""classList\.(?:toggle|add)\(\s*['"](is-[a-zA-Z0-9-]+)['"]""", app_js))
-    missing_mods = sorted(m for m in js_modifiers if f".{m}" not in css_text)
+    # Active JS modifier check (ensure toggled/assigned is-* state classes exist in CSS)
+    js_modifiers = set(re.findall(r"""classList\.(?:toggle|add)\(\s*['"](is-[a-zA-Z0-9-]+)['"]""", app_js_clean))
+    for cls_str in re.findall(r"""className\s*:\s*['"]([^'"]+)['"]""", app_js_clean):
+        js_modifiers.update(tok for tok in cls_str.split() if tok.startswith("is-"))
+    missing_mods = sorted(m for m in js_modifiers if not re.search(rf"\.{re.escape(m)}(?![a-zA-Z0-9_-])", css_no_comments))
     if missing_mods:
         errors.append(f"JS toggles CSS state class(es) missing from CSS: {missing_mods}")
 
     # Schema version & pre-paint theme hint alignment check
-    sv_m = re.search(r"const\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js)
+    sv_m = re.search(r"const\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js_clean)
     if not sv_m:
         errors.append("Missing SCHEMA_VERSION constant")
     else:
@@ -397,9 +564,9 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         if expected_theme_key not in (script_blocks[0] if script_blocks else ""):
             errors.append(f"Pre-paint theme script missing expected key {expected_theme_key}")
 
-    # Active JS functions check
-    fn_names = re.findall(r"^\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)\s*\(", app_js, re.M)
-    dead_fns = [fn for fn in fn_names if len(re.findall(rf"\b{re.escape(fn)}\b", app_js)) < 2]
+    # Active JS functions check (comments stripped)
+    fn_names = re.findall(r"^\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)\s*\(", app_js_clean, re.M)
+    dead_fns = [fn for fn in fn_names if len(re.findall(rf"\b{re.escape(fn)}\b", app_js_clean)) < 2]
     if dead_fns:
         errors.append(f"Potentially dead JS functions: {dead_fns}")
 
@@ -442,8 +609,6 @@ def main(argv: list[str] | None = None) -> int:
         qa_mod_path = ROOT / "tests" / "qa_full.py"
         if qa_mod_path.is_file():
             import importlib.util
-            import sys
-            sys.dont_write_bytecode = True
             spec = importlib.util.spec_from_file_location("anchor_qa_full", qa_mod_path)
             if spec and spec.loader:
                 qa_mod = importlib.util.module_from_spec(spec)

@@ -9,7 +9,7 @@ Covers:
   1. Node.js Behavioral Test Suite (`tests/behavioral.mjs`, auto-run when `node` is on PATH)
   2. Schema, Storage & Modal Contract Symmetry (`extractMeta`/`extractDay`/`MODAL_IDS`)
   3. Event-Delegation Data-Attribute Pairing across HTML + JS
-  4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale (28 semantic pairs)
+  4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale (34 text pairs incl. hover + 4 non-text focus pairs)
   5. 360px Mobile Layout & Touch Ergonomics Audit
   6. Mathematical Reference Invariants (percentile p25/p50/p75, weekly delta, CSV neutralization)
 """
@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,6 +55,34 @@ def camel_to_kebab(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", name).lower()
 
 
+class DialogIDParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.dialog_ids: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if attr_map.get("role") == "dialog" and attr_map.get("id"):
+            self.dialog_ids.add(attr_map["id"])
+
+
+def extract_js_function_body(js_code: str, name: str) -> str:
+    m = re.search(rf"\bfunction\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", js_code)
+    if not m:
+        return ""
+    start = m.end()
+    depth = 1
+    i = start
+    while i < len(js_code) and depth > 0:
+        ch = js_code[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        i += 1
+    return js_code[start:i - 1] if depth == 0 else ""
+
+
 def compute_percentile_ref(sorted_nums: list[float], p: float) -> float:
     if len(sorted_nums) == 1:
         return sorted_nums[0]
@@ -80,7 +109,7 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         if "assert." not in mjs_text or "computeInsights" not in mjs_text:
             errors.append("tests/behavioral.mjs missing expected assertions")
         if shutil.which("node"):
-            r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True)
+            r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
             if r.returncode != 0:
                 errors.append(f"Node behavioral tests failed:\n{r.stdout}\n{r.stderr}")
                 node_status = "FAILED"
@@ -90,23 +119,24 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
     # 2. Schema, Storage & Modal Contract Symmetry
     modal_m = re.search(r"const\s+MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
     modal_ids = set(re.findall(r"""['"]([a-zA-Z0-9_-]+)['"]""", modal_m.group(1))) if modal_m else set()
-    dialog_ids = set(re.findall(r'id="([^"]+)"[^>]+role="dialog"', html_text))
+    dp = DialogIDParser()
+    dp.feed(html_text)
+    dp.close()
+    dialog_ids = dp.dialog_ids
     if modal_ids != dialog_ids:
         errors.append(f'MODAL_IDS mismatch with role="dialog" elements: JS={sorted(modal_ids)} vs HTML={sorted(dialog_ids)}')
 
-    meta_m = re.search(r"function\s+extractMeta\(s\)\s*\{(.*?)\n  \}", app_js, re.S)
-    meta_body = meta_m.group(1) if meta_m else ""
+    meta_body = extract_js_function_body(app_js, "extractMeta")
     for field in [
         "activeGoalId", "activeDomainId", "focusMin", "restMin", "autoRest",
         "dailyFloor", "weekdayFloors", "posture", "intentText", "theme", "grayscale", "chime", "lastRestIdx"
     ]:
-        if field not in meta_body:
+        if not re.search(rf"\b{re.escape(field)}\s*:", meta_body):
             errors.append(f"extractMeta() missing field: {field}")
 
-    day_m = re.search(r"function\s+extractDay\(date,\s*d\)\s*\{(.*?)\n  \}", app_js, re.S)
-    day_body = day_m.group(1) if day_m else ""
+    day_body = extract_js_function_body(app_js, "extractDay")
     for field in ["blocks", "focusMinutes", "standingBlocks", "floor", "napFree", "recoveryWins", "review", "friction", "sessions"]:
-        if field not in day_body:
+        if not re.search(rf"\b{re.escape(field)}\s*[,:]", day_body):
             errors.append(f"extractDay() missing field: {field}")
 
     for sym in [
@@ -148,12 +178,14 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Muted text on surface", "--muted", "--surface"),
         ("Muted text on stage", "--muted", "--stage"),
         ("Sage button text", "#FFFFFF", "--sage"),
+        ("Sage hover button text", "#FFFFFF", "--sage-hover"),
         ("Sage soft button/pill", "--sage-ink", "--sage-soft"),
         ("Sage wash callout/recap", "--sage-ink", "--sage-wash"),
         ("Rest clock on sage wash", "--sage-clock", "--sage-wash"),
         ("Track button/countdown active", "#FFFFFF", "--track"),
         ("Track soft pill/manual tag", "--track-ink", "--track-soft"),
         ("Terra button text", "#FFFFFF", "--terra"),
+        ("Terra hover button text", "#FFFFFF", "--terra-hover"),
         ("Terra soft recovery/stale", "--terra-ink", "--terra-soft"),
         ("Inverted Pause/Toast btn", "--btn-ink-text", "--btn-ink-bg"),
         ("Weekday custom label", "--sage-ink", "--sage-soft"),
@@ -187,6 +219,22 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
             if r_col < 4.5 or r_gry < 4.5:
                 errors.append(f"WCAG AA FAIL [{mode_name}] {label}: color={r_col:.2f}:1, gray={r_gry:.2f}:1")
 
+    non_text_pairs = [
+        ("Focus ring on paper", "--focus-ring", "--paper"),
+        ("Focus ring on surface", "--focus-ring", "--surface"),
+        ("Focus ring on stage", "--focus-ring", "--stage"),
+        ("Focus ring on sage soft", "--focus-ring", "--sage-soft"),
+    ]
+    for label, fg_k, bg_k in non_text_pairs:
+        for mode_name, palette in (("Day", light_vars), ("Night", dark_vars)):
+            fg = hex_to_rgb(palette[fg_k])
+            bg = hex_to_rgb(palette[bg_k])
+            r_col = contrast_ratio(fg, bg)
+            r_gry = contrast_ratio(to_gray(fg), to_gray(bg))
+            wcag_checks += 2
+            if r_col < 3.0 or r_gry < 3.0:
+                errors.append(f"WCAG 3:1 NON-TEXT FAIL [{mode_name}] {label}: color={r_col:.2f}:1, gray={r_gry:.2f}:1")
+
     # 5. 360px Mobile Layout & Ergonomics Audit
     resp_css = (SRC_DIR / "css" / "08-responsive.css").read_text(encoding="utf-8")
     mobile_checks = [
@@ -194,6 +242,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Coarse pointer touch targets", bool(re.search(r"@media\s*\(pointer:\s*coarse\)", resp_css)) and ".wf-step" in resp_css and ".rating-pill" in resp_css),
         ("<=680px mobile breakpoint", bool(re.search(r"@media\s*\(max-width:\s*680px\)", resp_css))),
         ("<=680px weekday grid wraps to 4 cols", ".wf-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }" in resp_css),
+        ("<=420px weekday grid wraps to 3 cols (no 360px overflow)", ".wf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }" in resp_css),
+        ("Compact .pref-btn scoped to pointer: fine", "(pointer: fine)" in resp_css),
         ("<=680px weekly recap collapses to 2 cols + span", ".week-recap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in resp_css),
         ("<=420px (360px phone) compact header & quality stack", bool(re.search(r"@media\s*\(max-width:\s*420px\)", resp_css)) and ".qual-pairs { grid-template-columns: 1fr; }" in resp_css),
         ("Bottom-sheet modals & notes drawer on mobile", "border-radius: 20px 20px 0 0" in resp_css),
@@ -209,9 +259,12 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
 
     # 6. Mathematical Reference Sanity Checks
     sample = sorted([60, 80, 90, 100, 110, 120, 120, 140, 150])
-    assert round(compute_percentile_ref(sample, 0.25)) == 90
-    assert round(compute_percentile_ref(sample, 0.50)) == 110
-    assert round(compute_percentile_ref(sample, 0.75)) == 120
+    if (
+        round(compute_percentile_ref(sample, 0.25)) != 90
+        or round(compute_percentile_ref(sample, 0.50)) != 110
+        or round(compute_percentile_ref(sample, 0.75)) != 120
+    ):
+        errors.append("Reference percentile sanity check failed")
     if "if (active14Mins.length >= 3)" not in app_js:
         errors.append("Missing >=3 active day guard on 14-day usual range band")
     if "/^[=+\\-@\\t\\r]/" not in app_js:

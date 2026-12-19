@@ -24,6 +24,12 @@ function getEffectiveNoteTarget() {
   };
 }
 
+function resetNotesSearch() {
+  notesUi.searchOpen = false;
+  notesUi.searchQuery = '';
+  byId('notes-search-input').value = '';
+}
+
 function renderNotesStatus() {
   const drawer = byId('notes-drawer');
   if (drawer.hidden) return;
@@ -44,12 +50,18 @@ function renderNotesStatus() {
   }
 
   const hasText = Boolean(rec && rec.body.trim().length > 0);
-  const totalNonEmpty = Object.values(state.notes).filter((n) => n && n.body.trim().length > 0).length;
+  let nonEmptyCount = 0;
+  for (const n of Object.values(state.notes)) {
+    if (n && n.body.trim().length > 0) {
+      nonEmptyCount += 1;
+      if (nonEmptyCount >= 2) break;
+    }
+  }
   byId('btn-notes-stamp').hidden = notesUi.tab !== 'scratch';
   byId('btn-notes-move').hidden = notesUi.tab !== 'scratch';
   byId('btn-notes-move').disabled = !hasText;
   byId('btn-notes-export-md').disabled = !hasText;
-  byId('btn-notes-export-all-md').hidden = totalNonEmpty < 2;
+  byId('btn-notes-export-all-md').hidden = nonEmptyCount < 2;
 }
 
 function renderNotesSearch() {
@@ -136,7 +148,7 @@ function renderNotesDrawer(syncTextarea = true) {
       const domOpts = g.domains.filter((d) => !d.archived || d.id === target.domain.id || state.notes[domainNoteKey(d.id)]).map((d) => {
         const hasNote = Boolean(state.notes[domainNoteKey(d.id)]?.body?.trim());
         const label = `${d.name}${d.archived ? ' [Archived]' : ''}${hasNote ? ' •' : ''}`;
-        return el('option', { value: d.id, selected: d.id === target.domain.id }, label);
+        return el('option', { value: d.id }, label);
       });
       if (domOpts.length === 0) continue;
       const grpLabel = `${g.name}${g.status === 'active' ? ' (Active)' : (g.status === 'archived' ? ' (Archived)' : '')}`;

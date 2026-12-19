@@ -10,6 +10,9 @@ function syncLivePill(id, show, label) {
   }
 }
 
+let lastRenderedClock = '';
+let lastRenderedTitle = '';
+
 function renderClockTick() {
   const clockStr = formatClock(timer.remainingSec);
   const pct = timer.totalSec > 0 ? Math.min(100, Math.max(0, ((timer.totalSec - timer.remainingSec) / timer.totalSec) * 100)) : 0;
@@ -18,22 +21,29 @@ function renderClockTick() {
   const compactLive = `${phaseWord}${timer.running ? '' : ' paused'} · ${clockStr}`;
 
   if (timer.phase === 'focus') {
-    byId('clock-display').textContent = clockStr;
+    const disp = byId('clock-display');
+    if (disp.textContent !== clockStr) disp.textContent = clockStr;
     const fill = byId('progress-fill');
     fill.style.width = `${pct}%`;
     fill.classList.toggle('is-recovery', timer.isRecoverySprint);
     syncLivePill('preview-focus-pill', timer.restPreviewOpen && isActiveTimer, `${timer.running ? 'Focus running' : 'Focus paused'} · ${clockStr}`);
   } else {
-    byId('rest-clock-display').textContent = clockStr;
+    const disp = byId('rest-clock-display');
+    if (disp.textContent !== clockStr) disp.textContent = clockStr;
     byId('rest-progress-fill').style.width = `${pct}%`;
   }
 
   syncLivePill('notes-live-pill', !byId('notes-drawer').hidden && isActiveTimer, compactLive);
   syncLivePill('insights-live-pill', viewUi.activeView === 'insights' && isActiveTimer, compactLive);
 
-  document.title = timer.running
+  const nextTitle = timer.running
     ? `${clockStr} · ${phaseWord} — Anchor v${APP_VERSION}`
     : `Anchor v${APP_VERSION} — Focus & Habit Reset`;
+  if (lastRenderedTitle !== nextTitle || lastRenderedClock !== clockStr) {
+    document.title = nextTitle;
+    lastRenderedTitle = nextTitle;
+    lastRenderedClock = clockStr;
+  }
 }
 
 function renderStageChrome() {
@@ -401,16 +411,15 @@ function renderSessionLog() {
   }
 
   byId('session-log-list').replaceChildren(...day.sessions.map((s, idx) => {
-    const liveGoal = s.goalId ? findGoalById(s.goalId) : null;
-    const liveDom = (s.goalId && s.domainId) ? findDomainById(s.goalId, s.domainId) : null;
-    const gName = liveGoal ? liveGoal.name : s.goalName;
-    const dName = liveDom ? liveDom.name : s.domainName;
-    const isTrack = liveGoal?.kind === 'track';
+    const labels = resolveSessionLabels(s);
+    const gName = labels.goalName;
+    const dName = labels.domainName;
+    const isTrack = labels.liveGoal?.kind === 'track';
     const headline = s.intent || dName;
     const rowKey = `${activeDateKey}:${s.ts || 0}:${idx}`;
     const armed = viewUi.confirmDeleteSessionKey === rowKey;
     const ratingOpen = viewUi.ratingSessionKey === rowKey;
-    const hasRating = typeof s.rating === 'number' && s.rating >= 1 && s.rating <= 5;
+    const hasRating = isValidRating(s.rating);
 
     return el('div', { className: 'log-row col gap-xs' },
       el('div', { className: 'between' },

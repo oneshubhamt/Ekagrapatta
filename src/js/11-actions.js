@@ -16,15 +16,21 @@ function openModal(id, focusSelector) {
   target?.focus();
 }
 
+function renderDayViews() {
+  renderFloorAndStats();
+  renderSessionLog();
+  renderRestView();
+  renderLedger();
+  renderInsightsView();
+}
+
 function closeModal(id, opts = {}) {
   const modal = byId(id);
   if (!modal || modal.hidden) return;
   if (id === 'notes-drawer' && !opts.skipFlush) void storage.flushNotesNow();
   modal.hidden = true;
   if (id === 'notes-drawer') {
-    notesUi.searchOpen = false;
-    notesUi.searchQuery = '';
-    byId('notes-search-input').value = '';
+    resetNotesSearch();
     renderNotesSearch();
     const btn = byId('btn-open-notes');
     btn.setAttribute('aria-expanded', 'false');
@@ -287,7 +293,7 @@ function renderManualLogModal() {
 
   const sel = byId('ml-goal-select');
   sel.replaceChildren(...selectableGoals.map((g) =>
-    el('option', { value: g.id, selected: g.id === chosenGoal.id },
+    el('option', { value: g.id },
       `${g.name}${g.status === 'active' ? ' (Active)' : ' (Parked)'}`
     )
   ));
@@ -378,11 +384,7 @@ function saveManualLog() {
     rating: mlUi.rating
   });
   closeModal('manual-log-modal');
-  renderFloorAndStats();
-  renderSessionLog();
-  renderRestView();
-  renderLedger();
-  renderInsightsView();
+  renderDayViews();
   showToast(`Logged ${logged}m ${dom.name} session.`);
 }
 
@@ -416,15 +418,14 @@ function buildCsvExport(s) {
       if (isDayEngaged(d)) rows.push([k, '', '', '', '', '', '', '', '', '', ...base]);
     } else {
       for (const sess of sessions) {
-        const liveGoal = sess.goalId ? findGoalById(sess.goalId, s) : null;
-        const liveDom = (sess.goalId && sess.domainId) ? findDomainById(sess.goalId, sess.domainId, s) : null;
+        const labels = resolveSessionLabels(sess, s);
         const src = sess.isRecovery ? 'recovery' : (sess.isManual ? 'manual' : 'timer');
         rows.push([
           k,
           sess.time || formatTimeFromTs(sess.ts),
-          liveGoal ? liveGoal.name : (sess.goalName || 'Focus'),
-          liveGoal ? liveGoal.kind : 'goal',
-          liveDom ? liveDom.name : (sess.domainName || 'Core Focus'),
+          labels.goalName,
+          labels.goalKind,
+          labels.domainName,
           sess.intent || '',
           sess.minutes || 0,
           sess.posture || 'seated',
@@ -495,9 +496,7 @@ function applyBackupJsonText(rawText) {
     state = nextState;
     state.seq = Math.max(prevSeq, state.seq);
     notesUi.pinnedDomainId = null;
-    notesUi.searchOpen = false;
-    notesUi.searchQuery = '';
-    byId('notes-search-input').value = '';
+    resetNotesSearch();
     viewUi.selectedHeatKey = null;
     viewUi.pinnedBaseKey = null;
     viewUi.pinnedRhythmKey = null;
@@ -586,11 +585,7 @@ function handleSessionDeleteClick(idx, rowKey) {
     if (removed.posture === 'standing') rec.standingBlocks = Math.max(0, rec.standingBlocks - 1);
   }, { meta: true, dayKey: key, immediate: true });
 
-  renderFloorAndStats();
-  renderSessionLog();
-  renderRestView();
-  renderLedger();
-  renderInsightsView();
+  renderDayViews();
   if (removed) showToast(`Removed ${removed.minutes}m session from today's log.`);
 }
 

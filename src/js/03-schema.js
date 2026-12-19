@@ -139,7 +139,7 @@ function sanitizeDay(raw, defaultFloor) {
         posture: s.posture === 'standing' ? 'standing' : 'seated',
         isRecovery: Boolean(s.isRecovery),
         isManual: Boolean(s.isManual),
-        rating: (typeof s.rating === 'number' && Number.isInteger(s.rating) && s.rating >= 1 && s.rating <= 5) ? s.rating : null
+        rating: isValidRating(s.rating) ? s.rating : null
       }))
     : [];
 
@@ -281,6 +281,19 @@ function findDomainContext(domainId, s = state) {
     if (d) return { goal: g, domain: d };
   }
   return null;
+}
+function resolveSessionLabels(sess, s = state, goalMap = null, domainMap = null) {
+  const liveGoal = sess.goalId ? (goalMap ? goalMap.get(sess.goalId) : findGoalById(sess.goalId, s)) : null;
+  const liveDom = (sess.goalId && sess.domainId)
+    ? (domainMap ? domainMap.get(`${sess.goalId}::${sess.domainId}`) : findDomainById(sess.goalId, sess.domainId, s))
+    : null;
+  return {
+    liveGoal: liveGoal || null,
+    goalName: liveGoal ? liveGoal.name : (sess.goalName || 'Focus'),
+    goalKind: liveGoal ? liveGoal.kind : 'goal',
+    goalStatus: liveGoal ? liveGoal.status : 'archived',
+    domainName: liveDom ? liveDom.name : (sess.domainName || 'Core Focus')
+  };
 }
 const domainNoteKey = (domainId) => `domain:${domainId}`;
 function formatTimeFromTs(ts) {

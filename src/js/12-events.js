@@ -90,12 +90,12 @@ function wireEvents() {
     const hBar = elTarget.closest('[data-tod-idx]');
     if (hBar) {
       const b = lastHourMap.get(hBar.dataset.todIdx);
-      return b ? { key: hBar.dataset.todIdx, text: `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}` } : null;
+      return b ? { key: hBar.dataset.todIdx, text: formatHourBucketReadout(b) } : null;
     }
     const wBar = elTarget.closest('[data-wd-key]');
     if (wBar) {
       const w = lastWeekdayMap.get(wBar.dataset.wdKey);
-      return w ? { key: wBar.dataset.wdKey, text: `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged` } : null;
+      return w ? { key: wBar.dataset.wdKey, text: formatWeekdayReadout(w) } : null;
     }
     return null;
   };
@@ -110,8 +110,8 @@ function wireEvents() {
     if (viewUi.pinnedRhythmKey) {
       const b = lastHourMap.get(viewUi.pinnedRhythmKey);
       const w = lastWeekdayMap.get(viewUi.pinnedRhythmKey);
-      if (viewUi.rhythmTab === 'hour' && b) txt = `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
-      else if (viewUi.rhythmTab === 'weekday' && w) txt = `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged`;
+      if (viewUi.rhythmTab === 'hour' && b) txt = formatHourBucketReadout(b);
+      else if (viewUi.rhythmTab === 'weekday' && w) txt = formatWeekdayReadout(w);
     }
     if (txt) byId('ins-tod-readout').textContent = txt;
   };
@@ -197,6 +197,13 @@ function wireEvents() {
 
   onClick('btn-open-recovery', openRecoveryModal);
 
+  // Shared backdrop-click close across all modals & drawers
+  MODAL_IDS.forEach((modalId) => {
+    onClick(modalId, (ev) => {
+      if (ev.target === byId(modalId)) closeModal(modalId);
+    });
+  });
+
   // Lightweight Slide-Over Notes Drawer events
   storage.setNoteCommitListener(() => { renderNotesStatus(); });
   onClick('btn-open-notes', () => {
@@ -204,9 +211,6 @@ function wireEvents() {
     else closeModal('notes-drawer');
   });
   onClick('btn-close-notes', () => closeModal('notes-drawer'));
-  onClick('notes-drawer', (ev) => {
-    if (ev.target === byId('notes-drawer')) closeModal('notes-drawer');
-  });
   onClick('tab-notes-scratch', () => {
     if (notesUi.tab === 'scratch') return;
     void storage.flushNotesNow();
@@ -267,9 +271,7 @@ function wireEvents() {
       notesUi.tab = 'domain';
       notesUi.pinnedDomainId = dId === getActiveDomain().id ? null : dId;
     }
-    notesUi.searchOpen = false;
-    notesUi.searchQuery = '';
-    byId('notes-search-input').value = '';
+    resetNotesSearch();
     renderNotesDrawer(true);
     byId('notes-textarea').focus();
   });
@@ -290,9 +292,6 @@ function wireEvents() {
 
   // Goal / Track & Domain Manager modal events
   onClick('btn-close-goals', () => closeModal('goal-manager-modal'));
-  onClick('goal-manager-modal', (ev) => {
-    if (ev.target === byId('goal-manager-modal')) closeModal('goal-manager-modal');
-  });
 
   onClick('gm-goal-list', (ev) => {
     const tab = ev.target.closest('[data-gm-goal-id]');
@@ -707,7 +706,6 @@ function wireEvents() {
   onClick('btn-open-manual-log', openManualLogModal);
   onClick('btn-close-manual-log', () => closeModal('manual-log-modal'));
   onClick('btn-ml-cancel', () => closeModal('manual-log-modal'));
-  onClick('manual-log-modal', (ev) => { if (ev.target === byId('manual-log-modal')) closeModal('manual-log-modal'); });
   byId('ml-goal-select').addEventListener('change', (ev) => {
     const g = findGoalById(ev.target.value);
     if (!g) return;
@@ -801,7 +799,6 @@ function wireEvents() {
 
   // Recovery modal, CSV & JSON Backup (File + Clipboard)
   onClick('btn-close-recovery', () => closeModal('recovery-modal'));
-  onClick('recovery-modal', (ev) => { if (ev.target === byId('recovery-modal')) closeModal('recovery-modal'); });
   onClick('btn-launch-10m', () => launchRecoverySprint(10));
   onClick('btn-launch-15m', () => launchRecoverySprint(15));
   onClick('btn-export-csv', exportCsv);
@@ -809,7 +806,6 @@ function wireEvents() {
   onClick('btn-paste-json', openPasteBackupModal);
   onClick('btn-close-paste-backup', () => closeModal('paste-backup-modal'));
   onClick('btn-paste-backup-cancel', () => closeModal('paste-backup-modal'));
-  onClick('paste-backup-modal', (ev) => { if (ev.target === byId('paste-backup-modal')) closeModal('paste-backup-modal'); });
   onClick('btn-paste-backup-apply', () => { applyBackupJsonText(byId('input-paste-backup').value); });
   onClick('btn-export', exportBackup);
   onClick('btn-import', () => byId('input-import-file').click());
@@ -861,7 +857,7 @@ function wireEvents() {
 
     if (ev.key === 'Escape') {
       if (openModalEl && openModalEl.id === 'notes-drawer' && notesUi.searchOpen) {
-        notesUi.searchOpen = false; notesUi.searchQuery = ''; byId('notes-search-input').value = ''; renderNotesSearch(); byId('notes-textarea').focus();
+        resetNotesSearch(); renderNotesSearch(); byId('notes-textarea').focus();
       } else if (openModalEl) closeModal(openModalEl.id);
       else if (viewUi.activeView === 'insights') setWorkspaceView('focus');
       else if (timer.restPreviewOpen) returnToFocusView();

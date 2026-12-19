@@ -215,7 +215,7 @@ function logFocusBlock(dateKey, mins, isRecovery, snapOverride) {
     : Date.now();
 
   const rawRating = snapOverride?.rating;
-  const rating = (typeof rawRating === 'number' && Number.isInteger(rawRating) && rawRating >= 1 && rawRating <= 5) ? rawRating : null;
+  const rating = isValidRating(rawRating) ? rawRating : null;
   const session = {
     ts,
     time: formatTimeFromTs(ts),

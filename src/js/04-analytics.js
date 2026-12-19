@@ -21,10 +21,19 @@ function buildLedgerDays(s) {
   return out;
 }
 
+const countActiveFriction = (rec) => {
+  let count = 0;
+  for (const v of Object.values(rec?.friction || {})) {
+    if (v) count += 1;
+  }
+  return count;
+};
+
+const getDayFloor = (s, key, rec) => (rec && rec.floor > 0 ? rec.floor : getFloorForDate(s, key));
+
 function isDayEngaged(rec) {
   if (!rec) return false;
-  const fCount = Object.values(rec.friction || {}).filter(Boolean).length;
-  return rec.blocks > 0 || rec.focusMinutes > 0 || rec.recoveryWins > 0 || rec.napFree === false || fCount > 0 || Boolean(rec.review);
+  return rec.blocks > 0 || rec.focusMinutes > 0 || rec.recoveryWins > 0 || rec.napFree === false || countActiveFriction(rec) > 0 || Boolean(rec.review);
 }
 
 function computePercentile(sortedNums, p) {
@@ -97,12 +106,22 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     manual: { count: 0, minutes: 0 },
     recovery: { count: 0, minutes: 0 }
   };
-  const weekdayMap = new Map(WEEKDAYS.map((wd) => [wd.key, {
-    key: wd.key, short: wd.short, name: wd.name,
-    days: 0, activeDays: 0, floorsMet: 0, minutes: 0, blocks: 0,
-    configuredFloor: Number.isInteger(s.weekdayFloors?.[wd.key]) ? s.weekdayFloors[wd.key] : (s.dailyFloor || 4),
-    isCustomFloor: Number.isInteger(s.weekdayFloors?.[wd.key])
-  }]));
+  const goalById = new Map();
+  const domainByKey = new Map();
+  for (const g of s.goals) {
+    goalById.set(g.id, g);
+    for (const d of g.domains) domainByKey.set(`${g.id}::${d.id}`, d);
+  }
+  const weekdayMap = new Map(WEEKDAYS.map((wd) => {
+    const rawTpl = s.weekdayFloors?.[wd.key];
+    const hasTpl = Number.isInteger(rawTpl) && rawTpl >= 1 && rawTpl <= 16;
+    return [wd.key, {
+      key: wd.key, short: wd.short, name: wd.name,
+      days: 0, activeDays: 0, floorsMet: 0, minutes: 0, blocks: 0,
+      configuredFloor: hasTpl ? rawTpl : (s.dailyFloor || 4),
+      isCustomFloor: hasTpl
+    }];
+  }));
 
   for (const k of windowKeys) {
     const rec = s.days[k];
@@ -110,8 +129,8 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     const engaged = isDayEngaged(rec);
     const dayBlocks = rec.blocks || 0;
     const dayMins = rec.focusMinutes || 0;
-    const dayFloor = rec.floor || getFloorForDate(s, k);
-    const fricCount = Object.values(rec.friction || {}).filter(Boolean).length;
+    const dayFloor = getDayFloor(s, k, rec);
+    const fricCount = countActiveFriction(rec);
 
     totalMinutes += dayMins;
     totalBlocks += dayBlocks;
@@ -145,14 +164,13 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     const sessions = Array.isArray(rec.sessions) ? rec.sessions : [];
     for (const sess of sessions) {
       const mins = Math.max(0, Number(sess.minutes) || 0);
-      const liveGoal = sess.goalId ? findGoalById(sess.goalId, s) : null;
-      const liveDom = (sess.goalId && sess.domainId) ? findDomainById(sess.goalId, sess.domainId, s) : null;
+      const labels = resolveSessionLabels(sess, s, goalById, domainByKey);
       const gKey = sess.goalId || `name:${sess.goalName || 'Focus'}`;
-      const gName = liveGoal ? liveGoal.name : (sess.goalName || 'Focus');
-      const gStatus = liveGoal ? liveGoal.status : 'archived';
-      const gKind = liveGoal ? liveGoal.kind : 'goal';
+      const gName = labels.goalName;
+      const gStatus = labels.goalStatus;
+      const gKind = labels.goalKind;
       const dKey = sess.domainId || `${gKey}::${sess.domainName || 'Core Focus'}`;
-      const dName = liveDom ? liveDom.name : (sess.domainName || 'Core Focus');
+      const dName = labels.domainName;
 
       if (!goalMap.has(gKey)) goalMap.set(gKey, { id: gKey, name: gName, kind: gKind, status: gStatus, minutes: 0, blocks: 0 });
       const gAgg = goalMap.get(gKey);
@@ -185,7 +203,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       sourceMix[srcKey].count += 1;
       sourceMix[srcKey].minutes += mins;
       if (sess.isRecovery) totalRecoverySessions += 1;
-      const hasRating = typeof sess.rating === 'number' && Number.isInteger(sess.rating) && sess.rating >= 1 && sess.rating <= 5;
+      const hasRating = isValidRating(sess.rating);
       if (hasRating) {
         ratingDist[sess.rating - 1] += 1;
         qualSum += sess.rating;
@@ -280,7 +298,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       else level = 1;
     }
     const daySess = Array.isArray(rec?.sessions) ? rec.sessions : [];
-    const rated = daySess.filter((sess) => typeof sess.rating === 'number' && sess.rating >= 1 && sess.rating <= 5);
+    const rated = daySess.filter((sess) => isValidRating(sess.rating));
     const avgRating = rated.length > 0
       ? Math.round((rated.reduce((acc, sess) => acc + sess.rating, 0) / rated.length) * 10) / 10
       : null;
@@ -336,7 +354,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     if (hasStudy) targetWk.activeDays += 1;
     if (off <= 6 && rec && Array.isArray(rec.sessions)) {
       for (const sess of rec.sessions) {
-        if (typeof sess.rating === 'number' && sess.rating >= 1 && sess.rating <= 5) {
+        if (isValidRating(sess.rating)) {
           thisWeek.ratedSum += sess.rating;
           thisWeek.ratedCount += 1;
         }
@@ -423,7 +441,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     const floor = rec.floor || getFloorForDate(s, k);
     const blocks = rec.blocks || 0;
     const daySess = Array.isArray(rec.sessions) ? rec.sessions : [];
-    const rated = daySess.filter((sess) => typeof sess.rating === 'number' && sess.rating >= 1 && sess.rating <= 5);
+    const rated = daySess.filter((sess) => isValidRating(sess.rating));
     recentReviews.push({
       key: k,
       review: rec.review,
@@ -479,7 +497,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     } else if (thisWeek.floorsMet > 0) {
       synthTone = 'sage';
       synthParts.push(`${thisWeek.floorsMet}/7 daily floors locked this week`);
-    } else if (totalBlocks > 0) {
+    } else {
       synthParts.push(`${formatDurationCompact(totalMinutes)} across ${totalBlocks} ${totalBlocks === 1 ? 'block' : 'blocks'} (avg ${avgBlockMin}m/block)`);
     }
 

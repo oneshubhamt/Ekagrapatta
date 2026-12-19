@@ -34,7 +34,7 @@ All JS modules share one outer script scope in the compiled bundle (with pre-pai
 build.py                     # Single-file assembler + static CLEER QA runner (--check)
 src/
 ├── index.template.html      # HTML shell, pre-paint theme script, views, drawer, modals
-├── css/                     # Ordered stylesheets (8 files, 873 lines)
+├── css/                     # Ordered stylesheets (8 files, 896 lines)
 │   ├── 01-tokens.css        # Light/dark color tokens, radii, typography, semantic palettes
 │   ├── 02-base.css          # [hidden], grayscale filter, box-sizing, base controls
 │   ├── 03-layout.css        # Sticky topbar, container, workspace grid
@@ -43,7 +43,7 @@ src/
 │   ├── 06-notes.css         # Slide-over Dual Notes drawer
 │   ├── 07-insights.css      # View switcher, KPIs, heatmaps, charts, quality, correlations
 │   └── 08-responsive.css    # Coarse-pointer targets, iOS 16px guard, 680px/420px/959px breakpoints
-└── js/                      # Ordered vanilla JS modules (13 files, 5,553 lines)
+└── js/                      # Ordered vanilla JS modules (13 files, 5,782 lines)
     ├── 01-constants.js      # APP_VERSION, SCHEMA_VERSION, storage keys, presets, weekdays, starter goals
     ├── 02-utils.js          # DOM helpers (el, svgEl, byId), lsGet/lsSet/lsDel, date/duration/download helpers
     ├── 03-schema.js         # Default state, sanitization, weekday floor resolution, goal/domain/note lookups
@@ -90,4 +90,4 @@ All charts and micro-visuals are rendered as pure inline SVG created safely via 
 - **Zero legacy shims & dead code:** Forbids legacy identifiers (`autoStartRest`, `soundEnabled`, `raw.note`, `needsVersionBump`), checks unused/undefined CSS custom properties, unused CSS classes (excluding dynamic `heat-l0`–`4`), missing `is-*` state modifiers, and potentially dead JS functions.
 - **Storage write boundary:** `localStorage.setItem(` appears exactly once (inside `lsSet`), and `lsSet()` writes only approved key constants (`JOURNAL_KEY`, `NOTE_WAL_KEY`, `LIVE_KEY`, `THEME_HINT_KEY`).
 - **Pre-paint alignment:** Theme script in `<head>` references `anchor.v{SCHEMA_VERSION}.theme`.
-- **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`5`), `extractMeta()`/`extractDay()` schema fields, consumed vs produced `data-*` event-delegation attributes (`29`), WCAG AA contrast (`>= 4.5:1`) across 128 checks (32 semantic pairs × Day/Night × color/100% Grayscale; baseline min `4.89:1`), 12 `360px` mobile/touch rules, percentile/CSV math invariants, and executes `tests/behavioral.mjs` when `node` is on `PATH`.
+- **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`5`), `extractMeta()`/`extractDay()` schema fields, consumed vs produced `data-*` event-delegation attributes (`29`), WCAG contrast across `152` checks (`34` text pairs incl. hover + `4` non-text `--focus-ring` pairs × Day/Night × color/100% Grayscale; baseline min text `4.89:1`), `14` `360px` mobile/touch rules, percentile/CSV math invariants, and executes `tests/behavioral.mjs` when `node` is on `PATH`.
