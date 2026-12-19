@@ -7,12 +7,13 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta id="meta-apple-bar" name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Anchor">
-<title>Anchor v22 — Focus &amp; Habit Reset</title>
+<meta name="apple-mobile-web-app-title" content="Ekagra Patta">
+<title>Ekagra Patta va2 — Focus &amp; Habit Reset</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%233F5E53'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='3.2' fill='none' stroke='%23FFFFFF' stroke-width='2'/%3E%3Ccircle cx='12' cy='12' r='2.3' fill='%23FFFFFF'/%3E%3C/svg%3E">
 <script>
 (() => {
   let hint = null;
-  try { hint = localStorage.getItem('anchor.v16.theme'); } catch (_err) { /* ignore */ }
+  try { hint = localStorage.getItem('ekagrapatta.v1.theme'); } catch (_err) { /* ignore */ }
   const dark = hint === 'dark' || (hint !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
   if (dark) {
     document.documentElement.setAttribute('data-theme', 'dark');
@@ -33,12 +34,11 @@
       <div class="brand row gap-sm">
         <div class="brand-mark" aria-hidden="true">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="5" r="2.5"></circle>
-            <line x1="12" y1="7.5" x2="12" y2="21"></line>
-            <path d="M5 13H2a10 10 0 0 0 20 0h-3"></path>
+            <rect x="4" y="4" width="16" height="16" rx="3.5"></rect>
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"></circle>
           </svg>
         </div>
-        <h1>Anchor</h1>
+        <h1>Ekagra Patta</h1>
       </div>
 
       <nav class="view-nav" role="tablist" aria-label="Workspace View">
@@ -629,12 +629,12 @@
         </div>
       </section>
 
-      <!-- 4. Study Rhythm (By Hour | Mon-Sun) + Domain Staleness Radar -->
+      <!-- 4. Focus Rhythm (By Hour | Mon-Sun) + Domain Staleness Radar -->
       <div class="ins-grid-2">
-        <section class="card" aria-label="Study Rhythm">
+        <section class="card" aria-label="Focus Rhythm">
           <div class="card-head between-wrap gap-sm">
             <div>
-              <h2>Study Rhythm</h2>
+              <h2>Focus Rhythm</h2>
               <p id="ins-rhy-sub">Steady focus hours vs. slip-recovery sprint hours.</p>
             </div>
             <div class="row-wrap gap-xs">
@@ -691,7 +691,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="storage-status-text">Storage: Connecting IndexedDB…</span>
         </span>
-        <span>Anchor v22 · Offline<span class="shortcuts-hint"> · <strong>Space</strong> Play, <strong>R</strong> Reset, <strong>F</strong> Focus, <strong>N</strong> Notes, <strong>Esc</strong> Close</span></span>
+        <span>Ekagra Patta va2 · Offline<span class="shortcuts-hint"> · <strong>Space</strong> Play, <strong>R</strong> Reset, <strong>F</strong> Focus, <strong>N</strong> Notes, <strong>Esc</strong> Close</span></span>
       </div>
       <div class="footer-actions row-wrap">
         <div class="action-cluster" role="group" aria-label="Backup and Export Actions">
@@ -887,7 +887,7 @@
     <div class="card modal col">
       <div class="between align-start">
         <div>
-          <span class="badge-sage">Offline / Untimed Study</span>
+          <span class="badge-sage">Offline / Untimed Focus</span>
           <h2 id="manual-log-modal-title">Quick-Log Focus Session</h2>
         </div>
         <button id="btn-close-manual-log" type="button" class="modal-close" aria-label="Close quick-log modal">
@@ -971,10 +971,10 @@
       </div>
 
       <p class="muted modal-desc">
-        Paste JSON copied via <strong>Copy JSON</strong> or from an exported Anchor backup file. You will see a confirmation summary before replacing current data.
+        Paste JSON copied via <strong>Copy</strong> or from an exported Ekagra Patta backup file. You will see a confirmation summary before replacing current data.
       </p>
 
-      <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Anchor JSON backup here…"></textarea>
+      <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Ekagra Patta JSON backup here…"></textarea>
 
       <div class="modal-launch row-wrap gap-sm">
         <button id="btn-paste-backup-apply" type="button" class="btn-sage btn-sm btn-modal-cta">Import Pasted JSON</button>

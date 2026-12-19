@@ -85,8 +85,8 @@ function parseSessionHour(session) {
   return null;
 }
 
-function dateKeyOffset(anchorIso, deltaDays) {
-  const base = parseIsoDate(anchorIso) || new Date();
+function dateKeyOffset(baseIso, deltaDays) {
+  const base = parseIsoDate(baseIso) || new Date();
   return localDateKey(new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays));
 }
 
@@ -145,7 +145,17 @@ function formatClock(totalSec) {
   return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
 }
 
+function formatTimeFromTs(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 const formatTimeNow = () => formatTimeFromTs(Date.now());
+
+function slugifyName(str) {
+  return String(str || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'note';
+}
 
 function formatCsvCell(value) {
   let str = String(value == null ? '' : value);

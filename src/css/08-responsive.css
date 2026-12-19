@@ -128,7 +128,7 @@
   .btn-recovery-hdr .icon { display: none; }
   .brand { gap: 7px; }
   .brand-mark { width: 26px; height: 26px; }
-  .brand h1 { font-size: 15px; }
+  .brand h1 { font-size: 14.5px; }
   .header-controls { gap: 4px; }
   .btn-recovery-hdr { padding: 5px 8px; }
   .wf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

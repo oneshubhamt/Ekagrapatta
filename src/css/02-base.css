@@ -74,10 +74,10 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
 /* Button variants */
 .btn-sm { padding: 5px 10px; font-size: 12px; }
 .btn-xs { padding: 3px 8px; font-size: 11px; }
-.btn-sage { background: var(--sage); border-color: var(--sage); color: #FFF; }
+.btn-sage { background: var(--sage); border-color: var(--sage); color: var(--on-accent); }
 .btn-sage-soft { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
 .btn-ink { background: var(--btn-ink-bg); border-color: var(--btn-ink-bg); color: var(--btn-ink-text); }
-.btn-terra { background: var(--terra); border-color: var(--terra); color: #FFF; }
+.btn-terra { background: var(--terra); border-color: var(--terra); color: var(--on-accent); }
 .btn-terra-soft { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn-ghost.is-on { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
@@ -95,7 +95,7 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
   .btn-ghost:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
   .btn-ghost.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
   .btn-link:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
-  .live-jump-pill:hover:not(:disabled) { background: var(--sage-hover); border-color: transparent; color: #FFF; }
+  .live-jump-pill:hover:not(:disabled) { background: var(--sage-hover); border-color: transparent; color: var(--on-accent); }
   .live-jump-pill.is-paused:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
   .goal-card:hover { background: var(--surface); border-color: var(--sage-line); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
   .goal-card.is-track:hover { border-color: var(--track-line); box-shadow: inset 3px 0 0 var(--track), var(--sh-xs); }
@@ -107,7 +107,7 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
   .btn-log-del:hover:not(:disabled) { background: var(--terra-soft); border-color: transparent; color: var(--terra-ink); }
   .btn-log-rate:hover:not(:disabled) { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
   .rating-pill:hover:not(:disabled) { background: var(--surface); border-color: var(--sage-line); color: var(--ink); }
-  .rating-pill.is-active:hover:not(:disabled) { background: var(--sage-hover); border-color: var(--sage-hover); color: #FFF; }
+  .rating-pill.is-active:hover:not(:disabled) { background: var(--sage-hover); border-color: var(--sage-hover); color: var(--on-accent); }
   .posture-seg-btn.is-active:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
   .seg-tab:hover { background: var(--hover-tint); color: var(--ink); }
   .preset-btn:hover, .nudge-btn:hover { color: var(--ink); }

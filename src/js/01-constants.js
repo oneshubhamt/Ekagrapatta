@@ -1,20 +1,20 @@
 /* =========================================================================
- * 1. CONSTANTS & DEFAULTS (Clean v16 Schema / App v22 — Zero Migration Shims)
+ * 1. CONSTANTS & DEFAULTS (Clean v1 Schema / Ekagra Patta va2 — Zero Migration Shims)
  * ========================================================================= */
-const APP_VERSION = 22;
-const SCHEMA_VERSION = 16;
-const IDB_NAME = 'anchor_db';
-const IDB_VERSION = 2;
+const APP_VERSION = 'a2';
+const SCHEMA_VERSION = 1;
+const IDB_NAME = 'ekagrapatta_db';
+const IDB_VERSION = 1;
 const STORE_META = 'meta';
 const STORE_GOALS = 'goals';
 const STORE_DAYS = 'days';
 const STORE_NOTES = 'notes';
 const META_KEY = 'settings';
 const SCRATCH_KEY = 'scratch';
-const JOURNAL_KEY = `anchor.v${SCHEMA_VERSION}.journal`;
-const NOTE_WAL_KEY = `anchor.v${SCHEMA_VERSION}.notes.wal`;
-const LIVE_KEY = `anchor.v${SCHEMA_VERSION}.live`;
-const THEME_HINT_KEY = `anchor.v${SCHEMA_VERSION}.theme`;
+const JOURNAL_KEY = `ekagrapatta.v${SCHEMA_VERSION}.journal`;
+const NOTE_WAL_KEY = `ekagrapatta.v${SCHEMA_VERSION}.notes.wal`;
+const LIVE_KEY = `ekagrapatta.v${SCHEMA_VERSION}.live`;
+const THEME_HINT_KEY = `ekagrapatta.v${SCHEMA_VERSION}.theme`;
 const STALE_THRESHOLD_DAYS = 5;
 const HIGH_FRICTION_MIN = 5;
 const FALLBACK_MAX_DAYS = 14;

@@ -1,3 +1,13 @@
+const countActiveFriction = (rec) => {
+  let count = 0;
+  for (const v of Object.values(rec?.friction || {})) {
+    if (v) count += 1;
+  }
+  return count;
+};
+
+const getDayFloor = (s, key, rec) => (rec && rec.floor > 0 ? rec.floor : getFloorForDate(s, key));
+
 function buildLedgerDays(s) {
   const out = [];
   const now = new Date();
@@ -6,7 +16,7 @@ function buildLedgerDays(s) {
     const key = localDateKey(dt);
     const rec = s.days[key] || null;
     const blocks = rec ? rec.blocks : 0;
-    const floor = rec ? rec.floor : getFloorForDate(s, key);
+    const floor = getDayFloor(s, key, rec);
     out.push({
       key, isToday: offset === 0,
       dow: dt.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2),
@@ -20,16 +30,6 @@ function buildLedgerDays(s) {
   }
   return out;
 }
-
-const countActiveFriction = (rec) => {
-  let count = 0;
-  for (const v of Object.values(rec?.friction || {})) {
-    if (v) count += 1;
-  }
-  return count;
-};
-
-const getDayFloor = (s, key, rec) => (rec && rec.floor > 0 ? rec.floor : getFloorForDate(s, key));
 
 function isDayEngaged(rec) {
   if (!rec) return false;
@@ -51,6 +51,16 @@ function summarizeRatingBucket(bucket) {
     count: bucket.count,
     avg: bucket.count > 0 ? Math.round((bucket.sum / bucket.count) * 10) / 10 : null
   };
+}
+
+function avgSessionRating(sessions) {
+  if (!Array.isArray(sessions) || sessions.length === 0) return null;
+  let sum = 0;
+  let count = 0;
+  for (const sess of sessions) {
+    if (isValidRating(sess.rating)) { sum += sess.rating; count += 1; }
+  }
+  return count > 0 ? Math.round((sum / count) * 10) / 10 : null;
 }
 
 function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
@@ -252,9 +262,9 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   for (const k of allDayKeys) {
     if (k > todayIso) break;
     const rec = s.days[k];
-    const kFloor = rec ? (rec.floor || getFloorForDate(s, k)) : 0;
-    const met = Boolean(rec && kFloor > 0 && rec.blocks >= kFloor);
-    if (!met) continue;
+    if (!rec) continue;
+    const kFloor = getDayFloor(s, k, rec);
+    if (!(kFloor > 0 && rec.blocks >= kFloor)) continue;
     if (prevMetKey && daysBetweenIso(prevMetKey, k) === 1) runStreak += 1;
     else runStreak = 1;
     if (runStreak > bestStreak) bestStreak = runStreak;
@@ -263,13 +273,14 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
 
   let currentStreak = 0;
   const todayRec = s.days[todayIso];
-  const todayFloor = todayRec ? (todayRec.floor || getFloorForDate(s, todayIso)) : getFloorForDate(s, todayIso);
+  const todayFloor = getDayFloor(s, todayIso, todayRec);
   const todayMet = Boolean(todayRec && todayFloor > 0 && todayRec.blocks >= todayFloor);
   let cursor = todayMet ? todayIso : dateKeyOffset(todayIso, -1);
   while (true) {
     const rec = s.days[cursor];
-    const floor = rec ? (rec.floor || getFloorForDate(s, cursor)) : 0;
-    if (rec && floor > 0 && rec.blocks >= floor) {
+    if (!rec) break;
+    const floor = getDayFloor(s, cursor, rec);
+    if (floor > 0 && rec.blocks >= floor) {
       currentStreak += 1;
       cursor = dateKeyOffset(cursor, -1);
     } else {
@@ -286,7 +297,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     const dt = parseIsoDate(key);
     const rec = s.days[key] || null;
     const blocks = rec ? (rec.blocks || 0) : 0;
-    const floor = rec ? (rec.floor || getFloorForDate(s, key)) : getFloorForDate(s, key);
+    const floor = getDayFloor(s, key, rec);
     const minutes = rec ? (rec.focusMinutes || 0) : 0;
     const floorMet = Boolean(rec && floor > 0 && blocks >= floor);
     if (floorMet) heatFloorsMet += 1;
@@ -297,11 +308,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       else if (blocks * 2 >= floor) level = 2;
       else level = 1;
     }
-    const daySess = Array.isArray(rec?.sessions) ? rec.sessions : [];
-    const rated = daySess.filter((sess) => isValidRating(sess.rating));
-    const avgRating = rated.length > 0
-      ? Math.round((rated.reduce((acc, sess) => acc + sess.rating, 0) / rated.length) * 10) / 10
-      : null;
+    const avgRating = avgSessionRating(rec?.sessions);
     heatmapDays.push({
       key,
       dow: (dt.getDay() + 6) % 7, // 0=Mon .. 6=Sun
@@ -331,9 +338,9 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     const rec = s.days[key] || null;
     const blocks = rec ? (rec.blocks || 0) : 0;
     const minutes = rec ? (rec.focusMinutes || 0) : 0;
-    const floor = rec ? (rec.floor || getFloorForDate(s, key)) : getFloorForDate(s, key);
+    const floor = getDayFloor(s, key, rec);
     const floorMet = Boolean(rec && floor > 0 && blocks >= floor);
-    const hasStudy = minutes > 0 || blocks > 0;
+    const hasFocus = minutes > 0 || blocks > 0;
 
     last14Days.push({
       key,
@@ -351,7 +358,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     targetWk.minutes += minutes;
     targetWk.blocks += blocks;
     if (floorMet) targetWk.floorsMet += 1;
-    if (hasStudy) targetWk.activeDays += 1;
+    if (hasFocus) targetWk.activeDays += 1;
     if (off <= 6 && rec && Array.isArray(rec.sessions)) {
       for (const sess of rec.sessions) {
         if (isValidRating(sess.rating)) {
@@ -438,10 +445,8 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     if (k > todayIso) continue;
     const rec = s.days[k];
     if (!rec || !rec.review) continue;
-    const floor = rec.floor || getFloorForDate(s, k);
+    const floor = getDayFloor(s, k, rec);
     const blocks = rec.blocks || 0;
-    const daySess = Array.isArray(rec.sessions) ? rec.sessions : [];
-    const rated = daySess.filter((sess) => isValidRating(sess.rating));
     recentReviews.push({
       key: k,
       review: rec.review,
@@ -449,7 +454,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       floor,
       minutes: rec.focusMinutes || 0,
       floorMet: floor > 0 && blocks >= floor,
-      avgRating: rated.length > 0 ? Math.round((rated.reduce((a, b) => a + b.rating, 0) / rated.length) * 10) / 10 : null
+      avgRating: avgSessionRating(rec.sessions)
     });
   }
 

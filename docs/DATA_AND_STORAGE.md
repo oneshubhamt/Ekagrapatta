@@ -1,19 +1,19 @@
 # Data and storage
 
-All user data stays locally in the browser. Primary durable storage uses **IndexedDB** (`anchor_db`, `IDB_VERSION = 2`), paired with lean write-ahead journals and UI hints in **`localStorage`** under `anchor.v16.*` keys.
+All user data stays locally in the browser. Primary durable storage uses **IndexedDB** (`ekagrapatta_db`, `IDB_VERSION = 1`), paired with lean write-ahead journals and UI hints in **`localStorage`** under `ekagrapatta.v1.*` keys.
 
 Constants live in [`src/js/01-constants.js`](../src/js/01-constants.js):
 
 ```js
-const APP_VERSION = 22;
-const SCHEMA_VERSION = 16;
-const IDB_NAME = 'anchor_db';
-const IDB_VERSION = 2;
+const APP_VERSION = '<tag>';   // builds dist/epv<tag>.html
+const SCHEMA_VERSION = 1;
+const IDB_NAME = 'ekagrapatta_db';
+const IDB_VERSION = 1;
 ```
 
 ## Storage layers
 
-### IndexedDB (`anchor_db` v2)
+### IndexedDB (`ekagrapatta_db` v1)
 
 | Object store | Key path | Indexes / contents |
 | --- | --- | --- |
@@ -22,26 +22,26 @@ const IDB_VERSION = 2;
 | `days` | `date` | Per-day records keyed by `YYYY-MM-DD` from `extractDay(date, d)`. |
 | `notes` | `key` | Scratchpad (`'scratch'`) and per-domain durable notes (`'domain:<domainId>'`). Persisted on an isolated debounce/WAL pipeline so note typing never rewrites `meta`/`goals`/`days`. |
 
-### `localStorage` (`anchor.v16.*`)
+### `localStorage` (`ekagrapatta.v1.*`)
 
 Every write goes through the single `lsSet()` helper in [`src/js/02-utils.js`](../src/js/02-utils.js) and is restricted to these four key constants (enforced by `build.py --check`):
 
 | Key | Constant | Purpose |
 | --- | --- | --- |
-| `anchor.v16.journal` | `JOURNAL_KEY` | Lean write-ahead journal for `meta`, `goals`, and modified `days` (capped by `WAL_MAX_BYTES = 160000`; full-fallback retains up to `FALLBACK_MAX_DAYS = 14` recent days). |
-| `anchor.v16.notes.wal` | `NOTE_WAL_KEY` | Isolated write-ahead journal for note edits/deletions (capped by `NOTE_WAL_MAX_BYTES = 80000`). |
-| `anchor.v16.live` | `LIVE_KEY` | Active running timer anchor (`phase`, `endsAt`, `totalSec`, `startedDateKey`, `goalId`, `domainId`, `posture`, `intent`) for reload restoration (`LIVE_MAX_STALE_MS = 12h`). |
-| `anchor.v16.theme` | `THEME_HINT_KEY` | Pre-paint `'light'` / `'dark'` theme hint read by the inline `<head>` script before first paint. |
+| `ekagrapatta.v1.journal` | `JOURNAL_KEY` | Lean write-ahead journal for `meta`, `goals`, and modified `days` (capped by `WAL_MAX_BYTES = 160000`; full-fallback retains up to `FALLBACK_MAX_DAYS = 14` recent days). |
+| `ekagrapatta.v1.notes.wal` | `NOTE_WAL_KEY` | Isolated write-ahead journal for note edits/deletions (capped by `NOTE_WAL_MAX_BYTES = 80000`). |
+| `ekagrapatta.v1.live` | `LIVE_KEY` | Active running timer snapshot (`phase`, `endsAt`, `totalSec`, `startedDateKey`, `goalId`, `domainId`, `posture`, `intent`) for reload restoration (`LIVE_MAX_STALE_MS = 12h`). |
+| `ekagrapatta.v1.theme` | `THEME_HINT_KEY` | Pre-paint `'light'` / `'dark'` theme hint read by the inline `<head>` script before first paint. |
 
 If IndexedDB is unavailable or fails to open, `storage` drops into `'fallback'` mode using the lean `localStorage` journals, updates `#storage-status-text`, and notifies the user to export backups regularly. If an existing IndexedDB `meta.version` is newer than `SCHEMA_VERSION`, `storage` opens in `'readonly'` mode without overwriting IDB or `localStorage` journals.
 
-## State shape (`SCHEMA_VERSION = 16`)
+## State shape (`SCHEMA_VERSION = 1`)
 
 Produced by `createDefaultState()` and validated on load and import by `sanitizeState()` in [`src/js/03-schema.js`](../src/js/03-schema.js):
 
 ```js
 {
-  version: 16,
+  version: 1,
   seq: number,
   updatedAt: numberEpochMs,
   activeGoalId: string,
@@ -118,18 +118,18 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
 ## Validation, compatibility & recovery
 
 - **`sanitizeState()`** enforces schema bounds without migration shims: exactly one goal/track stays `'active'`, each goal retains at least one non-archived domain (falling back to `'Core Focus'`), invalid day keys are dropped, and `weekdayFloors` keeps integer overrides in `1..16` for keys `'0'` (Sun)–`'6'` (Sat).
-- **Backward compatibility:** `afv22` keeps `SCHEMA_VERSION = 16`, so `afv16`–`afv21` IndexedDB stores and JSON backups hydrate automatically (missing `weekdayFloors`, `review`, `isManual`, or `rating` default cleanly).
+- **Backup compatibility:** Ekagra Patta uses a clean IndexedDB namespace (`ekagrapatta_db`, `SCHEMA_VERSION = 1`) with zero runtime migration shims. Exported legacy `afv16`–`afv22` JSON backups import losslessly through `hasEkagraBackupSignature()` and `sanitizeState()` (missing `weekdayFloors`, `review`, `isManual`, or `rating` default cleanly and `version` normalizes to `1`).
 - **Floor resolution:** `getFloorForDate(state, dateKey)` returns the weekday override if defined, else `dailyFloor`. Adjusting `dailyFloor` prunes redundant matching entries from `weekdayFloors`.
-- **WAL recovery on startup:** During `storage.hydrate()`, any `anchor.v16.journal` entry with higher `seq`/`ts` (or missing IDB store) and any newer `anchor.v16.notes.wal` entry are merged into IndexedDB, then cleared once committed.
+- **WAL recovery on startup:** During `storage.hydrate()`, any `ekagrapatta.v1.journal` entry with higher `seq`/`ts` (or missing IDB store) and any newer `ekagrapatta.v1.notes.wal` entry are merged into IndexedDB, then cleared once committed.
 - **Midnight rollover:** `startCalendarGuard()` checks every 30s (`30000ms`) so crossing midnight switches `activeDateKey` and clears transient selection state.
 
 ## Backups & exports
 
 All export actions live in [`src/js/11-actions.js`](../src/js/11-actions.js) and trigger local downloads/clipboard copies:
 
-- **JSON backup (`Export` / `Copy JSON` / `Import` / `Paste JSON`):** Downloads `anchor-v22-backup-YYYY-MM-DD.json` containing the full `state` (`goals`, `days`, `notes`, settings). Importing validates via `sanitizeState()`, requires confirmation summary before replacing current data, and commits via `replaceAll` to IndexedDB + WAL.
-- **CSV export (`CSV`):** Downloads `anchor-v22-sessions-YYYY-MM-DD.csv` with columns:
+- **JSON backup (`Export` / `Copy` / `Import` / `Paste`):** Downloads `ekagrapatta-v<tag>-backup-YYYY-MM-DD.json` containing the full `state` (`goals`, `days`, `notes`, settings). Importing validates via `sanitizeState()`, requires confirmation summary before replacing current data, and commits via `replaceAll` to IndexedDB + WAL.
+- **CSV export (`CSV`):** Downloads `ekagrapatta-v<tag>-sessions-YYYY-MM-DD.csv` with columns:
   `date, time, goal, kind, domain, intent, minutes, posture, source, rating_1to5, day_blocks, day_floor, day_minutes, nap_free, recovery_wins, day_review`.
   Every cell passes through `formatCsvCell()`, which neutralizes spreadsheet formula injection prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading `'`.
 - **Markdown notes export (`Export .md` / `All .md`):** Downloads either the active Scratchpad/Domain Note or a combined Markdown file of all non-empty notes.
-- Because `file://` URLs can isolate IndexedDB/`localStorage` by path depending on browser, export a JSON backup before moving or renaming `dist/afv22.html`.
+- Because `file://` URLs can isolate IndexedDB/`localStorage` by path depending on browser, export a JSON backup before moving or renaming the compiled HTML file in `dist/`.

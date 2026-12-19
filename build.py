@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Anchor v22 — Zero-Dependency Modular Single-File Builder
---------------------------------------------------------
+Ekagra Patta va2 — Zero-Dependency Modular Single-File Builder
+--------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
-lexicographical order into a single, 100% offline portable dist/afv22.html.
+lexicographical order into a single, 100% offline portable dist/epva2.html.
 
 Usage:
-  python3 build.py                   # Build dist/afv22.html
+  python3 build.py                   # Build dist/epva2.html
   python3 build.py --check           # Build + run full CLEER static QA suite
   python3 build.py --out path.html   # Custom output path
 """
@@ -27,7 +27,7 @@ SRC_DIR = ROOT / "src"
 TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
-DEFAULT_OUT = ROOT / "dist" / "afv22.html"
+DEFAULT_OUT = ROOT / "dist" / "epva2.html"
 
 VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -556,25 +556,25 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         errors.append(f"JS toggles CSS state class(es) missing from CSS: {missing_mods}")
 
     # App version alignment across constants, HTML title/footer, and DEFAULT_OUT
-    av_m = re.search(r"const\s+APP_VERSION\s*=\s*(\d+)", app_js_clean)
+    av_m = re.search(r"const\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", app_js_clean)
     if not av_m:
         errors.append("Missing APP_VERSION constant")
     else:
         app_v = av_m.group(1)
-        expected_out = f"afv{app_v}.html"
+        expected_out = f"epv{app_v}.html"
         if DEFAULT_OUT.name != expected_out:
             errors.append(f"DEFAULT_OUT ({DEFAULT_OUT.name}) does not match APP_VERSION ({expected_out})")
-        if f"<title>Anchor v{app_v} " not in html_skeleton:
-            errors.append(f"HTML <title> missing expected Anchor v{app_v}")
-        if f"Anchor v{app_v} · Offline" not in html_skeleton:
-            errors.append(f"Footer missing expected Anchor v{app_v} · Offline")
+        if f"<title>Ekagra Patta v{app_v} " not in html_skeleton:
+            errors.append(f"HTML <title> missing expected Ekagra Patta v{app_v}")
+        if f"Ekagra Patta v{app_v} · Offline" not in html_skeleton:
+            errors.append(f"Footer missing expected Ekagra Patta v{app_v} · Offline")
 
     # Schema version & pre-paint theme hint alignment check
     sv_m = re.search(r"const\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js_clean)
     if not sv_m:
         errors.append("Missing SCHEMA_VERSION constant")
     else:
-        expected_theme_key = f"anchor.v{sv_m.group(1)}.theme"
+        expected_theme_key = f"ekagrapatta.v{sv_m.group(1)}.theme"
         if expected_theme_key not in (script_blocks[0] if script_blocks else ""):
             errors.append(f"Pre-paint theme script missing expected key {expected_theme_key}")
 
@@ -598,8 +598,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file Anchor v22 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/afv22.html)")
+    ap = argparse.ArgumentParser(description="Build single-file Ekagra Patta va2 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/epva2.html)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static QA verification after build")
     args = ap.parse_args(argv)
 
@@ -623,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         qa_mod_path = ROOT / "tests" / "qa_full.py"
         if qa_mod_path.is_file():
             import importlib.util
-            spec = importlib.util.spec_from_file_location("anchor_qa_full", qa_mod_path)
+            spec = importlib.util.spec_from_file_location("ekagrapatta_qa_full", qa_mod_path)
             if spec and spec.loader:
                 qa_mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(qa_mod)

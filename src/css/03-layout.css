@@ -12,8 +12,8 @@
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
 }
 .brand { justify-self: start; }
-.brand-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--sage); color: #FFF; display: grid; place-items: center; flex-shrink: 0; }
-.brand h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
+.brand-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--sage); color: var(--on-accent); display: grid; place-items: center; flex-shrink: 0; }
+.brand h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; }
 .header-controls { justify-self: end; gap: 7px; }
 .pill-toggle { padding: 6px 11px; font-size: 12px; background: var(--surface); }
 .pill-toggle.is-on { background: var(--sage-soft); border-color: var(--sage); color: var(--sage-ink); }

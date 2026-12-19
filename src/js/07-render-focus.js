@@ -37,8 +37,8 @@ function renderClockTick() {
   syncLivePill('insights-live-pill', viewUi.activeView === 'insights' && isActiveTimer, compactLive);
 
   const nextTitle = timer.running
-    ? `${clockStr} · ${phaseWord} — Anchor v${APP_VERSION}`
-    : `Anchor v${APP_VERSION} — Focus & Habit Reset`;
+    ? `${clockStr} · ${phaseWord} — Ekagra Patta v${APP_VERSION}`
+    : `Ekagra Patta v${APP_VERSION} — Focus & Habit Reset`;
   if (lastRenderedTitle !== nextTitle || lastRenderedClock !== clockStr) {
     document.title = nextTitle;
     lastRenderedTitle = nextTitle;
@@ -404,7 +404,7 @@ function renderSessionLog() {
     byId('session-log-list').replaceChildren(
       el('div', { className: 'log-empty' },
         el('p', { className: 'm-0' }, 'No completed blocks yet today.'),
-        el('p', { className: 'log-empty-sub' }, 'Start a block above or tap + Log to record offline study.')
+        el('p', { className: 'log-empty-sub' }, 'Start a block above or tap + Log to record an offline session.')
       )
     );
     return;
@@ -426,8 +426,8 @@ function renderSessionLog() {
         el('div', { className: 'log-left' },
           el('p', { className: 'log-task', title: headline }, headline),
           el('div', { className: 'log-meta row-wrap' },
-            el('span', { className: 'mono' }, s.time),
-            el('span', null, '·'),
+            s.time && el('span', { className: 'mono' }, s.time),
+            s.time && el('span', null, '·'),
             el('span', { className: (isTrack ? 'txt-track' : 'txt-sage') + ' fw-600' }, gName),
             s.intent && el('span', { className: 'tag-pill tag-domain' }, dName),
             el('span', { className: 'tag-pill' }, s.posture === 'standing' ? 'Standing' : 'Seated'),

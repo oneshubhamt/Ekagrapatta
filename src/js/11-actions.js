@@ -129,11 +129,11 @@ function exportCurrentNoteMd() {
   if (!rec || !rec.body.trim()) return;
   const dateKey = localDateKey();
   const title = target.key === SCRATCH_KEY
-    ? 'Anchor Scratchpad'
+    ? 'Ekagra Patta Scratchpad'
     : `${target.goal.name} — ${target.domain.name}`;
   const fname = target.key === SCRATCH_KEY
-    ? `anchor-scratchpad-${dateKey}.md`
-    : `anchor-${slugifyName(target.goal.name)}-${slugifyName(target.domain.name)}-${dateKey}.md`;
+    ? `ekagrapatta-scratchpad-${dateKey}.md`
+    : `ekagrapatta-${slugifyName(target.goal.name)}-${slugifyName(target.domain.name)}-${dateKey}.md`;
   const md = `# ${title}\n\n_Exported ${dateKey} ${formatTimeNow()}_\n\n${rec.body}\n`;
   downloadFile(fname, md, 'text/markdown;charset=utf-8');
   showToast(`Exported ${fname}`);
@@ -141,7 +141,7 @@ function exportCurrentNoteMd() {
 
 function exportAllNotesMd() {
   const dateKey = localDateKey();
-  const parts = [`# Anchor Notes Export (${dateKey})\n`];
+  const parts = [`# Ekagra Patta Notes Export (${dateKey})\n`];
   const scratch = state.notes[SCRATCH_KEY];
   if (scratch && scratch.body.trim()) {
     parts.push(`## Scratchpad\n\n${scratch.body}\n`);
@@ -170,7 +170,7 @@ function exportAllNotesMd() {
   if (extraBlocks.length > 0) {
     parts.push(`## Other Notes\n\n${extraBlocks.join('\n')}`);
   }
-  const fname = `anchor-all-notes-${dateKey}.md`;
+  const fname = `ekagrapatta-all-notes-${dateKey}.md`;
   downloadFile(fname, parts.join('\n---\n\n'), 'text/markdown;charset=utf-8');
   showToast(`Exported ${fname}`);
 }
@@ -405,7 +405,7 @@ function buildCsvExport(s) {
     if (!d) continue;
     const base = [
       d.blocks || 0,
-      d.floor || getFloorForDate(s, k),
+      getDayFloor(s, k, d),
       d.focusMinutes || 0,
       d.napFree === false ? 'no' : 'yes',
       d.recoveryWins || 0,
@@ -441,14 +441,14 @@ function buildCsvExport(s) {
 
 function exportCsv() {
   const { csv, count } = buildCsvExport(state);
-  const fname = `anchor-v${APP_VERSION}-sessions-${localDateKey()}.csv`;
+  const fname = `ekagrapatta-v${APP_VERSION}-sessions-${localDateKey()}.csv`;
   downloadFile(fname, csv, 'text/csv;charset=utf-8');
   showToast(`Exported CSV (${count} ${count === 1 ? 'row' : 'rows'}).`);
 }
 
 function exportBackup() {
   void storage.flushNotesNow();
-  downloadFile(`anchor-v${APP_VERSION}-backup-${localDateKey()}.json`, JSON.stringify(state, null, 2), 'application/json');
+  downloadFile(`ekagrapatta-v${APP_VERSION}-backup-${localDateKey()}.json`, JSON.stringify(state, null, 2), 'application/json');
   showToast('Backup JSON exported (includes Goals, Days & Notes).');
 }
 
@@ -458,7 +458,7 @@ async function copyBackupJson() {
   showToast(ok ? 'Copied full JSON backup to clipboard.' : 'Clipboard blocked — use Export JSON instead.');
 }
 
-function hasAnchorBackupSignature(parsed) {
+function hasEkagraBackupSignature(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
   const hasVersion = typeof parsed.version === 'number' && Number.isInteger(parsed.version) && parsed.version >= 1;
   const hasGoals = Array.isArray(parsed.goals);
@@ -479,8 +479,8 @@ function applyBackupJsonText(rawText) {
   }
   try {
     const parsed = JSON.parse(trimmed);
-    if (!hasAnchorBackupSignature(parsed)) {
-      showToast('Not a valid Anchor Focus backup JSON.');
+    if (!hasEkagraBackupSignature(parsed)) {
+      showToast('Not a valid Ekagra Patta backup JSON.');
       return false;
     }
     const nextState = sanitizeState(parsed);
@@ -514,7 +514,7 @@ function applyBackupJsonText(rawText) {
     gm.creating = false;
     gm.renamingDomainId = null;
     gm.confirmDeleteId = null;
-    clearLiveAnchor();
+    clearLiveTimer();
     storage.mutate(null, { replaceAll: true, immediate: true });
     resetTimer({ resetPhase: true });
     renderAll();
@@ -549,7 +549,7 @@ function returnToFocusView() {
 
 function setPosture(next) {
   storage.mutate(() => { state.posture = next; }, { meta: true });
-  if (timer.running) writeLiveAnchor();
+  if (timer.running) writeLiveTimer();
   renderDomainAndIntent();
   renderStageChrome();
 }

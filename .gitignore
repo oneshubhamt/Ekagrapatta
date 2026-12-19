@@ -1,10 +1,6 @@
 .DS_Store
 Thumbs.db
-node_modules/
 dist/
-coverage/
-test-results/
-playwright-report/
 __pycache__/
 *.py[cod]
 *.log
@@ -13,7 +9,10 @@ __pycache__/
 .idea/
 .vscode/
 
-# Local configuration, credentials and personal backup exports
+# Local secrets & personal focus backups/exports
 .env
 .env.*
 !.env.example
+ekagrapatta-*.json
+ekagrapatta-*.csv
+ekagrapatta-*.md

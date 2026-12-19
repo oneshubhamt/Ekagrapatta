@@ -296,14 +296,6 @@ function resolveSessionLabels(sess, s = state, goalMap = null, domainMap = null)
   };
 }
 const domainNoteKey = (domainId) => `domain:${domainId}`;
-function formatTimeFromTs(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-function slugifyName(str) {
-  return String(str || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'note';
-}
 
 const pickNextRestIdx = (cur) => REST_ACTIVITIES.length <= 1 ? 0 : (cur + 1 + Math.floor(Math.random() * (REST_ACTIVITIES.length - 1))) % REST_ACTIVITIES.length;
 const getDayReadOnly = (s, k) => s.days[k] || createEmptyDay(getFloorForDate(s, k));

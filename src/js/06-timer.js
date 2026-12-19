@@ -131,7 +131,7 @@ function startTimer() {
     : 'Screen-free rest running. Step away from all screens.';
   stopInterval();
   timer.intervalId = setInterval(tickTimer, 250);
-  writeLiveAnchor();
+  writeLiveTimer();
   void acquireWakeLock();
   renderStageChrome();
   renderClockTick();
@@ -143,7 +143,7 @@ function pauseTimer() {
   timer.running = false;
   timer.statusMsg = 'Paused. Stay off your phone and resume when ready.';
   stopInterval();
-  clearLiveAnchor();
+  clearLiveTimer();
   releaseWakeLock();
   renderStageChrome();
   renderClockTick();
@@ -155,7 +155,7 @@ function resetTimer(opts = {}) {
   timer.running = false;
   timer.startedDateKey = null;
   stopInterval();
-  clearLiveAnchor();
+  clearLiveTimer();
   releaseWakeLock();
   timer.isRecoverySprint = false;
   timer.overrideFocusMin = null;
@@ -175,7 +175,7 @@ function switchPhase(nextPhase, opts = {}) {
   timer.running = false;
   timer.startedDateKey = null;
   stopInterval();
-  clearLiveAnchor();
+  clearLiveTimer();
   releaseWakeLock();
   timer.restPreviewOpen = false;
   timer.phase = nextPhase;
@@ -246,10 +246,10 @@ function logFocusBlock(dateKey, mins, isRecovery, snapOverride) {
 
 function restoreLiveTimer() {
   if (timer.running || !isTimerIdle()) return false;
-  const live = readLiveAnchor();
+  const live = readLiveTimer();
   if (!live) return false;
   const now = Date.now();
-  if (now - live.endsAt > LIVE_MAX_STALE_MS) { clearLiveAnchor(); return false; }
+  if (now - live.endsAt > LIVE_MAX_STALE_MS) { clearLiveTimer(); return false; }
 
   const remSec = (live.endsAt - now) / 1000;
   if (remSec > 0.5) {
@@ -267,7 +267,7 @@ function restoreLiveTimer() {
     return true;
   }
 
-  clearLiveAnchor();
+  clearLiveTimer();
   if (live.phase === 'focus') {
     const mins = logFocusBlock(live.startedDateKey, live.activeBlockMinutes, live.isRecoverySprint, { ...live, ts: live.endsAt });
     switchPhase('rest', { rotateRest: true, autoStart: false, statusMsg: `Recovered completed ${mins}m focus block after reload. Rest when ready.` });
@@ -281,7 +281,7 @@ function restoreLiveTimer() {
 function completeCurrentPhase(skipped) {
   const attributionKey = parseIsoDate(timer.startedDateKey) ? timer.startedDateKey : getActiveDateKey();
   const completionTs = timer.endsAt > 0 ? Math.min(Date.now(), timer.endsAt) : Date.now();
-  clearLiveAnchor();
+  clearLiveTimer();
   releaseWakeLock();
   if (timer.phase === 'focus') {
     if (!skipped) {
@@ -358,7 +358,7 @@ function activateGoal(goalId, scrollIntoView = false) {
   if (timer.phase === 'focus' && timer.running && !timer.isRecoverySprint) {
     timer.statusMsg = buildActiveFocusStatus();
   }
-  if (timer.running) writeLiveAnchor();
+  if (timer.running) writeLiveTimer();
   renderGoalStrip(scrollIntoView);
   renderStageChrome();
   renderDomainAndIntent();
@@ -377,7 +377,7 @@ function selectDomain(domainId) {
   if (timer.phase === 'focus' && timer.running && !timer.isRecoverySprint) {
     timer.statusMsg = buildActiveFocusStatus();
   }
-  if (timer.running) writeLiveAnchor();
+  if (timer.running) writeLiveTimer();
   renderDomainAndIntent();
   renderStageChrome();
   renderRestView();

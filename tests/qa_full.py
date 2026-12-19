@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Anchor v22 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
---------------------------------------------------------------------
+Ekagra Patta va2 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+--------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
 
@@ -9,8 +9,8 @@ Covers:
   1. Node.js Behavioral Test Suite (`tests/behavioral.mjs`, auto-run when `node` is on PATH)
   2. Schema, Storage & Modal Contract Symmetry (`extractMeta`/`extractDay`/`MODAL_IDS`)
   3. Event-Delegation Data-Attribute Pairing across HTML + JS
-  4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale (34 text pairs incl. hover + 4 non-text focus pairs)
-  5. 360px Mobile Layout & Touch Ergonomics Audit
+  4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale (36 text pairs incl. hover + 4 non-text focus pairs)
+  5. 360px Mobile, UX, Token Discipline & Brand Hygiene Audit
   6. Mathematical Reference Invariants (percentile p25/p50/p75, weekly delta, CSV neutralization)
 """
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "afv22.html"
+DIST_HTML = ROOT / "dist" / "epva2.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 
@@ -106,8 +106,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         errors.append("Missing behavioral test harness: tests/behavioral.mjs")
     else:
         mjs_text = BEHAVIORAL_MJS.read_text(encoding="utf-8")
-        if "assert." not in mjs_text or "computeInsights" not in mjs_text:
-            errors.append("tests/behavioral.mjs missing expected assertions")
+        if "assert." not in mjs_text or "computeInsights" not in mjs_text or "__EKAGRA__" not in mjs_text or "epva2.html" not in mjs_text:
+            errors.append("tests/behavioral.mjs missing expected assertions or epva2 target")
         if shutil.which("node"):
             r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
             if r.returncode != 0:
@@ -143,7 +143,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         "sanitizeWeekdayFloors", "getFloorForDate", "stepWeekdayFloor", "resetWeekdayFloors",
         "computePercentile", "renderWeeklyBaseline", "renderFocusQuality", "renderKpiVisuals", "renderDayInspector", "renderWeekdayRhythmSvg", "renderRhythmCard",
         "openManualLogModal", "saveManualLog", "setFocusMode", "setSessionRating",
-        "formatCsvCell", "buildCsvExport", "exportCsv", "copyBackupJson", "applyBackupJsonText"
+        "formatCsvCell", "buildCsvExport", "exportCsv", "copyBackupJson", "applyBackupJsonText",
+        "hasEkagraBackupSignature", "writeLiveTimer", "readLiveTimer"
     ]:
         if f"function {sym}(" not in app_js:
             errors.append(f"Missing expected function in dist: {sym}")
@@ -177,21 +178,21 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Muted text on paper", "--muted", "--paper"),
         ("Muted text on surface", "--muted", "--surface"),
         ("Muted text on stage", "--muted", "--stage"),
-        ("Sage button text", "#FFFFFF", "--sage"),
-        ("Sage hover button text", "#FFFFFF", "--sage-hover"),
+        ("Sage button text", "--on-accent", "--sage"),
+        ("Sage hover button text", "--on-accent", "--sage-hover"),
         ("Sage soft button/pill", "--sage-ink", "--sage-soft"),
         ("Sage wash callout/recap", "--sage-ink", "--sage-wash"),
         ("Rest clock on sage wash", "--sage-clock", "--sage-wash"),
-        ("Track button/countdown active", "#FFFFFF", "--track"),
+        ("Track button/countdown active", "--on-accent", "--track"),
         ("Track soft pill/manual tag", "--track-ink", "--track-soft"),
-        ("Terra button text", "#FFFFFF", "--terra"),
-        ("Terra hover button text", "#FFFFFF", "--terra-hover"),
+        ("Terra button text", "--on-accent", "--terra"),
+        ("Terra hover button text", "--on-accent", "--terra-hover"),
         ("Terra soft recovery/stale", "--terra-ink", "--terra-soft"),
         ("Inverted Pause/Toast btn", "--btn-ink-text", "--btn-ink-bg"),
         ("Weekday custom label", "--sage-ink", "--sage-soft"),
         ("Weekday default label", "--muted", "--stage"),
         ("Rating pill idle", "--muted", "--surface"),
-        ("Rating pill active", "#FFFFFF", "--sage"),
+        ("Rating pill active", "--on-accent", "--sage"),
         ("Session rate pill rated", "--sage-ink", "--sage-soft"),
         ("Focus Mode active btn", "--sage-ink", "--sage-soft"),
         ("Notes editor text", "--ink", "--stage"),
@@ -205,6 +206,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Synthesis terra drift banner", "--terra-ink", "--terra-soft"),
         ("New unstarted domain tag", "--muted", "--surface"),
         ("Footer cluster button", "--muted", "--surface"),
+        ("Inspector Goal text on surface", "--sage-ink", "--surface"),
+        ("Inspector Track text on surface", "--track-ink", "--surface"),
     ]
     wcag_checks = 0
     min_ratio = 99.0
@@ -256,6 +259,17 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Insights SVG charts use roving tabindex", "function setRovingFocus(" in app_js and "tabindex: d.key === focusHeatKey ? '0' : '-1'" in app_js),
         ("IndexedDB reopen ensureDb() is reachable on flush", "if (hydrated && db)" not in app_js and "hydrated && mode === 'idb' && db" not in app_js),
         ("Read-only backup import bails out before confirm/mutate", "if (storage.getMode() === 'readonly')" in extract_js_function_body(app_js, "applyBackupJsonText")),
+        ("360px mobile header keeps Ekagra Patta on one crisp row", "white-space: nowrap;" in html_text and ".brand h1 { font-size: 14.5px; }" in resp_css),
+        ("Zero legacy brand leakage in compiled bundle (whitelisting SVG text-anchor)", not re.search(r"(anchor|afv\d*)", html_text.replace("text-anchor", ""), re.I)),
+        ("Offline inline SVG ekagra-patta favicon present", '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_text),
+        ("Zero hardcoded color literals outside 01-tokens.css", not any(
+            re.search(r"(#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\()", re.sub(r"/\*.*?\*/", "", p.read_text(encoding="utf-8"), flags=re.S), re.I)
+            for p in sorted((SRC_DIR / "css").glob("*.css")) if p.name != "01-tokens.css"
+        )),
+        ("Domain-agnostic Focus terminology across src/ & UI", "<h2>Focus Rhythm</h2>" in html_text and "Offline / Untimed Focus" in html_text and not any(
+            re.search(r"\bstudy\b", p.read_text(encoding="utf-8"), re.I)
+            for p in sorted(SRC_DIR.rglob("*")) if p.is_file() and p.suffix in {".html", ".css", ".js"}
+        )),
     ]
     for label, ok in mobile_checks:
         if not ok:

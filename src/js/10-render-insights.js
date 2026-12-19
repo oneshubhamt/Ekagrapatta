@@ -82,16 +82,15 @@ function renderDayInspector(selectedKey) {
 
   const key = (selectedKey && (lastHeatmapMap.has(selectedKey) || Boolean(state.days[selectedKey]))) ? selectedKey : activeDateKey;
   const rec = state.days[key] || null;
-  const fallbackFloor = rec ? (rec.floor || getFloorForDate(state, key)) : getFloorForDate(state, key);
+  const fallbackFloor = getDayFloor(state, key, rec);
   const fallbackBlocks = rec ? (rec.blocks || 0) : 0;
   const sessions = Array.isArray(rec?.sessions) ? rec.sessions : [];
-  const fallbackRated = sessions.filter((sess) => isValidRating(sess.rating));
   const d = lastHeatmapMap.get(key) || {
     key, blocks: fallbackBlocks, floor: fallbackFloor, minutes: rec ? (rec.focusMinutes || 0) : 0,
     floorMet: Boolean(rec && fallbackFloor > 0 && fallbackBlocks >= fallbackFloor),
     napFree: rec ? rec.napFree !== false : null,
     recoveryWins: rec ? (rec.recoveryWins || 0) : 0,
-    avgRating: fallbackRated.length > 0 ? Math.round((fallbackRated.reduce((a, b) => a + b.rating, 0) / fallbackRated.length) * 10) / 10 : null,
+    avgRating: avgSessionRating(sessions),
     review: rec ? (rec.review || '') : ''
   };
   titleEl.textContent = formatDateNice(d.key, true);
@@ -115,11 +114,19 @@ function renderDayInspector(selectedKey) {
       const labels = resolveSessionLabels(s);
       const dName = labels.domainName;
       const gName = labels.goalName;
+      const isTrack = labels.liveGoal?.kind === 'track';
       const title = s.intent || dName;
       return el('div', { className: 'insp-sess-row between' },
         el('div', { className: 'min-w-0 flex-1' },
           el('div', { className: 'log-task', title }, title),
-          el('div', { className: 'txt-xs muted' }, [s.time, gName, s.intent ? dName : ''].filter(Boolean).join(' · '))
+          el('div', { className: 'row-wrap gap-xs txt-xs muted' },
+            s.time && el('span', { className: 'mono' }, s.time),
+            s.time && el('span', null, '·'),
+            el('span', { className: (isTrack ? 'txt-track' : 'txt-sage') + ' fw-600' }, gName),
+            s.intent && el('span', null, `· ${dName}`),
+            s.isManual && el('span', { className: 'tag-pill tag-manual' }, 'Manual'),
+            s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, 'Recovery')
+          )
         ),
         el('div', { className: 'row gap-xs' },
           isValidRating(s.rating) && el('span', { className: 'tag-pill tag-domain' }, `${s.rating}/5`),
@@ -984,7 +991,7 @@ function renderInsightsView() {
   byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
   renderHeatmapSvg(data);
 
-  // 4A. Study Rhythm (By Hour | Mon-Sun)
+  // 4A. Focus Rhythm (By Hour | Mon-Sun)
   renderRhythmCard(data);
 
   // 4B. Domain Staleness Radar (Calm New vs. Stale separation)

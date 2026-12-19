@@ -1,5 +1,5 @@
 /* =========================================================================
- * 3. STORAGE ENGINE (INDEXEDDB v2 + LEAN LOCALSTORAGE WAL), AUDIO & WAKELOCK
+ * 3. STORAGE ENGINE (INDEXEDDB v1 + LEAN LOCALSTORAGE WAL), AUDIO & WAKELOCK
  * ========================================================================= */
 function extractMeta(s) {
   return {
@@ -746,7 +746,7 @@ const storage = (() => {
   };
 })();
 
-function writeLiveAnchor() {
+function writeLiveTimer() {
   if (!timer.running) return;
   const g = getActiveGoal();
   const d = getActiveDomain();
@@ -758,8 +758,8 @@ function writeLiveAnchor() {
     intent: state.intentText.trim().slice(0, 100)
   }));
 }
-const clearLiveAnchor = () => lsDel(LIVE_KEY);
-function readLiveAnchor() {
+const clearLiveTimer = () => lsDel(LIVE_KEY);
+function readLiveTimer() {
   try {
     const raw = lsGet(LIVE_KEY);
     const p = raw ? JSON.parse(raw) : null;

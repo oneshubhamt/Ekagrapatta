@@ -37,6 +37,7 @@
   --btn-ink-bg: #1F1F1D;
   --btn-ink-text: #FFFFFF;
   --btn-ink-hover: #333330;
+  --on-accent: #FFFFFF;
 
   --topbar-bg: rgba(246, 245, 241, 0.94);
   --goal-parked: rgba(255, 255, 255, 0.58);
@@ -101,6 +102,7 @@ html[data-theme="dark"] {
   --btn-ink-bg: #E4E1D9;
   --btn-ink-text: #161817;
   --btn-ink-hover: #F2EFE8;
+  --on-accent: #FFFFFF;
 
   --topbar-bg: rgba(19, 21, 20, 0.92);
   --goal-parked: rgba(27, 30, 28, 0.62);

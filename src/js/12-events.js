@@ -57,103 +57,98 @@ function wireEvents() {
     viewUi.pinnedRhythmKey = null;
     renderInsightsView();
   });
+  const wireLinearChart = ({ wrapId, readoutId, selector, resolveHit, resolveDefault, onPin }) => {
+    const wrap = byId(wrapId);
+    const syncBar = (ev, pin = false) => {
+      const res = resolveHit(ev.target);
+      if (!res) return;
+      if (pin) onPin(res.key);
+      byId(readoutId).textContent = res.text;
+    };
+    const restoreReadout = (ev) => {
+      if (ev?.type === 'focusout' && ev.relatedTarget && wrap.contains(ev.relatedTarget)) return;
+      const txt = resolveDefault();
+      if (txt) byId(readoutId).textContent = txt;
+    };
+    wrap.addEventListener('click', (ev) => {
+      const bar = ev.target.closest(selector);
+      if (!bar) return;
+      const bars = Array.from(wrap.querySelectorAll(selector));
+      setRovingFocus(bars, bars.indexOf(bar), false);
+      syncBar(ev, true);
+    });
+    wrap.addEventListener('mouseover', (ev) => syncBar(ev, false));
+    wrap.addEventListener('focusin', (ev) => syncBar(ev, false));
+    wrap.addEventListener('mouseleave', restoreReadout);
+    wrap.addEventListener('focusout', restoreReadout);
+    wrap.addEventListener('keydown', (ev) => {
+      const item = ev.target.closest(selector);
+      if (!item) return;
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        syncBar(ev, true);
+        return;
+      }
+      const items = Array.from(wrap.querySelectorAll(selector));
+      const idx = items.indexOf(item);
+      if (idx < 0) return;
+      let nextIdx = null;
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') nextIdx = idx - 1;
+      else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') nextIdx = idx + 1;
+      else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = items.length - 1;
+      if (nextIdx !== null) {
+        ev.preventDefault();
+        setRovingFocus(items, nextIdx, true);
+      }
+    });
+  };
+
   const formatBaseReadout = (key) => {
     const d = lastBaselineMap.get(key);
     return d ? formatBaselineDaySummary(d) : null;
   };
-  const syncBaselineBar = (ev, pin = false) => {
-    const bar = ev.target.closest('[data-base-key]');
-    if (!bar) return;
-    const key = bar.dataset.baseKey;
-    const txt = formatBaseReadout(key);
-    if (!txt) return;
-    if (pin) viewUi.pinnedBaseKey = key;
-    byId('ins-baseline-readout').textContent = txt;
-  };
-  const restoreBaselineReadout = (ev) => {
-    if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-baseline-wrap').contains(ev.relatedTarget)) return;
-    const txt = (viewUi.pinnedBaseKey && formatBaseReadout(viewUi.pinnedBaseKey)) || defaultBaselineReadout;
-    if (txt) byId('ins-baseline-readout').textContent = txt;
-  };
-  const handleLinearChartKey = (wrapId, selector, ev, onActivate) => {
-    const item = ev.target.closest(selector);
-    if (!item) return;
-    if (ev.key === 'Enter' || ev.key === ' ') {
-      ev.preventDefault();
-      onActivate(ev);
-      return;
-    }
-    const items = Array.from(byId(wrapId).querySelectorAll(selector));
-    const idx = items.indexOf(item);
-    if (idx < 0) return;
-    let nextIdx = null;
-    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') nextIdx = idx - 1;
-    else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') nextIdx = idx + 1;
-    else if (ev.key === 'Home') nextIdx = 0;
-    else if (ev.key === 'End') nextIdx = items.length - 1;
-    if (nextIdx !== null) {
-      ev.preventDefault();
-      setRovingFocus(items, nextIdx, true);
-    }
-  };
-  onClick('ins-baseline-wrap', (ev) => {
-    const bar = ev.target.closest('[data-base-key]');
-    if (!bar) return;
-    const bars = Array.from(byId('ins-baseline-wrap').querySelectorAll('[data-base-key]'));
-    setRovingFocus(bars, bars.indexOf(bar), false);
-    syncBaselineBar(ev, true);
-  });
-  byId('ins-baseline-wrap').addEventListener('mouseover', (ev) => syncBaselineBar(ev, false));
-  byId('ins-baseline-wrap').addEventListener('focusin', (ev) => syncBaselineBar(ev, false));
-  byId('ins-baseline-wrap').addEventListener('mouseleave', restoreBaselineReadout);
-  byId('ins-baseline-wrap').addEventListener('focusout', restoreBaselineReadout);
-  byId('ins-baseline-wrap').addEventListener('keydown', (ev) => {
-    handleLinearChartKey('ins-baseline-wrap', '[data-base-key]', ev, (e) => syncBaselineBar(e, true));
+  wireLinearChart({
+    wrapId: 'ins-baseline-wrap',
+    readoutId: 'ins-baseline-readout',
+    selector: '[data-base-key]',
+    resolveHit: (target) => {
+      const bar = target.closest('[data-base-key]');
+      if (!bar) return null;
+      const text = formatBaseReadout(bar.dataset.baseKey);
+      return text ? { key: bar.dataset.baseKey, text } : null;
+    },
+    resolveDefault: () => (viewUi.pinnedBaseKey && formatBaseReadout(viewUi.pinnedBaseKey)) || defaultBaselineReadout,
+    onPin: (key) => { viewUi.pinnedBaseKey = key; }
   });
 
-  const formatRhythmReadout = (elTarget) => {
-    const hBar = elTarget.closest('[data-tod-idx]');
-    if (hBar) {
-      const b = lastHourMap.get(hBar.dataset.todIdx);
-      return b ? { key: hBar.dataset.todIdx, text: formatHourBucketReadout(b) } : null;
-    }
-    const wBar = elTarget.closest('[data-wd-key]');
-    if (wBar) {
-      const w = lastWeekdayMap.get(wBar.dataset.wdKey);
-      return w ? { key: wBar.dataset.wdKey, text: formatWeekdayReadout(w) } : null;
-    }
-    return null;
-  };
-  const syncRhythmBar = (ev, pin = false) => {
-    const res = formatRhythmReadout(ev.target);
-    if (!res) return;
-    if (pin) viewUi.pinnedRhythmKey = res.key;
-    byId('ins-tod-readout').textContent = res.text;
-  };
-  const restoreRhythmReadout = (ev) => {
-    if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-tod-wrap').contains(ev.relatedTarget)) return;
-    let txt = defaultRhythmReadout;
-    if (viewUi.pinnedRhythmKey) {
-      const b = lastHourMap.get(viewUi.pinnedRhythmKey);
-      const w = lastWeekdayMap.get(viewUi.pinnedRhythmKey);
-      if (viewUi.rhythmTab === 'hour' && b) txt = formatHourBucketReadout(b);
-      else if (viewUi.rhythmTab === 'weekday' && w) txt = formatWeekdayReadout(w);
-    }
-    if (txt) byId('ins-tod-readout').textContent = txt;
-  };
-  onClick('ins-tod-wrap', (ev) => {
-    const bar = ev.target.closest('[data-tod-idx], [data-wd-key]');
-    if (!bar) return;
-    const bars = Array.from(byId('ins-tod-wrap').querySelectorAll('[data-tod-idx], [data-wd-key]'));
-    setRovingFocus(bars, bars.indexOf(bar), false);
-    syncRhythmBar(ev, true);
-  });
-  byId('ins-tod-wrap').addEventListener('mouseover', (ev) => syncRhythmBar(ev, false));
-  byId('ins-tod-wrap').addEventListener('focusin', (ev) => syncRhythmBar(ev, false));
-  byId('ins-tod-wrap').addEventListener('mouseleave', restoreRhythmReadout);
-  byId('ins-tod-wrap').addEventListener('focusout', restoreRhythmReadout);
-  byId('ins-tod-wrap').addEventListener('keydown', (ev) => {
-    handleLinearChartKey('ins-tod-wrap', '[data-tod-idx], [data-wd-key]', ev, (e) => syncRhythmBar(e, true));
+  wireLinearChart({
+    wrapId: 'ins-tod-wrap',
+    readoutId: 'ins-tod-readout',
+    selector: '[data-tod-idx], [data-wd-key]',
+    resolveHit: (target) => {
+      const hBar = target.closest('[data-tod-idx]');
+      if (hBar) {
+        const b = lastHourMap.get(hBar.dataset.todIdx);
+        return b ? { key: hBar.dataset.todIdx, text: formatHourBucketReadout(b) } : null;
+      }
+      const wBar = target.closest('[data-wd-key]');
+      if (wBar) {
+        const w = lastWeekdayMap.get(wBar.dataset.wdKey);
+        return w ? { key: wBar.dataset.wdKey, text: formatWeekdayReadout(w) } : null;
+      }
+      return null;
+    },
+    resolveDefault: () => {
+      if (viewUi.pinnedRhythmKey) {
+        const b = lastHourMap.get(viewUi.pinnedRhythmKey);
+        const w = lastWeekdayMap.get(viewUi.pinnedRhythmKey);
+        if (viewUi.rhythmTab === 'hour' && b) return formatHourBucketReadout(b);
+        if (viewUi.rhythmTab === 'weekday' && w) return formatWeekdayReadout(w);
+      }
+      return defaultRhythmReadout;
+    },
+    onPin: (key) => { viewUi.pinnedRhythmKey = key; }
   });
 
   onClick('ins-heat-30', () => {
@@ -520,7 +515,7 @@ function wireEvents() {
     const postBtn = ev.target.closest('[data-gm-toggle-posture]');
     if (postBtn) {
       const domId = postBtn.dataset.gmTogglePosture;
-      const dom = g.domains.find((d) => d.id === domId);
+      const dom = findDomainById(g.id, domId);
       if (!dom) return;
       const goalId = g.id;
       const nextPosture = dom.defaultPosture === 'standing' ? 'seated' : 'standing';
@@ -530,7 +525,7 @@ function wireEvents() {
         tgt.defaultPosture = nextPosture;
         if (goalId === state.activeGoalId && domId === state.activeDomainId) state.posture = nextPosture;
       }, { meta: true, goals: true, immediate: true });
-      if (timer.running && goalId === state.activeGoalId && domId === state.activeDomainId) writeLiveAnchor();
+      if (timer.running && goalId === state.activeGoalId && domId === state.activeDomainId) writeLiveTimer();
       renderGoalManager(false);
       renderDomainAndIntent();
       renderStageChrome();
@@ -555,21 +550,21 @@ function wireEvents() {
     if (arcBtn) {
       if (getActiveDomains(g).length <= 1) return;
       const domId = arcBtn.dataset.gmArchiveDomain;
-      const dom = g.domains.find((d) => d.id === domId);
+      const dom = findDomainById(g.id, domId);
       if (!dom) return;
       const goalId = g.id;
       const domName = dom.name;
       const wasActiveDom = goalId === state.activeGoalId && domId === state.activeDomainId;
       storage.mutate(() => {
         const tgtGoal = findGoalById(goalId);
-        const tgtDom = tgtGoal?.domains.find((d) => d.id === domId);
+        const tgtDom = findDomainById(goalId, domId);
         if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
         tgtDom.archived = true;
         syncActiveDomainPosture(tgtGoal);
       }, { meta: true, goals: true, immediate: true });
       if (wasActiveDom && timer.phase === 'focus' && timer.running) {
         timer.statusMsg = buildActiveFocusStatus();
-        writeLiveAnchor();
+        writeLiveTimer();
       }
       renderGoalManager(false);
       renderDomainAndIntent();
@@ -591,7 +586,7 @@ function wireEvents() {
     if (!resBtn) return;
     const g = findGoalById(gm.selectedGoalId);
     const domId = resBtn.dataset.gmRestoreDomain;
-    const dom = g?.domains.find((d) => d.id === domId);
+    const dom = g ? findDomainById(g.id, domId) : null;
     if (!dom) return;
     const goalId = g.id;
     const domName = dom.name;
@@ -692,7 +687,7 @@ function wireEvents() {
       timer.statusMsg = buildActiveFocusStatus();
       byId('status-line').textContent = timer.statusMsg;
     }
-    if (timer.running) writeLiveAnchor();
+    if (timer.running) writeLiveTimer();
   });
   intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
   byId('input-recovery-intent').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
@@ -867,29 +862,28 @@ function wireEvents() {
   onClick('btn-import', () => byId('input-import-file').click());
   byId('input-import-file').addEventListener('change', (ev) => { importBackup(ev.target.files[0]); ev.target.value = ''; });
 
-  // WAI-ARIA arrow/Home/End keyboard navigation across true role="tablist" groups
+  // Global keyboard handler: WAI-ARIA tablists, Modal Tab Focus Trap, Esc & shortcuts
   document.addEventListener('keydown', (ev) => {
     const tab = ev.target?.closest?.('[role="tab"]');
-    if (!tab) return;
-    const list = tab.closest('[role="tablist"]');
-    if (!list) return;
-    const tabs = Array.from(list.querySelectorAll('[role="tab"]')).filter((t) => !t.disabled && !t.hidden);
-    if (tabs.length < 2) return;
-    const idx = tabs.indexOf(tab);
-    let nextIdx = -1;
-    if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
-    else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
-    else if (ev.key === 'Home') nextIdx = 0;
-    else if (ev.key === 'End') nextIdx = tabs.length - 1;
-    if (nextIdx >= 0) {
-      ev.preventDefault();
-      tabs[nextIdx].focus();
-      tabs[nextIdx].click();
+    const list = tab?.closest('[role="tablist"]');
+    if (tab && list) {
+      const tabs = Array.from(list.querySelectorAll('[role="tab"]')).filter((t) => !t.disabled && !t.hidden);
+      if (tabs.length >= 2) {
+        const idx = tabs.indexOf(tab);
+        let nextIdx = -1;
+        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (ev.key === 'Home') nextIdx = 0;
+        else if (ev.key === 'End') nextIdx = tabs.length - 1;
+        if (nextIdx >= 0) {
+          ev.preventDefault();
+          tabs[nextIdx].focus();
+          tabs[nextIdx].click();
+          return;
+        }
+      }
     }
-  });
 
-  // Global shortcuts, Shared Modal Tab Focus Trap & Lifecycle Sync
-  document.addEventListener('keydown', (ev) => {
     const openModalEl = getOpenModal();
     if (openModalEl && ev.key === 'Tab') {
       const nodes = getVisibleFocusables(openModalEl);
@@ -949,7 +943,7 @@ function wireEvents() {
     if (document.hidden) {
       stopCalendarGuard();
       releaseWakeLock();
-      if (timer.running) writeLiveAnchor();
+      if (timer.running) writeLiveTimer();
       storage.flushEmergencySync();
     } else {
       startCalendarGuard();
@@ -961,7 +955,7 @@ function wireEvents() {
 
   window.addEventListener('pagehide', () => {
     releaseWakeLock();
-    if (timer.running) writeLiveAnchor();
+    if (timer.running) writeLiveTimer();
     storage.flushEmergencySync();
   });
 }
