@@ -86,7 +86,6 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn-ghost.is-on { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
 .btn-link { border: 1px solid transparent; background: transparent; padding: 3px 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; color: var(--muted); }
-.btn-recovery-hdr { padding: 6px 11px; }
 .btn-modal-cta { padding: 10px 14px; }
 
 @media (hover: hover) {

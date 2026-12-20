@@ -10,7 +10,9 @@ function extractMeta(s) {
     theme: s.theme, grayscale: s.grayscale, chime: s.chime, lastRestIdx: s.lastRestIdx,
     voice: s.voice === 'direct' ? 'direct' : 'calm',
     frictionRules: Array.isArray(s.frictionRules) ? cloneFrictionRules(s.frictionRules) : null,
-    lastBackupAt: clampInt(s.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0)
+    lastBackupAt: clampInt(s.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    railState: sanitizeRailState(s.railState),
+    railModules: sanitizeRailModules(s.railModules)
   };
 }
 

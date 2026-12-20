@@ -17,7 +17,7 @@ const IDB_VERSION = 1;
 
 | Object store | Key path | Indexes / contents |
 | --- | --- | --- |
-| `meta` | `key` | Single record keyed by `'settings'` from `extractMeta(state)` (active goal/domain, timer prefs, floor & weekday floor templates, posture, intent, theme/grayscale/chime, `lastRestIdx`, `voice`, `frictionRules`, `lastBackupAt`, `version`, `seq`, `updatedAt`). |
+| `meta` | `key` | Single record keyed by `'settings'` from `extractMeta(state)` (active goal/domain, timer prefs, floor & weekday floor templates, posture, intent, theme/grayscale/chime, `lastRestIdx`, `voice`, `frictionRules`, `lastBackupAt`, `railState`, `railModules`, `version`, `seq`, `updatedAt`). |
 | `goals` | `id` | Index `status` (non-unique). Goal/track objects with nested `domains`. |
 | `days` | `date` | Per-day records keyed by `YYYY-MM-DD` from `extractDay(date, d)`. |
 | `notes` | `key` | Scratchpad (`'scratch'`) and per-domain durable notes (`'domain:<domainId>'`). Persisted on an isolated debounce/WAL pipeline so note typing never rewrites `meta`/`goals`/`days`. |
@@ -82,6 +82,8 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
     { id: string, text: string }
   ] | null,
   lastBackupAt: numberEpochMs,        // 0 until first JSON export/copy (quiet Settings freshness readout)
+  railState: 'auto' | 'open' | 'collapsed', // default 'auto' (Calm: collapsed, Direct: open); panel toggle persists
+  railModules: { posture: boolean, cues: boolean, sleep: boolean }, // all true by default
   days: {
     ['YYYY-MM-DD']: {
       blocks: number,                 // 0..100

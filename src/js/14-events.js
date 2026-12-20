@@ -242,8 +242,6 @@ function wireHeaderAndModalEvents() {
     if (saved && next) playChime('rest-done');
   });
 
-  onClick('btn-open-recovery', openRecoveryModal);
-
   // Shared backdrop-click close across all modals & drawers
   MODAL_IDS.forEach((modalId) => {
     onClick(modalId, (ev) => {
@@ -556,6 +554,7 @@ function wireGoalManagerEvents() {
       renderGoalManager(false);
       renderDomainAndIntent();
       renderStageChrome();
+      renderGuardrails();
       return;
     }
 
@@ -747,13 +746,14 @@ function wireStageAndTimerEvents() {
   byId('input-recovery-intent').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
 
   onClick('btn-posture-pill', () => setPosture(state.posture === 'seated' ? 'standing' : 'seated'));
-  onClick('btn-posture-seated', () => setPosture('seated'));
-  onClick('btn-posture-standing', () => setPosture('standing'));
-
 }
 
 function wireGuardrailsAndLogEvents() {
-  // Floor, Weekday Templates & Guardrails
+  // Unified Right Panel (Restart, Collapse/Expand, Posture, Checklist, Sleep) & Floor
+  onClick('btn-open-recovery', openRecoveryModal);
+  onClick('btn-rail-toggle', toggleRailExpanded);
+  onClick('btn-posture-seated', () => setPosture('seated'));
+  onClick('btn-posture-standing', () => setPosture('standing'));
   onClick('btn-floor-dec', () => adjustFloor(-1));
   onClick('btn-floor-inc', () => adjustFloor(1));
   onClick('btn-toggle-weekday-floors', () => {
@@ -916,6 +916,12 @@ function wireSettingsAndBackupEvents() {
   onClick('tab-settings-guide', () => { settingsUi.tab = 'guide'; settingsUi.editingRuleId = null; renderSettingsModal(); });
   onClick('btn-voice-calm', () => setAppVoice('calm'));
   onClick('btn-voice-direct', () => setAppVoice('direct'));
+  onClick('btn-rail-auto', () => setRailState('auto'));
+  onClick('btn-rail-open', () => setRailState('open'));
+  onClick('btn-rail-collapsed', () => setRailState('collapsed'));
+  byId('chk-mod-posture').addEventListener('change', (ev) => setRailModule('posture', ev.target.checked));
+  byId('chk-mod-cues').addEventListener('change', (ev) => setRailModule('cues', ev.target.checked));
+  byId('chk-mod-sleep').addEventListener('change', (ev) => setRailModule('sleep', ev.target.checked));
   onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
   onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
   onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
@@ -1101,6 +1107,9 @@ function wireGlobalLifecycleEvents() {
     } else if (ev.key === 'f' || ev.key === 'F') {
       ev.preventDefault();
       setFocusMode(!viewUi.focusMode);
+    } else if (ev.key === 'u' || ev.key === 'U') {
+      ev.preventDefault();
+      openRecoveryModal();
     } else if (ev.key === 'r' || ev.key === 'R') {
       if (isTimerIdle() && !timer.isRecoverySprint) return;
       ev.preventDefault();

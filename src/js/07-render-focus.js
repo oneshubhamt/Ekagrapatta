@@ -70,11 +70,12 @@ function renderStageChrome() {
   phaseDot.classList.toggle('is-warn', timer.isRecoverySprint);
   phaseDot.classList.toggle('is-track', !timer.isRecoverySprint && goal.kind === 'track');
 
+  const vc = getVoiceCopy(state.voice);
   const days = goal.targetDate ? daysUntil(goal.targetDate) : null;
   byId('phase-label').textContent = timer.isRecoverySprint
-    ? getVoiceCopy(state.voice).phaseRec(goal.name)
+    ? vc.phaseRec(goal.name)
     : `${goal.name} · ${dom.name}${days !== null && days > 0 ? ` · ${days}d` : ''}`;
-  byId('posture-live-text').textContent = state.posture === 'standing' ? 'Standing · Reading' : 'Seated · Desk';
+  syncPosturePill();
 
   const idle = isTimerIdle();
   const showNudges = isFocus && idle && !timer.isRecoverySprint;
@@ -106,6 +107,15 @@ function renderStageChrome() {
   renderDurationNote();
 }
 
+function syncPosturePill() {
+  const mods = getRailModules(state);
+  const vc = getVoiceCopy(state.voice);
+  const focusActive = viewUi.focusMode && viewUi.activeView === 'focus';
+  const showPill = mods.posture && (!isRailExpanded(state) || focusActive);
+  byId('btn-posture-pill').hidden = !showPill;
+  byId('posture-live-text').textContent = state.posture === 'standing' ? vc.postureStandingLive : vc.postureSeatedLive;
+}
+
 function renderFocusMode() {
   const active = viewUi.focusMode && viewUi.activeView === 'focus';
   document.body.classList.toggle('is-focus-mode', active);
@@ -116,6 +126,7 @@ function renderFocusMode() {
   btn.title = lbl;
   btn.setAttribute('aria-label', lbl);
   byId('focus-mode-label').textContent = active ? 'Exit Focus' : 'Focus Mode';
+  syncPosturePill();
 }
 
 function buildRatingPills(selected, datasetKey, extraDataset = {}) {
@@ -284,6 +295,7 @@ function renderDomainAndIntent() {
   const goal = getActiveGoal();
   const activeDom = getActiveDomain();
   const domains = getActiveDomains(goal);
+  const showPosture = getRailModules(state).posture;
 
   byId('domain-chips').replaceChildren(...domains.map((d) => {
     const sel = d.id === activeDom.id;
@@ -292,13 +304,10 @@ function renderDomainAndIntent() {
       className: 'chip' + (sel ? ' is-active' : ''),
       dataset: { domainId: d.id },
       'aria-pressed': String(sel),
-      title: `${d.name} (default: ${d.defaultPosture === 'standing' ? 'Standing' : 'Seated'})`
+      title: showPosture ? `${d.name} (default: ${d.defaultPosture === 'standing' ? 'Standing' : 'Seated'})` : d.name
     }, d.name);
   }));
 
-  const seated = state.posture === 'seated';
-  setActiveTab('btn-posture-seated', seated, 'aria-pressed');
-  setActiveTab('btn-posture-standing', !seated, 'aria-pressed');
 }
 
 function renderFloorAndStats() {
@@ -370,11 +379,16 @@ function renderFloorAndStats() {
 
   byId('metric-blocks').textContent = `${done} ${done === 1 ? 'block' : 'blocks'}`;
   byId('metric-mins').textContent = `${day.focusMinutes}m focused`;
-  byId('metric-standing').textContent = `${day.standingBlocks} standing`;
+  const standMetric = byId('metric-standing');
+  standMetric.hidden = !getRailModules(state).posture;
+  standMetric.textContent = `${day.standingBlocks} standing`;
 }
 
 function renderGuardrails() {
   const vc = getVoiceCopy(state.voice);
+  const mods = getRailModules(state);
+  const anyMod = mods.posture || mods.cues || mods.sleep;
+  const expanded = isRailExpanded(state);
   const rules = getFrictionRules(state);
   const day = getDayReadOnly(state, activeDateKey);
   let doneCount = 0;
@@ -407,6 +421,40 @@ function renderGuardrails() {
   byId('nap-sub').textContent = day.napFree ? vc.napFreeSub : vc.napTakenSub;
   byId('btn-toggle-nap').textContent = day.napFree ? vc.napBtnTake : vc.napBtnClear;
   byId('recovery-wins-val').textContent = String(day.recoveryWins);
+
+  // Unified right panel state, Pattern A collapsed layout, and modular visibility
+  byId('workspace-grid').classList.toggle('is-rail-collapsed', !expanded);
+  byId('readiness-panel').classList.toggle('is-collapsed', !expanded);
+  byId('rail-sub').hidden = !expanded;
+  const summaryEl = byId('rail-summary');
+  summaryEl.hidden = expanded;
+  const parts = [];
+  if (mods.posture) parts.push(state.posture === 'standing' ? 'Standing' : 'Seated');
+  if (mods.cues) parts.push(vc.railCuesChip(doneCount, rules.length, allLocked));
+  if (mods.sleep) parts.push(day.napFree ? vc.railNapFreeChip : vc.railNapTakenChip);
+  if (day.recoveryWins > 0) parts.push(vc.insKpiWinEmpty(day.recoveryWins));
+  if (parts.length === 0) parts.push(vc.railQuickChip);
+  summaryEl.textContent = parts.join(' · ');
+
+  const toggleBtn = byId('btn-rail-toggle');
+  toggleBtn.hidden = !anyMod;
+  toggleBtn.setAttribute('aria-expanded', String(expanded));
+  toggleBtn.title = expanded ? 'Collapse panel (persists across reloads)' : 'Expand panel (persists across reloads)';
+  byId('lbl-rail-toggle').textContent = expanded ? 'Hide' : 'Expand';
+  byId('rail-toggle-caret').textContent = expanded ? '▴' : '▾';
+
+  const seated = state.posture === 'seated';
+  setActiveTab('btn-posture-seated', seated, 'aria-pressed');
+  setActiveTab('btn-posture-standing', !seated, 'aria-pressed');
+
+  const bodyEl = byId('rail-body');
+  bodyEl.hidden = !expanded;
+  byId('rail-sec-posture').hidden = !mods.posture;
+  byId('rail-sec-cues').hidden = !mods.cues;
+  byId('rail-sec-sleep').hidden = !mods.sleep;
+  bodyEl.classList.toggle('has-two-col', mods.cues && (mods.posture || mods.sleep));
+
+  syncPosturePill();
 }
 
 function renderSessionLog() {
@@ -449,7 +497,7 @@ function renderSessionLog() {
             s.time && el('span', null, '·'),
             el('span', { className: (isTrack ? 'txt-track' : 'txt-sage') + ' fw-600' }, gName),
             s.intent && el('span', { className: 'tag-pill tag-domain' }, dName),
-            el('span', { className: 'tag-pill' }, s.posture === 'standing' ? 'Standing' : 'Seated'),
+            getRailModules(state).posture && el('span', { className: 'tag-pill' }, s.posture === 'standing' ? 'Standing' : 'Seated'),
             s.isManual && el('span', { className: 'tag-pill tag-manual' }, 'Manual'),
             s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.voice).recPill)
           )
@@ -485,8 +533,10 @@ function renderSessionLog() {
 
 function renderLedger() {
   const days = buildLedgerDays(state, activeDateKey);
+  const showSleep = getRailModules(state).sleep;
   let metCount = 0;
 
+  byId('ledger-legend-u').hidden = !showSleep;
   byId('ledger-grid').replaceChildren(...days.map((d) => {
     if (d.floorMet) metCount += 1;
     return el('div', {
@@ -497,7 +547,7 @@ function renderLedger() {
       el('span', { className: 'ledger-num' }, String(d.dayNum)),
       el('div', { className: 'ledger-cell' + (d.floorMet ? ' is-met' : (d.hasActivity ? ' is-progress' : '')) }, `${d.blocks}/${d.floor}`),
       el('div', { className: 'ledger-flags row' },
-        d.napFree && el('span', { className: 'flag-u', title: 'Nap-free day' }, 'U'),
+        showSleep && d.napFree && el('span', { className: 'flag-u', title: 'Nap-free day' }, 'U'),
         d.recoveryWins > 0 && el('span', { className: 'flag-r', title: getVoiceCopy(state.voice).ledgerFlagTitle(d.recoveryWins) }, d.recoveryWins > 1 ? `R${d.recoveryWins}` : 'R')
       )
     );

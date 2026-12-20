@@ -65,7 +65,7 @@ src/
     ├── 14-events.js         # Domain-scoped delegated event binders (wireInsightsEvents..wireGlobalLifecycleEvents -> wireEvents)
     └── 15-bootstrap.js      # wires events, initial render, launch params, PWA init, calendar guard, async hydrate()
 tests/
-├── behavioral.mjs           # Zero-dependency Node 18+ VM behavioral tests (25 suites)
+├── behavioral.mjs           # Zero-dependency Node 18+ VM behavioral tests (26 suites)
 └── qa_full.py               # Zero-dependency full QA suite (invoked by build.py --check)
 ```
 
@@ -74,7 +74,7 @@ tests/
 ## 3. UI surfaces & modal contracts
 
 Top-level views inside `<main>`:
-- **`#main-view-focus`:** Goal/Track focus strip (`#goal-strip-section`), unified Focus/Active Rest session stage (`#session-stage`), floor/weekday templates, guardrails, and session log.
+- **`#main-view-focus`:** Goal/Track focus strip (`#goal-strip-section`), unified Focus/Active Rest session stage (`#session-stage`), collapsible unified right panel (`#readiness-panel` combining Posture Mode, Environment Checklist, Daytime Energy / Sleep Guard, and `Re-center` / `Urge / Slip`), floor/weekday templates, and session log.
 - **`#main-view-insights`:** Period synthesis (`#ins-synthesis`), KPI cards with pure-SVG micro-visuals, 30/90-day Heatmap + Day Inspector & Recent Reflections, 14-day Baseline (`p25`–`p75`), Focus Rhythm (`By Hour` | `Mon–Sun`), Focus Quality Breakdown, Habit Correlations, and Domain Staleness Radar.
 
 Modal / drawer dialogs (`MODAL_IDS` in `src/js/12-actions.js` — checked for exact symmetry against `role="dialog"` elements by `tests/qa_full.py`):
@@ -84,7 +84,7 @@ Modal / drawer dialogs (`MODAL_IDS` in `src/js/12-actions.js` — checked for ex
 - `#paste-backup-modal` (Paste JSON backup restore)
 - `#recovery-modal` (Non-destructive 10m/15m gentle re-center / urge-slip recovery sprint)
 - `#rest-menu-modal` (Focus-only floating screen-free Rest Menu preview & quick pre-pick)
-- `#settings-modal` (Preferences: Calm/Direct voice toggle, editable daily checklist & backup shortcuts + built-in Guide tab)
+- `#settings-modal` (Preferences: Calm/Direct voice toggle, Workspace Panel & Modules configurator, editable daily checklist & backup shortcuts + built-in Guide tab)
 
 All charts and micro-visuals are rendered as pure inline SVG created safely via `svgEl()` (no charting library and no HTML string injection).
 
@@ -99,7 +99,7 @@ All charts and micro-visuals are rendered as pure inline SVG created safely via 
 - **Zero legacy shims & dead code:** Forbids legacy identifiers (`autoStartRest`, `soundEnabled`, `raw.note`, `needsVersionBump`), checks unused/undefined CSS custom properties, unused CSS classes (excluding dynamic `heat-l0`–`4`), missing `is-*` state modifiers, and potentially dead JS functions.
 - **Storage write boundary:** `localStorage.setItem(` appears exactly once (inside `lsSet`), and `lsSet()` writes only approved key constants (`JOURNAL_KEY`, `NOTE_WAL_KEY`, `LIVE_KEY`, `THEME_HINT_KEY`).
 - **Version & pre-paint alignment:** `APP_VERSION` matches `DEFAULT_OUT` (`epv{APP_VERSION}.html`) and the footer, while `<title>` stays clean (`Ekagra Patta`); theme script in `<head>` references `ekagrapatta.v{SCHEMA_VERSION}.theme`.
-- **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`7`), `extractMeta()`/`extractDay()` schema fields (including `lastBackupAt`), consumed vs produced `data-*` event-delegation attributes (`34`), WCAG contrast across `160` checks (`36` text pairs incl. hover + `4` non-text `--focus-ring` pairs × Day/Night × color/100% Grayscale; baseline min text `4.89:1`), `34` `360px` mobile/UX/PWA/voice/hygiene rules, bidirectional PWA manifest (`launch_handler`)/icon/PNG-header/SW (`CORE_PRECACHE_URLS` atomic + `ICON_PRECACHE_URLS` best-effort)/CSP/COOP/Firebase static verification, percentile/CSV math invariants, and executes `tests/behavioral.mjs` (`25` suites) when `node` is on `PATH`.
+- **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`7`), `extractMeta()`/`extractDay()` schema fields (including `lastBackupAt`, `railState`, and `railModules`), consumed vs produced `data-*` event-delegation attributes (`34`), WCAG contrast across `160` checks (`36` text pairs incl. hover + `4` non-text `--focus-ring` pairs × Day/Night × color/100% Grayscale; baseline min text `4.89:1`), `36` `360px` mobile/UX/PWA/voice/hygiene rules, bidirectional PWA manifest (`launch_handler`)/icon/PNG-header/SW (`CORE_PRECACHE_URLS` atomic + `ICON_PRECACHE_URLS` best-effort)/CSP/COOP/Firebase static verification, percentile/CSV math invariants, and executes `tests/behavioral.mjs` (`26` suites) when `node` is on `PATH`.
 
 ---
 
@@ -107,7 +107,7 @@ All charts and micro-visuals are rendered as pure inline SVG created safely via 
 
 Because Lighthouse retired its legacy PWA audit category, run this 6-step release check alongside `python3 build.py --check` before promoting a new release via `firebase deploy --only hosting`:
 
-1. **Automated gate & live Node VM:** Run `python3 build.py --check` (confirming `0 errors` and live `25/25` Node behavioral suites pass).
+1. **Automated gate & live Node VM:** Run `python3 build.py --check` (confirming `0 errors` and live `26/26` Node behavioral suites pass).
 2. **Waiting → `Update Ready` lifecycle:** With DevTools **Application → Service Workers → Update on reload** turned **off**, open the previous installed build (`va(N)`), deploy `va(N+1)`, confirm **Update Ready** appears calmly without interrupting a running timer, and verify clicking it flushes the timer and reloads cleanly.
 3. **Cold offline launch & reconnect check:** Enable **Network → Offline**, reload the installed PWA cold on desktop Chromium and iOS Safari Home Screen (via Safari Web Inspector), confirm full offline operation, then go back online and verify `online` update discovery.
 4. **Cross-browser CSP & Trusted Types check:** Open DevTools Console on Chromium, Firefox (148+), and Safari (26+) to confirm zero CSP, COOP, or Trusted Types violations.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va18 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Ekagra Patta va20 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "epva18.html"
+DIST_HTML = ROOT / "dist" / "epva20.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 
@@ -135,8 +135,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         errors.append("Missing behavioral test harness: tests/behavioral.mjs")
     else:
         mjs_text = BEHAVIORAL_MJS.read_text(encoding="utf-8")
-        if "assert." not in mjs_text or "computeInsights" not in mjs_text or "__EKAGRA__" not in mjs_text or "epva18.html" not in mjs_text:
-            errors.append("tests/behavioral.mjs missing expected assertions or epva18 target")
+        if "assert." not in mjs_text or "computeInsights" not in mjs_text or "__EKAGRA__" not in mjs_text or "epva20.html" not in mjs_text:
+            errors.append("tests/behavioral.mjs missing expected assertions or epva20 target")
         if shutil.which("node"):
             r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
             if r.returncode != 0:
@@ -158,7 +158,7 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
     meta_body = extract_js_function_body(app_js, "extractMeta")
     for field in [
         "activeGoalId", "activeDomainId", "focusMin", "restMin", "autoRest",
-        "dailyFloor", "weekdayFloors", "posture", "intentText", "theme", "grayscale", "chime", "lastRestIdx", "voice", "frictionRules", "lastBackupAt"
+        "dailyFloor", "weekdayFloors", "posture", "intentText", "theme", "grayscale", "chime", "lastRestIdx", "voice", "frictionRules", "lastBackupAt", "railState", "railModules"
     ]:
         if not re.search(rf"\b{re.escape(field)}\s*:", meta_body):
             errors.append(f"extractMeta() missing field: {field}")
@@ -183,6 +183,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         "ensureWritable", "triggerBackupImportFile", "maybeApplyRemoteSync",
         "formatBackupFreshness", "recordBackupTimestamp", "restoreLiveTimerIfUnowned",
         "focusDomainRenameBtn", "wireInsightsEvents", "wireGlobalLifecycleEvents",
+        "sanitizeRailState", "sanitizeRailModules", "getRailModules", "hasAnyRailModule", "isRailExpanded",
+        "syncPosturePill", "setRailState", "toggleRailExpanded", "setRailModule", "buildCorrBox",
     ]:
         if f"function {sym}(" not in app_js:
             errors.append(f"Missing expected function in dist: {sym}")
@@ -446,6 +448,32 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
             and "function openRestMenuModal(" in app_js
             and "function renderRestMenuModal(" in app_js
             and "function buildRestOptionButtons(" in app_js,
+        ),
+        (
+            "Unified collapsible right panel (Pattern A, persisted railState, 3 module toggles, header Urge/Slip relocated)",
+            'id="readiness-panel"' in html_text
+            and 'id="btn-rail-toggle"' in html_text
+            and 'id="workspace-grid"' in html_text
+            and 'id="chk-mod-posture"' in html_text
+            and 'id="chk-mod-cues"' in html_text
+            and 'id="chk-mod-sleep"' in html_text
+            and 'id="lbl-recovery-short"' not in html_text
+            and ".btn-recovery-hdr" not in html_text
+            and ".workspace-grid.is-rail-collapsed" in html_text
+            and ".rail-mod-opt" in resp_css
+            and "function toggleRailExpanded(" in app_js
+            and "function setRailModule(" in app_js
+            and "function syncPosturePill(" in app_js,
+        ),
+        (
+            "va20 CLEER tidy-up: single <aside id='readiness-panel'>, railRecovery* naming, shared buildCorrBox & fast-path getRailModules",
+            '<aside id="readiness-panel"' in html_text
+            and "sidebar-stack" not in html_text
+            and "recovery-inline" not in html_text
+            and "hdrRecovery" not in app_js
+            and "railRecoveryFull" in app_js
+            and "function buildCorrBox(" in app_js
+            and "if (m && typeof m.posture === 'boolean'" in app_js,
         ),
     ]
     for label, ok in mobile_checks:

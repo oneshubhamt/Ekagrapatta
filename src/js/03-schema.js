@@ -41,6 +41,7 @@ function createDefaultState() {
     theme: initialTheme(),
     grayscale: initialGrayscale(), chime: true, lastRestIdx: 0,
     voice: 'calm', frictionRules: null, lastBackupAt: 0,
+    railState: 'auto', railModules: { posture: true, cues: true, sleep: true },
     days: {},
     notes: {}
   };
@@ -152,6 +153,37 @@ function getFrictionRules(s = state) {
 function getHighFrictionMin(s = state) {
   const len = getFrictionRules(s).length;
   return Math.max(1, Math.ceil(len * 0.7));
+}
+
+function sanitizeRailState(raw) {
+  return (raw === 'open' || raw === 'collapsed') ? raw : 'auto';
+}
+
+function sanitizeRailModules(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    posture: typeof src.posture === 'boolean' ? src.posture : true,
+    cues: typeof src.cues === 'boolean' ? src.cues : true,
+    sleep: typeof src.sleep === 'boolean' ? src.sleep : true
+  };
+}
+
+function getRailModules(s = state) {
+  const m = s?.railModules;
+  if (m && typeof m.posture === 'boolean' && typeof m.cues === 'boolean' && typeof m.sleep === 'boolean') return m;
+  return sanitizeRailModules(m);
+}
+
+function hasAnyRailModule(s = state) {
+  const m = getRailModules(s);
+  return m.posture || m.cues || m.sleep;
+}
+
+function isRailExpanded(s = state) {
+  if (!hasAnyRailModule(s)) return false;
+  if (s?.railState === 'open') return true;
+  if (s?.railState === 'collapsed') return false;
+  return s?.voice === 'direct';
 }
 
 function sanitizeDay(raw, defaultFloor) {
@@ -296,6 +328,8 @@ function sanitizeState(raw) {
     voice: raw.voice === 'direct' ? 'direct' : 'calm',
     frictionRules: sanitizeFrictionRules(raw.frictionRules),
     lastBackupAt: clampInt(raw.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    railState: sanitizeRailState(raw.railState),
+    railModules: sanitizeRailModules(raw.railModules),
     days,
     notes: sanitizeNotes(raw.notes)
   };

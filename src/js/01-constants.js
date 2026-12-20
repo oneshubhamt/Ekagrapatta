@@ -1,7 +1,7 @@
 /* =========================================================================
  * 1. CONSTANTS & DEFAULTS (Clean v1 Schema — Zero Migration Shims)
  * ========================================================================= */
-const APP_VERSION = 'a18';
+const APP_VERSION = 'a20';
 const SCHEMA_VERSION = 1;
 const IDB_NAME = 'ekagrapatta_db';
 const IDB_VERSION = 1;
@@ -78,14 +78,37 @@ const DIRECT_FRICTION_RULES = [
   { id: 'first_hour',  text: 'Protected first hour of morning (no YT/IG)' }
 ];
 
+function formatQualSub(mods, sleepWord) {
+  const dims = [];
+  if (mods?.posture !== false) dims.push('posture');
+  if (mods?.sleep !== false) dims.push(sleepWord);
+  dims.push('domains', 'hours');
+  const joined = dims.length === 2
+    ? `${dims[0]} and ${dims[1]}`
+    : `${dims.slice(0, -1).join(', ')}, and ${dims[dims.length - 1]}`;
+  return `Optional 1–5 session ratings across ${joined}.`;
+}
+
 const VOICE_COPY = {
   calm: {
     voiceNote: 'Calm, cultivating phrasing — great for everyday focus and steady habit-building.',
-    hdrRecoveryFull: 'Re-center',
-    hdrRecoveryShort: 'Center',
-    hdrRecoveryTitle: 'Gentle Re-center (10m/15m low-friction restart block)',
+    railTitle: 'Workspace & Rhythm',
+    railSub: 'Posture, workspace cues, and daytime energy in one place.',
+    railNapFreeChip: 'Upright',
+    railNapTakenChip: 'Nap logged',
+    railCuesChip: (done, total, allLocked) => allLocked ? `${total}/${total} ready ✓` : `${done}/${total} cues`,
+    railQuickChip: 'Quick restart ready',
+    railRecoveryFull: 'Re-center',
+    railRecoveryTitle: 'Gentle Re-center (U · 10m/15m low-friction restart block)',
+    postureTitle: 'Workspace Posture',
+    postureHint: 'Auto-sets by Domain',
     postureGroupAria: 'Workspace Posture',
-    postureStandTitle: 'Standing or pacing: Passages, reading, and notes',
+    postureSeatedLbl: 'Seated · Desk',
+    postureStandingLbl: 'Standing · Active',
+    postureSeatedLive: 'Seated · Desk',
+    postureStandingLive: 'Standing · Active',
+    postureSeatTitle: 'Seated at desk: Deep work, writing, problem solving',
+    postureStandTitle: 'Standing or pacing: Reading, reviews, and notes',
     floorTitle: 'Daily Focus Floor',
     floorIdle: 'Build steady momentum one block at a time.',
     floorMet: 'Daily floor met — steady rhythm built. Any extra blocks are a bonus.',
@@ -139,7 +162,7 @@ const VOICE_COPY = {
     recPill: 'Restart',
     insBaselinePartial: 'In Progress',
     insBaselineBelow: 'In progress',
-    insQualSub: 'Optional 1–5 session ratings across posture, sleep rhythm, domains, and hours.',
+    insQualSub: (mods) => formatQualSub(mods, 'sleep rhythm'),
     insGoalSub: 'See how your focus time aligns with your primary goal.',
     insDomSub: 'Notice which domains are thriving and which could use attention.',
     insRhyHourSub: 'Steady focus hours alongside gentle restart blocks.',
@@ -169,6 +192,7 @@ const VOICE_COPY = {
     insCorrCuesEven: 'Steady focus across both workspace cue levels so far.',
     insCorrCuesAll: (days, min, total) => `Consistent workspace setup: all ${days} active ${days === 1 ? 'day' : 'days'} had ≥${min}/${total} cues ready.`,
     insCorrPosCard: 'Posture Mix',
+    insCorrPosEmpty: 'No posture data yet — alternate Seated desk work with Standing active blocks.',
     insCorrPosSeated: 'All blocks seated so far. Try Standing for reading or notes for a refreshing change of pace.',
     insKpiRecShort: 'restart',
     insKpiWinEmpty: (n) => `${n} fresh ${n === 1 ? 'start' : 'starts'}`,
@@ -181,10 +205,22 @@ const VOICE_COPY = {
   },
   direct: {
     voiceNote: 'Direct, no-nonsense behavioral reset phrasing — Bed-Rule guardrails, Slip Recovery, and Self-Trust Ledger.',
-    hdrRecoveryFull: 'Urge / Slip',
-    hdrRecoveryShort: 'Slip',
-    hdrRecoveryTitle: 'Open Slip & Urge Recovery (10m/15m non-destructive sprint)',
+    railTitle: 'Guardrails & Rhythm',
+    railSub: 'Posture lock, bed-rule friction, and anti-nap defense.',
+    railNapFreeChip: 'Nap-free',
+    railNapTakenChip: 'Nap taken',
+    railCuesChip: (done, total, allLocked) => allLocked ? `${total}/${total} locked ✓` : `${done}/${total} locked`,
+    railQuickChip: 'Recovery sprint ready',
+    railRecoveryFull: 'Urge / Slip',
+    railRecoveryTitle: 'Open Slip & Urge Recovery (U · 10m/15m non-destructive sprint)',
+    postureTitle: 'Posture Lock',
+    postureHint: 'Auto-sets by Domain',
     postureGroupAria: 'Posture Lock (Off the Bed)',
+    postureSeatedLbl: 'Seated · Pen & Paper',
+    postureStandingLbl: 'Standing · Reading',
+    postureSeatedLive: 'Seated · Desk',
+    postureStandingLive: 'Standing · Reading',
+    postureSeatTitle: 'Seated at desk: Deep problem solving, writing, timed drills',
     postureStandTitle: 'Standing or pacing: Passages, notes — stays off bed',
     floorTitle: 'Daily Low-Floor Tracker',
     floorIdle: 'Hit your floor first to rebuild self-trust.',
@@ -239,7 +275,7 @@ const VOICE_COPY = {
     recPill: 'Recovery',
     insBaselinePartial: 'Below Floor',
     insBaselineBelow: 'Below floor',
-    insQualSub: 'Optional 1–5 session ratings across posture, rest discipline, domains, and hours.',
+    insQualSub: (mods) => formatQualSub(mods, 'rest discipline'),
     insGoalSub: 'Verify whether your hours match your primary focus.',
     insDomSub: 'Spot neglected areas before blind spots grow.',
     insRhyHourSub: 'Steady focus hours vs. slip-recovery sprint hours.',
@@ -269,6 +305,7 @@ const VOICE_COPY = {
     insCorrCuesEven: 'Steady output across both checklist tiers so far.',
     insCorrCuesAll: (days, min, total) => `Strong environment discipline: all ${days} active ${days === 1 ? 'day' : 'days'} met ≥${min}/${total} rules.`,
     insCorrPosCard: 'Posture Lock Split',
+    insCorrPosEmpty: 'No posture data yet — alternate Seated pen-and-paper with Standing reading.',
     insCorrPosSeated: 'All blocks seated so far. Try Standing for reading/notes to prevent afternoon grogginess.',
     insKpiRecShort: 'rec',
     insKpiWinEmpty: (n) => `${n} recovery ${n === 1 ? 'win' : 'wins'}`,

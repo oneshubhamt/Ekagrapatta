@@ -41,6 +41,8 @@
 .gm-domain-name { font-size: 12.5px; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .gm-domain-input { padding: 5px 8px; font-size: 12.5px; border-radius: 6px; }
 .gm-archived-box { padding-top: 6px; border-top: 1px dashed var(--line); gap: 6px; }
+.rail-mod-list { padding-top: 4px; border-top: 1px solid var(--line); }
+.rail-mod-opt { font-size: 12.5px; cursor: pointer; padding: 3px 0; }
 .guide-card { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 14px; gap: 5px; }
 .guide-card h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
 .guide-card p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }

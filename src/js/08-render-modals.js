@@ -65,8 +65,12 @@ function renderGoalManager(syncInputs = true) {
 
   const activeDomains = g.domains.filter((d) => !d.archived);
   const archivedDomains = g.domains.filter((d) => d.archived);
+  const showPosture = getRailModules(state).posture;
+  byId('gm-domains-kicker').textContent = showPosture ? 'Focus Domains (Posture Default & Stable Key)' : 'Focus Domains (Stable Key)';
   byId('gm-domain-count').textContent = `${activeDomains.length} active`;
-  byId('btn-gm-add-posture').textContent = gm.addDomainPosture === 'standing' ? 'Standing' : 'Seated';
+  const addPosBtn = byId('btn-gm-add-posture');
+  addPosBtn.hidden = !showPosture;
+  addPosBtn.textContent = gm.addDomainPosture === 'standing' ? 'Standing' : 'Seated';
   const domainsAtCap = g.domains.length >= MAX_DOMAINS_PER_GOAL;
   byId('gm-add-domain-input').disabled = domainsAtCap;
   byId('btn-gm-add-domain').disabled = domainsAtCap;
@@ -86,7 +90,7 @@ function renderGoalManager(syncInputs = true) {
           })
         : el('span', { className: 'gm-domain-name flex-1', title: d.name }, d.name),
       el('div', { className: 'row gap-xs' },
-        !isRenaming && el('button', {
+        !isRenaming && showPosture && el('button', {
           type: 'button',
           className: 'btn-xs' + (d.defaultPosture === 'standing' ? ' btn-sage-soft' : ''),
           dataset: { gmTogglePosture: d.id },
@@ -138,6 +142,22 @@ function renderSettingsModal() {
   setActiveTab('btn-voice-direct', isDirect, 'aria-pressed');
   byId('settings-voice-note').textContent = getVoiceCopy(state.voice).voiceNote;
   byId('settings-backup-freshness').textContent = formatBackupFreshness(state.lastBackupAt);
+
+  const rs = sanitizeRailState(state.railState);
+  setActiveTab('btn-rail-auto', rs === 'auto', 'aria-pressed');
+  setActiveTab('btn-rail-open', rs === 'open', 'aria-pressed');
+  setActiveTab('btn-rail-collapsed', rs === 'collapsed', 'aria-pressed');
+  byId('settings-rail-note').textContent = rs === 'auto'
+    ? 'Auto: collapsed in Calm mode, open in Direct mode. Clicking Hide / Expand persists your choice.'
+    : (rs === 'open'
+        ? 'Panel stays open across reloads until collapsed.'
+        : 'Panel stays collapsed beneath the centered stage until expanded.');
+
+  const mods = getRailModules(state);
+  byId('chk-mod-posture').checked = mods.posture;
+  byId('chk-mod-cues').checked = mods.cues;
+  byId('chk-mod-sleep').checked = mods.sleep;
+  byId('settings-cues-hidden-note').hidden = mods.cues;
 
   const rules = getFrictionRules(state);
   const isCustom = Array.isArray(state.frictionRules) && state.frictionRules.length > 0;
@@ -232,6 +252,7 @@ function renderManualLogModal() {
   const minInp = byId('ml-minutes');
   if (document.activeElement !== minInp) minInp.value = String(mlUi.minutes);
 
+  byId('ml-posture-group').hidden = !getRailModules(state).posture;
   const seated = mlUi.posture === 'seated';
   setActiveTab('ml-posture-seated', seated, 'aria-pressed');
   setActiveTab('ml-posture-standing', !seated, 'aria-pressed');

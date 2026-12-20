@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va18 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * Ekagra Patta va20 — Zero-Dependency Behavioral Test Harness (Node 18+)
  * ----------------------------------------------------------------------
- * Loads the compiled dist/epva18.html app script inside an isolated vm context
+ * Loads the compiled dist/epva20.html app script inside an isolated vm context
  * with minimal DOM/localStorage mocks and verifies core runtime behaviors:
  *   - Clean v1 schema sanitization & weekday floor templates
  *   - Focus & manual block logging (active domain resolution, sorting, ratings)
@@ -18,11 +18,11 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva18.html');
+const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva20.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva18.html');
+assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva20.html');
 const appScript = scriptMatches[1][1];
 
 const bootMarker = 'wireEvents();';
@@ -32,11 +32,11 @@ const coreCode = appScript.slice(0, bootIdx) + `
   globalThis.__EKAGRA__ = {
     APP_VERSION, SCHEMA_VERSION, STORAGE_LOCK_NAME, SYNC_CHANNEL_NAME, SW_TRUSTED_POLICY_NAME, MAX_DOMAINS_PER_GOAL, NOTE_MAX_CHARS, NOTE_WAL_MAX_BYTES,
     parseIsoDate, clampInt, formatBackupFreshness,
-    createDefaultState, sanitizeState, sanitizeDay, sanitizeGoals, sanitizeNotes, sanitizeWeekdayFloors, sanitizeFrictionRules, getFrictionRules, getHighFrictionMin, getVoiceCopy,
+    createDefaultState, sanitizeState, sanitizeDay, sanitizeGoals, sanitizeNotes, sanitizeWeekdayFloors, sanitizeFrictionRules, getFrictionRules, getHighFrictionMin, getVoiceCopy, sanitizeRailState, sanitizeRailModules, getRailModules, hasAnyRailModule, isRailExpanded,
     getFloorForDate, buildLedgerDays, computeInsights,
     extractMeta, formatCsvCell, hasEkagraBackupSignature, applyThemeSurface, storage,
     logFocusBlock, adjustFloor, stepWeekdayFloor, resetWeekdayFloors, checkMidnightRollover, viewUi, setRovingFocus,
-    timer, startTimer, pauseTimer, resetTimer, restoreLiveTimer, restoreLiveTimerIfUnowned, readLiveTimer, launchRecoverySprint, setSessionRating, addDomainToSelectedGoal, insertScratchStamp, renderDomainAndIntent, renderSessionLog, renderNotesDrawer, renderVoiceCopy, renderHeaderControls, renderClockTick, renderAll, formatHeatDaySummary, readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, setAppVoice, applyFrictionPreset, deleteFrictionRule, ensureWritable, openSettingsModal, openRestMenuModal, renderStageChrome, switchPhase, applyBackupJsonText, recordBackupTimestamp, gm,
+    timer, startTimer, pauseTimer, resetTimer, restoreLiveTimer, restoreLiveTimerIfUnowned, readLiveTimer, launchRecoverySprint, setSessionRating, addDomainToSelectedGoal, insertScratchStamp, renderDomainAndIntent, renderSessionLog, renderNotesDrawer, renderVoiceCopy, renderHeaderControls, renderClockTick, renderInsightsView, renderAll, formatHeatDaySummary, readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, setAppVoice, applyFrictionPreset, deleteFrictionRule, ensureWritable, openSettingsModal, openRestMenuModal, renderStageChrome, renderGuardrails, switchPhase, applyBackupJsonText, recordBackupTimestamp, setRailState, toggleRailExpanded, setRailModule, setPosture, setFocusMode, gm,
     getState: () => state,
     setState: (s) => { state = s; },
     setActiveDateKey: (k) => { activeDateKey = k; }
@@ -121,8 +121,8 @@ function test(name, fn) {
   suite.push({ name, fn });
 }
 
-test("1. Version lock: APP_VERSION='a18', SCHEMA_VERSION=1", () => {
-  assert.equal(EP.APP_VERSION, 'a18');
+test("1. Version lock: APP_VERSION='a20', SCHEMA_VERSION=1", () => {
+  assert.equal(EP.APP_VERSION, 'a20');
   assert.equal(EP.SCHEMA_VERSION, 1);
 });
 
@@ -663,8 +663,8 @@ test('19. Calm/Direct voice toggle, customizable daily checklist, presets & Guid
   assert.equal(s.goals[0].id, 'goal_primary');
   assert.equal(EP.getFrictionRules(s).length, 7);
   assert.equal(EP.getHighFrictionMin(s), 5);
-  assert.equal(EP.getVoiceCopy('calm').hdrRecoveryFull, 'Re-center');
-  assert.equal(EP.getVoiceCopy('direct').hdrRecoveryFull, 'Urge / Slip');
+  assert.equal(EP.getVoiceCopy('calm').railRecoveryFull, 'Re-center');
+  assert.equal(EP.getVoiceCopy('direct').railRecoveryFull, 'Urge / Slip');
 
   // Cold-boot hydration into Direct mode updates initial timer.statusMsg automatically via renderAll()
   EP.timer.statusMsg = EP.getVoiceCopy('calm').timerInit;
@@ -1085,6 +1085,105 @@ test('25. Floating Focus-only Rest Menu modal & pruned stage preview state', () 
 
   // Clean up back to focus
   EP.resetTimer({ resetPhase: true });
+});
+
+test('26. Unified collapsible right panel (Calm/Direct auto defaults, persisted toggle, module gating & zero posture duplication)', () => {
+  assert.equal(EP.sanitizeRailState('invalid'), 'auto');
+  assert.equal(EP.sanitizeRailState('open'), 'open');
+  deepEq(EP.sanitizeRailModules({ posture: false, cues: 'bad' }), { posture: false, cues: true, sleep: true });
+
+  const s = EP.createDefaultState();
+  assert.equal(s.railState, 'auto');
+  assert.equal(EP.getRailModules(s), s.railModules); // Fast-path avoids needless allocation
+  deepEq(EP.getRailModules(s), { posture: true, cues: true, sleep: true });
+  assert.equal(EP.isRailExpanded(s), false); // Calm + auto => collapsed
+
+  EP.setState(s);
+  EP.renderAll();
+  assert.equal(getMockEl('workspace-grid').classList.contains('is-rail-collapsed'), true);
+  assert.equal(getMockEl('rail-body').hidden, true);
+  assert.equal(getMockEl('btn-posture-pill').hidden, false); // Visible when collapsed
+  assert.equal(getMockEl('lbl-posture-seated').textContent, 'Seated · Desk');
+
+  // Switching to Direct with railState='auto' auto-expands & hides duplicate hero posture pill
+  EP.setAppVoice('direct');
+  assert.equal(EP.isRailExpanded(EP.getState()), true);
+  assert.equal(getMockEl('workspace-grid').classList.contains('is-rail-collapsed'), false);
+  assert.equal(getMockEl('rail-body').hidden, false);
+  assert.equal(getMockEl('btn-posture-pill').hidden, true); // Zero duplication while expanded
+  assert.equal(getMockEl('lbl-posture-seated').textContent, 'Seated · Pen & Paper');
+
+  // setPosture() updates unified panel posture buttons via renderGuardrails() alone
+  EP.setPosture('standing');
+  assert.equal(getMockEl('btn-posture-standing').classList.contains('is-active'), true);
+  assert.equal(getMockEl('btn-posture-seated').classList.contains('is-active'), false);
+  EP.setPosture('seated');
+  assert.equal(getMockEl('btn-posture-seated').classList.contains('is-active'), true);
+
+  // Entering Focus Mode reveals hero posture pill again even when panel was open
+  EP.setFocusMode(true);
+  assert.equal(getMockEl('btn-posture-pill').hidden, false);
+  EP.setFocusMode(false);
+  assert.equal(getMockEl('btn-posture-pill').hidden, true);
+
+  // Clicking panel toggle persists explicit collapsed state across reloads (extractMeta + sanitizeState)
+  EP.toggleRailExpanded();
+  assert.equal(EP.getState().railState, 'collapsed');
+  assert.equal(EP.extractMeta(EP.getState()).railState, 'collapsed');
+  const rehydrated = EP.sanitizeState(EP.extractMeta(EP.getState()));
+  assert.equal(rehydrated.railState, 'collapsed');
+  assert.equal(EP.isRailExpanded(rehydrated), false);
+
+  // Module toggles gate UI surfaces cleanly & disabling all 3 collapses panel while keeping Quick Restart bar
+  EP.setRailState('open');
+  EP.setRailModule('posture', false);
+  assert.equal(getMockEl('rail-sec-posture').hidden, true);
+  assert.equal(getMockEl('btn-posture-pill').hidden, true);
+  assert.equal(getMockEl('metric-standing').hidden, true);
+  EP.setRailModule('cues', false);
+  EP.setRailModule('sleep', false);
+  EP.renderGuardrails();
+  assert.equal(EP.hasAnyRailModule(EP.getState()), false);
+  assert.equal(EP.isRailExpanded(EP.getState()), false);
+  assert.equal(getMockEl('btn-rail-toggle').hidden, true);
+  assert.equal(getMockEl('ledger-legend-u').hidden, true);
+
+  // Collapsed all-locked chip follows voice (Calm: ready ✓ vs Direct: locked ✓)
+  assert.equal(EP.getVoiceCopy('calm').railCuesChip(7, 7, true), '7/7 ready ✓');
+  assert.equal(EP.getVoiceCopy('direct').railCuesChip(7, 7, true), '7/7 locked ✓');
+  assert.equal(getMockEl('ins-qual-sub').textContent, 'Optional 1–5 session ratings across domains and hours.');
+
+  // Insights view hides correlation card when all 3 modules are disabled
+  EP.viewUi.activeView = 'insights';
+  EP.renderInsightsView();
+  assert.equal(getMockEl('ins-corr-card').hidden, true);
+  EP.viewUi.activeView = 'focus';
+
+  // Legacy pre-va19 backup without railState/railModules preserves current panel preferences
+  EP.setRailState('collapsed');
+  ctx.confirm = () => true;
+  const legacyPreVa19 = JSON.stringify({ version: 1, seq: 9, goals: EP.createDefaultState().goals, days: {}, notes: {} });
+  assert.equal(EP.applyBackupJsonText(legacyPreVa19), true);
+  assert.equal(EP.getState().railState, 'collapsed');
+  deepEq(EP.getRailModules(EP.getState()), { posture: false, cues: false, sleep: false });
+
+  // Read-only mode snaps checkbox back without mutating railModules
+  EP.openSettingsModal('prefs');
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    getMockEl('chk-mod-posture').checked = true;
+    EP.setRailModule('posture', true);
+    assert.equal(EP.getRailModules(EP.getState()).posture, false);
+    assert.equal(getMockEl('chk-mod-posture').checked, false);
+  } finally {
+    EP.storage.getMode = origGetMode;
+    getMockEl('settings-modal').hidden = true;
+  }
+
+  // Restore defaults
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
 });
 
 for (const { fn } of suite) {

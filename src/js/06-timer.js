@@ -380,6 +380,7 @@ function activateGoal(goalId, scrollIntoView = false) {
   renderGoalStrip(scrollIntoView);
   renderStageChrome();
   renderDomainAndIntent();
+  renderGuardrails();
   renderRestView();
   renderNotesDrawer();
 }
@@ -398,6 +399,7 @@ function selectDomain(domainId) {
   if (timer.running) writeLiveTimer();
   renderDomainAndIntent();
   renderStageChrome();
+  renderGuardrails();
   renderRestView();
   renderNotesDrawer();
 }

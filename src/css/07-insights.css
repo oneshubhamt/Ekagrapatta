@@ -119,6 +119,8 @@ html[data-theme="dark"] .svg-pat-stripe { stroke: var(--terra-ink); }
 
 /* Habit Correlations */
 .corr-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.corr-grid.is-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.corr-grid.is-cols-1 { grid-template-columns: 1fr; }
 .corr-card { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 13px 14px; gap: 10px; }
 .corr-head { font-size: 12.5px; font-weight: 600; margin: 0; }
 .corr-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

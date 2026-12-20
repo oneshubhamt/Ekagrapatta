@@ -22,11 +22,12 @@ function appendXLabel(svg, cx, height, text) {
 }
 
 function formatHeatDaySummary(d) {
-  const napText = d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken);
+  const showSleep = getRailModules(state).sleep;
+  const napText = !showSleep ? '' : ` · ${d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken)}`;
   const recText = d.recoveryWins > 0 ? getVoiceCopy(state.voice).insHeatRec(d.recoveryWins) : '';
   const rateText = d.avgRating !== null ? ` · Focus ${d.avgRating}/5` : '';
   const floorText = d.floorMet ? 'Floor met' : (d.blocks > 0 ? 'In progress' : 'No blocks');
-  return `${formatDateNice(d.key, true)} · ${d.blocks}/${d.floor} blocks (${formatDurationCompact(d.minutes)}) · ${floorText} · ${napText}${recText}${rateText}`;
+  return `${formatDateNice(d.key, true)} · ${d.blocks}/${d.floor} blocks (${formatDurationCompact(d.minutes)}) · ${floorText}${napText}${recText}${rateText}`;
 }
 
 function formatBaselineDaySummary(d) {
@@ -93,7 +94,7 @@ function renderDayInspector(selectedKey) {
     review: rec ? (rec.review || '') : ''
   };
   titleEl.textContent = formatDateNice(d.key, true);
-  const napBadge = d.napFree === null ? null : el('span', { className: 'tag-pill' + (d.napFree ? ' tag-domain' : '') }, d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken);
+  const napBadge = (!getRailModules(state).sleep || d.napFree === null) ? null : el('span', { className: 'tag-pill' + (d.napFree ? ' tag-domain' : '') }, d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken);
 
   const metaRow = el('div', { className: 'row-wrap gap-xs insp-head-meta' },
     el('span', { className: 'count-pill' + (d.floorMet ? ' count-pill-sage' : '') }, `${d.blocks}/${d.floor} floor`),
@@ -649,7 +650,9 @@ function renderFocusQuality(data) {
     distWrap.replaceChildren(
       el('div', { className: 'ins-empty ins-empty-fill' },
         el('div', { className: 'fw-600' }, 'No session quality ratings yet'),
-        el('div', null, "Rate any block 1–5 in Active Rest or Today's Session Log to unlock posture, domain, and best-hour focus quality patterns."),
+        el('div', null, getRailModules(state).posture
+          ? "Rate any block 1–5 in Active Rest or Today's Session Log to unlock posture, domain, and best-hour focus quality patterns."
+          : "Rate any block 1–5 in Active Rest or Today's Session Log to unlock domain and best-hour focus quality patterns."),
         el('div', { className: 'qual-ghost col', 'aria-hidden': 'true' },
           ...ghostLabels.map((lbl, i) => {
             const bar = el('div', { className: 'qual-ghost-bar' });
@@ -690,31 +693,36 @@ function renderFocusQuality(data) {
 
   const fmtQ = (b) => b.avg !== null ? `${b.avg.toFixed(1)}/5` : '—';
   const fmtSub = (b) => b.count > 0 ? `${b.count} ${b.count === 1 ? 'block' : 'blocks'}` : 'No ratings';
-  pairsWrap.hidden = false;
-  pairsWrap.replaceChildren(
-    el('div', { className: 'corr-box col' + ((fq.byPosture.standing.avg || 0) >= (fq.byPosture.seated.avg || 0) && fq.byPosture.standing.count > 0 ? ' is-sage' : '') },
-      el('span', { className: 'corr-box-k' }, 'Standing Focus'),
-      el('span', { className: 'corr-box-v' }, fmtQ(fq.byPosture.standing)),
-      el('span', { className: 'corr-box-s' }, fmtSub(fq.byPosture.standing))
-    ),
-    el('div', { className: 'corr-box col' + ((fq.byPosture.seated.avg || 0) > (fq.byPosture.standing.avg || 0) ? ' is-sage' : '') },
-      el('span', { className: 'corr-box-k' }, 'Seated Focus'),
-      el('span', { className: 'corr-box-v' }, fmtQ(fq.byPosture.seated)),
-      el('span', { className: 'corr-box-s' }, fmtSub(fq.byPosture.seated))
-    ),
-    el('div', { className: 'corr-box col' + (fq.byNap.napFree.count > 0 ? ' is-sage' : '') },
-      el('span', { className: 'corr-box-k' }, 'Nap-Free Days'),
-      el('span', { className: 'corr-box-v' }, fmtQ(fq.byNap.napFree)),
-      el('span', { className: 'corr-box-s' }, fmtSub(fq.byNap.napFree))
-    ),
-    el('div', { className: 'corr-box col' },
-      el('span', { className: 'corr-box-k' }, fq.byNap.napTaken.count > 0 ? 'Nap Days' : 'Timed vs Manual'),
-      el('span', { className: 'corr-box-v' }, fq.byNap.napTaken.count > 0 ? fmtQ(fq.byNap.napTaken) : fmtQ(fq.bySource.timer)),
-      el('span', { className: 'corr-box-s' }, fq.byNap.napTaken.count > 0
-        ? fmtSub(fq.byNap.napTaken)
-        : (fq.bySource.manual.count > 0 ? `Manual ${fmtQ(fq.bySource.manual)} (${fq.bySource.manual.count})` : `${fq.bySource.timer.count} timed`))
-    )
-  );
+  const mods = getRailModules(state);
+  const pairBoxes = [];
+  if (mods.posture) {
+    pairBoxes.push(
+      buildCorrBox({ k: 'Standing Focus', v: fmtQ(fq.byPosture.standing), s: fmtSub(fq.byPosture.standing) },
+        (fq.byPosture.standing.avg || 0) >= (fq.byPosture.seated.avg || 0) && fq.byPosture.standing.count > 0),
+      buildCorrBox({ k: 'Seated Focus', v: fmtQ(fq.byPosture.seated), s: fmtSub(fq.byPosture.seated) },
+        (fq.byPosture.seated.avg || 0) > (fq.byPosture.standing.avg || 0))
+    );
+  }
+  if (mods.sleep) {
+    const hasNap = fq.byNap.napTaken.count > 0;
+    pairBoxes.push(
+      buildCorrBox({ k: 'Nap-Free Days', v: fmtQ(fq.byNap.napFree), s: fmtSub(fq.byNap.napFree) }, fq.byNap.napFree.count > 0),
+      buildCorrBox({
+        k: hasNap ? 'Nap Days' : 'Timed vs Manual',
+        v: hasNap ? fmtQ(fq.byNap.napTaken) : fmtQ(fq.bySource.timer),
+        s: hasNap
+          ? fmtSub(fq.byNap.napTaken)
+          : (fq.bySource.manual.count > 0 ? `Manual ${fmtQ(fq.bySource.manual)} (${fq.bySource.manual.count})` : `${fq.bySource.timer.count} timed`)
+      }, false)
+    );
+  } else {
+    pairBoxes.push(
+      buildCorrBox({ k: 'Timed Blocks', v: fmtQ(fq.bySource.timer), s: fmtSub(fq.bySource.timer) }, true),
+      buildCorrBox({ k: 'Manual Blocks', v: fmtQ(fq.bySource.manual), s: fmtSub(fq.bySource.manual) }, false)
+    );
+  }
+  pairsWrap.hidden = pairBoxes.length === 0;
+  pairsWrap.replaceChildren(...pairBoxes);
 
   if (fq.byDomain.length > 0) {
     domWrap.hidden = false;
@@ -742,8 +750,8 @@ function renderFocusQuality(data) {
   }
 }
 
-function buildCorrCard(title, left, right, note, extra = null) {
-  const box = (b, sage) => el('div', { className: 'corr-box col' + (sage ? ' is-sage' : '') },
+function buildCorrBox(b, isSage) {
+  return el('div', { className: 'corr-box col' + (isSage ? ' is-sage' : '') },
     el('span', { className: 'corr-box-k' }, b.k),
     el('span', { className: 'corr-box-v' },
       b.v,
@@ -751,9 +759,12 @@ function buildCorrCard(title, left, right, note, extra = null) {
     ),
     el('span', { className: 'corr-box-s' }, b.s)
   );
+}
+
+function buildCorrCard(title, left, right, note, extra = null) {
   return el('div', { className: 'corr-card col' },
     el('h3', { className: 'corr-head' }, title),
-    el('div', { className: 'corr-pair' }, box(left, true), box(right, false)),
+    el('div', { className: 'corr-pair' }, buildCorrBox(left, true), buildCorrBox(right, false)),
     extra,
     el('p', { className: 'corr-note' }, note)
   );
@@ -802,25 +813,36 @@ function renderCorrelations(data) {
   seatSeg.style.width = `${seatPct}%`;
   const splitBar = el('div', { className: 'split-bar', 'aria-hidden': 'true' }, standSeg, seatSeg);
   const posNote = totalPos === 0
-    ? 'No posture data yet — alternate Seated pen-and-paper with Standing reading.'
+    ? vc.insCorrPosEmpty
     : (standPct === 0
         ? vc.insCorrPosSeated
         : `${standPct}% Standing (${formatDurationCompact(data.standingMinutes)}) · ${seatPct}% Seated (${formatDurationCompact(data.seatedMinutes)}).`);
 
-  byId('ins-corr-grid').replaceChildren(
-    buildCorrCard(vc.insCorrNapCard,
+  const mods = getRailModules(state);
+  const cards = [];
+  if (mods.sleep) {
+    cards.push(buildCorrCard(vc.insCorrNapCard,
       { k: 'Nap-Free', v: fmtAvg(napFree), u: fmtUnit(napFree), s: fmtSub(napFree, 'No days yet') },
       { k: vc.insCorrNapTaken, v: fmtAvg(napTaken), u: fmtUnit(napTaken), s: fmtSub(napTaken, 'None logged') },
-      napNote),
-    buildCorrCard(vc.insCorrCuesCard(highMin, ruleTotal),
+      napNote));
+  }
+  if (mods.cues) {
+    cards.push(buildCorrCard(vc.insCorrCuesCard(highMin, ruleTotal),
       { k: vc.insCorrCuesHigh(highMin), v: fmtAvg(highFric), u: fmtUnit(highFric), s: fmtSub(highFric, 'No days yet') },
       { k: vc.insCorrCuesLow(highMin), v: fmtAvg(lowFric), u: fmtUnit(lowFric), s: fmtSub(lowFric, 'No days yet') },
-      fricNote),
-    buildCorrCard(vc.insCorrPosCard,
+      fricNote));
+  }
+  if (mods.posture) {
+    cards.push(buildCorrCard(vc.insCorrPosCard,
       { k: 'Standing', v: totalPos > 0 ? `${standPct}%` : '—', u: '', s: `${data.totalStanding} ${data.totalStanding === 1 ? 'block' : 'blocks'}` },
       { k: 'Seated', v: totalPos > 0 ? `${seatPct}%` : '—', u: '', s: `${data.seatedBlocks} ${data.seatedBlocks === 1 ? 'block' : 'blocks'}` },
-      posNote, splitBar)
-  );
+      posNote, splitBar));
+  }
+  byId('ins-corr-card').hidden = cards.length === 0;
+  const grid = byId('ins-corr-grid');
+  grid.classList.toggle('is-cols-1', cards.length === 1);
+  grid.classList.toggle('is-cols-2', cards.length === 2);
+  grid.replaceChildren(...cards);
 }
 
 function renderInsightsView() {

@@ -229,6 +229,37 @@ function setAppVoice(nextVoice) {
   showToast(`Voice switched to ${v === 'direct' ? 'Direct' : 'Calm'}.`);
 }
 
+function setRailState(nextState) {
+  const rs = sanitizeRailState(nextState);
+  if (state.railState === rs) return;
+  if (!ensureWritable()) return;
+  storage.mutate(() => { state.railState = rs; }, { meta: true, immediate: true });
+  renderGuardrails();
+  renderSettingsModal();
+}
+
+function toggleRailExpanded() {
+  if (!hasAnyRailModule(state)) return;
+  if (!ensureWritable()) return;
+  const next = isRailExpanded(state) ? 'collapsed' : 'open';
+  storage.mutate(() => { state.railState = next; }, { meta: true, immediate: true });
+  renderGuardrails();
+  renderSettingsModal();
+}
+
+function setRailModule(modKey, enabled) {
+  if (modKey !== 'posture' && modKey !== 'cues' && modKey !== 'sleep') return;
+  if (!ensureWritable()) {
+    renderSettingsModal();
+    return;
+  }
+  const next = Boolean(enabled);
+  storage.mutate(() => {
+    state.railModules = { ...getRailModules(state), [modKey]: next };
+  }, { meta: true, immediate: true });
+  renderAll();
+}
+
 function mutateFrictionRules(updater, toastMsg) {
   if (!ensureWritable()) return false;
   storage.mutate(() => {
@@ -590,6 +621,8 @@ function applyBackupJsonText(rawText) {
     }
     const nextState = sanitizeState(parsed);
     if (parsed.voice !== 'calm' && parsed.voice !== 'direct') nextState.voice = state.voice;
+    if (parsed.railState !== 'auto' && parsed.railState !== 'open' && parsed.railState !== 'collapsed') nextState.railState = state.railState;
+    if (!parsed.railModules || typeof parsed.railModules !== 'object') nextState.railModules = { ...getRailModules(state) };
     const goalCount = nextState.goals.length;
     const dayCount = Object.keys(nextState.days).length;
     const noteCount = Object.values(nextState.notes).filter((n) => n && n.body.trim()).length;
@@ -654,8 +687,7 @@ function returnToFocusView() {
 function setPosture(next) {
   storage.mutate(() => { state.posture = next; }, { meta: true });
   if (timer.running) writeLiveTimer();
-  renderDomainAndIntent();
-  renderStageChrome();
+  renderGuardrails();
 }
 
 let deleteArmTimer = null;
