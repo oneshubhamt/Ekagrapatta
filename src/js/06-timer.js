@@ -20,9 +20,8 @@ const timer = {
   isRecoverySprint: false,
   selectedRestIdx: 0,
   restDone: false,
-  restPreviewOpen: false,
   intervalsOpen: false,
-  statusMsg: 'Ready when you are. Phone in another room before pressing Start.'
+  statusMsg: getVoiceCopy(state.voice).timerInit
 };
 
 // Ephemeral UI state for Goal/Track & Domain Manager modal
@@ -60,6 +59,12 @@ const viewUi = {
   confirmDeleteSessionKey: null,
   ratingSessionKey: null,
   weekdayFloorsOpen: false
+};
+
+// Ephemeral UI state for Settings & Guide modal
+const settingsUi = {
+  tab: 'prefs',
+  editingRuleId: null
 };
 
 // Ephemeral UI state for Manual Quick-Log modal
@@ -111,10 +116,10 @@ const startCalendarGuard = () => { if (calendarGuardId === null) calendarGuardId
 const stopCalendarGuard = () => { if (calendarGuardId !== null) { clearInterval(calendarGuardId); calendarGuardId = null; } };
 
 function buildActiveFocusStatus() {
-  if (timer.isRecoverySprint) return `Loop broken · ${timer.activeBlockMinutes}m recovery sprint running.`;
+  if (timer.isRecoverySprint) return getVoiceCopy(state.voice).timerRecRunning(timer.activeBlockMinutes);
   const dom = getActiveDomain();
   const intent = state.intentText.trim();
-  return intent ? `Active: ${dom.name} — ${intent}` : `Active: ${dom.name} · Upright posture.`;
+  return intent ? `Active: ${dom.name} — ${intent}` : `Active: ${dom.name} · ${getVoiceCopy(state.voice).timerActiveSub}`;
 }
 
 function startTimer() {
@@ -132,21 +137,23 @@ function startTimer() {
   stopInterval();
   timer.intervalId = setInterval(tickTimer, 250);
   writeLiveTimer();
+  storage.broadcastTimerStart(timer.phase);
   void acquireWakeLock();
   renderStageChrome();
   renderClockTick();
 }
 
-function pauseTimer() {
+function pauseTimer(opts = {}) {
   if (!timer.running) return;
   timer.remainingSec = Math.max(0, (timer.endsAt - Date.now()) / 1000);
   timer.running = false;
-  timer.statusMsg = 'Paused. Stay off your phone and resume when ready.';
+  timer.statusMsg = opts.statusMsg || getVoiceCopy(state.voice).timerPaused;
   stopInterval();
-  clearLiveTimer();
+  if (!opts.keepLiveTimer) clearLiveTimer();
   releaseWakeLock();
   renderStageChrome();
   renderClockTick();
+  if (remoteSyncPending) void maybeApplyRemoteSync();
 }
 
 const toggleTimer = () => (timer.running ? pauseTimer() : startTimer());
@@ -161,7 +168,6 @@ function resetTimer(opts = {}) {
   timer.overrideFocusMin = null;
   if (opts.resetPhase) {
     timer.phase = 'focus';
-    timer.restPreviewOpen = false;
     timer.restDone = false;
     timer.selectedRestIdx = state.lastRestIdx;
   }
@@ -169,6 +175,7 @@ function resetTimer(opts = {}) {
   timer.statusMsg = 'Timer reset.';
   renderStageChrome();
   renderClockTick();
+  if (remoteSyncPending) void maybeApplyRemoteSync();
 }
 
 function switchPhase(nextPhase, opts = {}) {
@@ -177,7 +184,7 @@ function switchPhase(nextPhase, opts = {}) {
   stopInterval();
   clearLiveTimer();
   releaseWakeLock();
-  timer.restPreviewOpen = false;
+  if (nextPhase === 'rest') closeModal('rest-menu-modal');
   timer.phase = nextPhase;
 
   if (nextPhase !== 'focus' || !opts.keepRecovery) {
@@ -276,6 +283,17 @@ function restoreLiveTimer() {
     switchPhase('focus', { autoStart: false, statusMsg: 'Rest finished while away. Ready for your next focus block.' });
   }
   return true;
+}
+
+async function restoreLiveTimerIfUnowned() {
+  if (timer.running || !isTimerIdle() || timer.isRecoverySprint) return false;
+  const live = readLiveTimer();
+  if (!live) return false;
+  if (live.tabId && live.tabId !== storage.getTabId()) {
+    const ownedElsewhere = await storage.probeRemoteActiveTimer(live.tabId);
+    if (ownedElsewhere) return false;
+  }
+  return restoreLiveTimer();
 }
 
 function completeCurrentPhase(skipped) {
@@ -385,6 +403,7 @@ function selectDomain(domainId) {
 }
 
 function launchRecoverySprint(minutes) {
+  if (!ensureWritable()) return;
   const restartIntent = byId('input-recovery-intent').value.trim().slice(0, 100);
   const todayKey = getActiveDateKey();
   storage.mutate(() => {
@@ -399,7 +418,7 @@ function launchRecoverySprint(minutes) {
   switchPhase('focus', {
     keepRecovery: true,
     autoStart: true,
-    statusMsg: `Loop broken · ${timer.overrideFocusMin}m recovery sprint running (normal ${state.focusMin}m preserved).`
+    statusMsg: getVoiceCopy(state.voice).timerRecLaunch(timer.overrideFocusMin, state.focusMin)
   });
-  showToast(`Recovery win logged! ${timer.overrideFocusMin}m sprint running.`);
+  showToast(getVoiceCopy(state.voice).timerRecToast(timer.overrideFocusMin));
 }

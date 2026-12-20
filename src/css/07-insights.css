@@ -29,7 +29,6 @@
 .ins-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .ins-stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 13px 15px; box-shadow: var(--sh-xs); gap: 4px; }
 .ins-stat-val { font: 600 22px/1.15 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.ins-stat-sub { font-size: 11.5px; color: var(--muted); }
 .kpi-visual { flex-shrink: 0; display: inline-flex; align-items: center; }
 .kpi-badge { font-size: 10.5px; font-weight: 600; padding: 2px 6px; border-radius: 5px; background: var(--stage); border: 1px solid var(--line); color: var(--muted); }
 .kpi-spark { display: block; width: 54px; height: 18px; }
@@ -41,8 +40,6 @@
 .kpi-dot.is-partial { background: var(--heat-2); border-color: var(--sage-line); }
 .kpi-dot.is-met { background: var(--sage); border-color: var(--sage); }
 
-.ins-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
-.ins-grid-2 > .card { display: flex; flex-direction: column; }
 .ins-bars { gap: 10px; flex: 1; }
 .ins-bar-item { gap: 4px; }
 .ins-bar-label { font-size: 12.5px; font-weight: 500; }
@@ -65,7 +62,6 @@
 .heat-svg-box { padding: 4px 2px 6px; }
 .heat-inspector { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 13px; gap: 10px; min-height: 196px; }
 .inspector-body { gap: 8px; }
-.insp-head-meta { font-size: 11.5px; color: var(--muted); }
 .insp-review { margin: 0; padding: 7px 10px; border-radius: var(--r-md); background: var(--surface); border-left: 2.5px solid var(--sage); font-size: 12px; color: var(--ink); line-height: 1.4; }
 .insp-sess-list { max-height: 150px; overflow-y: auto; gap: 5px; }
 .insp-sess-row { padding: 6px 9px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); font-size: 11.5px; gap: 6px; }
@@ -111,7 +107,6 @@ html[data-theme="dark"] .svg-pat-stripe { stroke: var(--terra-ink); }
 /* Weekly Recap & Focus Quality */
 .week-recap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
 .recap-box { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; gap: 2px; min-width: 0; }
-.recap-box.is-sage { background: var(--sage-wash); border-color: var(--sage-line); }
 .qual-dist { gap: 8px; flex: 1; }
 .qual-row { display: flex; align-items: center; gap: 8px; }
 .qual-lbl { font: 500 11.5px var(--mono); color: var(--muted); width: 84px; flex-shrink: 0; }
@@ -128,7 +123,7 @@ html[data-theme="dark"] .svg-pat-stripe { stroke: var(--terra-ink); }
 .corr-head { font-size: 12.5px; font-weight: 600; margin: 0; }
 .corr-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .corr-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 9px 10px; gap: 2px; }
-.corr-box.is-sage { background: var(--sage-wash); border-color: var(--sage-line); }
+.recap-box.is-sage, .corr-box.is-sage { background: var(--sage-wash); border-color: var(--sage-line); }
 .corr-box-k { font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .corr-box-v { font: 600 16px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .corr-box-s { font-size: 11px; color: var(--muted); }

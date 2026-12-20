@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va2 — Zero-Dependency Modular Single-File Builder
---------------------------------------------------------------
+Ekagra Patta va18 — Zero-Dependency Modular Single-File & PWA Builder
+--------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
-lexicographical order into a single, 100% offline portable dist/epva2.html.
+lexicographical order into:
+  1. dist/epva18.html  — 100% offline portable single-file HTML bundle
+  2. dist/pwa/        — Firebase-ready Progressive Web App bundle (index.html,
+                        manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build dist/epva2.html
-  python3 build.py --check           # Build + run full CLEER static QA suite
-  python3 build.py --out path.html   # Custom output path
+  python3 build.py                   # Build dist/epva18.html + dist/pwa/
+  python3 build.py --check           # Build + run full CLEER static & PWA QA suite
+  python3 build.py --out path.html   # Custom single-file output path
+  python3 build.py --no-pwa          # Build only the single-file HTML bundle
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import gzip
+import hashlib
+import json
 import re
+import shutil
+import struct
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -27,7 +36,23 @@ SRC_DIR = ROOT / "src"
 TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
-DEFAULT_OUT = ROOT / "dist" / "epva2.html"
+PWA_SRC_DIR = SRC_DIR / "pwa"
+DEFAULT_OUT = ROOT / "dist" / "epva18.html"
+DEFAULT_PWA_DIR = ROOT / "dist" / "pwa"
+
+STANDALONE_HEAD = (
+    '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E"
+    "%3Crect width='24' height='24' rx='6' fill='%233F5E53'/%3E"
+    "%3Crect x='4.5' y='4.5' width='15' height='15' rx='3.2' fill='none' stroke='%23FFFFFF' stroke-width='2'/%3E"
+    "%3Ccircle cx='12' cy='12' r='2.3' fill='%23FFFFFF'/%3E%3C/svg%3E\">"
+)
+PWA_HEAD = "\n".join([
+    '<link rel="manifest" href="./manifest.webmanifest">',
+    '<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">',
+    '<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">',
+    '<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">',
+])
 
 VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -48,12 +73,19 @@ def collect_ordered_files(directory: Path, ext: str) -> list[Path]:
     return files
 
 
-def assemble() -> tuple[str, list[Path], list[Path]]:
+def extract_app_version(js_text: str) -> str:
+    m = re.search(r"const\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", js_text)
+    if not m:
+        raise ValueError("Missing APP_VERSION constant in src/js/")
+    return m.group(1)
+
+
+def assemble() -> tuple[str, str, list[Path], list[Path], str]:
     if not TEMPLATE_PATH.is_file():
         raise FileNotFoundError(f"Missing template: {TEMPLATE_PATH}")
 
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
-    for marker in ("{{CSS}}", "{{JS}}"):
+    for marker in ("{{PWA_HEAD}}", "{{CSS}}", "{{JS}}"):
         if template.count(marker) != 1:
             raise ValueError(f"Template must contain exactly one {marker} marker")
 
@@ -66,9 +98,299 @@ def assemble() -> tuple[str, list[Path], list[Path]]:
     js_bundle = "\n\n".join(
         indent_block(p.read_text(encoding="utf-8")) for p in js_files
     )
+    app_version = extract_app_version(js_bundle)
 
-    output = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
-    return output, css_files, js_files
+    base = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
+    standalone_html = base.replace("{{PWA_HEAD}}", STANDALONE_HEAD, 1)
+    pwa_html = base.replace("{{PWA_HEAD}}", PWA_HEAD, 1)
+    return standalone_html, pwa_html, css_files, js_files, app_version
+
+
+def compute_csp_header(pwa_html: str) -> str:
+    def sha256_src(text: str) -> str:
+        digest = base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode("ascii")
+        return f"'sha256-{digest}'"
+
+    script_hashes = [sha256_src(s) for s in re.findall(r"<script>(.*?)</script>", pwa_html, re.S)]
+    style_hashes = [sha256_src(s) for s in re.findall(r"<style>(.*?)</style>", pwa_html, re.S)]
+    if len(script_hashes) != 2 or len(style_hashes) != 1:
+        raise ValueError(f"Expected 2 <script> and 1 <style> blocks for CSP hashing, found {len(script_hashes)}/{len(style_hashes)}")
+    return (
+        "default-src 'none'; "
+        f"script-src 'self' {' '.join(script_hashes)}; "
+        f"style-src {' '.join(style_hashes)}; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "manifest-src 'self'; "
+        "worker-src 'self'; "
+        "base-uri 'self'; "
+        "form-action 'none'; "
+        "frame-ancestors 'none'; "
+        "trusted-types ekagrapatta-sw; "
+        "require-trusted-types-for 'script'"
+    )
+
+
+def write_utf8_lf(path: Path, text: str) -> None:
+    with path.open("w", encoding="utf-8", newline="\n") as out_file:
+        out_file.write(text)
+
+
+def sync_firebase_csp(pwa_html: str) -> None:
+    fb_path = ROOT / "firebase.json"
+    if not fb_path.is_file():
+        return
+    fb = json.loads(fb_path.read_text(encoding="utf-8"))
+    expected_csp = compute_csp_header(pwa_html)
+    changed = False
+    for rule in fb.get("hosting", {}).get("headers", []):
+        if rule.get("source") == "**":
+            for hdr in rule.get("headers", []):
+                if hdr.get("key") == "Content-Security-Policy" and hdr.get("value") != expected_csp:
+                    hdr["value"] = expected_csp
+                    changed = True
+    if changed:
+        write_utf8_lf(fb_path, json.dumps(fb, indent=2) + "\n")
+
+
+def build_pwa_bundle(pwa_html: str, pwa_dir: Path, app_version: str) -> tuple[str, list[Path]]:
+    manifest_src = PWA_SRC_DIR / "manifest.webmanifest"
+    sw_tpl_src = PWA_SRC_DIR / "sw.template.js"
+    icons_src = PWA_SRC_DIR / "icons"
+    for req in (manifest_src, sw_tpl_src, icons_src):
+        if not req.exists():
+            raise FileNotFoundError(f"Missing PWA source asset: {req}")
+
+    # Hermetic rebuild: clear stale files before emitting dist/pwa/
+    if pwa_dir.exists():
+        shutil.rmtree(pwa_dir)
+    icons_out = pwa_dir / "icons"
+    icons_out.mkdir(parents=True, exist_ok=True)
+
+    index_out = pwa_dir / "index.html"
+    write_utf8_lf(index_out, pwa_html)
+
+    manifest_out = pwa_dir / "manifest.webmanifest"
+    shutil.copyfile(manifest_src, manifest_out)
+
+    icon_files: list[Path] = []
+    for src_icon in sorted(p for p in icons_src.iterdir() if p.is_file()):
+        dst_icon = icons_out / src_icon.name
+        shutil.copyfile(src_icon, dst_icon)
+        icon_files.append(dst_icon)
+
+    # Deterministic content hash across precached assets for automatic SW cache busting
+    hasher = hashlib.sha256()
+    for asset in [index_out, manifest_out, *icon_files]:
+        hasher.update(asset.relative_to(pwa_dir).as_posix().encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(asset.read_bytes())
+        hasher.update(b"\0")
+    cache_name = f"ekagrapatta-v{app_version}-{hasher.hexdigest()[:10]}"
+
+    sw_text = (
+        sw_tpl_src.read_text(encoding="utf-8")
+        .replace("{{APP_VERSION}}", app_version)
+        .replace("{{CACHE_NAME}}", cache_name)
+    )
+    sw_out = pwa_dir / "sw.js"
+    write_utf8_lf(sw_out, sw_text)
+    sync_firebase_csp(pwa_html)
+    return cache_name, [index_out, manifest_out, sw_out, *icon_files]
+
+
+def read_png_header(path: Path) -> tuple[int, int, int]:
+    data = path.read_bytes()
+    if len(data) < 26 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError(f"Invalid PNG header: {path.name}")
+    width, height = struct.unpack(">II", data[16:24])
+    color_type = data[25]
+    return width, height, color_type
+
+
+def run_pwa_qa(pwa_dir: Path, app_version: str, standalone_html: str) -> tuple[list[str], dict[str, object]]:
+    errors: list[str] = []
+    index_path = pwa_dir / "index.html"
+    manifest_path = pwa_dir / "manifest.webmanifest"
+    sw_path = pwa_dir / "sw.js"
+
+    if not index_path.is_file():
+        return [f"Missing PWA index: {index_path}"], {"pwa_files": 0, "pwa_icons": 0}
+
+    pwa_html = index_path.read_text(encoding="utf-8")
+    # Single-pass structural equivalence: PWA HTML must differ from audited standalone HTML ONLY at {{PWA_HEAD}}
+    if PWA_HEAD not in pwa_html:
+        errors.append("PWA index.html missing expected PWA_HEAD link block")
+    elif pwa_html.replace(PWA_HEAD, STANDALONE_HEAD, 1) != standalone_html:
+        errors.append("PWA index.html diverges from standalone HTML outside {{PWA_HEAD}}")
+
+    # Manifest validation
+    manifest_icons_count = 0
+    if not manifest_path.is_file():
+        errors.append("Missing dist/pwa/manifest.webmanifest")
+    else:
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid manifest.webmanifest JSON: {exc}")
+            manifest = {}
+        if manifest.get("display") != "standalone":
+            errors.append(f"Manifest display expected 'standalone', got {manifest.get('display')!r}")
+        lh_modes = manifest.get("launch_handler", {}).get("client_mode", [])
+        if isinstance(lh_modes, str):
+            lh_modes = [lh_modes]
+        if "focus-existing" not in lh_modes:
+            errors.append("Manifest missing launch_handler.client_mode including 'focus-existing'")
+        if manifest.get("id") != manifest.get("start_url") or manifest.get("id") != "./":
+            errors.append(f"Manifest id ({manifest.get('id')!r}) should match start_url ('./')")
+        if manifest.get("theme_color") != "#F6F5F1" or manifest.get("background_color") != "#F6F5F1":
+            errors.append("Manifest theme_color/background_color should match Day --paper (#F6F5F1)")
+        icons = manifest.get("icons", [])
+        manifest_icons_count = len(icons)
+        purposes = {i.get("purpose", "") for i in icons}
+        sizes = {i.get("sizes", "") for i in icons}
+        if "maskable" not in purposes:
+            errors.append("Manifest missing maskable icon entry")
+        for req_sz in ("any", "192x192", "512x512"):
+            if req_sz not in sizes:
+                errors.append(f"Manifest missing icon size: {req_sz}")
+        for entry in icons:
+            rel = entry.get("src", "").lstrip("./")
+            if not rel or not (pwa_dir / rel).is_file():
+                errors.append(f"Manifest icon file missing in dist/pwa: {entry.get('src')!r}")
+        for sc in manifest.get("shortcuts", []):
+            for sc_icon in sc.get("icons", []):
+                rel = sc_icon.get("src", "").lstrip("./")
+                if not rel or not (pwa_dir / rel).is_file():
+                    errors.append(f"Manifest shortcut icon missing: {sc_icon.get('src')!r}")
+
+    # Icon PNG / SVG integrity checks (stdlib only)
+    expected_pngs = {
+        "icon-192.png": (192, 192, None),
+        "icon-512.png": (512, 512, None),
+        "icon-512-maskable.png": (512, 512, 2),   # color_type 2 = opaque RGB
+        "apple-touch-icon.png": (180, 180, 2),    # color_type 2 = opaque RGB
+    }
+    for fname, (ew, eh, req_ct) in expected_pngs.items():
+        p = pwa_dir / "icons" / fname
+        if not p.is_file():
+            errors.append(f"Missing PWA icon: {fname}")
+        else:
+            try:
+                w, h, ct = read_png_header(p)
+                if (w, h) != (ew, eh):
+                    errors.append(f"{fname} dimensions {w}x{h} != expected {ew}x{eh}")
+                if req_ct is not None and ct != req_ct:
+                    errors.append(f"{fname} PNG color_type {ct} != expected opaque RGB ({req_ct})")
+            except ValueError as exc:
+                errors.append(str(exc))
+
+    svg_icon = pwa_dir / "icons" / "icon.svg"
+    if not svg_icon.is_file():
+        errors.append("Missing PWA icon: icon.svg")
+    else:
+        svg_txt = svg_icon.read_text(encoding="utf-8")
+        if 'viewBox="0 0 512 512"' not in svg_txt or "#3F5E53" not in svg_txt:
+            errors.append("icon.svg missing expected 512x512 viewBox or Sage #3F5E53 fill")
+
+    # Firebase hosting config checks
+    fb_path = ROOT / "firebase.json"
+    clean_urls = False
+    if not fb_path.is_file():
+        errors.append("Missing firebase.json")
+    else:
+        try:
+            fb = json.loads(fb_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid firebase.json: {exc}")
+            fb = {}
+        hosting = fb.get("hosting", {})
+        clean_urls = bool(hosting.get("cleanUrls"))
+        if hosting.get("public") != "dist/pwa":
+            errors.append(f"firebase.json hosting.public expected 'dist/pwa', got {hosting.get('public')!r}")
+        hdr_sources = {h.get("source"): h.get("headers", []) for h in hosting.get("headers", [])}
+        def get_cc(src_glob: str) -> str:
+            return next((x.get("value", "") for x in hdr_sources.get(src_glob, []) if x.get("key") == "Cache-Control"), "")
+        if "no-cache" not in get_cc("/sw.js"):
+            errors.append("firebase.json missing no-cache Cache-Control header for /sw.js")
+        if "no-cache" not in get_cc("/"):
+            errors.append("firebase.json missing no-cache Cache-Control header for /")
+        if "immutable" in get_cc("/icons/**"):
+            errors.append("firebase.json must not mark unfingerprinted /icons/** as immutable")
+        all_hdrs = {x.get("key"): x.get("value", "") for x in hdr_sources.get("**", [])}
+        csp = all_hdrs.get("Content-Security-Policy", "")
+        expected_csp = compute_csp_header(pwa_html)
+        if csp != expected_csp:
+            errors.append("firebase.json CSP does not match exact SHA-256 hashes of dist/pwa/index.html")
+        if "'unsafe-inline'" in csp:
+            errors.append("firebase.json CSP must not contain 'unsafe-inline' (use SHA-256 script/style hashes)")
+        for directive in ("default-src 'none'", "script-src 'self'", "worker-src 'self'", "frame-ancestors 'none'", "trusted-types ekagrapatta-sw", "require-trusted-types-for 'script'"):
+            if directive not in csp:
+                errors.append(f"firebase.json CSP missing expected directive: {directive}")
+        if "Permissions-Policy" not in all_hdrs:
+            errors.append("firebase.json missing Permissions-Policy header")
+        if all_hdrs.get("Cross-Origin-Opener-Policy") != "same-origin":
+            errors.append("firebase.json missing Cross-Origin-Opener-Policy: same-origin header")
+
+    # .firebaserc check
+    fbrc_path = ROOT / ".firebaserc"
+    if not fbrc_path.is_file():
+        errors.append("Missing .firebaserc")
+    else:
+        try:
+            fbrc = json.loads(fbrc_path.read_text(encoding="utf-8"))
+            if not fbrc.get("projects", {}).get("default"):
+                errors.append(".firebaserc missing projects.default")
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid .firebaserc JSON: {exc}")
+
+    # Service Worker checks
+    if not sw_path.is_file():
+        errors.append("Missing dist/pwa/sw.js")
+    else:
+        sw_txt = sw_path.read_text(encoding="utf-8")
+        if "{{" in sw_txt or "}}" in sw_txt:
+            errors.append("Unresolved template placeholder in dist/pwa/sw.js")
+        if f"ekagrapatta-v{app_version}-" not in sw_txt:
+            errors.append(f"sw.js CACHE_NAME missing ekagrapatta-v{app_version}- prefix")
+        errors.extend(f"dist/pwa/sw.js: {e}" for e in check_js_delimiters(sw_txt))
+        sw_urls = set(re.findall(r"""https?://[^\s'"<>\)]+""", sw_txt))
+        if sw_urls:
+            errors.append(f"External URLs found in dist/pwa/sw.js: {sorted(sw_urls)}")
+        core_m = re.search(r"const\s+CORE_PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];", sw_txt)
+        icon_m = re.search(r"const\s+ICON_PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];", sw_txt)
+        core_entries = set(re.findall(r"""'\./([^']*)'""", core_m.group(1))) if core_m else set()
+        icon_entries = set(re.findall(r"""'\./([^']*)'""", icon_m.group(1))) if icon_m else set()
+        if not {"", "manifest.webmanifest", "icons/icon.svg"}.issubset(core_entries):
+            errors.append(f"sw.js CORE_PRECACHE_URLS must include ./, ./manifest.webmanifest, and ./icons/icon.svg (got {sorted(core_entries)})")
+        precache_entries = core_entries | icon_entries
+        for precache in sorted(precache_entries):
+            if precache and not (pwa_dir / precache).is_file():
+                errors.append(f"sw.js precache entry missing on disk: ./{precache}")
+        expected_precache = {"", "manifest.webmanifest"} | {
+            p.relative_to(pwa_dir).as_posix()
+            for p in (pwa_dir / "icons").iterdir() if p.is_file()
+        }
+        missing_precache = sorted(expected_precache - precache_entries)
+        if missing_precache:
+            errors.append(f"sw.js CORE/ICON_PRECACHE_URLS missing dist/pwa asset(s): {missing_precache}")
+        if clean_urls and "'./index.html'" in sw_txt:
+            errors.append("sw.js must not precache './index.html' when firebase.json cleanUrls is true (301 redirect breaks navigate)")
+        for req_frag, msg in (
+            ("cache: 'reload'", "sw.js install must use { cache: 'reload' } to avoid caching stale HTTP responses"),
+            ("Promise.allSettled", "sw.js install must cache non-critical PNG icons best-effort via Promise.allSettled"),
+            ("endsWith('/sw.js')", "sw.js fetch handler must bypass /sw.js"),
+            ("cacheName: CACHE_NAME", "sw.js caches.match calls must scope to { cacheName: CACHE_NAME }"),
+            ("!res.redirected", "sw.js dynamic cache.put must guard against redirected responses"),
+            ("status: 503", "sw.js offline fetch must catch network failures with a 503 fallback Response"),
+            ("cache.put('./', copy)", "sw.js navigate cache-miss fetch must repopulate './' in CACHE_NAME"),
+            ("Offline — reload once connected.", "sw.js navigate offline fallback must return explicit 503 Response (never undefined)"),
+        ):
+            if req_frag not in sw_txt:
+                errors.append(msg)
+
+    pwa_files = [p for p in pwa_dir.rglob("*") if p.is_file()]
+    return errors, {"pwa_files": len(pwa_files), "pwa_icons": manifest_icons_count}
 
 
 REGEX_KEYWORDS = frozenset({
@@ -474,12 +796,15 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
     # DOM ID references in JS
     js_id_refs = set(re.findall(
-        r"""(?:byId|onClick|getElementById|setActiveTab|syncLivePill|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
-        app_js,
+        r"""(?:byId|onClick|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
+        app_js
     ))
     modal_m = re.search(r"MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
     if modal_m:
         js_id_refs.update(re.findall(r"""['"]([a-zA-Z0-9_-]+)['"]""", modal_m.group(1)))
+    voice_m = re.search(r"VOICE_DOM_BINDINGS\s*=\s*\[([\s\S]*?)\n\s*\];", app_js)
+    if voice_m:
+        js_id_refs.update(re.findall(r"""\[\s*['"]([a-zA-Z0-9_-]+)['"]""", voice_m.group(1)))
     missing_ids = sorted(i for i in js_id_refs if i not in seen_ids)
     if missing_ids:
         errors.append(f"JS references missing DOM IDs: {missing_ids}")
@@ -500,11 +825,17 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if bad_urls:
         errors.append(f"External URLs found: {bad_urls}")
 
-    # Forbidden JS patterns
+    # Forbidden JS patterns (Trusted Types zero-sink guarantee)
     for pat, label in [
         (r"\.innerHTML\b", "innerHTML"),
+        (r"\.outerHTML\b", "outerHTML"),
+        (r"insertAdjacentHTML\b", "insertAdjacentHTML"),
         (r"\beval\s*\(", "eval()"),
+        (r"\bnew\s+Function\b", "new Function()"),
         (r"document\.write\s*\(", "document.write()"),
+        (r"\bimportScripts\s*\(", "importScripts()"),
+        (r"\bsetTimeout\s*\(\s*['\"`]", "setTimeout(string)"),
+        (r"\bsetInterval\s*\(\s*['\"`]", "setInterval(string)"),
     ]:
         if re.search(pat, app_js):
             errors.append(f"Forbidden JS pattern found: {label}")
@@ -564,8 +895,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         expected_out = f"epv{app_v}.html"
         if DEFAULT_OUT.name != expected_out:
             errors.append(f"DEFAULT_OUT ({DEFAULT_OUT.name}) does not match APP_VERSION ({expected_out})")
-        if f"<title>Ekagra Patta v{app_v} " not in html_skeleton:
-            errors.append(f"HTML <title> missing expected Ekagra Patta v{app_v}")
+        if "<title>Ekagra Patta</title>" not in html_skeleton:
+            errors.append("HTML <title> must be exact <title>Ekagra Patta</title> (no version suffix on tab hover)")
         if f"Ekagra Patta v{app_v} · Offline" not in html_skeleton:
             errors.append(f"Footer missing expected Ekagra Patta v{app_v} · Offline")
 
@@ -598,19 +929,24 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file Ekagra Patta va2 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output HTML path (default: dist/epva2.html)")
-    ap.add_argument("--check", action="store_true", help="Run full CLEER static QA verification after build")
+    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va18 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva18.html)")
+    ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
+    ap.add_argument("--no-pwa", action="store_true", help="Skip building the dist/pwa/ Firebase PWA bundle")
+    ap.add_argument("--check", action="store_true", help="Run full CLEER static & PWA QA verification after build")
     args = ap.parse_args(argv)
 
-    html_text, css_files, js_files = assemble()
+    html_text, pwa_html, css_files, js_files, app_version = assemble()
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("w", encoding="utf-8", newline="\n") as out_file:
-        out_file.write(html_text)
+    write_utf8_lf(args.out, html_text)
 
     print(f"Built {args.out} ({len(html_text.encode('utf-8')):,} bytes, {len(html_text.splitlines()):,} lines)")
     print(f"  CSS modules ({len(css_files)}): " + ", ".join(p.name for p in css_files))
     print(f"  JS  modules ({len(js_files)}): " + ", ".join(p.name for p in js_files))
+
+    if not args.no_pwa:
+        cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version)
+        print(f"Built PWA {args.pwa_dir} ({len(pwa_files)} files, cache={cache_name})")
 
     if args.check:
         errors, stats = run_qa(html_text)
@@ -620,6 +956,11 @@ def main(argv: list[str] | None = None) -> int:
             f"CSS vars {stats['css_vars_used']}/{stats['css_vars_defined']} | "
             f"JS fns {stats['js_functions']}"
         )
+        if not args.no_pwa:
+            pwa_errs, pwa_stats = run_pwa_qa(args.pwa_dir, app_version, html_text)
+            print(f"PWA QA: {pwa_stats['pwa_files']} files | {pwa_stats['pwa_icons']} manifest icons | {len(pwa_errs)} errors")
+            errors.extend(pwa_errs)
+
         qa_mod_path = ROOT / "tests" / "qa_full.py"
         if qa_mod_path.is_file():
             import importlib.util

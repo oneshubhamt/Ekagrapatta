@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va2 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Ekagra Patta va18 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "epva2.html"
+DIST_HTML = ROOT / "dist" / "epva18.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 
@@ -92,6 +92,35 @@ def compute_percentile_ref(sorted_nums: list[float], p: float) -> float:
     return sorted_nums[lo] + (sorted_nums[hi] - sorted_nums[lo]) * (idx - lo)
 
 
+def check_voice_and_friction_symmetry() -> bool:
+    c01 = (SRC_DIR / "js" / "01-constants.js").read_text(encoding="utf-8")
+    rest = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((SRC_DIR / "js").glob("*.js"))
+        if p.name != "01-constants.js"
+    )
+    m = re.search(
+        r"const VOICE_COPY = \{\s*calm:\s*\{([\s\S]*?)\n  \},\s*direct:\s*\{([\s\S]*?)\n  \}\s*\};",
+        c01,
+    )
+    if not m:
+        return False
+    calm_keys = set(re.findall(r"^\s{4}([a-zA-Z0-9_]+)\s*:", m.group(1), re.M))
+    direct_keys = set(re.findall(r"^\s{4}([a-zA-Z0-9_]+)\s*:", m.group(2), re.M))
+    if not calm_keys or calm_keys != direct_keys:
+        return False
+    if not all(re.search(rf"\.{re.escape(k)}\b", rest) for k in calm_keys):
+        return False
+    calm_rules = re.search(r"const CALM_FRICTION_RULES = \[([\s\S]*?)\];", c01)
+    direct_rules = re.search(r"const DIRECT_FRICTION_RULES = \[([\s\S]*?)\];", c01)
+    if not calm_rules or not direct_rules:
+        return False
+    return (
+        re.findall(r"id:\s*'([^']+)'", calm_rules.group(1))
+        == re.findall(r"id:\s*'([^']+)'", direct_rules.group(1))
+    )
+
+
 def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, object]]:
     errors: list[str] = []
     if html_text is None:
@@ -106,8 +135,8 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         errors.append("Missing behavioral test harness: tests/behavioral.mjs")
     else:
         mjs_text = BEHAVIORAL_MJS.read_text(encoding="utf-8")
-        if "assert." not in mjs_text or "computeInsights" not in mjs_text or "__EKAGRA__" not in mjs_text or "epva2.html" not in mjs_text:
-            errors.append("tests/behavioral.mjs missing expected assertions or epva2 target")
+        if "assert." not in mjs_text or "computeInsights" not in mjs_text or "__EKAGRA__" not in mjs_text or "epva18.html" not in mjs_text:
+            errors.append("tests/behavioral.mjs missing expected assertions or epva18 target")
         if shutil.which("node"):
             r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
             if r.returncode != 0:
@@ -129,7 +158,7 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
     meta_body = extract_js_function_body(app_js, "extractMeta")
     for field in [
         "activeGoalId", "activeDomainId", "focusMin", "restMin", "autoRest",
-        "dailyFloor", "weekdayFloors", "posture", "intentText", "theme", "grayscale", "chime", "lastRestIdx"
+        "dailyFloor", "weekdayFloors", "posture", "intentText", "theme", "grayscale", "chime", "lastRestIdx", "voice", "frictionRules", "lastBackupAt"
     ]:
         if not re.search(rf"\b{re.escape(field)}\s*:", meta_body):
             errors.append(f"extractMeta() missing field: {field}")
@@ -141,10 +170,19 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
 
     for sym in [
         "sanitizeWeekdayFloors", "getFloorForDate", "stepWeekdayFloor", "resetWeekdayFloors",
-        "computePercentile", "renderWeeklyBaseline", "renderFocusQuality", "renderKpiVisuals", "renderDayInspector", "renderWeekdayRhythmSvg", "renderRhythmCard",
-        "openManualLogModal", "saveManualLog", "setFocusMode", "setSessionRating",
-        "formatCsvCell", "buildCsvExport", "exportCsv", "copyBackupJson", "applyBackupJsonText",
-        "hasEkagraBackupSignature", "writeLiveTimer", "readLiveTimer"
+        "computePercentile", "renderWeeklyBaseline", "renderFocusQuality", "renderKpiVisuals",
+        "renderDayInspector", "renderWeekdayRhythmSvg", "renderRhythmCard",
+        "appendYGrid", "appendXLabel", "syncToggleBtn", "renderVoiceCopy",
+        "renderManualLogModal", "renderRestMenuModal", "openRestMenuModal", "openManualLogModal", "saveManualLog",
+        "setFocusMode", "setSessionRating", "formatCsvCell", "buildCsvExport", "exportCsv",
+        "copyBackupJson", "applyBackupJsonText", "hasEkagraBackupSignature",
+        "writeLiveTimer", "readLiveTimer", "readLaunchParams", "applyLaunchParams",
+        "getSwScriptUrl", "initPwa", "getVoiceCopy", "getFrictionRules",
+        "getHighFrictionMin", "sanitizeFrictionRules", "openSettingsModal",
+        "renderSettingsModal", "setAppVoice", "applyFrictionPreset", "deleteFrictionRule",
+        "ensureWritable", "triggerBackupImportFile", "maybeApplyRemoteSync",
+        "formatBackupFreshness", "recordBackupTimestamp", "restoreLiveTimerIfUnowned",
+        "focusDomainRenameBtn", "wireInsightsEvents", "wireGlobalLifecycleEvents",
     ]:
         if f"function {sym}(" not in app_js:
             errors.append(f"Missing expected function in dist: {sym}")
@@ -250,7 +288,11 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("<=680px weekly recap collapses to 2 cols + span", ".week-recap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in resp_css),
         ("<=420px (360px phone) compact header & quality stack", bool(re.search(r"@media\s*\(max-width:\s*420px\)", resp_css)) and ".qual-pairs { grid-template-columns: 1fr; }" in resp_css),
         ("Bottom-sheet modals & notes drawer on mobile", "border-radius: 20px 20px 0 0" in resp_css),
-        ("SVG scroll containers for narrow screens", bool(re.search(r'id="ins-baseline-wrap"[^>]+class="[^"]*\bsvg-scroll\b', html_text)) and bool(re.search(r'id="ins-heatmap-wrap"[^>]+class="[^"]*\bsvg-scroll\b', html_text))),
+        (
+            "SVG scroll containers for narrow screens",
+            bool(re.search(r'id="ins-baseline-wrap"[^>]+class="[^"]*\bsvg-scroll\b', html_text))
+            and bool(re.search(r'id="ins-heatmap-wrap"[^>]+class="[^"]*\bsvg-scroll\b', html_text)),
+        ),
         ("Viewport fit cover meta", "viewport-fit=cover" in html_text),
         ("Focus Mode desktop topbar stays right-aligned", "body.is-focus-mode .topbar-inner { grid-template-columns: 1fr auto; }" in html_text),
         ("Mobile Focus Mode button has aria-label", 'id="btn-focus-mode"' in html_text and 'aria-label="Distraction-Free Focus Mode (F)"' in html_text),
@@ -258,18 +300,153 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
         ("Notes footer never wraps vertically while typing", ".notes-actions {" in html_text and "flex-wrap: nowrap" in html_text and "notes-move-btn" in html_text),
         ("Insights SVG charts use roving tabindex", "function setRovingFocus(" in app_js and "tabindex: d.key === focusHeatKey ? '0' : '-1'" in app_js),
         ("IndexedDB reopen ensureDb() is reachable on flush", "if (hydrated && db)" not in app_js and "hydrated && mode === 'idb' && db" not in app_js),
-        ("Read-only backup import bails out before confirm/mutate", "if (storage.getMode() === 'readonly')" in extract_js_function_body(app_js, "applyBackupJsonText")),
-        ("360px mobile header keeps Ekagra Patta on one crisp row", "white-space: nowrap;" in html_text and ".brand h1 { font-size: 14.5px; }" in resp_css),
-        ("Zero legacy brand leakage in compiled bundle (whitelisting SVG text-anchor)", not re.search(r"(anchor|afv\d*)", html_text.replace("text-anchor", ""), re.I)),
-        ("Offline inline SVG ekagra-patta favicon present", '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_text),
-        ("Zero hardcoded color literals outside 01-tokens.css", not any(
-            re.search(r"(#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\()", re.sub(r"/\*.*?\*/", "", p.read_text(encoding="utf-8"), flags=re.S), re.I)
-            for p in sorted((SRC_DIR / "css").glob("*.css")) if p.name != "01-tokens.css"
-        )),
-        ("Domain-agnostic Focus terminology across src/ & UI", "<h2>Focus Rhythm</h2>" in html_text and "Offline / Untimed Focus" in html_text and not any(
-            re.search(r"\bstudy\b", p.read_text(encoding="utf-8"), re.I)
-            for p in sorted(SRC_DIR.rglob("*")) if p.is_file() and p.suffix in {".html", ".css", ".js"}
-        )),
+        (
+            "Read-only backup import bails out before confirm/mutate",
+            "ensureWritable(" in extract_js_function_body(app_js, "applyBackupJsonText")
+            and "storage.getMode() !== 'readonly'" in extract_js_function_body(app_js, "ensureWritable"),
+        ),
+        (
+            "360px mobile header keeps Ekagra Patta on one crisp row",
+            "white-space: nowrap;" in html_text and ".brand h1 { font-size: 14.5px; }" in resp_css,
+        ),
+        (
+            "Zero legacy brand leakage in compiled bundle (whitelisting SVG text-anchor)",
+            not re.search(r"(anchor|afv\d*)", html_text.replace("text-anchor", ""), re.I),
+        ),
+        (
+            "Offline inline SVG ekagra-patta favicon present",
+            '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_text,
+        ),
+        (
+            "Zero hardcoded color literals outside 01-tokens.css",
+            not any(
+                re.search(
+                    r"(#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\()",
+                    re.sub(r"/\*.*?\*/", "", p.read_text(encoding="utf-8"), flags=re.S),
+                    re.I,
+                )
+                for p in sorted((SRC_DIR / "css").glob("*.css"))
+                if p.name != "01-tokens.css"
+            ),
+        ),
+        (
+            "Domain-agnostic Focus terminology across src/ & UI",
+            "<h2>Focus Rhythm</h2>" in html_text
+            and "Offline / Untimed Focus" in html_text
+            and not any(
+                re.search(r"\bstudy\b", p.read_text(encoding="utf-8"), re.I)
+                for p in sorted(SRC_DIR.rglob("*"))
+                if p.is_file() and p.suffix in {".html", ".css", ".js", ".svg", ".webmanifest", ".json"}
+            ),
+        ),
+        (
+            "PWA install & update footer controls hidden by default with coarse touch parity",
+            'id="btn-install-pwa"' in html_text
+            and 'id="btn-pwa-update"' in html_text
+            and ".footer-actions .btn-sm { min-height: 34px; }" in resp_css
+            and all(
+                s in app_js
+                for s in ("function readLaunchParams(", "function applyLaunchParams(", "function initPwa(", "flushAndReload")
+            ),
+        ),
+        (
+            "Pre-paint Grayscale hint, meta description & Web Locks storage guard",
+            '<meta name="description"' in html_text
+            and "endsWith(':gray')" in html_text
+            and all(s in app_js for s in (":gray", "STORAGE_LOCK_NAME", "navigator.locks", "clearJournalIfCommitted")),
+        ),
+        (
+            "Auto-requested Persistent IDB storage & Trusted Types SW policy",
+            all(
+                s in app_js
+                for s in (
+                    "SW_TRUSTED_POLICY_NAME", "window.trustedTypes", "function getSwScriptUrl(",
+                    "requestPersistence", "sm.persisted", "IndexedDB (Persistent)",
+                )
+            ),
+        ),
+        (
+            "Clean Ekagra Patta tab title & Cultivate Habits & Focus manifest",
+            "<title>Ekagra Patta</title>" in html_text
+            and "Ekagra Patta v${APP_VERSION}" not in app_js
+            and "Cultivate Habits & Focus" in (SRC_DIR / "pwa" / "manifest.webmanifest").read_text(encoding="utf-8"),
+        ),
+        (
+            "Settings & Guide modal, Calm/Direct voice toggle, editable checklist & generic starter goals",
+            all(s in html_text for s in ('id="settings-modal"', 'id="btn-open-settings"', 'id="btn-open-guide"'))
+            and "VOICE_COPY" in app_js
+            and all(
+                p in app_js
+                for p in ("Urge / Slip", "Re-center", "Environment & Bed-Rule Guardrails", "Workspace & Environment Cues")
+            )
+            and not re.search(r"\b(XAT 2027|PGDBA 2027|IFoS)\b", html_text),
+        ),
+        (
+            "BroadcastChannel cross-tab sync + full VOICE_COPY & friction-rule ID symmetry",
+            all(s in app_js for s in ("SYNC_CHANNEL_NAME", "BroadcastChannel", "syncFromRemote"))
+            and check_voice_and_friction_symmetry(),
+        ),
+        (
+            "Online SW hook, multi-tab timer collision guard, focusout sync drain & quiet backup freshness",
+            all(
+                s in app_js
+                for s in (
+                    "window.addEventListener('online'", "SW_ONLINE_COOLDOWN_MS",
+                    "broadcastTimerStart", "setRemoteTimerListener", "keepLiveTimer",
+                    "document.addEventListener('focusout'",
+                )
+            )
+            and 'id="settings-backup-freshness"' in html_text
+            and "background-color: var(--paper);" in (SRC_DIR / "css" / "02-base.css").read_text(encoding="utf-8"),
+        ),
+        (
+            "Shell renderer split, launchQueue, timer-ping non-hijack, cap guards, readonly Notes & ledger",
+            (SRC_DIR / "js" / "11-render-shell.js").is_file()
+            and all(
+                s in app_js
+                for s in (
+                    "window.launchQueue", "probeRemoteActiveTimer", "timer-ping",
+                    "MAX_GOALS", "MAX_DOMAINS_PER_GOAL", "ta.readOnly =",
+                    "buildLedgerDays(state, activeDateKey)",
+                )
+            ),
+        ),
+        (
+            "CLEER consolidation: 08-render-modals, 13-platform, unified readonly gate, declarative voice & modular events",
+            (SRC_DIR / "js" / "08-render-modals.js").is_file()
+            and not (SRC_DIR / "js" / "08-render-manager.js").exists()
+            and (SRC_DIR / "js" / "13-platform.js").is_file()
+            and (SRC_DIR / "js" / "14-events.js").is_file()
+            and (SRC_DIR / "js" / "15-bootstrap.js").is_file()
+            and all(
+                s in app_js
+                for s in (
+                    "setReadOnlyListener", "VOICE_DOM_BINDINGS", "function syncToggleBtn(",
+                    "function appendYGrid(", "function appendXLabel(", "inp.readOnly =",
+                    "revInp.readOnly =", "function wireInsightsEvents(", "function wireGlobalLifecycleEvents(",
+                )
+            ),
+        ),
+        (
+            "Minimal top Notes status indicator (no footer status/char count) & 100k/250KB note caps",
+            bool(re.search(r'class="notes-foot">\s*<div class="notes-actions', html_text))
+            and 'id="notes-meta-status" class="notes-status"' in html_text
+            and 'maxlength="100000"' in html_text
+            and "const NOTE_MAX_CHARS = 100000;" in app_js
+            and "const NOTE_WAL_MAX_BYTES = 250000;" in app_js
+            and "statusEl.classList.add('is-saved')" in app_js
+            and "ta.maxLength = NOTE_MAX_CHARS;" in app_js,
+        ),
+        (
+            "Floating Focus-only Rest Menu modal (dismissible via MODAL_IDS) with pruned in-situ preview state",
+            'id="rest-menu-modal"' in html_text
+            and 'id="rest-menu-live-pill"' in html_text
+            and 'id="rest-preview-banner"' not in html_text
+            and "restPreviewOpen" not in app_js
+            and "function openRestMenuModal(" in app_js
+            and "function renderRestMenuModal(" in app_js
+            and "function buildRestOptionButtons(" in app_js,
+        ),
     ]
     for label, ok in mobile_checks:
         if not ok:

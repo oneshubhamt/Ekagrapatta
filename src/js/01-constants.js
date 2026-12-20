@@ -1,7 +1,7 @@
 /* =========================================================================
- * 1. CONSTANTS & DEFAULTS (Clean v1 Schema / Ekagra Patta va2 — Zero Migration Shims)
+ * 1. CONSTANTS & DEFAULTS (Clean v1 Schema — Zero Migration Shims)
  * ========================================================================= */
-const APP_VERSION = 'a2';
+const APP_VERSION = 'a18';
 const SCHEMA_VERSION = 1;
 const IDB_NAME = 'ekagrapatta_db';
 const IDB_VERSION = 1;
@@ -15,14 +15,22 @@ const JOURNAL_KEY = `ekagrapatta.v${SCHEMA_VERSION}.journal`;
 const NOTE_WAL_KEY = `ekagrapatta.v${SCHEMA_VERSION}.notes.wal`;
 const LIVE_KEY = `ekagrapatta.v${SCHEMA_VERSION}.live`;
 const THEME_HINT_KEY = `ekagrapatta.v${SCHEMA_VERSION}.theme`;
+const STORAGE_LOCK_NAME = `ekagrapatta.v${SCHEMA_VERSION}.storage`;
+const SYNC_CHANNEL_NAME = `ekagrapatta.v${SCHEMA_VERSION}.sync`;
 const STALE_THRESHOLD_DAYS = 5;
-const HIGH_FRICTION_MIN = 5;
 const FALLBACK_MAX_DAYS = 14;
 const WAL_MAX_BYTES = 160000;
-const NOTE_WAL_MAX_BYTES = 80000;
+const NOTE_WAL_MAX_BYTES = 250000;
 const NOTE_DEBOUNCE_MS = 400;
-const NOTE_MAX_CHARS = 50000;
+const NOTE_MAX_CHARS = 100000;
 const LIVE_MAX_STALE_MS = 12 * 3600 * 1000;
+const SW_UPDATE_CHECK_MS = 60 * 60 * 1000;
+const SW_ONLINE_COOLDOWN_MS = 60 * 1000;
+const SW_TRUSTED_POLICY_NAME = 'ekagrapatta-sw';
+const MAX_GOALS = 40;
+const MAX_DOMAINS_PER_GOAL = 30;
+const MAX_FRICTION_RULES = 12;
+const TIMER_PROBE_MS = 120;
 const MANUAL_DUR_PRESETS = [15, 25, 45, 60, 90];
 const WEEKDAYS = [
   { key: '1', short: 'Mo', name: 'Mon' },
@@ -36,7 +44,7 @@ const WEEKDAYS = [
 
 const PRESETS = [
   { id: 'ignition', label: '10/5 Ignition', focus: 10, rest: 5 },
-  { id: 'rebuild',  label: '15/5 Rebuild',  focus: 15, rest: 5 },
+  { id: 'rebuild',  label: '15/5 Warm-Up',  directLabel: '15/5 Rebuild', focus: 15, rest: 5 },
   { id: 'classic',  label: '25/5 Classic',  focus: 25, rest: 5 },
   { id: 'stretch',  label: '35/5 Stretch',  focus: 35, rest: 5 },
   { id: 'deep',     label: '50/10 Deep',    focus: 50, rest: 10 }
@@ -44,13 +52,23 @@ const PRESETS = [
 
 const REST_ACTIVITIES = [
   { id: 'pace',     title: 'Leave Chair & Pace',        desc: 'Step away from the desk. Walk laps around the room, hallway, or balcony until the chime.' },
-  { id: 'shakeout', title: 'Short Physical Shake-Out',  desc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to reset blood flow.' },
+  { id: 'shakeout', title: 'Short Physical Shake-Out',  desc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to refresh circulation.', directDesc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to reset blood flow.' },
   { id: 'eyes',     title: 'Far-Distance Eye Rest',     desc: 'Stand by a window and look at distant trees, buildings, or the sky to unfocus your eyes.' },
-  { id: 'water',    title: 'Water & Cold Face Splash',  desc: 'Drink a full glass of water and splash cold water on your face to clear sluggishness.' },
+  { id: 'water',    title: 'Water & Cool Face Splash',  directTitle: 'Water & Cold Face Splash', desc: 'Drink a full glass of water and splash cool water on your face to feel refreshed.', directDesc: 'Drink a full glass of water and splash cold water on your face to clear sluggishness.' },
   { id: 'chore',    title: 'Mindless Micro-Chore',      desc: 'Refill your water bottle, straighten your desk, or put away 3 stray items. No planning.' }
 ];
 
-const FRICTION_RULES = [
+const CALM_FRICTION_RULES = [
+  { id: 'bed_out',     text: 'Workspace clear and ready for one task' },
+  { id: 'no_screens',  text: 'Single-task screen (only active work tabs open)' },
+  { id: 'phone_away',  text: 'Phone out of sight or on Do Not Disturb' },
+  { id: 'apps_block',  text: 'Distracting feeds closed or feed blocker active' },
+  { id: 'light_shoes', text: 'Good workspace lighting and water within reach' },
+  { id: 'stand_ready', text: 'Clear space ready for standing or reading blocks' },
+  { id: 'first_hour',  text: 'Calm, screen-free first hour of the morning' }
+];
+
+const DIRECT_FRICTION_RULES = [
   { id: 'bed_out',     text: 'Bed out of play (pillows stowed / blanket folded / bag on mattress)' },
   { id: 'no_screens',  text: 'Zero screens on the mattress' },
   { id: 'phone_away',  text: 'Phone physically in another room / zipped bag' },
@@ -60,33 +78,238 @@ const FRICTION_RULES = [
   { id: 'first_hour',  text: 'Protected first hour of morning (no YT/IG)' }
 ];
 
+const VOICE_COPY = {
+  calm: {
+    voiceNote: 'Calm, cultivating phrasing — great for everyday focus and steady habit-building.',
+    hdrRecoveryFull: 'Re-center',
+    hdrRecoveryShort: 'Center',
+    hdrRecoveryTitle: 'Gentle Re-center (10m/15m low-friction restart block)',
+    postureGroupAria: 'Workspace Posture',
+    postureStandTitle: 'Standing or pacing: Passages, reading, and notes',
+    floorTitle: 'Daily Focus Floor',
+    floorIdle: 'Build steady momentum one block at a time.',
+    floorMet: 'Daily floor met — steady rhythm built. Any extra blocks are a bonus.',
+    cuesTitle: 'Workspace & Environment Cues',
+    cuesSub: 'Thoughtful setup makes focus effortless.',
+    cuesAllLocked: (n) => `All ${n} workspace cues ready ✓`,
+    sleepTitle: 'Daytime Energy & Sleep Rhythm',
+    sleepSub: 'Staying energized by day supports deep, restful night sleep.',
+    napFreeTitle: 'Unbroken Daytime Rhythm',
+    napFreeSub: "Steady energy — supporting tonight's sleep",
+    napTakenSub: 'Rest noted — ease back in at your own pace',
+    napBtnTake: 'Log Daytime Nap',
+    napBtnClear: 'Mark Nap-Free',
+    drowsyBtn: 'Feeling Low-Energy / Drowsy',
+    drowsyShow: 'Energy Boost',
+    drowsyHead: 'Quick 5-minute energy lift:',
+    drowsySteps: [
+      'Drink a full glass of water and splash cool water on your face.',
+      'Take a 5-minute walk or a light stretch to wake up your body.'
+    ],
+    drowsyStep3Parts: ['Try a gentle ', 'Standing', " 15-minute block to keep tonight's sleep rhythm strong."],
+    winsTitle: "Today's Fresh Starts",
+    winsSub: 'Moments you paused, re-centered, and chose to continue.',
+    reviewPlaceholder: 'What supported your focus today? (optional 1-line reflection)',
+    ledgerTitle: '7-Day Rhythm Ledger',
+    ledgerFlagR: 'Fresh Start',
+    ledgerFlagTitle: (n) => `${n} fresh start(s)`,
+    scratchPlaceholder: 'Park stray thoughts, ideas, formulas, or to-dos here — stay lightly in your flow.',
+    domainNotePlaceholder: (name) => `Notes, key takeaways, or breadcrumbs for ${name}…`,
+    recBadge: 'Every Moment Is a Fresh Start',
+    recTitle: 'Re-center & Begin Gently',
+    recDesc: 'A detour never erases your day. Release the pressure of perfection and ease back in with one calm, low-friction block:',
+    recBoxKicker: 'Gentle Physical Shift',
+    recChecks: [
+      'Step away from feeds and place your phone out of reach',
+      'Stand up, drink water, and refresh your face',
+      'Choose one small opening step below (keeps your usual timer intact)'
+    ],
+    recIntentLabel: 'Small opening step (optional)',
+    recIntentPlaceholder: 'e.g., Read 1 paragraph or try 2 practice problems',
+    recLaunch10: 'Start 10-Min Restart',
+    recLaunch15: '15-Min Restart',
+    timerInit: 'Ready when you are. Clear your space and begin at your own pace.',
+    timerActiveSub: 'Steady focus.',
+    timerPaused: 'Paused. Take a quiet breath and resume when ready.',
+    timerRecRunning: (m) => `Re-centered · ${m}m gentle restart block running.`,
+    timerRecLaunch: (m, norm) => `Re-centered · ${m}m restart block running (usual ${norm}m preserved).`,
+    timerRecToast: (m) => `Fresh start logged · ${m}m restart block running.`,
+    phaseRec: (name) => `Restart Block · ${name}`,
+    restCue: (minWord) => `Quiet pauses let your mind settle and recharge. Enjoy ${minWord} away from feeds and screens.`,
+    recPill: 'Restart',
+    insBaselinePartial: 'In Progress',
+    insBaselineBelow: 'In progress',
+    insQualSub: 'Optional 1–5 session ratings across posture, sleep rhythm, domains, and hours.',
+    insGoalSub: 'See how your focus time aligns with your primary goal.',
+    insDomSub: 'Notice which domains are thriving and which could use attention.',
+    insRhyHourSub: 'Steady focus hours alongside gentle restart blocks.',
+    insRhyRecLegend: 'Restart Block',
+    insRhyAria: 'Time of day distribution of focus blocks and gentle restart blocks',
+    insRhyBarTip: (span, n) => `${span}: ${n} restart block(s)`,
+    insRhyReadoutRec: 'restart',
+    insRhyPeakRecOnly: 'Restarts only',
+    insRhyCalloutRec: (span, n) => `Most gentle restarts happened around ${span} (${n}).`,
+    insBaselineLighter: (avg, p25, p75) => `Lighter week (${avg}/active day vs. usual ${p25}–${p75}). Ease in with one small block when ready.`,
+    insRadarTitle: 'Domain Attention Radar',
+    insRadarSub: (name, days) => `${name} domains ready for a fresh visit (${days}+ days).`,
+    insRadarWaiting: (n) => `${n} waiting`,
+    insRadarAllOk: 'All active',
+    insCorrTitle: 'Habits & Focus Patterns',
+    insCorrSub: 'Insights from your own logs — see which daily cues support your focus.',
+    insCorrNapCard: 'Sleep Rhythm vs. Focus',
+    insCorrNapEmpty: 'Log a few days to see how your daytime energy and sleep rhythm support focus.',
+    insCorrNapTaken: 'Nap Logged',
+    insCorrNapHigher: (d) => `Nap days averaged ${d} more blocks/day — your body may be appreciating extra rest.`,
+    insCorrCuesCard: (min, total) => `Workspace Cues (≥${min}/${total})`,
+    insCorrCuesHigh: (min) => `Ready (≥${min})`,
+    insCorrCuesLow: (min) => `Fewer (<${min})`,
+    insCorrCuesEmpty: (min, total) => `Check off at least ${min}/${total} workspace cues to see how environment setup supports your focus.`,
+    insCorrCuesPos: (min, total, d) => `Days with ≥${min}/${total} workspace cues average +${d} more blocks/day.`,
+    insCorrCuesNeg: (d) => `Lower-cue days averaged ${d} more blocks — keep noticing what helps most.`,
+    insCorrCuesEven: 'Steady focus across both workspace cue levels so far.',
+    insCorrCuesAll: (days, min, total) => `Consistent workspace setup: all ${days} active ${days === 1 ? 'day' : 'days'} had ≥${min}/${total} cues ready.`,
+    insCorrPosCard: 'Posture Mix',
+    insCorrPosSeated: 'All blocks seated so far. Try Standing for reading or notes for a refreshing change of pace.',
+    insKpiRecShort: 'restart',
+    insKpiWinEmpty: (n) => `${n} fresh ${n === 1 ? 'start' : 'starts'}`,
+    insKpiWinSuffix: (n) => ` · ${n} fresh`,
+    insDriftZero: (name, tot) => `Alignment check: 0% of logged time went to your active focus (${name}) — all ${tot} went to parked items.`,
+    insDriftPart: (name, pct) => `Alignment check: ${name} holds ${pct}% of logged time in this window.`,
+    insHeatRec: (n) => ` · ${n} fresh ${n === 1 ? 'start' : 'starts'}`,
+    synthCuesActive: (d) => `Workspace cues active across ${d} ${d === 1 ? 'day' : 'days'} — complete your first focus block to unlock pace & allocation insights.`,
+    synthRadarTop: (name, d) => `${name} ready for a visit (${d}d)`
+  },
+  direct: {
+    voiceNote: 'Direct, no-nonsense behavioral reset phrasing — Bed-Rule guardrails, Slip Recovery, and Self-Trust Ledger.',
+    hdrRecoveryFull: 'Urge / Slip',
+    hdrRecoveryShort: 'Slip',
+    hdrRecoveryTitle: 'Open Slip & Urge Recovery (10m/15m non-destructive sprint)',
+    postureGroupAria: 'Posture Lock (Off the Bed)',
+    postureStandTitle: 'Standing or pacing: Passages, notes — stays off bed',
+    floorTitle: 'Daily Low-Floor Tracker',
+    floorIdle: 'Hit your floor first to rebuild self-trust.',
+    floorMet: 'Daily floor met — self-trust rebuilt. Extra blocks are a bonus.',
+    cuesTitle: 'Environment & Bed-Rule Guardrails',
+    cuesSub: 'Mechanical friction beats willpower.',
+    cuesAllLocked: (n) => `All ${n} guardrails locked ✓`,
+    sleepTitle: 'Sleep Pressure & Anti-Nap Guard',
+    sleepSub: 'Stay upright all day to protect 7–8 hrs of night sleep.',
+    napFreeTitle: 'Zero Daytime Naps Today',
+    napFreeSub: 'Clean & upright — night sleep protected',
+    napTakenSub: 'Stay upright for the rest of the day',
+    napBtnTake: 'Mark Nap Taken',
+    napBtnClear: 'Reset to Nap-Free',
+    drowsyBtn: 'Feeling Groggy / Want to Lie Down',
+    drowsyShow: 'Show Rescue',
+    drowsyHead: 'Don\'t lie down "just for 10 mins."',
+    drowsySteps: [
+      'Splash cold water on your face and drink a full glass of water right now.',
+      'Pace the room for 5 minutes or do 10–15 push-ups to raise alertness.'
+    ],
+    drowsyStep3Parts: ['Run a ', 'Standing', " 15-minute block and protect tonight's 7–8 hr sleep pressure."],
+    winsTitle: "Today's Recovery Wins",
+    winsSub: 'Scroll urges broken instead of writing off the day.',
+    reviewPlaceholder: 'What helped or broke focus today? (optional 1-line note)',
+    ledgerTitle: '7-Day Self-Trust Ledger',
+    ledgerFlagR: 'Recovery Win',
+    ledgerFlagTitle: (n) => `${n} recovery win(s)`,
+    scratchPlaceholder: 'Park stray thoughts, urges, formulas, or to-dos here — stay in your block.',
+    domainNotePlaceholder: (name) => `Notes, mistake log, or breadcrumbs for ${name}…`,
+    recBadge: 'Kill the "Day Is Ruined" Reflex',
+    recTitle: 'Reset Right Now',
+    recDesc: 'A slip does not erase the day. All-or-nothing thinking turns a 20-minute scroll into a 3-day binge. Break the loop mechanically right now:',
+    recBoxKicker: 'Physical Reset',
+    recChecks: [
+      'Close YouTube/Instagram/X and put phone in another room or zipped bag',
+      'Stand up, drink water, and splash cold water on your face',
+      'Commit to one tiny restart intent below (preserves your normal timer)'
+    ],
+    recIntentLabel: 'Tiny restart intent (optional)',
+    recIntentPlaceholder: 'e.g., Read 1 paragraph or solve 2 practice questions',
+    recLaunch10: 'Launch 10-Min Recovery',
+    recLaunch15: '15-Min Recovery',
+    timerInit: 'Ready when you are. Phone in another room before pressing Start.',
+    timerActiveSub: 'Upright posture.',
+    timerPaused: 'Paused. Stay off your phone and resume when ready.',
+    timerRecRunning: (m) => `Loop broken · ${m}m recovery sprint running.`,
+    timerRecLaunch: (m, norm) => `Loop broken · ${m}m recovery sprint running (normal ${norm}m preserved).`,
+    timerRecToast: (m) => `Recovery win logged! ${m}m sprint running.`,
+    phaseRec: (name) => `Recovery Sprint · ${name}`,
+    restCue: (minWord) => `Boredom resets your dopamine baseline. Tolerate ${minWord} — no YouTube, Instagram, phone, or bed.`,
+    recPill: 'Recovery',
+    insBaselinePartial: 'Below Floor',
+    insBaselineBelow: 'Below floor',
+    insQualSub: 'Optional 1–5 session ratings across posture, rest discipline, domains, and hours.',
+    insGoalSub: 'Verify whether your hours match your primary focus.',
+    insDomSub: 'Spot neglected areas before blind spots grow.',
+    insRhyHourSub: 'Steady focus hours vs. slip-recovery sprint hours.',
+    insRhyRecLegend: 'Recovery Sprint',
+    insRhyAria: 'Time of day distribution of focus blocks and recovery sprints',
+    insRhyBarTip: (span, n) => `${span}: ${n} recovery sprint(s)`,
+    insRhyReadoutRec: 'recovery',
+    insRhyPeakRecOnly: 'Recovery only',
+    insRhyCalloutRec: (span, n) => `Most urges/recoveries hit around ${span} (${n}).`,
+    insBaselineLighter: (avg, p25, p75) => `Lighter week (${avg}/active day vs. usual ${p25}–${p75}). Protect your daily floor first.`,
+    insRadarTitle: 'Domain Staleness Radar',
+    insRadarSub: (name, days) => `${name} domains untouched for ${days}+ days.`,
+    insRadarWaiting: (n) => `${n} stale`,
+    insRadarAllOk: 'All fresh',
+    insCorrTitle: 'Habit-to-Output Correlations',
+    insCorrSub: 'Empirical proof from your own logs — guardrails vs. daily focus output.',
+    insCorrNapCard: 'Anti-Nap Guard vs. Output',
+    insCorrNapEmpty: 'Log a few days to measure how staying upright affects your output.',
+    insCorrNapTaken: 'Nap Taken',
+    insCorrNapHigher: (d) => `Nap days averaged ${d} more blocks/day — check night sleep duration.`,
+    insCorrCuesCard: (min, total) => `Bed-Rule Friction (≥${min}/${total})`,
+    insCorrCuesHigh: (min) => `High (≥${min})`,
+    insCorrCuesLow: (min) => `Lower (<${min})`,
+    insCorrCuesEmpty: (min, total) => `Check off at least ${min}/${total} Bed-Rule items to compare high- vs. low-friction days.`,
+    insCorrCuesPos: (min, total, d) => `High Bed-Rule compliance (≥${min}/${total}) yields +${d} blocks/day.`,
+    insCorrCuesNeg: (d) => `Lower-checklist days averaged ${d} more blocks — keep logging checks daily.`,
+    insCorrCuesEven: 'Steady output across both checklist tiers so far.',
+    insCorrCuesAll: (days, min, total) => `Strong environment discipline: all ${days} active ${days === 1 ? 'day' : 'days'} met ≥${min}/${total} rules.`,
+    insCorrPosCard: 'Posture Lock Split',
+    insCorrPosSeated: 'All blocks seated so far. Try Standing for reading/notes to prevent afternoon grogginess.',
+    insKpiRecShort: 'rec',
+    insKpiWinEmpty: (n) => `${n} recovery ${n === 1 ? 'win' : 'wins'}`,
+    insKpiWinSuffix: (n) => ` · ${n} win${n === 1 ? '' : 's'}`,
+    insDriftZero: (name, tot) => `Strategy drift check: 0% of logged time went to your active target (${name}) — all ${tot} went to parked items.`,
+    insDriftPart: (name, pct) => `Strategy drift check: ${name} holds ${pct}% of logged time in this window.`,
+    insHeatRec: (n) => ` · ${n} recovery`,
+    synthCuesActive: (d) => `Guardrails active across ${d} ${d === 1 ? 'day' : 'days'} — complete your first focus block to unlock pace & allocation insights.`,
+    synthRadarTop: (name, d) => `${name} untouched for ${d}d`
+  }
+};
+
+function getVoiceCopy(voice) {
+  return voice === 'direct' ? VOICE_COPY.direct : VOICE_COPY.calm;
+}
+
 const STARTER_GOALS = [
   {
-    id: 'goal_xat', kind: 'goal', name: 'XAT 2027',
-    targetDate: '2027-01-03', tentative: '85–90% Focus', status: 'active',
+    id: 'goal_primary', kind: 'goal', name: 'Primary Goal',
+    targetDate: '', tentative: 'Main Focus', status: 'active',
     domains: [
-      { id: 'dom_xat_dm',   name: 'Decision Making', defaultPosture: 'seated',   archived: false },
-      { id: 'dom_xat_qa',   name: 'Quant & DI',      defaultPosture: 'seated',   archived: false },
-      { id: 'dom_xat_valr', name: 'VALR',            defaultPosture: 'standing', archived: false },
-      { id: 'dom_xat_mock', name: 'Mock Analysis',   defaultPosture: 'seated',   archived: false }
+      { id: 'dom_pri_core',   name: 'Core Focus',          defaultPosture: 'seated',   archived: false },
+      { id: 'dom_pri_prac',   name: 'Deep Practice',       defaultPosture: 'seated',   archived: false },
+      { id: 'dom_pri_read',   name: 'Reading & Notes',     defaultPosture: 'standing', archived: false },
+      { id: 'dom_pri_review', name: 'Review & Synthesis',  defaultPosture: 'seated',   archived: false }
     ]
   },
   {
-    id: 'goal_pgdba', kind: 'goal', name: 'PGDBA 2027',
-    targetDate: '2027-03-28', tentative: 'Expected Mar 2027', status: 'parked',
+    id: 'track_reading', kind: 'track', name: 'Daily Reading',
+    targetDate: '', tentative: 'Ongoing Track', status: 'parked',
     domains: [
-      { id: 'dom_pg_math', name: 'Calculus & Algebra', defaultPosture: 'seated',   archived: false },
-      { id: 'dom_pg_di',   name: 'Data Interpretation', defaultPosture: 'seated',  archived: false },
-      { id: 'dom_pg_rev',  name: 'Formula Revision',    defaultPosture: 'standing', archived: false }
+      { id: 'dom_read_books', name: 'Books & Longform',    defaultPosture: 'standing', archived: false },
+      { id: 'dom_read_notes', name: 'Notes & Highlights',  defaultPosture: 'seated',   archived: false }
     ]
   },
   {
-    id: 'goal_ifos', kind: 'goal', name: 'UPSC IFoS Prelims 2027',
-    targetDate: '2027-05-23', tentative: 'Light maintenance', status: 'parked',
+    id: 'goal_project', kind: 'goal', name: 'Side Project',
+    targetDate: '', tentative: 'Parked', status: 'parked',
     domains: [
-      { id: 'dom_ifos_gs',  name: 'GS & Environment', defaultPosture: 'standing', archived: false },
-      { id: 'dom_ifos_pyq', name: 'Prelims PYQs',     defaultPosture: 'seated',   archived: false },
-      { id: 'dom_ifos_opt', name: 'Optional Notes',   defaultPosture: 'standing', archived: false }
+      { id: 'dom_proj_build', name: 'Build',               defaultPosture: 'seated',   archived: false },
+      { id: 'dom_proj_res',   name: 'Research',            defaultPosture: 'standing', archived: false }
     ]
   }
 ];

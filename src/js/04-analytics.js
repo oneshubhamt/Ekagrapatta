@@ -1,3 +1,6 @@
+/* =========================================================================
+ * 2C. 7-DAY LEDGER & LONGITUDINAL INSIGHTS ENGINE
+ * ========================================================================= */
 const countActiveFriction = (rec) => {
   let count = 0;
   for (const v of Object.values(rec?.friction || {})) {
@@ -8,11 +11,11 @@ const countActiveFriction = (rec) => {
 
 const getDayFloor = (s, key, rec) => (rec && rec.floor > 0 ? rec.floor : getFloorForDate(s, key));
 
-function buildLedgerDays(s) {
+function buildLedgerDays(s, todayIso = localDateKey()) {
   const out = [];
-  const now = new Date();
+  const baseDt = parseIsoDate(todayIso) || new Date();
   for (let offset = 6; offset >= 0; offset -= 1) {
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+    const dt = new Date(baseDt.getFullYear(), baseDt.getMonth(), baseDt.getDate() - offset);
     const key = localDateKey(dt);
     const rec = s.days[key] || null;
     const blocks = rec ? rec.blocks : 0;
@@ -98,6 +101,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
 
   const napFreeStat = { days: 0, blocks: 0, minutes: 0 };
   const napTakenStat = { days: 0, blocks: 0, minutes: 0 };
+  const highFricMin = getHighFrictionMin(s);
   const highFricStat = { days: 0, blocks: 0, minutes: 0 };
   const lowFricStat = { days: 0, blocks: 0, minutes: 0 };
   let seatedMinutes = 0;
@@ -155,7 +159,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       napBucket.blocks += dayBlocks;
       napBucket.minutes += dayMins;
 
-      const fricBucket = fricCount >= HIGH_FRICTION_MIN ? highFricStat : lowFricStat;
+      const fricBucket = fricCount >= highFricMin ? highFricStat : lowFricStat;
       fricBucket.days += 1;
       fricBucket.blocks += dayBlocks;
       fricBucket.minutes += dayMins;
@@ -481,6 +485,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   });
 
   // 1-Line Period Synthesis ("Rear-View Takeaway")
+  const vc = getVoiceCopy(s.voice);
   const synthParts = [];
   let synthTone = 'neutral';
   const activeGoalRow = goalAlloc.find((g) => g.id === activeGoal.id);
@@ -488,7 +493,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
 
   if (totalBlocks === 0) {
     synthParts.push(engagedDays > 0
-      ? `Guardrails active across ${engagedDays} ${engagedDays === 1 ? 'day' : 'days'} — complete your first focus block to unlock pace & allocation insights.`
+      ? vc.synthCuesActive(engagedDays)
       : 'Quiet rear-view mirror ready — complete your first block in Focus to start building personal baselines.');
   } else {
     if (activeGoalPct !== null && activeGoalPct < 55) {
@@ -501,7 +506,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       synthParts.push(`Weekly floors ${deltaFloors > 0 ? `up +${deltaFloors}d` : `down ${deltaFloors}d`} (${thisWeek.floorsMet}/7)`);
     } else if (thisWeek.floorsMet > 0) {
       synthTone = 'sage';
-      synthParts.push(`${thisWeek.floorsMet}/7 daily floors locked this week`);
+      synthParts.push(`${thisWeek.floorsMet}/7 daily floors met this week`);
     } else {
       synthParts.push(`${formatDurationCompact(totalMinutes)} across ${totalBlocks} ${totalBlocks === 1 ? 'block' : 'blocks'} (avg ${avgBlockMin}m/block)`);
     }
@@ -519,7 +524,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
 
     const topStale = staleness.find((d) => d.isStale);
     if (topStale) {
-      synthParts.push(`${topStale.name} untouched for ${topStale.daysAgo}d`);
+      synthParts.push(vc.synthRadarTop(topStale.name, topStale.daysAgo));
     }
   }
   const synthesis = {

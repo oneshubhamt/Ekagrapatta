@@ -1,41 +1,40 @@
-function applyThemeSurface(theme) {
-  const dark = theme === 'dark';
-  const nextVal = dark ? 'dark' : 'light';
-  if (dark) document.documentElement.setAttribute('data-theme', 'dark');
-  else document.documentElement.removeAttribute('data-theme');
-  byId('meta-theme-color')?.setAttribute('content', dark ? '#131514' : '#F6F5F1');
-  byId('meta-apple-bar')?.setAttribute('content', dark ? 'black' : 'default');
-  if (lsGet(THEME_HINT_KEY) !== nextVal) lsSet(THEME_HINT_KEY, nextVal);
+/* =========================================================================
+ * 5C. LONG-TERM INSIGHTS & INLINE SVG CHART RENDERERS
+ * ========================================================================= */
+function appendYGrid(svg, ticks, yOf, padL, xEnd, fmt) {
+  const seen = new Set();
+  for (const val of ticks) {
+    if (seen.has(val)) continue;
+    seen.add(val);
+    const y = yOf(val);
+    svg.append(svgEl('line', {
+      x1: padL, y1: y.toFixed(1), x2: xEnd, y2: y.toFixed(1),
+      class: val === 0 ? 'svg-axis' : 'svg-grid'
+    }));
+    svg.append(svgEl('text', { x: 0, y: (y + 3).toFixed(1), class: 'svg-lbl' }, fmt(val)));
+  }
 }
 
-function setWorkspaceView(nextView) {
-  const v = nextView === 'insights' ? 'insights' : 'focus';
-  viewUi.activeView = v;
-  const isIns = v === 'insights';
-  if (isIns && viewUi.focusMode) viewUi.focusMode = false;
-  byId('main-view-focus').hidden = isIns;
-  byId('main-view-insights').hidden = !isIns;
-  setActiveTab('nav-tab-focus', !isIns);
-  setActiveTab('nav-tab-insights', isIns);
-  renderFocusMode();
-  if (isIns) renderInsightsView();
-  renderClockTick();
+function appendXLabel(svg, cx, height, text) {
+  svg.append(svgEl('text', {
+    x: cx.toFixed(1), y: height - 6, 'text-anchor': 'middle', class: 'svg-lbl'
+  }, text));
 }
 
 function formatHeatDaySummary(d) {
-  const napText = d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : 'Nap Logged');
-  const recText = d.recoveryWins > 0 ? ` · ${d.recoveryWins} recovery` : '';
+  const napText = d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken);
+  const recText = d.recoveryWins > 0 ? getVoiceCopy(state.voice).insHeatRec(d.recoveryWins) : '';
   const rateText = d.avgRating !== null ? ` · Focus ${d.avgRating}/5` : '';
   const floorText = d.floorMet ? 'Floor met' : (d.blocks > 0 ? 'In progress' : 'No blocks');
   return `${formatDateNice(d.key, true)} · ${d.blocks}/${d.floor} blocks (${formatDurationCompact(d.minutes)}) · ${floorText} · ${napText}${recText}${rateText}`;
 }
 
 function formatBaselineDaySummary(d) {
-  const st = d.floorMet ? 'Floor met' : (d.blocks > 0 ? 'Below floor' : 'No blocks');
+  const st = d.floorMet ? 'Floor met' : (d.blocks > 0 ? getVoiceCopy(state.voice).insBaselineBelow : 'No blocks');
   return `${formatDateNice(d.key, true)} · ${formatDurationCompact(d.minutes)} · ${d.blocks}/${d.floor} blocks (${st})`;
 }
 
-const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} recovery (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
+const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} ${getVoiceCopy(state.voice).insRhyReadoutRec} (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
 const formatWeekdayReadout = (w) => `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged`;
 
 let lastHeatmapMap = new Map();
@@ -94,7 +93,7 @@ function renderDayInspector(selectedKey) {
     review: rec ? (rec.review || '') : ''
   };
   titleEl.textContent = formatDateNice(d.key, true);
-  const napBadge = d.napFree === null ? null : el('span', { className: 'tag-pill' + (d.napFree ? ' tag-domain' : '') }, d.napFree ? 'Nap-Free' : 'Nap Taken');
+  const napBadge = d.napFree === null ? null : el('span', { className: 'tag-pill' + (d.napFree ? ' tag-domain' : '') }, d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken);
 
   const metaRow = el('div', { className: 'row-wrap gap-xs insp-head-meta' },
     el('span', { className: 'count-pill' + (d.floorMet ? ' count-pill-sage' : '') }, `${d.blocks}/${d.floor} floor`),
@@ -125,7 +124,7 @@ function renderDayInspector(selectedKey) {
             el('span', { className: (isTrack ? 'txt-track' : 'txt-sage') + ' fw-600' }, gName),
             s.intent && el('span', null, `· ${dName}`),
             s.isManual && el('span', { className: 'tag-pill tag-manual' }, 'Manual'),
-            s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, 'Recovery')
+            s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.voice).recPill)
           )
         ),
         el('div', { className: 'row gap-xs' },
@@ -320,7 +319,7 @@ function renderTimeOfDaySvg(data) {
     class: 'ins-svg',
     viewBox: `0 0 ${width} ${height}`,
     role: 'img',
-    'aria-label': 'Time of day distribution of focus blocks and recovery sprints'
+    'aria-label': getVoiceCopy(state.voice).insRhyAria
   },
     svgEl('defs', null,
       svgEl('pattern', { id: 'pat-recovery', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
@@ -330,18 +329,7 @@ function renderTimeOfDaySvg(data) {
     )
   );
 
-  const ticks = [0, Math.ceil(yMax / 2), yMax];
-  const seenY = new Set();
-  for (const val of ticks) {
-    if (seenY.has(val)) continue;
-    seenY.add(val);
-    const y = padT + plotH - (val / yMax) * plotH;
-    svg.append(svgEl('line', {
-      x1: padL, y1: y.toFixed(1), x2: width - padR, y2: y.toFixed(1),
-      class: val === 0 ? 'svg-axis' : 'svg-grid'
-    }));
-    svg.append(svgEl('text', { x: 0, y: (y + 3).toFixed(1), class: 'svg-lbl' }, String(val)));
-  }
+  appendYGrid(svg, [0, Math.ceil(yMax / 2), yMax], (val) => padT + plotH - (val / yMax) * plotH, padL, width - padR, String);
 
   let peakFocus = null;
   let peakRecovery = null;
@@ -367,22 +355,18 @@ function renderTimeOfDaySvg(data) {
       const topOfFocus = padT + plotH - drawnFocusH;
       const yR = Math.max(padT, topOfFocus - drawnRecH);
       const hR = Math.max(2, topOfFocus - yR);
-      const recLbl = `${b.span}: ${b.recovery} recovery sprint(s)`;
+      const recLbl = getVoiceCopy(state.voice).insRhyBarTip(b.span, b.recovery);
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yR.toFixed(1), width: barW, height: hR.toFixed(1),
         rx: 2.5, role: 'button', tabindex: '-1', 'aria-label': recLbl,
         class: 'svg-bar-recovery svg-hit', 'data-tod-idx': String(b.idx)
       }, svgEl('title', null, recLbl)));
     }
-    if (i % 2 === 0) {
-      svg.append(svgEl('text', {
-        x: (x + barW / 2).toFixed(1), y: height - 6, 'text-anchor': 'middle', class: 'svg-lbl'
-      }, b.label));
-    }
+    if (i % 2 === 0) appendXLabel(svg, x + barW / 2, height, b.label);
   });
 
   wrap.replaceChildren(svg);
-  peakPill.textContent = peakFocus ? `Peak ${peakFocus.span}` : 'Recovery only';
+  peakPill.textContent = peakFocus ? `Peak ${peakFocus.span}` : getVoiceCopy(state.voice).insRhyPeakRecOnly;
   readout.hidden = false;
   const defBucket = peakFocus || peakRecovery;
   defaultRhythmReadout = formatHourBucketReadout(defBucket);
@@ -395,7 +379,7 @@ function renderTimeOfDaySvg(data) {
 
   const notes = [];
   if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'block' : 'blocks'}).`);
-  if (peakRecovery) notes.push(`Most urges/recoveries hit around ${peakRecovery.span} (${peakRecovery.recovery}).`);
+  if (peakRecovery) notes.push(getVoiceCopy(state.voice).insRhyCalloutRec(peakRecovery.span, peakRecovery.recovery));
   callout.hidden = notes.length === 0;
   callout.className = 'ins-callout' + (peakRecovery ? '' : ' is-sage');
   callout.textContent = notes.join(' ');
@@ -440,14 +424,7 @@ function renderWeekdayRhythmSvg(data) {
     'aria-label': 'Mon through Sun average daily focused minutes'
   });
 
-  for (const val of [0, Math.round(yMax / 2), yMax]) {
-    const y = yOf(val);
-    svg.append(svgEl('line', {
-      x1: padL, y1: y.toFixed(1), x2: width - padR, y2: y.toFixed(1),
-      class: val === 0 ? 'svg-axis' : 'svg-grid'
-    }));
-    svg.append(svgEl('text', { x: 0, y: (y + 3).toFixed(1), class: 'svg-lbl' }, formatDurationCompact(val)));
-  }
+  appendYGrid(svg, [0, Math.round(yMax / 2), yMax], yOf, padL, width - padR, formatDurationCompact);
 
   let bestWd = null;
   let dipWd = null;
@@ -472,9 +449,7 @@ function renderWeekdayRhythmSvg(data) {
       svg.append(svgEl('circle', { cx: (x + barW / 2).toFixed(1), cy: (padT + 4).toFixed(1), r: 3.2, class: 'svg-tpl-dot' },
         svgEl('title', null, `Custom ${w.name} floor template: ${w.configuredFloor} blocks`)));
     }
-    svg.append(svgEl('text', {
-      x: (x + barW / 2).toFixed(1), y: height - 6, 'text-anchor': 'middle', class: 'svg-lbl'
-    }, w.name));
+    appendXLabel(svg, x + barW / 2, height, w.name);
   });
 
   wrap.replaceChildren(svg);
@@ -506,7 +481,7 @@ function renderRhythmCard(data) {
   byId('ins-rhy-legend-week').hidden = !isWeek;
   byId('ins-rhy-sub').textContent = isWeek
     ? 'Average daily minutes by weekday — tune your By Day floor templates from real data.'
-    : 'Steady focus hours vs. slip-recovery sprint hours.';
+    : getVoiceCopy(state.voice).insRhyHourSub;
   if (isWeek) renderWeekdayRhythmSvg(data);
   else renderTimeOfDaySvg(data);
 }
@@ -590,14 +565,7 @@ function renderWeeklyBaseline(data) {
     'aria-label': `14-day daily focused minutes chart${usualBand.ready ? ` with usual range band from ${formatDurationCompact(usualBand.p25)} to ${formatDurationCompact(usualBand.p75)}` : ''}`
   });
 
-  for (const val of [0, Math.round(yMax / 2), yMax]) {
-    const y = yOf(val);
-    svg.append(svgEl('line', {
-      x1: padL, y1: y.toFixed(1), x2: width - padR, y2: y.toFixed(1),
-      class: val === 0 ? 'svg-axis' : 'svg-grid'
-    }));
-    svg.append(svgEl('text', { x: 0, y: (y + 3).toFixed(1), class: 'svg-lbl' }, formatDurationCompact(val)));
-  }
+  appendYGrid(svg, [0, Math.round(yMax / 2), yMax], yOf, padL, width - padR, formatDurationCompact);
 
   if (usualBand.ready) {
     const yTop = yOf(usualBand.p75);
@@ -633,9 +601,7 @@ function renderWeeklyBaseline(data) {
         tickTxt = `${d.monthShort} ${d.dayNum}`;
         labeledMonth = d.monthShort;
       }
-      svg.append(svgEl('text', {
-        x: (x + barW / 2).toFixed(1), y: height - 6, 'text-anchor': 'middle', class: 'svg-lbl'
-      }, tickTxt));
+      appendXLabel(svg, x + barW / 2, height, tickTxt);
     }
   });
 
@@ -663,7 +629,7 @@ function renderWeeklyBaseline(data) {
     callout.textContent = `No blocks logged yet this week (14-day usual: ${formatDurationCompact(usualBand.p25)}–${formatDurationCompact(usualBand.p75)}/active day). Start with a 10/5 Ignition block.`;
   } else {
     callout.className = 'ins-callout';
-    callout.textContent = `Lighter week (${formatDurationCompact(usualBand.weekAvgMin)}/active day vs. usual ${formatDurationCompact(usualBand.p25)}–${formatDurationCompact(usualBand.p75)}). Protect your daily floor first.`;
+    callout.textContent = getVoiceCopy(state.voice).insBaselineLighter(formatDurationCompact(usualBand.weekAvgMin), formatDurationCompact(usualBand.p25), formatDurationCompact(usualBand.p75));
   }
 }
 
@@ -800,28 +766,31 @@ function renderCorrelations(data) {
   const fmtUnit = (st) => st.days > 0 ? 'blk/d' : '';
   const fmtSub = (st, emptyLbl) => st.days > 0 ? `${formatDurationCompact(st.minutes / st.days)}/d · ${st.days}d` : emptyLbl;
 
-  let napNote = 'Log a few days to measure how staying upright affects your output.';
+  const vc = getVoiceCopy(state.voice);
+  const ruleTotal = getFrictionRules(state).length;
+  const highMin = getHighFrictionMin(state);
+  let napNote = vc.insCorrNapEmpty;
   if (napFree.days > 0 && napTaken.days > 0) {
     const diff = (napFree.blocks / napFree.days) - (napTaken.blocks / napTaken.days);
     napNote = diff >= 0.2
       ? `Nap-free days average +${diff.toFixed(1)} more blocks/day than nap days.`
       : (diff <= -0.2
-          ? `Nap days averaged ${Math.abs(diff).toFixed(1)} more blocks/day — check night sleep duration.`
+          ? vc.insCorrNapHigher(Math.abs(diff).toFixed(1))
           : 'Output is similar across nap-free and nap days so far.');
   } else if (napFree.days > 0) {
     napNote = `100% nap-free across ${napFree.days} active ${napFree.days === 1 ? 'day' : 'days'} in this window.`;
   }
 
-  let fricNote = `Check off at least ${HIGH_FRICTION_MIN}/7 Bed-Rule items to compare high- vs. low-friction days.`;
+  let fricNote = vc.insCorrCuesEmpty(highMin, ruleTotal);
   if (highFric.days > 0 && lowFric.days > 0) {
     const diff = (highFric.blocks / highFric.days) - (lowFric.blocks / lowFric.days);
     fricNote = diff >= 0.2
-      ? `High Bed-Rule compliance (≥${HIGH_FRICTION_MIN}/7) yields +${diff.toFixed(1)} blocks/day.`
+      ? vc.insCorrCuesPos(highMin, ruleTotal, diff.toFixed(1))
       : (diff <= -0.2
-          ? `Lower-checklist days averaged ${Math.abs(diff).toFixed(1)} more blocks — keep logging checks daily.`
-          : 'Steady output across both checklist tiers so far.');
+          ? vc.insCorrCuesNeg(Math.abs(diff).toFixed(1))
+          : vc.insCorrCuesEven);
   } else if (highFric.days > 0) {
-    fricNote = `Strong environment discipline: all ${highFric.days} active ${highFric.days === 1 ? 'day' : 'days'} met ≥${HIGH_FRICTION_MIN}/7 rules.`;
+    fricNote = vc.insCorrCuesAll(highFric.days, highMin, ruleTotal);
   }
 
   const totalPos = data.totalStanding + data.seatedBlocks;
@@ -835,19 +804,19 @@ function renderCorrelations(data) {
   const posNote = totalPos === 0
     ? 'No posture data yet — alternate Seated pen-and-paper with Standing reading.'
     : (standPct === 0
-        ? 'All blocks seated so far. Try Standing for reading/notes to prevent afternoon grogginess.'
+        ? vc.insCorrPosSeated
         : `${standPct}% Standing (${formatDurationCompact(data.standingMinutes)}) · ${seatPct}% Seated (${formatDurationCompact(data.seatedMinutes)}).`);
 
   byId('ins-corr-grid').replaceChildren(
-    buildCorrCard('Anti-Nap Guard vs. Output',
+    buildCorrCard(vc.insCorrNapCard,
       { k: 'Nap-Free', v: fmtAvg(napFree), u: fmtUnit(napFree), s: fmtSub(napFree, 'No days yet') },
-      { k: 'Nap Taken', v: fmtAvg(napTaken), u: fmtUnit(napTaken), s: fmtSub(napTaken, 'None logged') },
+      { k: vc.insCorrNapTaken, v: fmtAvg(napTaken), u: fmtUnit(napTaken), s: fmtSub(napTaken, 'None logged') },
       napNote),
-    buildCorrCard(`Bed-Rule Friction (≥${HIGH_FRICTION_MIN}/7)`,
-      { k: `High (≥${HIGH_FRICTION_MIN})`, v: fmtAvg(highFric), u: fmtUnit(highFric), s: fmtSub(highFric, 'No days yet') },
-      { k: `Lower (<${HIGH_FRICTION_MIN})`, v: fmtAvg(lowFric), u: fmtUnit(lowFric), s: fmtSub(lowFric, 'No days yet') },
+    buildCorrCard(vc.insCorrCuesCard(highMin, ruleTotal),
+      { k: vc.insCorrCuesHigh(highMin), v: fmtAvg(highFric), u: fmtUnit(highFric), s: fmtSub(highFric, 'No days yet') },
+      { k: vc.insCorrCuesLow(highMin), v: fmtAvg(lowFric), u: fmtUnit(lowFric), s: fmtSub(lowFric, 'No days yet') },
       fricNote),
-    buildCorrCard('Posture Lock Split',
+    buildCorrCard(vc.insCorrPosCard,
       { k: 'Standing', v: totalPos > 0 ? `${standPct}%` : '—', u: '', s: `${data.totalStanding} ${data.totalStanding === 1 ? 'block' : 'blocks'}` },
       { k: 'Seated', v: totalPos > 0 ? `${seatPct}%` : '—', u: '', s: `${data.seatedBlocks} ${data.seatedBlocks === 1 ? 'block' : 'blocks'}` },
       posNote, splitBar)
@@ -879,10 +848,11 @@ function renderInsightsView() {
   const mixParts = [];
   if (data.sourceMix.timer.count > 0) mixParts.push(`${data.sourceMix.timer.count} timed`);
   if (data.sourceMix.manual.count > 0) mixParts.push(`${data.sourceMix.manual.count} manual`);
-  if (data.sourceMix.recovery.count > 0) mixParts.push(`${data.sourceMix.recovery.count} rec`);
+  const vc = getVoiceCopy(state.voice);
+  if (data.sourceMix.recovery.count > 0) mixParts.push(`${data.sourceMix.recovery.count} ${vc.insKpiRecShort}`);
   byId('ins-stat-blocks-sub').textContent = mixParts.length > 0
-    ? mixParts.join(' · ') + (data.totalRecoveryWins > 0 ? ` · ${data.totalRecoveryWins} win${data.totalRecoveryWins === 1 ? '' : 's'}` : '')
-    : `${data.totalRecoveryWins} recovery ${data.totalRecoveryWins === 1 ? 'win' : 'wins'}`;
+    ? mixParts.join(' · ') + (data.totalRecoveryWins > 0 ? vc.insKpiWinSuffix(data.totalRecoveryWins) : '')
+    : vc.insKpiWinEmpty(data.totalRecoveryWins);
   byId('ins-stat-floor').textContent = data.floorHitPct !== null ? `${data.floorHitPct}%` : '—';
   byId('ins-stat-floor-sub').textContent = `${data.floorMetDays}/${data.engagedDays} active ${data.engagedDays === 1 ? 'day' : 'days'}`;
   byId('ins-stat-streak').textContent = `${data.currentStreak}d`;
@@ -931,8 +901,8 @@ function renderInsightsView() {
       goalCallout.hidden = false;
       goalCallout.className = 'ins-callout is-terra';
       goalCallout.textContent = activePct === 0
-        ? `Strategy drift check: 0% of logged time went to your active target (${data.activeGoal.name}) — all ${formatDurationCompact(data.sessionMinsTotal)} went to parked items.`
-        : `Strategy drift check: ${data.activeGoal.name} holds ${activePct}% of logged time in this window.`;
+        ? vc.insDriftZero(data.activeGoal.name, formatDurationCompact(data.sessionMinsTotal))
+        : vc.insDriftPart(data.activeGoal.name, activePct);
     } else if (activeRow) {
       goalCallout.hidden = false;
       goalCallout.className = data.activeGoal.kind === 'track' ? 'ins-callout is-track' : 'ins-callout is-sage';
@@ -994,19 +964,19 @@ function renderInsightsView() {
   // 4A. Focus Rhythm (By Hour | Mon-Sun)
   renderRhythmCard(data);
 
-  // 4B. Domain Staleness Radar (Calm New vs. Stale separation)
-  byId('ins-stale-sub').textContent = `${data.activeGoal.name} domains untouched for ${STALE_THRESHOLD_DAYS}+ days.`;
+  // 4B. Domain Attention / Staleness Radar
+  byId('ins-stale-sub').textContent = vc.insRadarSub(data.activeGoal.name, STALE_THRESHOLD_DAYS);
   const staleCount = data.staleness.filter((d) => d.isStale).length;
   const unstartedCount = data.staleness.filter((d) => d.isUnstarted).length;
   const stalePill = byId('ins-stale-pill');
   if (staleCount > 0) {
-    stalePill.textContent = `${staleCount} stale`;
+    stalePill.textContent = vc.insRadarWaiting(staleCount);
     stalePill.className = 'count-pill count-pill-terra';
   } else if (unstartedCount > 0) {
     stalePill.textContent = `${unstartedCount} new`;
     stalePill.className = 'count-pill';
   } else {
-    stalePill.textContent = 'All fresh';
+    stalePill.textContent = vc.insRadarAllOk;
     stalePill.className = 'count-pill count-pill-sage';
   }
 
@@ -1032,52 +1002,4 @@ function renderInsightsView() {
 
   // 5. Habit-to-Output Correlations
   renderCorrelations(data);
-}
-
-function renderHeaderControls() {
-  const dark = state.theme === 'dark';
-  applyThemeSurface(state.theme);
-  const tBtn = byId('btn-theme');
-  const tText = dark ? 'Theme: Night (switch to Day)' : 'Theme: Day (switch to Night)';
-  tBtn.setAttribute('aria-pressed', String(dark));
-  tBtn.setAttribute('aria-label', tText);
-  tBtn.title = tText;
-  tBtn.classList.toggle('is-on', dark);
-  byId('icon-theme-day').hidden = dark;
-  byId('icon-theme-night').hidden = !dark;
-
-  document.documentElement.classList.toggle('grayscale-mode', state.grayscale);
-  const gText = `Grayscale: ${state.grayscale ? 'On' : 'Off'}`;
-  const gBtn = byId('btn-grayscale');
-  gBtn.setAttribute('aria-pressed', String(state.grayscale));
-  gBtn.setAttribute('aria-label', gText);
-  gBtn.title = gText;
-  gBtn.classList.toggle('is-on', state.grayscale);
-
-  const sText = `Chime: ${state.chime ? 'On' : 'Off'}`;
-  const sBtn = byId('btn-sound');
-  sBtn.setAttribute('aria-pressed', String(state.chime));
-  sBtn.setAttribute('aria-label', sText);
-  sBtn.title = sText;
-  sBtn.classList.toggle('is-on', state.chime);
-  byId('icon-sound-on').hidden = !state.chime;
-  byId('icon-sound-off').hidden = state.chime;
-}
-
-function renderAll() {
-  renderHeaderControls();
-  renderFocusMode();
-  renderGoalStrip();
-  renderStageChrome();
-  renderClockTick();
-  renderDurations();
-  renderRestView();
-  renderDomainAndIntent();
-  renderFloorAndStats();
-  renderGuardrails();
-  renderSessionLog();
-  renderLedger();
-  renderGoalManager();
-  renderNotesDrawer();
-  renderInsightsView();
 }

@@ -1,3 +1,6 @@
+/* =========================================================================
+ * 5B. DUAL NOTES DRAWER & ON-DEMAND SEARCH RENDERER
+ * ========================================================================= */
 function getEffectiveNoteTarget() {
   if (notesUi.tab === 'scratch') {
     return { key: SCRATCH_KEY, goal: null, domain: null, isActiveDomain: true };
@@ -38,15 +41,48 @@ function renderNotesStatus() {
   const len = rec ? rec.body.length : 0;
   const statusEl = byId('notes-meta-status');
 
-  if (storage.isNoteWriteFailed()) {
-    statusEl.textContent = len > 0 ? `${len.toLocaleString()} chars · Journal full — Export` : 'Journal full — Export';
+  const readOnly = storage.getMode() === 'readonly';
+  const nearCap = len >= Math.floor(NOTE_MAX_CHARS * 0.9);
+  const savedAt = rec ? formatTimeFromTs(rec.updatedAt) : '';
+  const savedTip = savedAt ? `Saved ${savedAt}` : 'Saved';
+  statusEl.className = 'notes-status';
+
+  if (readOnly) {
+    statusEl.hidden = false;
+    statusEl.classList.add('is-warn');
+    statusEl.textContent = 'Read-only';
+    statusEl.title = 'Storage is read-only — notes cannot be edited in an older app version.';
+    statusEl.setAttribute('aria-label', 'Read-only');
+  } else if (storage.isNoteWriteFailed()) {
+    statusEl.hidden = false;
+    statusEl.classList.add('is-warn');
+    statusEl.textContent = 'Export';
+    statusEl.title = 'Notes journal full — export Markdown or JSON backup.';
+    statusEl.setAttribute('aria-label', 'Notes journal full — export backup');
   } else if (storage.isNotePending(target.key)) {
-    statusEl.textContent = len > 0 ? `${len.toLocaleString()} chars · Saving…` : 'Clearing…';
+    statusEl.hidden = false;
+    const tip = len > 0 ? 'Saving…' : 'Clearing…';
+    statusEl.textContent = '…';
+    statusEl.title = tip;
+    statusEl.setAttribute('aria-label', tip);
+  } else if (nearCap) {
+    const pct = Math.min(100, Math.round((len / NOTE_MAX_CHARS) * 100));
+    statusEl.hidden = false;
+    statusEl.classList.add('is-warn');
+    statusEl.textContent = `${pct}%`;
+    statusEl.title = `${len.toLocaleString()} / ${NOTE_MAX_CHARS.toLocaleString()} chars · ${savedTip}`;
+    statusEl.setAttribute('aria-label', statusEl.title);
   } else if (len > 0) {
-    const savedAt = formatTimeFromTs(rec.updatedAt);
-    statusEl.textContent = `${len.toLocaleString()} chars${savedAt ? ` · Saved ${savedAt}` : ''}`;
+    statusEl.hidden = false;
+    statusEl.classList.add('is-saved');
+    statusEl.textContent = '✓';
+    statusEl.title = savedTip;
+    statusEl.setAttribute('aria-label', savedTip);
   } else {
-    statusEl.textContent = 'Empty';
+    statusEl.hidden = true;
+    statusEl.textContent = '';
+    statusEl.title = '';
+    statusEl.removeAttribute('aria-label');
   }
 
   const hasText = Boolean(rec && rec.body.trim().length > 0);
@@ -58,8 +94,9 @@ function renderNotesStatus() {
     }
   }
   byId('btn-notes-stamp').hidden = notesUi.tab !== 'scratch';
+  byId('btn-notes-stamp').disabled = readOnly;
   byId('btn-notes-move').hidden = notesUi.tab !== 'scratch';
-  byId('btn-notes-move').disabled = !hasText;
+  byId('btn-notes-move').disabled = readOnly || !hasText;
   byId('btn-notes-export-md').disabled = !hasText;
   byId('btn-notes-export-all-md').hidden = nonEmptyCount < 2;
 }
@@ -159,9 +196,11 @@ function renderNotesDrawer(syncTextarea = true) {
   }
 
   const ta = byId('notes-textarea');
+  ta.maxLength = NOTE_MAX_CHARS;
+  ta.readOnly = storage.getMode() === 'readonly';
   ta.placeholder = isScratch
-    ? 'Park stray thoughts, urges, formulas, or to-dos here — stay in your block.'
-    : `Notes, mistake log, or breadcrumbs for ${target.domain.name}…`;
+    ? getVoiceCopy(state.voice).scratchPlaceholder
+    : getVoiceCopy(state.voice).domainNotePlaceholder(target.domain.name);
   if (syncTextarea) {
     const nextBody = state.notes[target.key]?.body || '';
     if (ta.value !== nextBody) ta.value = nextBody;

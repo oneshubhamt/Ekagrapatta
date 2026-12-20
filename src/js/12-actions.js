@@ -1,7 +1,7 @@
 /* =========================================================================
- * 6. SHARED MODAL CONTROLLER, GOAL MANAGER ACTIONS, BACKUP & EVENT WIRING
+ * 6. SHARED MODAL CONTROLLER, UI ACTIONS & BACKUP / EXPORTS
  * ========================================================================= */
-const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal'];
+const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal', 'rest-menu-modal', 'settings-modal'];
 const getOpenModal = () => MODAL_IDS.map(byId).find((m) => m && !m.hidden) || null;
 
 function openModal(id, focusSelector) {
@@ -29,6 +29,7 @@ function closeModal(id, opts = {}) {
   if (!modal || modal.hidden) return;
   if (id === 'notes-drawer' && !opts.skipFlush) void storage.flushNotesNow();
   modal.hidden = true;
+  if (id === 'settings-modal') settingsUi.editingRuleId = null;
   if (id === 'notes-drawer') {
     resetNotesSearch();
     renderNotesSearch();
@@ -36,7 +37,10 @@ function closeModal(id, opts = {}) {
     btn.setAttribute('aria-expanded', 'false');
     btn.classList.remove('is-on');
   }
-  if (!getOpenModal()) document.body.classList.remove('modal-open');
+  if (!getOpenModal()) {
+    document.body.classList.remove('modal-open');
+    if (remoteSyncPending) void maybeApplyRemoteSync();
+  }
   lastFocusedModalTrigger?.focus();
   lastFocusedModalTrigger = null;
 }
@@ -68,6 +72,7 @@ function appendToActiveDomainNote(chunk) {
 }
 
 function saveRestTakeaway() {
+  if (!ensureWritable()) return;
   const inp = byId('input-rest-takeaway');
   const text = inp.value.trim();
   if (!text) return;
@@ -81,6 +86,7 @@ function saveRestTakeaway() {
 
 function insertScratchStamp() {
   if (notesUi.tab !== 'scratch') return;
+  if (!ensureWritable()) return;
   const ta = byId('notes-textarea');
   const val = ta.value;
   const start = typeof ta.selectionStart === 'number' ? ta.selectionStart : val.length;
@@ -102,6 +108,7 @@ function insertScratchStamp() {
 
 function moveScratchToActiveDomain() {
   if (notesUi.tab !== 'scratch') return;
+  if (!ensureWritable()) return;
   const ta = byId('notes-textarea');
   const fullText = state.notes[SCRATCH_KEY]?.body || '';
   if (!fullText.trim()) return;
@@ -175,10 +182,119 @@ function exportAllNotesMd() {
   showToast(`Exported ${fname}`);
 }
 
+function openSettingsModal(tab = 'prefs') {
+  settingsUi.tab = tab === 'guide' ? 'guide' : 'prefs';
+  settingsUi.editingRuleId = null;
+  openModal('settings-modal');
+  renderSettingsModal();
+}
+
+let remoteSyncPending = false;
+async function maybeApplyRemoteSync() {
+  const tag = document.activeElement?.tagName || '';
+  if (document.hidden || timer.running || getOpenModal() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    remoteSyncPending = true;
+    return false;
+  }
+  remoteSyncPending = false;
+  const updated = await storage.syncFromRemote();
+  if (updated) {
+    if (isTimerIdle() && !timer.isRecoverySprint) {
+      timer.selectedRestIdx = state.lastRestIdx;
+      syncTimerClock();
+    }
+    renderAll();
+  }
+  return updated;
+}
+
+function ensureWritable(msg = 'Storage is read-only — changes cannot be saved in an older app version.') {
+  if (storage.getMode() !== 'readonly') return true;
+  showToast(msg);
+  return false;
+}
+
+function findTodayOrphanFrictionKeys(todayKey, validIds) {
+  const fric = state.days[todayKey]?.friction;
+  if (!fric) return [];
+  return Object.keys(fric).filter((k) => !validIds.has(k));
+}
+
+function setAppVoice(nextVoice) {
+  const v = nextVoice === 'direct' ? 'direct' : 'calm';
+  if (state.voice === v) return;
+  if (!ensureWritable()) return;
+  storage.mutate(() => { state.voice = v; }, { meta: true, immediate: true });
+  renderAll();
+  showToast(`Voice switched to ${v === 'direct' ? 'Direct' : 'Calm'}.`);
+}
+
+function mutateFrictionRules(updater, toastMsg) {
+  if (!ensureWritable()) return false;
+  storage.mutate(() => {
+    const base = cloneFrictionRules(getFrictionRules(state));
+    const next = updater(base);
+    state.frictionRules = sanitizeFrictionRules(next);
+  }, { meta: true, immediate: true });
+  renderGuardrails();
+  renderSettingsModal();
+  renderInsightsView();
+  if (toastMsg) showToast(toastMsg);
+  return true;
+}
+
+function deleteFrictionRule(id) {
+  if (!ensureWritable()) return false;
+  if (getFrictionRules(state).length <= 1) return false;
+  const todayKey = getActiveDateKey();
+  const next = cloneFrictionRules(getFrictionRules(state)).filter((r) => r.id !== id);
+  const orphanKeys = findTodayOrphanFrictionKeys(todayKey, new Set(next.map((r) => r.id)));
+  storage.mutate(() => {
+    state.frictionRules = sanitizeFrictionRules(next);
+    orphanKeys.forEach((k) => { delete state.days[todayKey].friction[k]; });
+  }, { meta: true, dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true });
+  renderGuardrails();
+  renderSettingsModal();
+  renderInsightsView();
+  showToast('Removed checklist item.');
+  return true;
+}
+
+function applyFrictionPreset(preset) {
+  if (!ensureWritable()) return false;
+  settingsUi.editingRuleId = null;
+  const linkToVoice = preset === 'default' || preset === state.voice;
+  const nextRules = linkToVoice
+    ? null
+    : cloneFrictionRules(preset === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES);
+  const effectiveRules = nextRules || (state.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES);
+  const todayKey = getActiveDateKey();
+  const orphanKeys = findTodayOrphanFrictionKeys(todayKey, new Set(effectiveRules.map((r) => r.id)));
+  storage.mutate(() => {
+    state.frictionRules = nextRules;
+    orphanKeys.forEach((k) => { delete state.days[todayKey].friction[k]; });
+  }, { meta: true, dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true });
+  renderGuardrails();
+  renderSettingsModal();
+  renderInsightsView();
+  const msg = preset === 'default'
+    ? 'Checklist linked to active voice default.'
+    : (preset === 'direct' ? 'Loaded Bed-Rule Guardrails (7).' : 'Loaded Calm Workspace Cues (7).');
+  showToast(msg);
+  return true;
+}
+
 function openRecoveryModal() {
   document.querySelectorAll('.recovery-check').forEach((cb) => { cb.checked = false; });
   byId('input-recovery-intent').value = '';
   openModal('recovery-modal');
+}
+
+function openRestMenuModal() {
+  if (timer.phase !== 'focus') return;
+  openModal('rest-menu-modal');
+  renderRestMenuModal();
+  renderClockTick();
 }
 
 function openGoalManager(focusAddDomain = false) {
@@ -204,11 +320,16 @@ function syncActiveDomainPosture(goal) {
 }
 
 function addDomainToSelectedGoal() {
+  if (!ensureWritable()) return;
   const inp = byId('gm-add-domain-input');
   const name = inp.value.trim().slice(0, 40);
   if (!name) { showToast('Enter a Focus Domain name.'); inp.focus(); return; }
   const g = findGoalById(gm.selectedGoalId);
   if (!g) return;
+  if (g.domains.length >= MAX_DOMAINS_PER_GOAL) {
+    showToast(`Limit of ${MAX_DOMAINS_PER_GOAL} domains per Goal/Track reached.`);
+    return;
+  }
   if (g.domains.some((d) => !d.archived && d.name.toLowerCase() === name.toLowerCase())) {
     showToast('That Focus Domain already exists here.');
     return;
@@ -222,10 +343,17 @@ function addDomainToSelectedGoal() {
   inp.value = '';
   renderGoalManager(false);
   renderDomainAndIntent();
+  renderNotesDrawer();
+  renderInsightsView();
   showToast(`Added domain "${name}".`);
 }
 
+function focusDomainRenameBtn(domainId) {
+  byId('gm-domain-list').querySelector(`[data-gm-start-rename="${domainId}"]`)?.focus();
+}
+
 function saveDomainRename(domainId) {
+  if (!ensureWritable()) { gm.renamingDomainId = null; renderGoalManager(false); focusDomainRenameBtn(domainId); return; }
   const g = findGoalById(gm.selectedGoalId);
   const inp = byId('gm-domain-list').querySelector(`[data-gm-rename-input="${domainId}"]`);
   const nextName = inp ? inp.value.trim().slice(0, 40) : '';
@@ -233,6 +361,7 @@ function saveDomainRename(domainId) {
     if (g && !nextName) showToast('Domain name cannot be empty — rename cancelled.');
     gm.renamingDomainId = null;
     renderGoalManager(false);
+    focusDomainRenameBtn(domainId);
     return;
   }
   if (g.domains.some((d) => !d.archived && d.id !== domainId && d.name.toLowerCase() === nextName.toLowerCase())) {
@@ -253,6 +382,9 @@ function saveDomainRename(domainId) {
   renderStageChrome();
   renderRestView();
   renderSessionLog();
+  renderNotesDrawer();
+  renderInsightsView();
+  focusDomainRenameBtn(domainId);
 }
 
 function setFocusMode(next) {
@@ -263,6 +395,7 @@ function setFocusMode(next) {
 }
 
 function setSessionRating(idx, nextVal) {
+  if (!ensureWritable()) return;
   const key = getActiveDateKey();
   const day = state.days[key];
   if (!day || !Array.isArray(day.sessions) || !day.sessions[idx]) return;
@@ -280,52 +413,6 @@ function setSessionRating(idx, nextVal) {
   renderInsightsView();
 }
 
-function renderManualLogModal() {
-  const selectableGoals = [
-    ...state.goals.filter((g) => g.status === 'active'),
-    ...state.goals.filter((g) => g.status === 'parked')
-  ];
-  const chosenGoal = selectableGoals.find((g) => g.id === mlUi.goalId) || getActiveGoal();
-  mlUi.goalId = chosenGoal.id;
-  const openDomains = getActiveDomains(chosenGoal);
-  const chosenDom = openDomains.find((d) => d.id === mlUi.domainId) || openDomains[0];
-  mlUi.domainId = chosenDom.id;
-
-  const sel = byId('ml-goal-select');
-  sel.replaceChildren(...selectableGoals.map((g) =>
-    el('option', { value: g.id },
-      `${g.name}${g.status === 'active' ? ' (Active)' : ' (Parked)'}`
-    )
-  ));
-  sel.value = chosenGoal.id;
-
-  byId('ml-domain-chips').replaceChildren(...openDomains.map((d) => {
-    const active = d.id === chosenDom.id;
-    return el('button', {
-      type: 'button',
-      className: 'chip' + (active ? ' is-active' : ''),
-      dataset: { mlDomainId: d.id },
-      'aria-pressed': String(active)
-    }, d.name);
-  }));
-
-  byId('ml-dur-presets').replaceChildren(...MANUAL_DUR_PRESETS.map((m) =>
-    el('button', {
-      type: 'button',
-      className: 'preset-btn' + (mlUi.minutes === m ? ' is-active' : ''),
-      dataset: { mlPresetMin: String(m) }
-    }, `${m}m`)
-  ));
-
-  const minInp = byId('ml-minutes');
-  if (document.activeElement !== minInp) minInp.value = String(mlUi.minutes);
-
-  const seated = mlUi.posture === 'seated';
-  setActiveTab('ml-posture-seated', seated, 'aria-pressed');
-  setActiveTab('ml-posture-standing', !seated, 'aria-pressed');
-  byId('ml-rating-pills').replaceChildren(...buildRatingPills(mlUi.rating, 'mlRating'));
-}
-
 function openManualLogModal() {
   const activeGoal = getActiveGoal();
   const activeDom = getActiveDomain();
@@ -341,6 +428,7 @@ function openManualLogModal() {
 }
 
 function saveManualLog() {
+  if (!ensureWritable()) return;
   const todayKey = getActiveDateKey();
   const minInp = byId('ml-minutes');
   const rawMin = minInp.value.trim();
@@ -388,9 +476,17 @@ function saveManualLog() {
   showToast(`Logged ${logged}m ${dom.name} session.`);
 }
 
-function openPasteBackupModal() {
+function openPasteBackupModal(fromSettings = false) {
+  if (!ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return;
+  if (fromSettings) closeModal('settings-modal');
   byId('input-paste-backup').value = '';
   openModal('paste-backup-modal', '#input-paste-backup');
+}
+
+function triggerBackupImportFile(fromSettings = false) {
+  if (!ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return;
+  if (fromSettings) closeModal('settings-modal');
+  byId('input-import-file').click();
 }
 
 function buildCsvExport(s) {
@@ -446,15 +542,27 @@ function exportCsv() {
   showToast(`Exported CSV (${count} ${count === 1 ? 'row' : 'rows'}).`);
 }
 
+function recordBackupTimestamp(ts = Date.now()) {
+  if (storage.getMode() === 'readonly') return false;
+  const cleanTs = clampInt(ts, 0, Number.MAX_SAFE_INTEGER, Date.now());
+  storage.mutate(() => { state.lastBackupAt = cleanTs; }, { meta: true });
+  renderSettingsModal();
+  return true;
+}
+
 function exportBackup() {
   void storage.flushNotesNow();
+  recordBackupTimestamp();
   downloadFile(`ekagrapatta-v${APP_VERSION}-backup-${localDateKey()}.json`, JSON.stringify(state, null, 2), 'application/json');
-  showToast('Backup JSON exported (includes Goals, Days & Notes).');
+  showToast('Backup JSON exported (includes Goals, Settings, Days & Notes).');
 }
 
 async function copyBackupJson() {
   void storage.flushNotesNow();
-  const ok = await copyTextToClipboard(JSON.stringify(state));
+  const snapTs = Date.now();
+  const payload = storage.getMode() === 'readonly' ? state : { ...state, lastBackupAt: snapTs };
+  const ok = await copyTextToClipboard(JSON.stringify(payload));
+  if (ok) recordBackupTimestamp(snapTs);
   showToast(ok ? 'Copied full JSON backup to clipboard.' : 'Clipboard blocked — use Export JSON instead.');
 }
 
@@ -468,10 +576,7 @@ function hasEkagraBackupSignature(parsed) {
 }
 
 function applyBackupJsonText(rawText) {
-  if (storage.getMode() === 'readonly') {
-    showToast('Storage is read-only — cannot import backup into an older app version.');
-    return false;
-  }
+  if (!ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return false;
   const trimmed = String(rawText || '').trim();
   if (!trimmed) {
     showToast('Paste a JSON backup first.');
@@ -484,6 +589,7 @@ function applyBackupJsonText(rawText) {
       return false;
     }
     const nextState = sanitizeState(parsed);
+    if (parsed.voice !== 'calm' && parsed.voice !== 'direct') nextState.voice = state.voice;
     const goalCount = nextState.goals.length;
     const dayCount = Object.keys(nextState.days).length;
     const noteCount = Object.values(nextState.notes).filter((n) => n && n.body.trim()).length;
@@ -514,6 +620,8 @@ function applyBackupJsonText(rawText) {
     gm.creating = false;
     gm.renamingDomainId = null;
     gm.confirmDeleteId = null;
+    settingsUi.tab = 'prefs';
+    settingsUi.editingRuleId = null;
     clearLiveTimer();
     storage.mutate(null, { replaceAll: true, immediate: true });
     resetTimer({ resetPhase: true });
@@ -540,10 +648,6 @@ function importBackup(file) {
 function returnToFocusView() {
   if (timer.phase === 'rest') {
     switchPhase('focus', { autoStart: false, statusMsg: 'Back in Focus. Ready when you are.' });
-  } else if (timer.restPreviewOpen) {
-    timer.restPreviewOpen = false;
-    renderStageChrome();
-    renderClockTick();
   }
 }
 
@@ -577,6 +681,7 @@ function handleSessionDeleteClick(idx, rowKey) {
   if (deleteArmTimer) { clearTimeout(deleteArmTimer); deleteArmTimer = null; }
   viewUi.confirmDeleteSessionKey = null;
   viewUi.ratingSessionKey = null;
+  if (!ensureWritable()) { renderSessionLog(); return; }
   let removed = null;
   storage.mutate(() => {
     const rec = ensureDay(state, key);
@@ -636,6 +741,7 @@ function stepWeekdayFloor(dowKey, delta) {
 }
 
 function resetWeekdayFloors() {
+  if (!ensureWritable()) return;
   const todayKey = getActiveDateKey();
   const hasToday = Boolean(state.days[todayKey]);
   storage.mutate(() => {
@@ -646,18 +752,4 @@ function resetWeekdayFloors() {
   renderLedger();
   renderInsightsView();
   showToast(`All weekdays reset to default floor (${state.dailyFloor} blocks).`);
-}
-
-function bindDurationInput(id, min, max, isFocus) {
-  const inp = byId(id);
-  const apply = (val) => isFocus ? setDurations(val, state.restMin) : setDurations(state.focusMin, val);
-  inp.addEventListener('input', (ev) => {
-    const n = Number(ev.target.value);
-    if (Number.isInteger(n) && n >= min && n <= max) apply(n);
-  });
-  inp.addEventListener('change', (ev) => {
-    const raw = ev.target.value.trim();
-    apply(raw === '' ? NaN : raw);
-  });
-  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
 }

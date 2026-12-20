@@ -1,5 +1,5 @@
 /* =========================================================================
- * 2. PURE UTILITIES, SAFE DOM BUILDER & STATE SANITIZATION
+ * 2A. PURE UTILITIES, SAFE DOM/SVG BUILDERS & STORAGE WRAPPERS
  * ========================================================================= */
 const byId = (id) => document.getElementById(id);
 const onClick = (id, fn) => byId(id).addEventListener('click', fn);
@@ -152,6 +152,16 @@ function formatTimeFromTs(ts) {
 }
 
 const formatTimeNow = () => formatTimeFromTs(Date.now());
+
+function formatBackupFreshness(ts, nowDateKey = localDateKey()) {
+  if (!Number.isFinite(ts) || ts <= 0) return 'Last JSON backup: Not yet backed up';
+  const iso = localDateKey(new Date(ts));
+  const diff = daysBetweenIso(iso, nowDateKey);
+  if (diff === 0) return 'Last JSON backup: Today';
+  if (diff === 1) return 'Last JSON backup: Yesterday';
+  if (diff !== null && diff > 1) return `Last JSON backup: ${diff} days ago (${formatDateNice(iso, false)})`;
+  return `Last JSON backup: ${formatDateNice(iso, false)}`;
+}
 
 function slugifyName(str) {
   return String(str || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'note';

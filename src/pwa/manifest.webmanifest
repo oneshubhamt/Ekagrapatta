@@ -1,0 +1,94 @@
+{
+  "id": "./",
+  "lang": "en",
+  "dir": "ltr",
+  "name": "Ekagra Patta — Cultivate Habits & Focus",
+  "short_name": "Ekagra Patta",
+  "description": "Local-first, zero-dependency workspace to cultivate steady habits, one-pointed focus, notes, and personal insights.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  },
+  "background_color": "#F6F5F1",
+  "theme_color": "#F6F5F1",
+  "categories": [
+    "productivity",
+    "lifestyle"
+  ],
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Focus Workspace",
+      "short_name": "Focus",
+      "description": "Open the Focus & Active Rest session stage",
+      "url": "./?view=focus",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Insights",
+      "short_name": "Insights",
+      "description": "Open longitudinal focus heatmap, baseline, and rhythm charts",
+      "url": "./?view=insights",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Notes Drawer",
+      "short_name": "Notes",
+      "description": "Open Scratchpad and per-domain durable notes",
+      "url": "./?action=notes",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

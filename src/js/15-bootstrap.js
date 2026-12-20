@@ -1,13 +1,16 @@
 /* =========================================================================
- * 7. BOOTSTRAP
+ * 9. BOOTSTRAP
  * ========================================================================= */
 wireEvents();
+const pendingLaunch = readLaunchParams();
 renderAll();
+initPwa();
 startCalendarGuard();
-storage.hydrate().then(() => {
+storage.hydrate().then(async () => {
   if (!timer.running && isTimerIdle() && !timer.isRecoverySprint) {
     timer.selectedRestIdx = state.lastRestIdx;
-    if (!restoreLiveTimer()) syncTimerClock();
+    if (!(await restoreLiveTimerIfUnowned())) syncTimerClock();
   }
   renderAll();
+  if (pendingLaunch) applyLaunchParams(pendingLaunch);
 });

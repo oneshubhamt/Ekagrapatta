@@ -1,3 +1,6 @@
+/* =========================================================================
+ * 2B. CANONICAL STATE DEFAULTS, SANITIZATION & ENTITY LOOKUPS
+ * ========================================================================= */
 function cloneGoals(list) {
   return list.map((g) => ({
     id: g.id,
@@ -24,6 +27,7 @@ function createEmptyDay(floor = 4) {
 }
 
 const initialTheme = () => document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+const initialGrayscale = () => document.documentElement.classList.contains('grayscale-mode');
 
 function createDefaultState() {
   const goals = cloneGoals(STARTER_GOALS);
@@ -35,7 +39,8 @@ function createDefaultState() {
     focusMin: 25, restMin: 5, autoRest: true,
     dailyFloor: 4, weekdayFloors: {}, posture: goals[0].domains[0].defaultPosture, intentText: '',
     theme: initialTheme(),
-    grayscale: false, chime: true, lastRestIdx: 0,
+    grayscale: initialGrayscale(), chime: true, lastRestIdx: 0,
+    voice: 'calm', frictionRules: null, lastBackupAt: 0,
     days: {},
     notes: {}
   };
@@ -68,7 +73,7 @@ function sanitizeGoals(rawGoals, preferredActiveId) {
   const seenDomIds = new Set();
   const out = [];
   if (Array.isArray(rawGoals)) {
-    for (const raw of rawGoals.slice(0, 40)) {
+    for (const raw of rawGoals.slice(0, MAX_GOALS)) {
       if (!raw || typeof raw !== 'object') continue;
       const name = String(raw.name || '').trim().slice(0, 48);
       if (!name) continue;
@@ -78,7 +83,7 @@ function sanitizeGoals(rawGoals, preferredActiveId) {
 
       const domains = [];
       if (Array.isArray(raw.domains)) {
-        for (const dRaw of raw.domains.slice(0, 30)) {
+        for (const dRaw of raw.domains.slice(0, MAX_DOMAINS_PER_GOAL)) {
           const d = sanitizeDomain(dRaw, '', seenDomIds);
           if (!d) continue;
           domains.push(d);
@@ -118,12 +123,48 @@ function sanitizeGoals(rawGoals, preferredActiveId) {
   return { goals, activeGoalId: activeGoal.id };
 }
 
+function cloneFrictionRules(rules) {
+  return rules.map((r) => ({ id: r.id, text: r.text }));
+}
+
+function sanitizeFrictionRules(raw) {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const text = String(item.text || '').trim().slice(0, 96);
+    if (!text) continue;
+    let id = cleanSafeId(item.id, '', 'cue');
+    while (seen.has(id)) id = makeId('cue');
+    seen.add(id);
+    out.push({ id, text });
+    if (out.length >= MAX_FRICTION_RULES) break;
+  }
+  return out.length > 0 ? out : null;
+}
+
+function getFrictionRules(s = state) {
+  if (Array.isArray(s?.frictionRules) && s.frictionRules.length > 0) return s.frictionRules;
+  return s?.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES;
+}
+
+function getHighFrictionMin(s = state) {
+  const len = getFrictionRules(s).length;
+  return Math.max(1, Math.ceil(len * 0.7));
+}
+
 function sanitizeDay(raw, defaultFloor) {
   if (!raw || typeof raw !== 'object') return createEmptyDay(defaultFloor);
   const friction = {};
   if (raw.friction && typeof raw.friction === 'object') {
-    for (const r of FRICTION_RULES) {
-      if (raw.friction[r.id] === true) friction[r.id] = true;
+    let fCount = 0;
+    for (const [k, v] of Object.entries(raw.friction)) {
+      if (v === true && /^[a-zA-Z0-9_-]{1,48}$/.test(k)) {
+        friction[k] = true;
+        fCount += 1;
+        if (fCount >= 24) break;
+      }
     }
   }
   const sessions = Array.isArray(raw.sessions)
@@ -252,6 +293,9 @@ function sanitizeState(raw) {
     grayscale: Boolean(raw.grayscale),
     chime: typeof raw.chime === 'boolean' ? raw.chime : def.chime,
     lastRestIdx: clampInt(raw.lastRestIdx, 0, REST_ACTIVITIES.length - 1, 0),
+    voice: raw.voice === 'direct' ? 'direct' : 'calm',
+    frictionRules: sanitizeFrictionRules(raw.frictionRules),
+    lastBackupAt: clampInt(raw.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
     days,
     notes: sanitizeNotes(raw.notes)
   };

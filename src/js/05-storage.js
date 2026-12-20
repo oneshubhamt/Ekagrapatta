@@ -1,5 +1,5 @@
 /* =========================================================================
- * 3. STORAGE ENGINE (INDEXEDDB v1 + LEAN LOCALSTORAGE WAL), AUDIO & WAKELOCK
+ * 3. STORAGE ENGINE (INDEXEDDB v1 + WEB LOCKS + LEAN WAL + CROSS-TAB SYNC)
  * ========================================================================= */
 function extractMeta(s) {
   return {
@@ -7,7 +7,10 @@ function extractMeta(s) {
     activeGoalId: s.activeGoalId, activeDomainId: s.activeDomainId,
     focusMin: s.focusMin, restMin: s.restMin, autoRest: s.autoRest,
     dailyFloor: s.dailyFloor, weekdayFloors: { ...(s.weekdayFloors || {}) }, posture: s.posture, intentText: s.intentText,
-    theme: s.theme, grayscale: s.grayscale, chime: s.chime, lastRestIdx: s.lastRestIdx
+    theme: s.theme, grayscale: s.grayscale, chime: s.chime, lastRestIdx: s.lastRestIdx,
+    voice: s.voice === 'direct' ? 'direct' : 'calm',
+    frictionRules: Array.isArray(s.frictionRules) ? cloneFrictionRules(s.frictionRules) : null,
+    lastBackupAt: clampInt(s.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0)
   };
 }
 
@@ -35,6 +38,17 @@ const storage = (() => {
   let debounceId = null;
   let inFlightBusy = false;
   let fallbackNotified = false;
+  let storagePersisted = false;
+  let persistAttempted = false;
+  let recoveredStatusActive = false;
+  let onRemoteSync = null;
+  let onRemoteTimerStart = null;
+  let onReadOnlyBlocked = null;
+  let lastReadOnlyNotifyAt = 0;
+  let isLocalTimerRunning = () => false;
+  const pendingTimerProbes = new Map();
+  const tabId = makeId('tab');
+  let syncChannel = null;
   let preHydrateReplaced = false;
   const preHydrateOps = [];
 
@@ -53,6 +67,68 @@ const storage = (() => {
   const noteInFlight = new Set();
   const fallbackDeletedNotes = new Set();
   const preHydrateNotes = new Map(); // key -> record | null (null = deleted)
+
+  const idleIdbStatus = () => storagePersisted ? 'Storage: IndexedDB (Persistent) · Journal Standby' : 'Storage: IndexedDB · Journal Standby';
+
+  function ensureSyncChannel() {
+    if (syncChannel || typeof BroadcastChannel !== 'function') return syncChannel;
+    try {
+      syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      syncChannel.onmessage = (ev) => {
+        const msg = ev?.data;
+        if (!msg || msg.tabId === tabId) return;
+        if (msg.type === 'committed') {
+          if (onRemoteSync) onRemoteSync(msg);
+        } else if (msg.type === 'timer-started') {
+          if (onRemoteTimerStart) onRemoteTimerStart(msg);
+        } else if (msg.type === 'timer-ping') {
+          if (isLocalTimerRunning() && (!msg.targetTabId || msg.targetTabId === tabId)) {
+            try { syncChannel.postMessage({ type: 'timer-alive', tabId, probeId: msg.probeId || '' }); } catch (_err) { /* ignore */ }
+          }
+        } else if (msg.type === 'timer-alive') {
+          const finish = msg.probeId ? pendingTimerProbes.get(msg.probeId) : null;
+          if (finish) finish(true);
+        }
+      };
+    } catch (_err) { syncChannel = null; }
+    return syncChannel;
+  }
+
+  function broadcastCommit(kind) {
+    const ch = ensureSyncChannel();
+    if (!ch) return;
+    try { ch.postMessage({ type: 'committed', tabId, kind, seq: state.seq, ts: Date.now() }); } catch (_err) { /* ignore closed channel */ }
+  }
+
+  function broadcastTimerStart(phase) {
+    const ch = ensureSyncChannel();
+    if (!ch) return;
+    try { ch.postMessage({ type: 'timer-started', tabId, phase: phase === 'rest' ? 'rest' : 'focus', ts: Date.now() }); } catch (_err) { /* ignore closed channel */ }
+  }
+
+  function probeRemoteActiveTimer(targetTabId = '', timeoutMs = TIMER_PROBE_MS) {
+    const ch = ensureSyncChannel();
+    if (!ch) return Promise.resolve(false);
+    const probeId = makeId('probe');
+    return new Promise((resolve) => {
+      let settled = false;
+      let timerId = null;
+      const finish = (alive) => {
+        if (settled) return;
+        settled = true;
+        pendingTimerProbes.delete(probeId);
+        if (timerId !== null) clearTimeout(timerId);
+        resolve(Boolean(alive));
+      };
+      pendingTimerProbes.set(probeId, finish);
+      timerId = setTimeout(() => finish(false), timeoutMs);
+      try {
+        ch.postMessage({ type: 'timer-ping', tabId, targetTabId: String(targetTabId || ''), probeId });
+      } catch (_err) {
+        finish(false);
+      }
+    });
+  }
 
   function setStatus(label, warn) {
     const pill = byId('storage-pill');
@@ -73,17 +149,43 @@ const storage = (() => {
     return p && typeof p === 'object' && p.v === SCHEMA_VERSION ? p : null;
   }
   const clearJournal = () => lsDel(JOURNAL_KEY);
+  function clearJournalIfCommitted(targetSeq, targetTs, allowFallback = false) {
+    const j = readJournal();
+    if (!j || (j.fallback && !allowFallback)) return;
+    const jSeq = Number(j.seq) || 0;
+    const jTs = Number(j.ts) || 0;
+    if (jSeq < targetSeq || (jSeq === targetSeq && jTs <= targetTs)) clearJournal();
+  }
 
   function readNoteWal() {
     const p = readJsonLs(NOTE_WAL_KEY);
     return p && typeof p === 'object' && p.v === SCHEMA_VERSION && p.entries && typeof p.entries === 'object' ? p : null;
   }
   const clearNoteWal = () => lsDel(NOTE_WAL_KEY);
-  const clearNoteWalIfSafe = () => {
-    if (!pending.replaceAll && !inFlight.replaceAll && !noteReplaceAllPending) clearNoteWal();
-  };
+  function clearNoteWalIfSafe(targetWalTs = null, allowFallback = false) {
+    if (pending.replaceAll || inFlight.replaceAll || noteReplaceAllPending) return;
+    if (targetWalTs === null) { clearNoteWal(); return; }
+    const w = readNoteWal();
+    if (!w || (w.fallback && !allowFallback)) return;
+    if ((Number(w.ts) || 0) <= targetWalTs) clearNoteWal();
+  }
 
-  function writeNoteWal(fullSnapshot, isReplaceAll = false) {
+  async function withStorageLock(fn) {
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+    if (!locks || typeof locks.request !== 'function') return fn();
+    let started = false;
+    try {
+      return await locks.request(STORAGE_LOCK_NAME, () => {
+        started = true;
+        return fn();
+      });
+    } catch (err) {
+      if (!started) return fn();
+      throw err;
+    }
+  }
+
+  function writeNoteWal(fullSnapshot, isReplaceAll = false, isCritical = (mode === 'fallback')) {
     try {
       const entries = {};
       if (fullSnapshot) {
@@ -113,17 +215,23 @@ const storage = (() => {
       });
       if (json.length <= NOTE_WAL_MAX_BYTES) {
         const ok = lsSet(NOTE_WAL_KEY, json);
-        noteWriteFailed = !ok;
-        if (!ok) setStatus('Storage: Notes Journal Write Failed — Export Backups', true);
+        if (!ok && isCritical) {
+          noteWriteFailed = true;
+          setStatus('Storage: Notes Journal Write Failed — Export Backups', true);
+        } else if (ok) {
+          noteWriteFailed = false;
+        }
         return ok;
       }
-      noteWriteFailed = true;
       if (isReplaceAll) clearNoteWal();
-      setStatus('Storage: Notes Exceed Journal Cap — Export Backups', true);
+      if (isCritical) {
+        noteWriteFailed = true;
+        setStatus('Storage: Notes Exceed Journal Cap — Export Backups', true);
+      }
       return false;
     } catch (_err) {
-      noteWriteFailed = true;
       if (isReplaceAll) clearNoteWal();
+      if (isCritical) noteWriteFailed = true;
       return false;
     }
   }
@@ -305,7 +413,7 @@ const storage = (() => {
     });
   }
 
-  async function flushNow() {
+  async function flushNowUnlocked(clearFallbackJournal = false) {
     if (debounceId !== null) { clearTimeout(debounceId); debounceId = null; }
     if (!hydrated || mode === 'readonly') return false;
     if (!pending.meta && !pending.goals && pending.days.size === 0 && !pending.replaceAll) return true;
@@ -332,6 +440,7 @@ const storage = (() => {
     }
 
     const targetSeq = state.seq;
+    const targetJournalTs = Number(readJournal()?.ts) || 0;
     const targetNoteEpoch = noteEpoch;
     inFlight.meta = pending.meta;
     inFlight.goals = pending.goals;
@@ -361,11 +470,13 @@ const storage = (() => {
         noteReplaceAllPending = false;
         noteWriteFailed = false;
         fallbackDeletedNotes.clear();
-        clearNoteWalIfSafe();
+        clearNoteWalIfSafe(null, true);
       }
-      if (pending.meta || pending.goals || pending.days.size > 0 || pending.replaceAll) return flushNow();
-      if (state.seq === targetSeq) clearJournal();
-      if (!hasUncommittedNotes() && !noteWriteFailed) setStatus('Storage: IndexedDB · Journal Standby', false);
+      if (pending.meta || pending.goals || pending.days.size > 0 || pending.replaceAll) return flushNowUnlocked(clearFallbackJournal);
+      if (state.seq === targetSeq) clearJournalIfCommitted(targetSeq, targetJournalTs, clearFallbackJournal || committedReplaceAll);
+      recoveredStatusActive = false;
+      if (!hasUncommittedNotes() && !noteWriteFailed) setStatus(idleIdbStatus(), false);
+      broadcastCommit('state');
       if (onStateCommitted) onStateCommitted();
       return true;
     } catch (err) {
@@ -384,8 +495,9 @@ const storage = (() => {
       return false;
     }
   }
+  const flushNow = () => withStorageLock(() => flushNowUnlocked());
 
-  async function flushNotesNow() {
+  async function flushNotesNowUnlocked(clearFallbackNoteWal = false) {
     if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
     if (!hydrated || mode === 'readonly') return false;
     if (notePending.size === 0 && !noteReplaceAllPending) return true;
@@ -403,12 +515,13 @@ const storage = (() => {
     if (noteInFlightBusy) return false;
     noteInFlightBusy = true;
     const startEpoch = noteEpoch;
+    const targetWalTs = Number(readNoteWal()?.ts) || 0;
     let activeDb = null;
     try {
       activeDb = await ensureDb();
     } catch (_err) {
       noteInFlightBusy = false;
-      if (startEpoch === noteEpoch) writeNoteWal(noteReplaceAllPending, noteReplaceAllPending);
+      if (startEpoch === noteEpoch) writeNoteWal(noteReplaceAllPending, noteReplaceAllPending, true);
       return false;
     }
 
@@ -434,14 +547,15 @@ const storage = (() => {
       noteInFlightBusy = false;
 
       if (startEpoch !== noteEpoch) {
-        if (notePending.size > 0 || noteReplaceAllPending) return flushNotesNow();
+        if (notePending.size > 0 || noteReplaceAllPending) return flushNotesNowUnlocked(clearFallbackNoteWal);
         return false;
       }
 
       noteWriteFailed = false;
       for (const k of keys) fallbackDeletedNotes.delete(k);
-      if (notePending.size > 0 || noteReplaceAllPending) return flushNotesNow();
-      clearNoteWalIfSafe();
+      if (notePending.size > 0 || noteReplaceAllPending) return flushNotesNowUnlocked(clearFallbackNoteWal);
+      clearNoteWalIfSafe(targetWalTs, clearFallbackNoteWal || clearFirst);
+      broadcastCommit('notes');
       if (onNoteCommitted) onNoteCommitted(keys, true);
       return true;
     } catch (err) {
@@ -451,13 +565,27 @@ const storage = (() => {
       if (startEpoch !== noteEpoch) return false;
       if (clearFirst) noteReplaceAllPending = true;
       keys.forEach((k) => notePending.add(k));
-      writeNoteWal(clearFirst, clearFirst);
+      writeNoteWal(clearFirst, clearFirst, true);
       return false;
+    }
+  }
+  const flushNotesNow = () => withStorageLock(() => flushNotesNowUnlocked());
+
+  function isReadOnlyMode() {
+    return mode === 'readonly' || api.getMode() === 'readonly';
+  }
+
+  function notifyReadOnly() {
+    const now = Date.now();
+    if (onReadOnlyBlocked && now - lastReadOnlyNotifyAt >= 1200) {
+      lastReadOnlyNotifyAt = now;
+      onReadOnlyBlocked();
     }
   }
 
   function saveNote(key, body, meta = {}, immediate = false) {
-    if (mode === 'readonly' || !isValidNoteKey(key)) return;
+    if (!isValidNoteKey(key)) return false;
+    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
     const cleanBody = String(body || '').slice(0, NOTE_MAX_CHARS);
     const now = Date.now();
 
@@ -482,7 +610,7 @@ const storage = (() => {
       notePending.clear();
       const ok = writeNoteWal(true, false);
       if (onNoteCommitted) onNoteCommitted([key], ok);
-      return;
+      return true;
     }
 
     if (immediate) {
@@ -498,6 +626,7 @@ const storage = (() => {
         }
       }, NOTE_DEBOUNCE_MS);
     }
+    return true;
   }
 
   function deleteNotes(keys) {
@@ -507,7 +636,7 @@ const storage = (() => {
   }
 
   function mutate(fn, opts = {}) {
-    if (mode === 'readonly') return;
+    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
     if (fn) fn();
     state.seq += 1;
     state.updatedAt = Date.now();
@@ -537,7 +666,7 @@ const storage = (() => {
       pending.meta = pending.goals = pending.replaceAll = false;
       pending.days.clear();
       if (ok && onStateCommitted) onStateCommitted();
-      return;
+      return true;
     }
 
     if (opts.immediate) {
@@ -553,6 +682,7 @@ const storage = (() => {
         }
       }, 180);
     }
+    return true;
   }
 
   function flushEmergencySync() {
@@ -571,7 +701,30 @@ const storage = (() => {
     }
   }
 
-  async function hydrate() {
+  function hydrate() {
+    return withStorageLock(hydrateUnlocked);
+  }
+
+  function replayPreHydrate(isFallback) {
+    const prevSeq = state.seq;
+    for (const op of preHydrateOps) op();
+    if (preHydrateOps.length > 0) {
+      state.seq = Math.max(prevSeq, state.seq) + 1;
+      state.updatedAt = Date.now();
+    }
+    for (const [k, rec] of preHydrateNotes.entries()) {
+      if (rec) {
+        state.notes[k] = rec;
+        if (isFallback) fallbackDeletedNotes.delete(k);
+      } else {
+        delete state.notes[k];
+        if (isFallback) fallbackDeletedNotes.add(k);
+      }
+      if (!isFallback) notePending.add(k);
+    }
+  }
+
+  async function hydrateUnlocked() {
     const journal = readJournal();
     const noteWal = readNoteWal();
     try {
@@ -621,7 +774,7 @@ const storage = (() => {
           });
           recovered = true;
         } else {
-          clearJournal();
+          clearJournalIfCommitted(base.seq, Math.max(base.updatedAt, Number(journal.ts) || 0), true);
         }
       }
 
@@ -646,22 +799,14 @@ const storage = (() => {
             }
           }
         }
-        if (!notesRecovered) clearNoteWal();
+        if (!notesRecovered) clearNoteWalIfSafe(Number(noteWal.ts) || 0, true);
       }
 
       if (!preHydrateReplaced) {
         const prevSeq = state.seq;
         state = base;
-        for (const op of preHydrateOps) op();
-        if (preHydrateOps.length > 0) {
-          state.seq = Math.max(prevSeq, state.seq) + 1;
-          state.updatedAt = Date.now();
-        }
-        for (const [k, rec] of preHydrateNotes.entries()) {
-          if (rec) state.notes[k] = rec;
-          else delete state.notes[k];
-          notePending.add(k);
-        }
+        if (prevSeq > state.seq && preHydrateOps.length > 0) state.seq = prevSeq;
+        replayPreHydrate(false);
       }
       preHydrateOps.length = 0;
       preHydrateNotes.clear();
@@ -677,20 +822,23 @@ const storage = (() => {
           if (journal && Array.isArray(journal.goals)) pending.goals = true;
           if (journal && journal.days) Object.keys(journal.days).forEach((k) => pending.days.add(k));
         }
-        committed = await flushNow();
-      } else {
-        clearJournal();
+        committed = await flushNowUnlocked(recovered);
+      } else if (journal) {
+        clearJournalIfCommitted(base.seq, Math.max(base.updatedAt, Number(journal.ts) || 0), true);
       }
 
       let notesCommitted = true;
-      if (notePending.size > 0 || noteReplaceAllPending) notesCommitted = await flushNotesNow();
-      else if (committed) clearNoteWalIfSafe();
+      if (notePending.size > 0 || noteReplaceAllPending) notesCommitted = await flushNotesNowUnlocked(notesRecovered);
+      else if (committed && noteWal) clearNoteWalIfSafe(Number(noteWal.ts) || 0, true);
 
       if (committed && notesCommitted) {
         const anyRec = recovered || notesRecovered;
-        setStatus(anyRec ? 'Storage: IndexedDB · Journal Recovered' : 'Storage: IndexedDB · Journal Standby', false);
+        recoveredStatusActive = anyRec;
+        setStatus(anyRec ? 'Storage: IndexedDB · Journal Recovered' : idleIdbStatus(), false);
         if (anyRec) showToast('Recovered unsaved changes from emergency journal into IndexedDB.');
       }
+      ensureSyncChannel();
+      void requestPersistence();
     } catch (_err) {
       closeDbSafe(db);
       if (!preHydrateReplaced) {
@@ -707,16 +855,7 @@ const storage = (() => {
         } else if (Object.keys(fallbackNotes).length > 0) {
           state.notes = fallbackNotes;
         }
-        const prevSeq = state.seq;
-        for (const op of preHydrateOps) op();
-        if (preHydrateOps.length > 0) {
-          state.seq = Math.max(prevSeq, state.seq) + 1;
-          state.updatedAt = Date.now();
-        }
-        for (const [k, rec] of preHydrateNotes.entries()) {
-          if (rec) { state.notes[k] = rec; fallbackDeletedNotes.delete(k); }
-          else { delete state.notes[k]; fallbackDeletedNotes.add(k); }
-        }
+        replayPreHydrate(true);
       }
       pending.meta = pending.goals = pending.replaceAll = false;
       pending.days.clear();
@@ -736,14 +875,64 @@ const storage = (() => {
     }
   }
 
-  return {
-    hydrate, mutate, saveNote, deleteNotes, flushNotesNow, flushEmergencySync,
+  async function requestPersistence(force = false) {
+    const sm = typeof navigator !== 'undefined' ? navigator.storage : null;
+    if (!sm || typeof sm.persist !== 'function') return false;
+    if (storagePersisted) return true;
+    if (persistAttempted && !force) return false;
+    persistAttempted = true;
+    try {
+      const already = typeof sm.persisted === 'function' ? Boolean(await sm.persisted()) : false;
+      const granted = already || Boolean(await sm.persist());
+      storagePersisted = granted;
+      if (granted && mode === 'idb' && hydrated && !recoveredStatusActive && !inFlightBusy && !hasUncommitted() && !hasUncommittedNotes() && !noteWriteFailed) {
+        setStatus(idleIdbStatus(), false);
+      }
+      return granted;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  async function syncFromRemoteUnlocked() {
+    if (!hydrated || mode !== 'idb' || inFlightBusy || noteInFlightBusy || hasUncommitted() || hasUncommittedNotes()) return false;
+    try {
+      const opened = await ensureDb();
+      const snap = await readIdb(opened);
+      if (!snap.meta || snap.meta.version !== SCHEMA_VERSION) return false;
+      const next = sanitizeState({ ...snap.meta, goals: snap.goals, days: snap.days, notes: snap.notes });
+      const seqNewer = next.seq > state.seq || next.updatedAt > state.updatedAt;
+      const curNoteKeys = Object.keys(state.notes);
+      const nextNoteKeys = Object.keys(next.notes);
+      const notesChanged = curNoteKeys.length !== nextNoteKeys.length || nextNoteKeys.some((k) => {
+        const a = state.notes[k];
+        const b = next.notes[k];
+        return !a || a.updatedAt !== b.updatedAt || a.body !== b.body;
+      });
+      if (!seqNewer && !notesChanged) return false;
+      state = next;
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+  const syncFromRemote = () => withStorageLock(syncFromRemoteUnlocked);
+
+  const api = {
+    hydrate, mutate, saveNote, deleteNotes, flushNotesNow, flushEmergencySync, requestPersistence, syncFromRemote, broadcastTimerStart, probeRemoteActiveTimer,
     getMode: () => mode,
+    getTabId: () => tabId,
+    isPersisted: () => storagePersisted,
     isNotePending: (k) => notePending.has(k) || noteInFlight.has(k),
     isNoteWriteFailed: () => noteWriteFailed,
     setNoteCommitListener: (fn) => { onNoteCommitted = fn; },
-    setStateCommitListener: (fn) => { onStateCommitted = fn; }
+    setStateCommitListener: (fn) => { onStateCommitted = fn; },
+    setRemoteSyncListener: (fn) => { onRemoteSync = fn; ensureSyncChannel(); },
+    setRemoteTimerListener: (fn) => { onRemoteTimerStart = fn; ensureSyncChannel(); },
+    setReadOnlyListener: (fn) => { onReadOnlyBlocked = typeof fn === 'function' ? fn : null; },
+    setTimerActiveProvider: (fn) => { isLocalTimerRunning = typeof fn === 'function' ? fn : () => false; ensureSyncChannel(); }
   };
+  return api;
 })();
 
 function writeLiveTimer() {
@@ -751,7 +940,7 @@ function writeLiveTimer() {
   const g = getActiveGoal();
   const d = getActiveDomain();
   lsSet(LIVE_KEY, JSON.stringify({
-    v: SCHEMA_VERSION, phase: timer.phase, endsAt: timer.endsAt, totalSec: timer.totalSec,
+    v: SCHEMA_VERSION, tabId: storage.getTabId(), phase: timer.phase, endsAt: timer.endsAt, totalSec: timer.totalSec,
     activeBlockMinutes: timer.activeBlockMinutes, isRecoverySprint: timer.isRecoverySprint,
     overrideFocusMin: timer.overrideFocusMin, startedDateKey: timer.startedDateKey || getActiveDateKey(),
     goalId: g.id, domainId: d.id, posture: state.posture,
@@ -766,68 +955,4 @@ function readLiveTimer() {
     if (!p || p.v !== SCHEMA_VERSION || (p.phase !== 'focus' && p.phase !== 'rest')) return null;
     return (Number.isFinite(p.endsAt) && p.endsAt > 0 && Number.isFinite(p.totalSec) && p.totalSec > 0) ? p : null;
   } catch (_err) { return null; }
-}
-
-let wakeLock = null;
-let wakeLockPending = false;
-async function acquireWakeLock() {
-  if (!timer.running || document.hidden || wakeLock || wakeLockPending || !navigator.wakeLock?.request) return;
-  wakeLockPending = true;
-  try {
-    const sentinel = await navigator.wakeLock.request('screen');
-    if (!timer.running || document.hidden || wakeLock) {
-      sentinel.release().catch(() => {});
-      return;
-    }
-    wakeLock = sentinel;
-    sentinel.addEventListener('release', () => {
-      if (wakeLock === sentinel) wakeLock = null;
-    });
-  } catch (_err) {
-    /* ignore */
-  } finally {
-    wakeLockPending = false;
-  }
-}
-function releaseWakeLock() {
-  if (!wakeLock) return;
-  const ref = wakeLock;
-  wakeLock = null;
-  ref.release().catch(() => {});
-}
-
-let audioCtx = null;
-function ensureAudioCtx() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') {
-      const p = audioCtx.resume();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    }
-    return audioCtx;
-  } catch (_err) { return null; }
-}
-function playChime(kind) {
-  if (!state.chime) return;
-  try {
-    const ctx = ensureAudioCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    (kind === 'focus-done' ? [523.25, 659.25] : [440]).forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.22);
-      gain.gain.setValueAtTime(0.0001, now + i * 0.22);
-      gain.gain.exponentialRampToValueAtTime(0.13, now + i * 0.22 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 1.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
-      osc.start(now + i * 0.22);
-      osc.stop(now + i * 0.22 + 1.3);
-    });
-  } catch (_err) { /* ignore */ }
 }

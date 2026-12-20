@@ -1,4 +1,7 @@
-function wireEvents() {
+/* =========================================================================
+ * 8. DELEGATED EVENT WIRING (DOMAIN-SCOPED BINDERS)
+ * ========================================================================= */
+function wireInsightsEvents() {
   // Workspace 2-Tab View Switcher (Focus | Insights) & Insights interactions
   onClick('nav-tab-focus', () => setWorkspaceView('focus'));
   onClick('nav-tab-insights', () => setWorkspaceView('insights'));
@@ -217,6 +220,9 @@ function wireEvents() {
     showToast(`Switched to ${getActiveDomain().name}.`);
   });
 
+}
+
+function wireHeaderAndModalEvents() {
   onClick('btn-theme', () => {
     const next = state.theme === 'dark' ? 'light' : 'dark';
     storage.mutate(() => { state.theme = next; }, { meta: true });
@@ -231,9 +237,9 @@ function wireEvents() {
 
   onClick('btn-sound', () => {
     const next = !state.chime;
-    storage.mutate(() => { state.chime = next; }, { meta: true });
+    const saved = storage.mutate(() => { state.chime = next; }, { meta: true });
     renderHeaderControls();
-    if (next) playChime('rest-done');
+    if (saved && next) playChime('rest-done');
   });
 
   onClick('btn-open-recovery', openRecoveryModal);
@@ -245,7 +251,28 @@ function wireEvents() {
     });
   });
 
-  // Lightweight Slide-Over Notes Drawer events
+}
+
+function wireSyncAndNotesEvents() {
+  // Cross-tab BroadcastChannel sync + concurrent-timer protection + Notes Drawer events
+  storage.setReadOnlyListener(() => {
+    showToast('Storage is read-only — changes cannot be saved in an older app version.');
+  });
+  storage.setRemoteSyncListener(() => {
+    remoteSyncPending = true;
+    void maybeApplyRemoteSync();
+  });
+  storage.setTimerActiveProvider(() => timer.running);
+  storage.setRemoteTimerListener((msg) => {
+    if (!timer.running) return;
+    const phaseLabel = msg?.phase === 'rest' ? 'Rest' : 'Focus';
+    pauseTimer({ keepLiveTimer: true, statusMsg: `Paused here — ${phaseLabel} timer started in another tab.` });
+    showToast(`Timer paused here (${phaseLabel} running in another tab).`);
+  });
+  document.addEventListener('focusout', () => {
+    if (!remoteSyncPending) return;
+    setTimeout(() => { if (remoteSyncPending) void maybeApplyRemoteSync(); }, 0);
+  });
   storage.setNoteCommitListener(() => { renderNotesStatus(); });
   onClick('btn-open-notes', () => {
     if (byId('notes-drawer').hidden) openNotesDrawer();
@@ -321,6 +348,9 @@ function wireEvents() {
   onClick('btn-notes-export-md', exportCurrentNoteMd);
   onClick('btn-notes-export-all-md', exportAllNotesMd);
 
+}
+
+function wireGoalManagerEvents() {
   // Goal / Track Strip & Manager trigger
   onClick('goal-cards-grid', (ev) => {
     const card = ev.target.closest('[data-goal-id]');
@@ -345,6 +375,7 @@ function wireEvents() {
   });
 
   onClick('btn-gm-new', () => {
+    if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return; }
     gm.creating = true;
     gm.newKind = 'goal';
     gm.confirmDeleteId = null;
@@ -362,6 +393,8 @@ function wireEvents() {
   onClick('btn-gm-create-cancel', () => { gm.creating = false; renderGoalManager(); });
 
   onClick('btn-gm-create-save', () => {
+    if (!ensureWritable()) return;
+    if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return; }
     const name = byId('gm-new-name').value.trim().slice(0, 48);
     if (!name) { showToast('Enter a Goal or Track name.'); byId('gm-new-name').focus(); return; }
     const rawDate = byId('gm-new-date').value;
@@ -386,34 +419,24 @@ function wireEvents() {
     showToast(`Created ${gm.newKind === 'track' ? 'Track' : 'Goal'} "${name}" (Parked).`);
   });
 
-  onClick('gm-edit-kind-goal', () => {
+  const setSelectedGoalKind = (kind) => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
     const goalId = g.id;
     storage.mutate(() => {
       const tgt = findGoalById(goalId);
-      if (tgt) tgt.kind = 'goal';
+      if (tgt) tgt.kind = kind;
     }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderGoalStrip();
     renderStageChrome();
     renderSessionLog();
-  });
-  onClick('gm-edit-kind-track', () => {
-    const g = findGoalById(gm.selectedGoalId);
-    if (!g) return;
-    const goalId = g.id;
-    storage.mutate(() => {
-      const tgt = findGoalById(goalId);
-      if (tgt) tgt.kind = 'track';
-    }, { meta: false, goals: true, immediate: true });
-    renderGoalManager(false);
-    renderGoalStrip();
-    renderStageChrome();
-    renderSessionLog();
-  });
+  };
+  onClick('gm-edit-kind-goal', () => setSelectedGoalKind('goal'));
+  onClick('gm-edit-kind-track', () => setSelectedGoalKind('track'));
 
   onClick('btn-gm-save', () => {
+    if (!ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
     const goalId = g.id;
@@ -437,6 +460,7 @@ function wireEvents() {
   });
 
   onClick('btn-gm-activate', () => {
+    if (!ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
     activateGoal(g.id, false);
@@ -445,6 +469,7 @@ function wireEvents() {
   });
 
   onClick('btn-gm-archive', () => {
+    if (!ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status === 'active') return;
     const goalId = g.id;
@@ -459,6 +484,7 @@ function wireEvents() {
   });
 
   onClick('btn-gm-restore', () => {
+    if (!ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status !== 'archived') return;
     const goalId = g.id;
@@ -473,6 +499,7 @@ function wireEvents() {
   });
 
   onClick('btn-gm-delete', () => {
+    if (!ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
     if (!g || g.status !== 'archived' || state.goals.length <= 1) return;
     if (gm.confirmDeleteId !== g.id) {
@@ -548,7 +575,7 @@ function wireEvents() {
 
     const arcBtn = ev.target.closest('[data-gm-archive-domain]');
     if (arcBtn) {
-      if (getActiveDomains(g).length <= 1) return;
+      if (!ensureWritable() || getActiveDomains(g).length <= 1) return;
       const domId = arcBtn.dataset.gmArchiveDomain;
       const dom = findDomainById(g.id, domId);
       if (!dom) return;
@@ -570,6 +597,8 @@ function wireEvents() {
       renderDomainAndIntent();
       renderStageChrome();
       renderRestView();
+      renderNotesDrawer();
+      renderInsightsView();
       showToast(`Archived domain "${domName}".`);
     }
   });
@@ -578,12 +607,18 @@ function wireEvents() {
     const inp = ev.target.closest('[data-gm-rename-input]');
     if (!inp) return;
     if (ev.key === 'Enter') { ev.preventDefault(); saveDomainRename(inp.dataset.gmRenameInput); }
-    else if (ev.key === 'Escape') { ev.stopPropagation(); gm.renamingDomainId = null; renderGoalManager(false); }
+    else if (ev.key === 'Escape') {
+      ev.stopPropagation();
+      const domId = inp.dataset.gmRenameInput;
+      gm.renamingDomainId = null;
+      renderGoalManager(false);
+      focusDomainRenameBtn(domId);
+    }
   });
 
   onClick('gm-archived-domains', (ev) => {
     const resBtn = ev.target.closest('[data-gm-restore-domain]');
-    if (!resBtn) return;
+    if (!resBtn || !ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
     const domId = resBtn.dataset.gmRestoreDomain;
     const dom = g ? findDomainById(g.id, domId) : null;
@@ -596,9 +631,28 @@ function wireEvents() {
     }, { meta: false, goals: true, immediate: true });
     renderGoalManager(false);
     renderDomainAndIntent();
+    renderNotesDrawer();
+    renderInsightsView();
     showToast(`Restored domain "${domName}".`);
   });
 
+}
+
+function bindDurationInput(id, min, max, isFocus) {
+  const inp = byId(id);
+  const apply = (val) => isFocus ? setDurations(val, state.restMin) : setDurations(state.focusMin, val);
+  inp.addEventListener('input', (ev) => {
+    const n = Number(ev.target.value);
+    if (Number.isInteger(n) && n >= min && n <= max) apply(n);
+  });
+  inp.addEventListener('change', (ev) => {
+    const raw = ev.target.value.trim();
+    apply(raw === '' ? NaN : raw);
+  });
+  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
+}
+
+function wireStageAndTimerEvents() {
   // Stage bar & in-situ view switching
   onClick('tab-focus', returnToFocusView);
   onClick('btn-back-to-focus', returnToFocusView);
@@ -609,13 +663,8 @@ function wireEvents() {
     timer.intervalsOpen = !timer.intervalsOpen;
     renderDurations();
   });
-  onClick('btn-rest-menu', () => {
-    if (timer.phase !== 'focus') return;
-    timer.restPreviewOpen = true;
-    renderStageChrome();
-    renderRestView();
-    renderClockTick();
-  });
+  onClick('btn-rest-menu', openRestMenuModal);
+  onClick('btn-close-rest-menu', () => closeModal('rest-menu-modal'));
   onClick('btn-focus-mode', () => setFocusMode(!viewUi.focusMode));
 
   // Focus & Rest timer controls
@@ -652,25 +701,30 @@ function wireEvents() {
     if (ev.key === 'Enter') { ev.preventDefault(); saveRestTakeaway(); ev.target.blur(); }
   });
   onClick('btn-rest-open-note', () => openNotesDrawer('domain'));
-  onClick('btn-shuffle-rest', () => {
-    const next = pickNextRestIdx(timer.selectedRestIdx);
+  const selectRestActivity = (next) => {
     timer.selectedRestIdx = next;
     timer.restDone = false;
     storage.mutate(() => { state.lastRestIdx = next; }, { meta: true });
     renderRestView();
-  });
+  };
+  onClick('btn-shuffle-rest', () => selectRestActivity(pickNextRestIdx(timer.selectedRestIdx)));
+  onClick('btn-rest-menu-shuffle', () => selectRestActivity(pickNextRestIdx(timer.selectedRestIdx)));
   byId('chk-rest-done').addEventListener('change', (ev) => {
     timer.restDone = ev.target.checked;
     byId('rest-featured-box').classList.toggle('is-done', timer.restDone);
   });
   onClick('rest-options-list', (ev) => {
     const opt = ev.target.closest('[data-rest-idx]');
+    if (opt) selectRestActivity(clampInt(opt.dataset.restIdx, 0, REST_ACTIVITIES.length - 1, 0));
+  });
+  onClick('rest-menu-options-list', (ev) => {
+    const opt = ev.target.closest('[data-rest-idx]');
     if (!opt) return;
-    const next = clampInt(opt.dataset.restIdx, 0, REST_ACTIVITIES.length - 1, 0);
-    timer.selectedRestIdx = next;
-    timer.restDone = false;
-    storage.mutate(() => { state.lastRestIdx = next; }, { meta: true });
-    renderRestView();
+    const nextIdx = clampInt(opt.dataset.restIdx, 0, REST_ACTIVITIES.length - 1, 0);
+    selectRestActivity(nextIdx);
+    closeModal('rest-menu-modal');
+    const { restTitle } = getRestCopyHelpers();
+    showToast(`Next rest set: ${restTitle(REST_ACTIVITIES[nextIdx] || REST_ACTIVITIES[0])}.`);
   });
 
   // Focus Domain, Block Intent & Posture
@@ -696,6 +750,9 @@ function wireEvents() {
   onClick('btn-posture-seated', () => setPosture('seated'));
   onClick('btn-posture-standing', () => setPosture('standing'));
 
+}
+
+function wireGuardrailsAndLogEvents() {
   // Floor, Weekday Templates & Guardrails
   onClick('btn-floor-dec', () => adjustFloor(-1));
   onClick('btn-floor-inc', () => adjustFloor(1));
@@ -718,7 +775,7 @@ function wireEvents() {
     const checked = cb.checked;
     storage.mutate(() => { ensureDay(state, key).friction[id] = checked; }, { meta: false, dayKey: key, immediate: true });
     const day = getDayReadOnly(state, key);
-    if (checked && FRICTION_RULES.every((r) => Boolean(day.friction[r.id]))) viewUi.frictionExpanded = false;
+    if (checked && getFrictionRules(state).every((r) => Boolean(day.friction[r.id]))) viewUi.frictionExpanded = false;
     renderGuardrails();
   });
 
@@ -739,7 +796,7 @@ function wireEvents() {
     const card = byId('groggy-rescue');
     const hidden = !card.hidden;
     card.hidden = hidden;
-    byId('groggy-label').textContent = hidden ? 'Show Rescue' : 'Hide';
+    byId('groggy-label').textContent = hidden ? getVoiceCopy(state.voice).drowsyShow : 'Hide';
     byId('btn-toggle-groggy').setAttribute('aria-expanded', String(!hidden));
   });
 
@@ -848,20 +905,133 @@ function wireEvents() {
     if (ev.key === 'Enter') { ev.preventDefault(); saveDayReview(true); ev.target.blur(); }
   });
 
+}
+
+function wireSettingsAndBackupEvents() {
+  // Settings & Guide modal
+  onClick('btn-open-settings', () => openSettingsModal('prefs'));
+  onClick('btn-open-guide', () => openSettingsModal('guide'));
+  onClick('btn-close-settings', () => closeModal('settings-modal'));
+  onClick('tab-settings-prefs', () => { settingsUi.tab = 'prefs'; settingsUi.editingRuleId = null; renderSettingsModal(); });
+  onClick('tab-settings-guide', () => { settingsUi.tab = 'guide'; settingsUi.editingRuleId = null; renderSettingsModal(); });
+  onClick('btn-voice-calm', () => setAppVoice('calm'));
+  onClick('btn-voice-direct', () => setAppVoice('direct'));
+  onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
+  onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
+  onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
+  onClick('btn-settings-import-file', () => triggerBackupImportFile(true));
+  onClick('btn-settings-paste-json', () => openPasteBackupModal(true));
+
+  const focusCueEditBtn = (id) => {
+    byId('settings-cues-list').querySelector(`[data-cue-edit="${id}"]`)?.focus();
+  };
+
+  const addCueItem = () => {
+    const inp = byId('settings-cue-add-input');
+    const text = inp.value.trim().slice(0, 96);
+    if (!text) { showToast('Enter a checklist cue first.'); inp.focus(); return; }
+    if (getFrictionRules(state).length >= MAX_FRICTION_RULES) { showToast(`Limit of ${MAX_FRICTION_RULES} cues reached.`); return; }
+    if (mutateFrictionRules((list) => [...list, { id: makeId('cue'), text }], 'Added checklist item.')) inp.value = '';
+  };
+  onClick('btn-cues-add', addCueItem);
+  byId('settings-cue-add-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); addCueItem(); }
+  });
+
+  const saveCueEdit = (id) => {
+    const inp = byId('settings-cues-list').querySelector(`[data-cue-input="${id}"]`);
+    const nextText = inp ? inp.value.trim().slice(0, 96) : '';
+    settingsUi.editingRuleId = null;
+    if (!nextText) {
+      renderSettingsModal();
+      focusCueEditBtn(id);
+      showToast('Checklist text cannot be empty.');
+      return;
+    }
+    if (!mutateFrictionRules((list) => list.map((r) => (r.id === id ? { ...r, text: nextText } : r)), 'Updated checklist item.')) {
+      renderSettingsModal();
+    }
+    focusCueEditBtn(id);
+  };
+
+  byId('settings-cues-list').addEventListener('click', (ev) => {
+    const editBtn = ev.target.closest('[data-cue-edit]');
+    if (editBtn) {
+      settingsUi.editingRuleId = editBtn.dataset.cueEdit;
+      renderSettingsModal();
+      const inp = byId('settings-cues-list').querySelector(`[data-cue-input="${settingsUi.editingRuleId}"]`);
+      if (inp) { inp.focus(); inp.select(); }
+      return;
+    }
+    const saveBtn = ev.target.closest('[data-cue-save]');
+    if (saveBtn) { saveCueEdit(saveBtn.dataset.cueSave); return; }
+
+    const moveBtn = ev.target.closest('[data-cue-move]');
+    if (moveBtn) {
+      const id = moveBtn.dataset.cueMove;
+      const dir = Number(moveBtn.dataset.cueDir);
+      const moved = mutateFrictionRules((list) => {
+        const i = list.findIndex((r) => r.id === id);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= list.length) return list;
+        const copy = list.slice();
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+        return copy;
+      });
+      if (moved) {
+        const listEl = byId('settings-cues-list');
+        const sameBtn = listEl.querySelector(`[data-cue-move="${id}"][data-cue-dir="${dir}"]`);
+        const oppBtn = listEl.querySelector(`[data-cue-move="${id}"][data-cue-dir="${-dir}"]`);
+        const tgt = (sameBtn && !sameBtn.disabled) ? sameBtn : ((oppBtn && !oppBtn.disabled) ? oppBtn : null);
+        if (tgt) tgt.focus();
+        else focusCueEditBtn(id);
+      }
+      return;
+    }
+
+    const delBtn = ev.target.closest('[data-cue-del]');
+    if (delBtn) {
+      const id = delBtn.dataset.cueDel;
+      const prevRules = getFrictionRules(state);
+      const delIdx = prevRules.findIndex((r) => r.id === id);
+      if (deleteFrictionRule(id)) {
+        const nextRules = getFrictionRules(state);
+        const nextRow = nextRules[Math.min(Math.max(0, delIdx), nextRules.length - 1)];
+        if (nextRow) focusCueEditBtn(nextRow.id);
+        else byId('settings-cue-add-input').focus();
+      }
+    }
+  });
+  byId('settings-cues-list').addEventListener('keydown', (ev) => {
+    const inp = ev.target.closest('[data-cue-input]');
+    if (!inp) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); saveCueEdit(inp.dataset.cueInput); }
+    else if (ev.key === 'Escape') {
+      ev.stopPropagation();
+      const id = inp.dataset.cueInput;
+      settingsUi.editingRuleId = null;
+      renderSettingsModal();
+      focusCueEditBtn(id);
+    }
+  });
+
   // Recovery modal, CSV & JSON Backup (File + Clipboard)
   onClick('btn-close-recovery', () => closeModal('recovery-modal'));
   onClick('btn-launch-10m', () => launchRecoverySprint(10));
   onClick('btn-launch-15m', () => launchRecoverySprint(15));
   onClick('btn-export-csv', exportCsv);
   onClick('btn-copy-json', () => { void copyBackupJson(); });
-  onClick('btn-paste-json', openPasteBackupModal);
+  onClick('btn-paste-json', () => openPasteBackupModal(false));
   onClick('btn-close-paste-backup', () => closeModal('paste-backup-modal'));
   onClick('btn-paste-backup-cancel', () => closeModal('paste-backup-modal'));
   onClick('btn-paste-backup-apply', () => { applyBackupJsonText(byId('input-paste-backup').value); });
   onClick('btn-export', exportBackup);
-  onClick('btn-import', () => byId('input-import-file').click());
+  onClick('btn-import', () => triggerBackupImportFile(false));
   byId('input-import-file').addEventListener('change', (ev) => { importBackup(ev.target.files[0]); ev.target.value = ''; });
 
+}
+
+function wireGlobalLifecycleEvents() {
   // Global keyboard handler: WAI-ARIA tablists, Modal Tab Focus Trap, Esc & shortcuts
   document.addEventListener('keydown', (ev) => {
     const tab = ev.target?.closest?.('[role="tab"]');
@@ -910,7 +1080,6 @@ function wireEvents() {
         resetNotesSearch(); renderNotesSearch(); byId('notes-textarea').focus();
       } else if (openModalEl) closeModal(openModalEl.id);
       else if (viewUi.activeView === 'insights') setWorkspaceView('focus');
-      else if (timer.restPreviewOpen) returnToFocusView();
       else if (timer.intervalsOpen) { timer.intervalsOpen = false; renderDurations(); }
       else if (viewUi.weekdayFloorsOpen) { viewUi.weekdayFloorsOpen = false; renderFloorAndStats(); }
       else if (viewUi.focusMode) setFocusMode(false);
@@ -950,6 +1119,7 @@ function wireEvents() {
       checkMidnightRollover();
       tickTimer();
       if (timer.running) void acquireWakeLock();
+      else if (remoteSyncPending) void maybeApplyRemoteSync();
     }
   });
 
@@ -958,4 +1128,15 @@ function wireEvents() {
     if (timer.running) writeLiveTimer();
     storage.flushEmergencySync();
   });
+}
+
+function wireEvents() {
+  wireInsightsEvents();
+  wireHeaderAndModalEvents();
+  wireSyncAndNotesEvents();
+  wireGoalManagerEvents();
+  wireStageAndTimerEvents();
+  wireGuardrailsAndLogEvents();
+  wireSettingsAndBackupEvents();
+  wireGlobalLifecycleEvents();
 }

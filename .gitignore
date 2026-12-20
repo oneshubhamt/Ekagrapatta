@@ -6,6 +6,7 @@ __pycache__/
 *.log
 .tmp/
 .cache/
+.firebase/
 .idea/
 .vscode/
 

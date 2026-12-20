@@ -26,7 +26,6 @@ function renderClockTick() {
     const fill = byId('progress-fill');
     fill.style.width = `${pct}%`;
     fill.classList.toggle('is-recovery', timer.isRecoverySprint);
-    syncLivePill('preview-focus-pill', timer.restPreviewOpen && isActiveTimer, `${timer.running ? 'Focus running' : 'Focus paused'} · ${clockStr}`);
   } else {
     const disp = byId('rest-clock-display');
     if (disp.textContent !== clockStr) disp.textContent = clockStr;
@@ -34,11 +33,12 @@ function renderClockTick() {
   }
 
   syncLivePill('notes-live-pill', !byId('notes-drawer').hidden && isActiveTimer, compactLive);
+  syncLivePill('rest-menu-live-pill', !byId('rest-menu-modal').hidden && isActiveTimer, compactLive);
   syncLivePill('insights-live-pill', viewUi.activeView === 'insights' && isActiveTimer, compactLive);
 
   const nextTitle = timer.running
-    ? `${clockStr} · ${phaseWord} — Ekagra Patta v${APP_VERSION}`
-    : `Ekagra Patta v${APP_VERSION} — Focus & Habit Reset`;
+    ? `${clockStr} · ${phaseWord} — Ekagra Patta`
+    : 'Ekagra Patta';
   if (lastRenderedTitle !== nextTitle || lastRenderedClock !== clockStr) {
     document.title = nextTitle;
     lastRenderedTitle = nextTitle;
@@ -48,7 +48,6 @@ function renderClockTick() {
 
 function renderStageChrome() {
   const isFocus = timer.phase === 'focus';
-  const showingRest = !isFocus || timer.restPreviewOpen;
   const goal = getActiveGoal();
   const dom = getActiveDomain();
 
@@ -59,14 +58,10 @@ function renderStageChrome() {
   setActiveTab('tab-focus', isFocus);
   setActiveTab('tab-rest', !isFocus);
 
-  byId('btn-back-to-focus').hidden = !showingRest;
-  byId('btn-rest-menu').hidden = showingRest;
-  byId('view-focus').hidden = showingRest;
-  byId('view-rest').hidden = !showingRest;
-  byId('rest-clock-bar').hidden = isFocus;
-  byId('rest-preview-banner').hidden = !isFocus;
-  byId('rest-done-pill').hidden = isFocus;
-  byId('rest-takeaway-box').hidden = isFocus;
+  byId('btn-back-to-focus').hidden = isFocus;
+  byId('btn-rest-menu').hidden = !isFocus;
+  byId('view-focus').hidden = !isFocus;
+  byId('view-rest').hidden = isFocus;
 
   const hero = byId('focus-hero-canvas');
   hero.classList.toggle('is-running', isFocus && timer.running && !timer.isRecoverySprint);
@@ -77,7 +72,7 @@ function renderStageChrome() {
 
   const days = goal.targetDate ? daysUntil(goal.targetDate) : null;
   byId('phase-label').textContent = timer.isRecoverySprint
-    ? `Recovery Sprint · ${goal.name}`
+    ? getVoiceCopy(state.voice).phaseRec(goal.name)
     : `${goal.name} · ${dom.name}${days !== null && days > 0 ? ` · ${days}d` : ''}`;
   byId('posture-live-text').textContent = state.posture === 'standing' ? 'Standing · Reading' : 'Seated · Desk';
 
@@ -156,16 +151,47 @@ function renderDurations() {
   byId('chk-auto-rest').checked = state.autoRest;
 
   const matched = PRESETS.find((p) => p.focus === state.focusMin && p.rest === state.restMin);
-  byId('preset-status').textContent = matched ? matched.label : `Custom · ${state.focusMin}m focus / ${state.restMin}m rest`;
+  const presetLabel = (p) => (state.voice === 'direct' && p.directLabel) ? p.directLabel : p.label;
+  byId('preset-status').textContent = matched ? presetLabel(matched) : `Custom · ${state.focusMin}m focus / ${state.restMin}m rest`;
 
   byId('preset-strip').replaceChildren(...PRESETS.map((p) =>
     el('button', {
       type: 'button',
       className: 'preset-btn' + (matched && matched.id === p.id ? ' is-active' : ''),
       dataset: { presetFocus: String(p.focus), presetRest: String(p.rest) }
-    }, p.label)
+    }, presetLabel(p))
   ));
   renderDurationNote();
+}
+
+function getRestCopyHelpers() {
+  const vc = getVoiceCopy(state.voice);
+  const isDir = state.voice === 'direct';
+  const minWord = state.restMin === 1 ? '1 quiet minute' : `${state.restMin} quiet minutes`;
+  return {
+    cueText: vc.restCue(minWord),
+    restTitle: (a) => (isDir && a.directTitle) ? a.directTitle : a.title,
+    restDesc: (a) => (isDir && a.directDesc) ? a.directDesc : a.desc
+  };
+}
+
+function buildRestOptionButtons(selectedLabel = 'Active Pick') {
+  const { restTitle, restDesc } = getRestCopyHelpers();
+  return REST_ACTIVITIES.map((act, idx) => {
+    const sel = idx === timer.selectedRestIdx;
+    return el('button', {
+      type: 'button',
+      className: 'rest-opt-btn between' + (sel ? ' is-selected' : ''),
+      dataset: { restIdx: String(idx) },
+      'aria-pressed': String(sel)
+    },
+      el('span', { className: 'rest-opt-main col' },
+        el('span', { className: 'rest-opt-title' }, `${idx + 1}. ${restTitle(act)}`),
+        !sel && el('span', { className: 'rest-opt-desc' }, restDesc(act))
+      ),
+      sel && el('span', { className: 'rest-opt-tag' }, selectedLabel)
+    );
+  });
 }
 
 function renderRestView() {
@@ -181,30 +207,17 @@ function renderRestView() {
       : `Rate Last Block (${latest.minutes}m · Optional)`;
     byId('rest-rating-pills').replaceChildren(...buildRatingPills(latest.rating, 'restRating'));
   }
-  const minWord = state.restMin === 1 ? '1 quiet minute' : `${state.restMin} quiet minutes`;
-  byId('rest-cue-text').textContent = `Boredom resets your dopamine baseline. Tolerate ${minWord} — no YouTube, Instagram, phone, or bed.`;
+  const { cueText, restTitle, restDesc } = getRestCopyHelpers();
+  byId('rest-cue-text').textContent = cueText;
 
   const picked = REST_ACTIVITIES[timer.selectedRestIdx] || REST_ACTIVITIES[0];
-  byId('rest-featured-title').textContent = picked.title;
-  byId('rest-featured-desc').textContent = picked.desc;
+  byId('rest-featured-title').textContent = restTitle(picked);
+  byId('rest-featured-desc').textContent = restDesc(picked);
   byId('chk-rest-done').checked = timer.restDone;
   byId('rest-featured-box').classList.toggle('is-done', timer.restDone);
 
-  byId('rest-options-list').replaceChildren(...REST_ACTIVITIES.map((act, idx) => {
-    const sel = idx === timer.selectedRestIdx;
-    return el('button', {
-      type: 'button',
-      className: 'rest-opt-btn between' + (sel ? ' is-selected' : ''),
-      dataset: { restIdx: String(idx) },
-      'aria-pressed': String(sel)
-    },
-      el('span', { className: 'rest-opt-main col' },
-        el('span', { className: 'rest-opt-title' }, `${idx + 1}. ${act.title}`),
-        !sel && el('span', { className: 'rest-opt-desc' }, act.desc)
-      ),
-      sel && el('span', { className: 'rest-opt-tag' }, 'Active Pick')
-    );
-  }));
+  byId('rest-options-list').replaceChildren(...buildRestOptionButtons('Active Pick'));
+  renderRestMenuModal();
 }
 
 function formatGoalCountdown(g) {
@@ -265,6 +278,7 @@ function renderGoalStrip(scrollActiveIntoView = false) {
 
 function renderDomainAndIntent() {
   const inp = byId('input-intent');
+  inp.readOnly = storage.getMode() === 'readonly';
   if (document.activeElement !== inp) inp.value = state.intentText;
 
   const goal = getActiveGoal();
@@ -300,8 +314,9 @@ function renderFloorAndStats() {
   const todayHasTpl = Number.isInteger(wfMap[todayDowKey]);
 
   byId('floor-label').textContent = `${done} / ${floor} Floor${todayHasTpl && todayWd ? ` (${todayWd.name})` : ''}`;
+  const vc = getVoiceCopy(state.voice);
   const st = byId('floor-status');
-  st.textContent = met ? 'Daily floor met — self-trust rebuilt. Extra blocks are a bonus.' : 'Hit your floor first to rebuild self-trust.';
+  st.textContent = met ? vc.floorMet : vc.floorIdle;
   st.classList.toggle('txt-sage', met);
   st.classList.toggle('fw-600', met);
 
@@ -359,10 +374,12 @@ function renderFloorAndStats() {
 }
 
 function renderGuardrails() {
+  const vc = getVoiceCopy(state.voice);
+  const rules = getFrictionRules(state);
   const day = getDayReadOnly(state, activeDateKey);
   let doneCount = 0;
 
-  byId('friction-list').replaceChildren(...FRICTION_RULES.map((rule) => {
+  byId('friction-list').replaceChildren(...rules.map((rule) => {
     const checked = Boolean(day.friction[rule.id]);
     if (checked) doneCount += 1;
     return el('li', { className: 'checklist-item' + (checked ? ' is-done' : '') },
@@ -372,11 +389,12 @@ function renderGuardrails() {
       )
     );
   }));
-  const allLocked = doneCount === FRICTION_RULES.length;
+  const allLocked = rules.length > 0 && doneCount === rules.length;
   const fCount = byId('friction-count');
-  fCount.textContent = `${doneCount}/${FRICTION_RULES.length}`;
+  fCount.textContent = `${doneCount}/${rules.length}`;
   fCount.classList.toggle('count-pill-sage', allLocked);
-  byId('friction-meter-fill').style.width = `${Math.round((doneCount / FRICTION_RULES.length) * 100)}%`;
+  byId('friction-meter-fill').style.width = `${rules.length > 0 ? Math.round((doneCount / rules.length) * 100) : 0}%`;
+  byId('friction-locked-text').textContent = vc.cuesAllLocked(rules.length);
   byId('friction-locked-bar').hidden = !allLocked;
   const frictionListHidden = allLocked && !viewUi.frictionExpanded;
   byId('friction-list').hidden = frictionListHidden;
@@ -385,9 +403,9 @@ function renderGuardrails() {
   frictionToggleBtn.setAttribute('aria-expanded', String(!frictionListHidden));
 
   byId('nap-dot').classList.toggle('is-warn', !day.napFree);
-  byId('nap-title').textContent = day.napFree ? 'Zero Daytime Naps Today' : 'Daytime Nap Logged';
-  byId('nap-sub').textContent = day.napFree ? 'Clean & upright — night sleep protected' : 'Stay upright for the rest of the day';
-  byId('btn-toggle-nap').textContent = day.napFree ? 'Mark Nap Taken' : 'Reset to Nap-Free';
+  byId('nap-title').textContent = day.napFree ? vc.napFreeTitle : 'Daytime Nap Logged';
+  byId('nap-sub').textContent = day.napFree ? vc.napFreeSub : vc.napTakenSub;
+  byId('btn-toggle-nap').textContent = day.napFree ? vc.napBtnTake : vc.napBtnClear;
   byId('recovery-wins-val').textContent = String(day.recoveryWins);
 }
 
@@ -397,6 +415,7 @@ function renderSessionLog() {
   byId('today-mins-pill').textContent = `${day.focusMinutes} min focused`;
 
   const revInp = byId('input-day-review');
+  revInp.readOnly = storage.getMode() === 'readonly';
   if (document.activeElement !== revInp) revInp.value = day.review || '';
   byId('day-review-status').textContent = day.review ? 'Saved' : '';
 
@@ -432,7 +451,7 @@ function renderSessionLog() {
             s.intent && el('span', { className: 'tag-pill tag-domain' }, dName),
             el('span', { className: 'tag-pill' }, s.posture === 'standing' ? 'Standing' : 'Seated'),
             s.isManual && el('span', { className: 'tag-pill tag-manual' }, 'Manual'),
-            s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, 'Recovery')
+            s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.voice).recPill)
           )
         ),
         el('div', { className: 'row gap-xs' },
@@ -465,7 +484,7 @@ function renderSessionLog() {
 }
 
 function renderLedger() {
-  const days = buildLedgerDays(state);
+  const days = buildLedgerDays(state, activeDateKey);
   let metCount = 0;
 
   byId('ledger-grid').replaceChildren(...days.map((d) => {
@@ -479,7 +498,7 @@ function renderLedger() {
       el('div', { className: 'ledger-cell' + (d.floorMet ? ' is-met' : (d.hasActivity ? ' is-progress' : '')) }, `${d.blocks}/${d.floor}`),
       el('div', { className: 'ledger-flags row' },
         d.napFree && el('span', { className: 'flag-u', title: 'Nap-free day' }, 'U'),
-        d.recoveryWins > 0 && el('span', { className: 'flag-r', title: `${d.recoveryWins} recovery win(s)` }, d.recoveryWins > 1 ? `R${d.recoveryWins}` : 'R')
+        d.recoveryWins > 0 && el('span', { className: 'flag-r', title: getVoiceCopy(state.voice).ledgerFlagTitle(d.recoveryWins) }, d.recoveryWins > 1 ? `R${d.recoveryWins}` : 'R')
       )
     );
   }));
