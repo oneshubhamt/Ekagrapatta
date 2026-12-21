@@ -1,7 +1,7 @@
 /* =========================================================================
  * 1. CONSTANTS & DEFAULTS (Clean v1 Schema — Zero Migration Shims)
  * ========================================================================= */
-const APP_VERSION = 'a20';
+const APP_VERSION = 'a40';
 const SCHEMA_VERSION = 1;
 const IDB_NAME = 'ekagrapatta_db';
 const IDB_VERSION = 1;
@@ -30,7 +30,19 @@ const SW_TRUSTED_POLICY_NAME = 'ekagrapatta-sw';
 const MAX_GOALS = 40;
 const MAX_DOMAINS_PER_GOAL = 30;
 const MAX_FRICTION_RULES = 12;
+const MAX_REST_ACTIVITIES = 12;
+const DESIGN_CRAFT_CLASSES = {
+  atmosphere: 'fx-atmosphere',
+  veil: 'fx-veil'
+};
+const DESIGN_CRAFT_KEYS = Object.keys(DESIGN_CRAFT_CLASSES);
+const TEXT_SCALES = [90, 95, 100, 110, 120];
 const TIMER_PROBE_MS = 120;
+const TIMER_MIN_RATIO = 0.10;
+const TIMER_FULL_RATIO = 0.80;
+const TIMER_MIN_LOG_SEC = 60;
+const TIMER_DONE_ARM_MS = 4000;
+const OVERTIME_RECOVER_MIN_SEC = 3600;
 const MANUAL_DUR_PRESETS = [15, 25, 45, 60, 90];
 const WEEKDAYS = [
   { key: '1', short: 'Mo', name: 'Mon' },
@@ -93,13 +105,12 @@ const VOICE_COPY = {
   calm: {
     voiceNote: 'Calm, cultivating phrasing — great for everyday focus and steady habit-building.',
     railTitle: 'Workspace & Rhythm',
-    railSub: 'Posture, workspace cues, and daytime energy in one place.',
     railNapFreeChip: 'Upright',
     railNapTakenChip: 'Nap logged',
     railCuesChip: (done, total, allLocked) => allLocked ? `${total}/${total} ready ✓` : `${done}/${total} cues`,
     railQuickChip: 'Quick restart ready',
     railRecoveryFull: 'Re-center',
-    railRecoveryTitle: 'Gentle Re-center (U · 10m/15m low-friction restart block)',
+    railRecoveryTitle: 'Gentle Re-center (10m/15m low-friction restart block)',
     postureTitle: 'Workspace Posture',
     postureHint: 'Auto-sets by Domain',
     postureGroupAria: 'Workspace Posture',
@@ -116,7 +127,6 @@ const VOICE_COPY = {
     cuesSub: 'Thoughtful setup makes focus effortless.',
     cuesAllLocked: (n) => `All ${n} workspace cues ready ✓`,
     sleepTitle: 'Daytime Energy & Sleep Rhythm',
-    sleepSub: 'Staying energized by day supports deep, restful night sleep.',
     napFreeTitle: 'Unbroken Daytime Rhythm',
     napFreeSub: "Steady energy — supporting tonight's sleep",
     napTakenSub: 'Rest noted — ease back in at your own pace',
@@ -154,6 +164,8 @@ const VOICE_COPY = {
     timerInit: 'Ready when you are. Clear your space and begin at your own pace.',
     timerActiveSub: 'Steady focus.',
     timerPaused: 'Paused. Take a quiet breath and resume when ready.',
+    timerOvertimeFocus: 'Target reached — finish your thought and tap Done when ready.',
+    timerOvertimeRest: 'Rest target reached. Tap Done when you are ready to return.',
     timerRecRunning: (m) => `Re-centered · ${m}m gentle restart block running.`,
     timerRecLaunch: (m, norm) => `Re-centered · ${m}m restart block running (usual ${norm}m preserved).`,
     timerRecToast: (m) => `Fresh start logged · ${m}m restart block running.`,
@@ -206,13 +218,12 @@ const VOICE_COPY = {
   direct: {
     voiceNote: 'Direct, no-nonsense behavioral reset phrasing — Bed-Rule guardrails, Slip Recovery, and Self-Trust Ledger.',
     railTitle: 'Guardrails & Rhythm',
-    railSub: 'Posture lock, bed-rule friction, and anti-nap defense.',
     railNapFreeChip: 'Nap-free',
     railNapTakenChip: 'Nap taken',
     railCuesChip: (done, total, allLocked) => allLocked ? `${total}/${total} locked ✓` : `${done}/${total} locked`,
     railQuickChip: 'Recovery sprint ready',
     railRecoveryFull: 'Urge / Slip',
-    railRecoveryTitle: 'Open Slip & Urge Recovery (U · 10m/15m non-destructive sprint)',
+    railRecoveryTitle: 'Open Slip & Urge Recovery (10m/15m non-destructive sprint)',
     postureTitle: 'Posture Lock',
     postureHint: 'Auto-sets by Domain',
     postureGroupAria: 'Posture Lock (Off the Bed)',
@@ -229,7 +240,6 @@ const VOICE_COPY = {
     cuesSub: 'Mechanical friction beats willpower.',
     cuesAllLocked: (n) => `All ${n} guardrails locked ✓`,
     sleepTitle: 'Sleep Pressure & Anti-Nap Guard',
-    sleepSub: 'Stay upright all day to protect 7–8 hrs of night sleep.',
     napFreeTitle: 'Zero Daytime Naps Today',
     napFreeSub: 'Clean & upright — night sleep protected',
     napTakenSub: 'Stay upright for the rest of the day',
@@ -267,6 +277,8 @@ const VOICE_COPY = {
     timerInit: 'Ready when you are. Phone in another room before pressing Start.',
     timerActiveSub: 'Upright posture.',
     timerPaused: 'Paused. Stay off your phone and resume when ready.',
+    timerOvertimeFocus: 'Target hit — wrap the step cleanly and tap Done.',
+    timerOvertimeRest: 'Rest time up. Tap Done and get back to your desk.',
     timerRecRunning: (m) => `Loop broken · ${m}m recovery sprint running.`,
     timerRecLaunch: (m, norm) => `Loop broken · ${m}m recovery sprint running (normal ${norm}m preserved).`,
     timerRecToast: (m) => `Recovery win logged! ${m}m sprint running.`,

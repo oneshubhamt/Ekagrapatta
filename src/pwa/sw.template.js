@@ -63,7 +63,7 @@ self.addEventListener('fetch', (event) => {
         return fetch(req).then((res) => {
           if (res && res.ok && res.type === 'basic' && !res.redirected) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./', copy));
+            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put('./', copy)).catch(() => {}));
           }
           return res;
         }).catch(() => new Response('Offline — reload once connected.', {
@@ -82,7 +82,7 @@ self.addEventListener('fetch', (event) => {
       return fetch(req).then((res) => {
         if (res && res.ok && res.type === 'basic' && !res.redirected) {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {}));
         }
         return res;
       }).catch(() => new Response('', { status: 503, statusText: 'Offline' }));

@@ -26,8 +26,21 @@ function createEmptyDay(floor = 4) {
   };
 }
 
+function sanitizeTextScale(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 100;
+  let best = 100;
+  let bestDiff = Infinity;
+  for (const s of TEXT_SCALES) {
+    const diff = Math.abs(s - n);
+    if (diff < bestDiff) { best = s; bestDiff = diff; }
+  }
+  return best;
+}
+
 const initialTheme = () => document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
 const initialGrayscale = () => document.documentElement.classList.contains('grayscale-mode');
+const initialTextScale = () => sanitizeTextScale(document.documentElement.getAttribute('data-text-scale') || 100);
 
 function createDefaultState() {
   const goals = cloneGoals(STARTER_GOALS);
@@ -36,12 +49,13 @@ function createDefaultState() {
     activeGoalId: goals[0].id,
     activeDomainId: goals[0].domains[0].id,
     goals,
-    focusMin: 25, restMin: 5, autoRest: true,
+    focusMin: 25, restMin: 5, autoRest: true, timerEndBehavior: 'overtime',
     dailyFloor: 4, weekdayFloors: {}, posture: goals[0].domains[0].defaultPosture, intentText: '',
     theme: initialTheme(),
-    grayscale: initialGrayscale(), chime: true, lastRestIdx: 0,
+    grayscale: initialGrayscale(), textScale: initialTextScale(), chime: true, lastRestIdx: 0, restActivities: null, restRatingPrompt: true,
     voice: 'calm', frictionRules: null, lastBackupAt: 0,
     railState: 'auto', railModules: { posture: true, cues: true, sleep: true },
+    designCraft: { atmosphere: true, veil: true },
     days: {},
     notes: {}
   };
@@ -155,6 +169,42 @@ function getHighFrictionMin(s = state) {
   return Math.max(1, Math.ceil(len * 0.7));
 }
 
+function cloneRestActivities(list) {
+  return list.map((a) => ({ id: a.id, title: a.title, desc: a.desc || '' }));
+}
+
+function sanitizeRestActivities(raw) {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title || '').trim().slice(0, 64);
+    if (!title) continue;
+    const desc = String(item.desc || '').trim().slice(0, 160);
+    let id = cleanSafeId(item.id, '', 'rest');
+    while (seen.has(id)) id = makeId('rest');
+    seen.add(id);
+    out.push({ id, title, desc });
+    if (out.length >= MAX_REST_ACTIVITIES) break;
+  }
+  return out.length > 0 ? out : null;
+}
+
+function getRestActivities(s = state) {
+  if (Array.isArray(s?.restActivities) && s.restActivities.length > 0) return s.restActivities;
+  const isDir = s?.voice === 'direct';
+  return REST_ACTIVITIES.map((a) => ({
+    id: a.id,
+    title: (isDir && a.directTitle) ? a.directTitle : a.title,
+    desc: (isDir && a.directDesc) ? a.directDesc : a.desc
+  }));
+}
+
+function sanitizeTimerEndBehavior(raw) {
+  return raw === 'auto' ? 'auto' : 'overtime';
+}
+
 function sanitizeRailState(raw) {
   return (raw === 'open' || raw === 'collapsed') ? raw : 'auto';
 }
@@ -172,6 +222,19 @@ function getRailModules(s = state) {
   const m = s?.railModules;
   if (m && typeof m.posture === 'boolean' && typeof m.cues === 'boolean' && typeof m.sleep === 'boolean') return m;
   return sanitizeRailModules(m);
+}
+
+function sanitizeDesignCraft(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const out = {};
+  for (const k of DESIGN_CRAFT_KEYS) out[k] = typeof src[k] === 'boolean' ? src[k] : true;
+  return out;
+}
+
+function getDesignCraft(s = state) {
+  const c = s?.designCraft;
+  if (c && DESIGN_CRAFT_KEYS.every((k) => typeof c[k] === 'boolean')) return c;
+  return sanitizeDesignCraft(c);
 }
 
 function hasAnyRailModule(s = state) {
@@ -212,14 +275,18 @@ function sanitizeDay(raw, defaultFloor) {
         posture: s.posture === 'standing' ? 'standing' : 'seated',
         isRecovery: Boolean(s.isRecovery),
         isManual: Boolean(s.isManual),
+        isPartial: Boolean(s.isPartial),
+        plannedMinutes: (s.plannedMinutes !== null && s.plannedMinutes !== undefined && s.plannedMinutes !== '')
+          ? clampInt(s.plannedMinutes, 1, 180, null)
+          : null,
         rating: isValidRating(s.rating) ? s.rating : null
       }))
     : [];
 
   return {
-    blocks: clampInt(raw.blocks, 0, 100, sessions.length),
+    blocks: clampInt(raw.blocks, 0, 100, sessions.filter((s) => !s.isPartial).length),
     focusMinutes: clampInt(raw.focusMinutes, 0, 1440, sessions.reduce((a, s) => a + s.minutes, 0)),
-    standingBlocks: clampInt(raw.standingBlocks, 0, 100, sessions.filter((s) => s.posture === 'standing').length),
+    standingBlocks: clampInt(raw.standingBlocks, 0, 100, sessions.filter((s) => s.posture === 'standing' && !s.isPartial).length),
     floor: clampInt(raw.floor, 1, 16, defaultFloor),
     napFree: typeof raw.napFree === 'boolean' ? raw.napFree : true,
     recoveryWins: clampInt(raw.recoveryWins, 0, 50, 0),
@@ -299,6 +366,8 @@ function sanitizeState(raw) {
 
   const dailyFloor = clampInt(raw.dailyFloor, 1, 16, def.dailyFloor);
   const weekdayFloors = sanitizeWeekdayFloors(raw.weekdayFloors);
+  const restActivities = sanitizeRestActivities(raw.restActivities);
+  const restLen = restActivities ? restActivities.length : REST_ACTIVITIES.length;
   const floorProbe = { dailyFloor, weekdayFloors };
   const days = {};
   if (raw.days && typeof raw.days === 'object') {
@@ -317,19 +386,24 @@ function sanitizeState(raw) {
     focusMin: clampInt(raw.focusMin, 1, 180, def.focusMin),
     restMin: clampInt(raw.restMin, 1, 60, def.restMin),
     autoRest: typeof raw.autoRest === 'boolean' ? raw.autoRest : def.autoRest,
+    timerEndBehavior: sanitizeTimerEndBehavior(raw.timerEndBehavior),
     dailyFloor,
     weekdayFloors,
     posture: raw.posture === 'standing' ? 'standing' : (raw.posture === 'seated' ? 'seated' : chosenDomain.defaultPosture),
     intentText: typeof raw.intentText === 'string' ? raw.intentText.slice(0, 100) : '',
     theme: raw.theme === 'dark' ? 'dark' : (raw.theme === 'light' ? 'light' : def.theme),
     grayscale: Boolean(raw.grayscale),
+    textScale: sanitizeTextScale(raw.textScale),
     chime: typeof raw.chime === 'boolean' ? raw.chime : def.chime,
-    lastRestIdx: clampInt(raw.lastRestIdx, 0, REST_ACTIVITIES.length - 1, 0),
+    lastRestIdx: clampInt(raw.lastRestIdx, 0, restLen - 1, 0),
+    restActivities,
+    restRatingPrompt: typeof raw.restRatingPrompt === 'boolean' ? raw.restRatingPrompt : def.restRatingPrompt,
     voice: raw.voice === 'direct' ? 'direct' : 'calm',
     frictionRules: sanitizeFrictionRules(raw.frictionRules),
     lastBackupAt: clampInt(raw.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
     railState: sanitizeRailState(raw.railState),
     railModules: sanitizeRailModules(raw.railModules),
+    designCraft: sanitizeDesignCraft(raw.designCraft),
     days,
     notes: sanitizeNotes(raw.notes)
   };
@@ -375,6 +449,9 @@ function resolveSessionLabels(sess, s = state, goalMap = null, domainMap = null)
 }
 const domainNoteKey = (domainId) => `domain:${domainId}`;
 
-const pickNextRestIdx = (cur) => REST_ACTIVITIES.length <= 1 ? 0 : (cur + 1 + Math.floor(Math.random() * (REST_ACTIVITIES.length - 1))) % REST_ACTIVITIES.length;
+const pickNextRestIdx = (cur, s = state) => {
+  const len = getRestActivities(s).length;
+  return len <= 1 ? 0 : (cur + 1 + Math.floor(Math.random() * (len - 1))) % len;
+};
 const getDayReadOnly = (s, k) => s.days[k] || createEmptyDay(getFloorForDate(s, k));
 const ensureDay = (s, k) => (s.days[k] ||= createEmptyDay(getFloorForDate(s, k)));

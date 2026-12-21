@@ -26,12 +26,12 @@ function formatHeatDaySummary(d) {
   const napText = !showSleep ? '' : ` · ${d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken)}`;
   const recText = d.recoveryWins > 0 ? getVoiceCopy(state.voice).insHeatRec(d.recoveryWins) : '';
   const rateText = d.avgRating !== null ? ` · Focus ${d.avgRating}/5` : '';
-  const floorText = d.floorMet ? 'Floor met' : (d.blocks > 0 ? 'In progress' : 'No blocks');
+  const floorText = d.floorMet ? 'Floor met' : (d.blocks > 0 ? 'In progress' : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
   return `${formatDateNice(d.key, true)} · ${d.blocks}/${d.floor} blocks (${formatDurationCompact(d.minutes)}) · ${floorText}${napText}${recText}${rateText}`;
 }
 
 function formatBaselineDaySummary(d) {
-  const st = d.floorMet ? 'Floor met' : (d.blocks > 0 ? getVoiceCopy(state.voice).insBaselineBelow : 'No blocks');
+  const st = d.floorMet ? 'Floor met' : (d.blocks > 0 ? getVoiceCopy(state.voice).insBaselineBelow : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
   return `${formatDateNice(d.key, true)} · ${formatDurationCompact(d.minutes)} · ${d.blocks}/${d.floor} blocks (${st})`;
 }
 
@@ -125,6 +125,7 @@ function renderDayInspector(selectedKey) {
             el('span', { className: (isTrack ? 'txt-track' : 'txt-sage') + ' fw-600' }, gName),
             s.intent && el('span', null, `· ${dName}`),
             s.isManual && el('span', { className: 'tag-pill tag-manual' }, 'Manual'),
+            s.isPartial && el('span', { className: 'tag-pill tag-partial' }, 'Partial'),
             s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.voice).recPill)
           )
         ),
@@ -281,8 +282,8 @@ function renderKpiVisuals(data) {
   // 4. Floor Streak: 7-day cadence dots
   byId('ins-kpi-dots').replaceChildren(...sparkDays.map((d) =>
     el('span', {
-      className: 'kpi-dot' + (d.floorMet ? ' is-met' : (d.blocks > 0 ? ' is-partial' : '')),
-      title: `${formatDateNice(d.key, true)}: ${d.blocks}/${d.floor} blocks`
+      className: 'kpi-dot' + (d.floorMet ? ' is-met' : ((d.blocks > 0 || d.minutes > 0) ? ' is-partial' : '')),
+      title: `${formatDateNice(d.key, true)}: ${d.blocks}/${d.floor} blocks${d.blocks === 0 && d.minutes > 0 ? ` (${formatDurationCompact(d.minutes)} partial)` : ''}`
     })
   ));
 }
@@ -345,7 +346,7 @@ function renderTimeOfDaySvg(data) {
 
     if (b.focus > 0) {
       const yF = Math.max(padT, padT + plotH - drawnFocusH);
-      const focusLbl = `${b.span}: ${b.focus} steady focus block(s)${b.avgRating !== null ? ` · avg focus ${b.avgRating}/5` : ''}`;
+      const focusLbl = `${b.span}: ${b.focus} steady focus ${b.focus === 1 ? 'session' : 'sessions'}${b.avgRating !== null ? ` · avg focus ${b.avgRating}/5` : ''}`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yF.toFixed(1), width: barW, height: Math.min(plotH, drawnFocusH).toFixed(1),
         rx: 2.5, role: 'button', tabindex: '-1', 'aria-label': focusLbl,
@@ -379,7 +380,7 @@ function renderTimeOfDaySvg(data) {
   setRovingFocus(todBars, todIdx >= 0 ? todIdx : todBars.length - 1, false);
 
   const notes = [];
-  if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'block' : 'blocks'}).`);
+  if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'session' : 'sessions'}).`);
   if (peakRecovery) notes.push(getVoiceCopy(state.voice).insRhyCalloutRec(peakRecovery.span, peakRecovery.recovery));
   callout.hidden = notes.length === 0;
   callout.className = 'ins-callout' + (peakRecovery ? '' : ' is-sage');
@@ -519,7 +520,7 @@ function renderWeeklyBaseline(data) {
     el('div', { className: 'recap-box col' },
       el('span', { className: 'corr-box-k' }, 'Last 7 Days'),
       el('span', { className: 'corr-box-v' }, formatDurationCompact(thisWeek.minutes)),
-      el('span', { className: 'corr-box-s' }, prevWeek.minutes > 0 ? formatSignedDelta(deltaMinutes) : `${thisWeek.blocks} ${thisWeek.blocks === 1 ? 'block' : 'blocks'}`)
+      el('span', { className: 'corr-box-s' }, prevWeek.minutes > 0 ? formatSignedDelta(deltaMinutes) : (thisWeek.blocks === 0 && thisWeek.minutes > 0 ? 'Partial focus' : `${thisWeek.blocks} ${thisWeek.blocks === 1 ? 'block' : 'blocks'}`))
     ),
     el('div', { className: 'recap-box col' + (thisWeek.floorsMet >= 5 ? ' is-sage' : '') },
       el('span', { className: 'corr-box-k' }, '7d Floors'),
@@ -649,8 +650,8 @@ function renderFocusQuality(data) {
     const ghostLabels = ['5 · Deep', '4 · Solid', '3 · Steady', '2 · Scattered', '1 · Tough'];
     distWrap.replaceChildren(
       el('div', { className: 'ins-empty ins-empty-fill' },
-        el('div', { className: 'fw-600' }, 'No session quality ratings yet'),
-        el('div', null, getRailModules(state).posture
+        el('div', { className: 'ins-empty-title' }, 'No session quality ratings yet'),
+        el('div', { className: 'ins-empty-sub' }, getRailModules(state).posture
           ? "Rate any block 1–5 in Active Rest or Today's Session Log to unlock posture, domain, and best-hour focus quality patterns."
           : "Rate any block 1–5 in Active Rest or Today's Session Log to unlock domain and best-hour focus quality patterns."),
         el('div', { className: 'qual-ghost col', 'aria-hidden': 'true' },
@@ -692,7 +693,7 @@ function renderFocusQuality(data) {
   }));
 
   const fmtQ = (b) => b.avg !== null ? `${b.avg.toFixed(1)}/5` : '—';
-  const fmtSub = (b) => b.count > 0 ? `${b.count} ${b.count === 1 ? 'block' : 'blocks'}` : 'No ratings';
+  const fmtSub = (b) => b.count > 0 ? `${b.count} ${b.count === 1 ? 'session' : 'sessions'}` : 'No ratings';
   const mods = getRailModules(state);
   const pairBoxes = [];
   if (mods.posture) {
@@ -744,7 +745,7 @@ function renderFocusQuality(data) {
   if (fq.bestHour) {
     callout.hidden = false;
     callout.className = 'ins-callout is-sage';
-    callout.textContent = `Sharpest focus window: ${fq.bestHour.span} (avg ${fq.bestHour.avgRating.toFixed(1)}/5 across ${fq.bestHour.ratingCount} rated ${fq.bestHour.ratingCount === 1 ? 'block' : 'blocks'}).`;
+    callout.textContent = `Sharpest focus window: ${fq.bestHour.span} (avg ${fq.bestHour.avgRating.toFixed(1)}/5 across ${fq.bestHour.ratingCount} rated ${fq.bestHour.ratingCount === 1 ? 'session' : 'sessions'}).`;
   } else {
     callout.hidden = true;
   }
@@ -872,6 +873,7 @@ function renderInsightsView() {
   if (data.sourceMix.manual.count > 0) mixParts.push(`${data.sourceMix.manual.count} manual`);
   const vc = getVoiceCopy(state.voice);
   if (data.sourceMix.recovery.count > 0) mixParts.push(`${data.sourceMix.recovery.count} ${vc.insKpiRecShort}`);
+  if (data.partialCount > 0) mixParts.push(`${data.partialCount} partial`);
   byId('ins-stat-blocks-sub').textContent = mixParts.length > 0
     ? mixParts.join(' · ') + (data.totalRecoveryWins > 0 ? vc.insKpiWinSuffix(data.totalRecoveryWins) : '')
     : vc.insKpiWinEmpty(data.totalRecoveryWins);
@@ -915,7 +917,7 @@ function renderInsightsView() {
       goalBars, data.goalAlloc, denom,
       (g) => `${g.name}${g.id === data.activeGoal.id ? ' (Active)' : ''}`,
       (g) => g.id !== data.activeGoal.id ? 'is-muted' : (g.kind === 'track' ? 'is-track' : ''),
-      (g, pct) => `${formatDurationCompact(g.minutes)} · ${g.blocks}b (${pct}%)`
+      (g, pct) => `${formatDurationCompact(g.minutes)} · ${g.blocks > 0 ? `${g.blocks}b` : 'partial'} (${pct}%)`
     );
     const activeRow = data.goalAlloc.find((g) => g.id === data.activeGoal.id);
     const activePct = activeRow ? Math.round((activeRow.minutes / denom) * 100) : 0;
@@ -962,7 +964,7 @@ function renderInsightsView() {
       domBars, domList.slice(0, 10), denom,
       (d) => activeScope ? d.name : `${d.name} · ${d.goalName}`,
       () => (activeScope && data.activeGoal.kind === 'track') ? 'is-track' : '',
-      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks}b (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`
+      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`
     );
     const topDom = domList[0];
     const topPct = Math.round((topDom.minutes / denom) * 100);
@@ -1012,7 +1014,7 @@ function renderInsightsView() {
           el('span', { className: 'stale-name', title: d.name }, d.name),
           d.isUnstarted && el('span', { className: 'tag-pill tag-new' }, 'New')
         ),
-        el('div', { className: 'stale-meta' }, `${recency} · ${d.defaultPosture === 'standing' ? 'Standing' : 'Seated'}`)
+        el('div', { className: 'stale-meta' }, getRailModules(state).posture ? `${recency} · ${d.defaultPosture === 'standing' ? 'Standing' : 'Seated'}` : recency)
       ),
       el('button', {
         type: 'button',

@@ -5,14 +5,17 @@ function extractMeta(s) {
   return {
     key: META_KEY, version: SCHEMA_VERSION, seq: s.seq, updatedAt: s.updatedAt,
     activeGoalId: s.activeGoalId, activeDomainId: s.activeDomainId,
-    focusMin: s.focusMin, restMin: s.restMin, autoRest: s.autoRest,
+    focusMin: s.focusMin, restMin: s.restMin, autoRest: s.autoRest, timerEndBehavior: sanitizeTimerEndBehavior(s.timerEndBehavior),
     dailyFloor: s.dailyFloor, weekdayFloors: { ...(s.weekdayFloors || {}) }, posture: s.posture, intentText: s.intentText,
-    theme: s.theme, grayscale: s.grayscale, chime: s.chime, lastRestIdx: s.lastRestIdx,
+    theme: s.theme, grayscale: s.grayscale, textScale: sanitizeTextScale(s.textScale), chime: s.chime, lastRestIdx: s.lastRestIdx,
+    restActivities: Array.isArray(s.restActivities) ? cloneRestActivities(s.restActivities) : null,
+    restRatingPrompt: s.restRatingPrompt !== false,
     voice: s.voice === 'direct' ? 'direct' : 'calm',
     frictionRules: Array.isArray(s.frictionRules) ? cloneFrictionRules(s.frictionRules) : null,
     lastBackupAt: clampInt(s.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
     railState: sanitizeRailState(s.railState),
-    railModules: sanitizeRailModules(s.railModules)
+    railModules: sanitizeRailModules(s.railModules),
+    designCraft: sanitizeDesignCraft(s.designCraft)
   };
 }
 
@@ -133,10 +136,16 @@ const storage = (() => {
   }
 
   function setStatus(label, warn) {
+    const isWarn = Boolean(warn);
     const pill = byId('storage-pill');
     const txt = byId('storage-status-text');
+    const settingsTxt = byId('settings-storage-status');
     if (txt) txt.textContent = label;
-    if (pill) pill.classList.toggle('is-warn', Boolean(warn));
+    if (settingsTxt) settingsTxt.textContent = label;
+    if (pill) {
+      pill.hidden = !isWarn;
+      pill.classList.toggle('is-warn', isWarn);
+    }
   }
 
   function readJsonLs(key) {
@@ -690,7 +699,7 @@ const storage = (() => {
   function flushEmergencySync() {
     if (debounceId !== null) { clearTimeout(debounceId); debounceId = null; }
     if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
-    if (mode === 'readonly') return;
+    if (isReadOnlyMode()) return;
     if (hasUncommitted()) {
       writeJournal(mode === 'fallback', Boolean(pending.replaceAll || inFlight.replaceAll));
       if (hydrated && mode === 'idb' && !inFlightBusy) void flushNow();
@@ -726,6 +735,20 @@ const storage = (() => {
     }
   }
 
+  function enterReadOnlyFromSnapshot(opened, snap) {
+    closeDbSafe(opened);
+    state = sanitizeState({ ...snap.meta, goals: snap.goals, days: snap.days, notes: snap.notes });
+    mode = 'readonly';
+    hydrated = true;
+    pending.meta = pending.goals = pending.replaceAll = false;
+    pending.days.clear();
+    notePending.clear();
+    preHydrateOps.length = 0;
+    preHydrateNotes.clear();
+    setStatus(`Storage: Read-Only (DB v${snap.meta.version} > app v${SCHEMA_VERSION})`, true);
+    showToast('Newer database version detected — opened read-only to protect your data.');
+  }
+
   async function hydrateUnlocked() {
     const journal = readJournal();
     const noteWal = readNoteWal();
@@ -734,17 +757,7 @@ const storage = (() => {
       const snap = await readIdb(opened);
 
       if (snap.meta && typeof snap.meta.version === 'number' && snap.meta.version > SCHEMA_VERSION) {
-        closeDbSafe(opened);
-        state = sanitizeState({ ...snap.meta, goals: snap.goals, days: snap.days, notes: snap.notes });
-        mode = 'readonly';
-        hydrated = true;
-        pending.meta = pending.goals = pending.replaceAll = false;
-        pending.days.clear();
-        notePending.clear();
-        preHydrateOps.length = 0;
-        preHydrateNotes.clear();
-        setStatus(`Storage: Read-Only (DB v${snap.meta.version} > app v${SCHEMA_VERSION})`, true);
-        showToast('Newer database version detected — opened read-only to protect your data.');
+        enterReadOnlyFromSnapshot(opened, snap);
         return;
       }
 
@@ -901,7 +914,12 @@ const storage = (() => {
     try {
       const opened = await ensureDb();
       const snap = await readIdb(opened);
-      if (!snap.meta || snap.meta.version !== SCHEMA_VERSION) return false;
+      if (!snap.meta) return false;
+      if (typeof snap.meta.version === 'number' && snap.meta.version > SCHEMA_VERSION) {
+        enterReadOnlyFromSnapshot(opened, snap);
+        return true;
+      }
+      if (snap.meta.version !== SCHEMA_VERSION) return false;
       const next = sanitizeState({ ...snap.meta, goals: snap.goals, days: snap.days, notes: snap.notes });
       const seqNewer = next.seq > state.seq || next.updatedAt > state.updatedAt;
       const curNoteKeys = Object.keys(state.notes);
@@ -936,25 +954,3 @@ const storage = (() => {
   };
   return api;
 })();
-
-function writeLiveTimer() {
-  if (!timer.running) return;
-  const g = getActiveGoal();
-  const d = getActiveDomain();
-  lsSet(LIVE_KEY, JSON.stringify({
-    v: SCHEMA_VERSION, tabId: storage.getTabId(), phase: timer.phase, endsAt: timer.endsAt, totalSec: timer.totalSec,
-    activeBlockMinutes: timer.activeBlockMinutes, isRecoverySprint: timer.isRecoverySprint,
-    overrideFocusMin: timer.overrideFocusMin, startedDateKey: timer.startedDateKey || getActiveDateKey(),
-    goalId: g.id, domainId: d.id, posture: state.posture,
-    intent: state.intentText.trim().slice(0, 100)
-  }));
-}
-const clearLiveTimer = () => lsDel(LIVE_KEY);
-function readLiveTimer() {
-  try {
-    const raw = lsGet(LIVE_KEY);
-    const p = raw ? JSON.parse(raw) : null;
-    if (!p || p.v !== SCHEMA_VERSION || (p.phase !== 'focus' && p.phase !== 'rest')) return null;
-    return (Number.isFinite(p.endsAt) && p.endsAt > 0 && Number.isFinite(p.totalSec) && p.totalSec > 0) ? p : null;
-  } catch (_err) { return null; }
-}

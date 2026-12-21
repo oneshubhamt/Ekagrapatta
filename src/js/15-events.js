@@ -214,8 +214,7 @@ function wireInsightsEvents() {
   byId('ins-heatmap-wrap').addEventListener('focusout', restoreHeatReadout);
   onClick('ins-stale-list', (ev) => {
     const btn = ev.target.closest('[data-ins-focus-domain]');
-    if (!btn) return;
-    selectDomain(btn.dataset.insFocusDomain);
+    if (!btn || !selectDomain(btn.dataset.insFocusDomain)) return;
     setWorkspaceView('focus');
     showToast(`Switched to ${getActiveDomain().name}.`);
   });
@@ -225,21 +224,19 @@ function wireInsightsEvents() {
 function wireHeaderAndModalEvents() {
   onClick('btn-theme', () => {
     const next = state.theme === 'dark' ? 'light' : 'dark';
-    storage.mutate(() => { state.theme = next; }, { meta: true });
-    renderHeaderControls();
+    if (storage.mutate(() => { state.theme = next; }, { meta: true })) renderHeaderControls();
   });
 
   onClick('btn-grayscale', () => {
     const next = !state.grayscale;
-    storage.mutate(() => { state.grayscale = next; }, { meta: true });
-    renderHeaderControls();
+    if (storage.mutate(() => { state.grayscale = next; }, { meta: true })) renderHeaderControls();
   });
 
   onClick('btn-sound', () => {
     const next = !state.chime;
-    const saved = storage.mutate(() => { state.chime = next; }, { meta: true });
+    if (!storage.mutate(() => { state.chime = next; }, { meta: true })) return;
     renderHeaderControls();
-    if (saved && next) playChime('rest-done');
+    if (next) playChime('rest-done');
   });
 
   // Shared backdrop-click close across all modals & drawers
@@ -260,9 +257,9 @@ function wireSyncAndNotesEvents() {
     remoteSyncPending = true;
     void maybeApplyRemoteSync();
   });
-  storage.setTimerActiveProvider(() => timer.running);
+  storage.setTimerActiveProvider(() => isTimerRunning());
   storage.setRemoteTimerListener((msg) => {
-    if (!timer.running) return;
+    if (!isTimerRunning()) return;
     const phaseLabel = msg?.phase === 'rest' ? 'Rest' : 'Focus';
     pauseTimer({ keepLiveTimer: true, statusMsg: `Paused here — ${phaseLabel} timer started in another tab.` });
     showToast(`Timer paused here (${phaseLabel} running in another tab).`);
@@ -358,8 +355,6 @@ function wireGoalManagerEvents() {
   });
   onClick('btn-manage-goals', () => openGoalManager(false));
   onClick('btn-stage-edit-domains', () => openGoalManager(true));
-
-  // Goal / Track & Domain Manager modal events
   onClick('btn-close-goals', () => closeModal('goal-manager-modal'));
 
   onClick('gm-goal-list', (ev) => {
@@ -389,140 +384,32 @@ function wireGoalManagerEvents() {
   onClick('gm-new-kind-goal', () => { gm.newKind = 'goal'; renderGoalManager(); });
   onClick('gm-new-kind-track', () => { gm.newKind = 'track'; renderGoalManager(); });
   onClick('btn-gm-create-cancel', () => { gm.creating = false; renderGoalManager(); });
-
-  onClick('btn-gm-create-save', () => {
-    if (!ensureWritable()) return;
-    if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return; }
-    const name = byId('gm-new-name').value.trim().slice(0, 48);
-    if (!name) { showToast('Enter a Goal or Track name.'); byId('gm-new-name').focus(); return; }
-    const rawDate = byId('gm-new-date').value;
-    const targetDate = parseIsoDate(rawDate) ? rawDate : '';
-    const firstDomName = byId('gm-new-domain').value.trim().slice(0, 40) || 'Core Focus';
-    const tentative = byId('gm-new-tentative').value.trim().slice(0, 40);
-
-    const created = {
-      id: makeId(gm.newKind),
-      kind: gm.newKind,
-      name,
-      targetDate,
-      tentative,
-      status: 'parked',
-      domains: [{ id: makeId('dom'), name: firstDomName, defaultPosture: 'seated', archived: false }]
-    };
-    storage.mutate(() => { state.goals.push(created); }, { meta: false, goals: true, immediate: true });
-    gm.creating = false;
-    gm.selectedGoalId = created.id;
-    renderGoalManager();
-    renderGoalStrip();
-    showToast(`Created ${gm.newKind === 'track' ? 'Track' : 'Goal'} "${name}" (Parked).`);
+  onClick('btn-gm-create-save', createGoalFromModal);
+  byId('gm-create-panel').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target?.tagName === 'INPUT') {
+      ev.preventDefault();
+      createGoalFromModal();
+    }
   });
 
-  const setSelectedGoalKind = (kind) => {
-    const g = findGoalById(gm.selectedGoalId);
-    if (!g) return;
-    const goalId = g.id;
-    storage.mutate(() => {
-      const tgt = findGoalById(goalId);
-      if (tgt) tgt.kind = kind;
-    }, { meta: false, goals: true, immediate: true });
-    renderGoalManager(false);
-    renderGoalStrip();
-    renderStageChrome();
-    renderSessionLog();
-  };
   onClick('gm-edit-kind-goal', () => setSelectedGoalKind('goal'));
   onClick('gm-edit-kind-track', () => setSelectedGoalKind('track'));
-
-  onClick('btn-gm-save', () => {
-    if (!ensureWritable()) return;
-    const g = findGoalById(gm.selectedGoalId);
-    if (!g) return;
-    const goalId = g.id;
-    const name = byId('gm-edit-name').value.trim().slice(0, 48);
-    if (!name) { showToast('Name cannot be empty.'); byId('gm-edit-name').focus(); return; }
-    const rawDate = byId('gm-edit-date').value;
-    const targetDate = parseIsoDate(rawDate) ? rawDate : '';
-    const tentative = byId('gm-edit-tentative').value.trim().slice(0, 40);
-    storage.mutate(() => {
-      const tgt = findGoalById(goalId);
-      if (!tgt) return;
-      tgt.name = name;
-      tgt.targetDate = targetDate;
-      tgt.tentative = tentative;
-    }, { meta: false, goals: true, immediate: true });
-    renderGoalManager();
-    renderGoalStrip();
-    renderStageChrome();
-    renderSessionLog();
-    showToast('Saved details.');
+  onClick('btn-gm-save', saveSelectedGoalDetails);
+  ['gm-edit-name', 'gm-edit-tentative'].forEach((id) => {
+    byId(id).addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); saveSelectedGoalDetails(); }
+    });
   });
-
   onClick('btn-gm-activate', () => {
     if (!ensureWritable()) return;
     const g = findGoalById(gm.selectedGoalId);
-    if (!g) return;
-    activateGoal(g.id, false);
+    if (!g || !activateGoal(g.id, false)) return;
     renderGoalManager(false);
     showToast(`"${g.name}" is now your Active Focus.`);
   });
-
-  onClick('btn-gm-archive', () => {
-    if (!ensureWritable()) return;
-    const g = findGoalById(gm.selectedGoalId);
-    if (!g || g.status === 'active') return;
-    const goalId = g.id;
-    gm.confirmDeleteId = null;
-    storage.mutate(() => {
-      const tgt = findGoalById(goalId);
-      if (tgt && tgt.status !== 'active') tgt.status = 'archived';
-    }, { meta: false, goals: true, immediate: true });
-    renderGoalManager(false);
-    renderGoalStrip();
-    showToast(`Archived "${g.name}".`);
-  });
-
-  onClick('btn-gm-restore', () => {
-    if (!ensureWritable()) return;
-    const g = findGoalById(gm.selectedGoalId);
-    if (!g || g.status !== 'archived') return;
-    const goalId = g.id;
-    gm.confirmDeleteId = null;
-    storage.mutate(() => {
-      const tgt = findGoalById(goalId);
-      if (tgt && tgt.status === 'archived') tgt.status = 'parked';
-    }, { meta: false, goals: true, immediate: true });
-    renderGoalManager(false);
-    renderGoalStrip();
-    showToast(`Restored "${g.name}" to Parked.`);
-  });
-
-  onClick('btn-gm-delete', () => {
-    if (!ensureWritable()) return;
-    const g = findGoalById(gm.selectedGoalId);
-    if (!g || g.status !== 'archived' || state.goals.length <= 1) return;
-    if (gm.confirmDeleteId !== g.id) {
-      gm.confirmDeleteId = g.id;
-      const noteCnt = g.domains.filter((d) => state.notes[domainNoteKey(d.id)]?.body?.trim()).length;
-      renderGoalManager(false);
-      showToast(noteCnt > 0
-        ? `Tap "Confirm Delete" again to permanently remove this item and its ${noteCnt} domain ${noteCnt === 1 ? 'note' : 'notes'}.`
-        : 'Tap "Confirm Delete" again to permanently remove this archived item.');
-      return;
-    }
-    const goalId = g.id;
-    const name = g.name;
-    const orphanNoteKeys = g.domains.map((d) => domainNoteKey(d.id));
-    gm.confirmDeleteId = null;
-    storage.mutate(() => {
-      state.goals = state.goals.filter((item) => item.id !== goalId);
-    }, { meta: false, goals: true, immediate: true });
-    storage.deleteNotes(orphanNoteKeys);
-    gm.selectedGoalId = getActiveGoal().id;
-    renderGoalManager(true);
-    renderGoalStrip();
-    renderNotesDrawer();
-    showToast(`Deleted "${name}". Historical session logs remain intact.`);
-  });
+  onClick('btn-gm-archive', archiveSelectedGoal);
+  onClick('btn-gm-restore', restoreSelectedGoal);
+  onClick('btn-gm-delete', deleteSelectedGoal);
 
   onClick('btn-gm-add-posture', () => {
     gm.addDomainPosture = gm.addDomainPosture === 'seated' ? 'standing' : 'seated';
@@ -536,28 +423,8 @@ function wireGoalManagerEvents() {
   onClick('gm-domain-list', (ev) => {
     const g = findGoalById(gm.selectedGoalId);
     if (!g) return;
-
     const postBtn = ev.target.closest('[data-gm-toggle-posture]');
-    if (postBtn) {
-      const domId = postBtn.dataset.gmTogglePosture;
-      const dom = findDomainById(g.id, domId);
-      if (!dom) return;
-      const goalId = g.id;
-      const nextPosture = dom.defaultPosture === 'standing' ? 'seated' : 'standing';
-      storage.mutate(() => {
-        const tgt = findDomainById(goalId, domId);
-        if (!tgt) return;
-        tgt.defaultPosture = nextPosture;
-        if (goalId === state.activeGoalId && domId === state.activeDomainId) state.posture = nextPosture;
-      }, { meta: true, goals: true, immediate: true });
-      if (timer.running && goalId === state.activeGoalId && domId === state.activeDomainId) writeLiveTimer();
-      renderGoalManager(false);
-      renderDomainAndIntent();
-      renderStageChrome();
-      renderGuardrails();
-      return;
-    }
-
+    if (postBtn) { toggleDomainPosture(g.id, postBtn.dataset.gmTogglePosture); return; }
     const startRen = ev.target.closest('[data-gm-start-rename]');
     if (startRen) {
       gm.renamingDomainId = startRen.dataset.gmStartRename;
@@ -565,41 +432,18 @@ function wireGoalManagerEvents() {
       byId('gm-domain-list').querySelector(`[data-gm-rename-input="${gm.renamingDomainId}"]`)?.focus();
       return;
     }
-
     const saveRen = ev.target.closest('[data-gm-save-rename]');
-    if (saveRen) {
-      saveDomainRename(saveRen.dataset.gmSaveRename);
+    if (saveRen) { saveDomainRename(saveRen.dataset.gmSaveRename); return; }
+    const cancelRen = ev.target.closest('[data-gm-cancel-rename]');
+    if (cancelRen) {
+      const domId = cancelRen.dataset.gmCancelRename;
+      gm.renamingDomainId = null;
+      renderGoalManager(false);
+      focusDomainRenameBtn(domId);
       return;
     }
-
     const arcBtn = ev.target.closest('[data-gm-archive-domain]');
-    if (arcBtn) {
-      if (!ensureWritable() || getActiveDomains(g).length <= 1) return;
-      const domId = arcBtn.dataset.gmArchiveDomain;
-      const dom = findDomainById(g.id, domId);
-      if (!dom) return;
-      const goalId = g.id;
-      const domName = dom.name;
-      const wasActiveDom = goalId === state.activeGoalId && domId === state.activeDomainId;
-      storage.mutate(() => {
-        const tgtGoal = findGoalById(goalId);
-        const tgtDom = findDomainById(goalId, domId);
-        if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
-        tgtDom.archived = true;
-        syncActiveDomainPosture(tgtGoal);
-      }, { meta: true, goals: true, immediate: true });
-      if (wasActiveDom && timer.phase === 'focus' && timer.running) {
-        timer.statusMsg = buildActiveFocusStatus();
-        writeLiveTimer();
-      }
-      renderGoalManager(false);
-      renderDomainAndIntent();
-      renderStageChrome();
-      renderRestView();
-      renderNotesDrawer();
-      renderInsightsView();
-      showToast(`Archived domain "${domName}".`);
-    }
+    if (arcBtn) archiveDomain(g.id, arcBtn.dataset.gmArchiveDomain);
   });
 
   byId('gm-domain-list').addEventListener('keydown', (ev) => {
@@ -617,24 +461,8 @@ function wireGoalManagerEvents() {
 
   onClick('gm-archived-domains', (ev) => {
     const resBtn = ev.target.closest('[data-gm-restore-domain]');
-    if (!resBtn || !ensureWritable()) return;
-    const g = findGoalById(gm.selectedGoalId);
-    const domId = resBtn.dataset.gmRestoreDomain;
-    const dom = g ? findDomainById(g.id, domId) : null;
-    if (!dom) return;
-    const goalId = g.id;
-    const domName = dom.name;
-    storage.mutate(() => {
-      const tgtDom = findDomainById(goalId, domId);
-      if (tgtDom) tgtDom.archived = false;
-    }, { meta: false, goals: true, immediate: true });
-    renderGoalManager(false);
-    renderDomainAndIntent();
-    renderNotesDrawer();
-    renderInsightsView();
-    showToast(`Restored domain "${domName}".`);
+    if (resBtn) restoreDomain(gm.selectedGoalId, resBtn.dataset.gmRestoreDomain);
   });
-
 }
 
 function bindDurationInput(id, min, max, isFocus) {
@@ -652,32 +480,38 @@ function bindDurationInput(id, min, max, isFocus) {
 }
 
 function wireStageAndTimerEvents() {
-  // Stage bar & in-situ view switching
-  onClick('tab-focus', returnToFocusView);
+  // Stage bar & lifecycle phase controls
   onClick('btn-back-to-focus', returnToFocusView);
-  onClick('tab-rest', () => {
-    if (timer.phase !== 'rest') switchPhase('rest', { rotateRest: true, autoStart: false, statusMsg: 'Screen-free rest ready.' });
-  });
+  onClick('btn-take-rest', takeStandaloneRest);
   onClick('btn-toggle-intervals', () => {
-    timer.intervalsOpen = !timer.intervalsOpen;
+    viewUi.intervalsOpen = !viewUi.intervalsOpen;
     renderDurations();
   });
-  onClick('btn-rest-menu', openRestMenuModal);
-  onClick('btn-close-rest-menu', () => closeModal('rest-menu-modal'));
   onClick('btn-focus-mode', () => setFocusMode(!viewUi.focusMode));
+  for (const id of ['focus-hero-canvas', 'rest-clock-bar']) {
+    byId(id).addEventListener('animationend', (ev) => {
+      if (ev.target === ev.currentTarget && ev.animationName === 'stage-morph-hero') {
+        ev.currentTarget.classList.remove('is-morphing');
+      }
+    });
+  }
 
   // Focus & Rest timer controls
   onClick('btn-start-pause', toggleTimer);
+  onClick('btn-focus-done', handleFocusDoneClick);
   onClick('btn-rest-start-pause', toggleTimer);
-  onClick('btn-reset', resetTimer);
-  onClick('btn-rest-reset', resetTimer);
+  onClick('btn-rest-done', finishCurrentPhase);
+  onClick('btn-reset', () => resetTimer());
+  onClick('btn-rest-reset', () => resetTimer());
 
   onClick('btn-nudge-minus', () => stepFocus(-1));
   onClick('btn-nudge-plus', () => stepFocus(1));
+  onClick('btn-rest-nudge-minus', () => stepRest(-1));
+  onClick('btn-rest-nudge-plus', () => stepRest(1));
   onClick('btn-focus-dec', () => stepFocus(-1));
   onClick('btn-focus-inc', () => stepFocus(1));
-  onClick('btn-rest-dec', () => setDurations(state.focusMin, state.restMin - 1));
-  onClick('btn-rest-inc', () => setDurations(state.focusMin, state.restMin + 1));
+  onClick('btn-rest-dec', () => stepRest(-1));
+  onClick('btn-rest-inc', () => stepRest(1));
   bindDurationInput('input-focus-min', 1, 180, true);
   bindDurationInput('input-rest-min', 1, 60, false);
 
@@ -685,45 +519,33 @@ function wireStageAndTimerEvents() {
     const btn = ev.target.closest('[data-preset-focus]');
     if (btn) setDurations(Number(btn.dataset.presetFocus), Number(btn.dataset.presetRest));
   });
+  onClick('btn-end-overtime', () => setTimerEndBehavior('overtime'));
+  onClick('btn-end-auto', () => setTimerEndBehavior('auto'));
   byId('chk-auto-rest').addEventListener('change', (ev) => {
     const checked = ev.target.checked;
-    storage.mutate(() => { state.autoRest = checked; }, { meta: true });
+    if (!storage.mutate(() => { state.autoRest = checked; }, { meta: true })) {
+      ev.target.checked = state.autoRest;
+    }
   });
 
-  // Rest activities & optional 1-5 rating
+  // Rest rituals & optional 1-5 rating
   onClick('rest-rating-pills', (ev) => {
     const btn = ev.target.closest('[data-rest-rating]');
-    if (btn) setSessionRating(0, Number(btn.dataset.restRating));
+    if (btn) setSessionRating(0, Number(btn.dataset.restRating), getRestRatingDayKey());
   });
-  onClick('btn-rest-takeaway-save', saveRestTakeaway);
-  byId('input-rest-takeaway').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); saveRestTakeaway(); ev.target.blur(); }
-  });
-  onClick('btn-rest-open-note', () => openNotesDrawer('domain'));
-  const selectRestActivity = (next) => {
-    timer.selectedRestIdx = next;
-    timer.restDone = false;
-    storage.mutate(() => { state.lastRestIdx = next; }, { meta: true });
+  onClick('btn-toggle-rest-list', () => {
+    viewUi.restListOpen = !viewUi.restListOpen;
     renderRestView();
-  };
-  onClick('btn-shuffle-rest', () => selectRestActivity(pickNextRestIdx(timer.selectedRestIdx)));
-  onClick('btn-rest-menu-shuffle', () => selectRestActivity(pickNextRestIdx(timer.selectedRestIdx)));
-  byId('chk-rest-done').addEventListener('change', (ev) => {
-    timer.restDone = ev.target.checked;
-    byId('rest-featured-box').classList.toggle('is-done', timer.restDone);
   });
+  onClick('btn-shuffle-rest', shuffleRestActivity);
+  onClick('btn-stage-edit-rituals', () => openSettingsModal('prefs', '#settings-ritual-add-title'));
+  byId('chk-rest-done').addEventListener('change', (ev) => setRestActivityDone(ev.target.checked));
   onClick('rest-options-list', (ev) => {
     const opt = ev.target.closest('[data-rest-idx]');
-    if (opt) selectRestActivity(clampInt(opt.dataset.restIdx, 0, REST_ACTIVITIES.length - 1, 0));
-  });
-  onClick('rest-menu-options-list', (ev) => {
-    const opt = ev.target.closest('[data-rest-idx]');
     if (!opt) return;
-    const nextIdx = clampInt(opt.dataset.restIdx, 0, REST_ACTIVITIES.length - 1, 0);
-    selectRestActivity(nextIdx);
-    closeModal('rest-menu-modal');
-    const { restTitle } = getRestCopyHelpers();
-    showToast(`Next rest set: ${restTitle(REST_ACTIVITIES[nextIdx] || REST_ACTIVITIES[0])}.`);
+    const maxIdx = Math.max(0, getRestActivities(state).length - 1);
+    viewUi.restListOpen = false;
+    selectRestActivity(clampInt(opt.dataset.restIdx, 0, maxIdx, 0));
   });
 
   // Focus Domain, Block Intent & Posture
@@ -735,12 +557,8 @@ function wireStageAndTimerEvents() {
   const intentInp = byId('input-intent');
   intentInp.addEventListener('input', (ev) => {
     const val = ev.target.value.slice(0, 100);
-    storage.mutate(() => { state.intentText = val; }, { meta: true });
-    if (timer.phase === 'focus' && timer.running && !timer.isRecoverySprint) {
-      timer.statusMsg = buildActiveFocusStatus();
-      byId('status-line').textContent = timer.statusMsg;
-    }
-    if (timer.running) writeLiveTimer();
+    if (!storage.mutate(() => { state.intentText = val; }, { meta: true })) return;
+    syncActiveFocusContext(true);
   });
   intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
   byId('input-recovery-intent').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
@@ -773,9 +591,10 @@ function wireGuardrailsAndLogEvents() {
     const key = getActiveDateKey();
     const id = cb.dataset.frictionId;
     const checked = cb.checked;
-    storage.mutate(() => { ensureDay(state, key).friction[id] = checked; }, { meta: false, dayKey: key, immediate: true });
-    const day = getDayReadOnly(state, key);
-    if (checked && getFrictionRules(state).every((r) => Boolean(day.friction[r.id]))) viewUi.frictionExpanded = false;
+    if (storage.mutate(() => { ensureDay(state, key).friction[id] = checked; }, { meta: false, dayKey: key, immediate: true })) {
+      const day = getDayReadOnly(state, key);
+      if (checked && getFrictionRules(state).every((r) => Boolean(day.friction[r.id]))) viewUi.frictionExpanded = false;
+    }
     renderGuardrails();
   });
 
@@ -787,17 +606,19 @@ function wireGuardrailsAndLogEvents() {
   onClick('btn-toggle-nap', () => {
     const key = getActiveDateKey();
     const next = !getDayReadOnly(state, key).napFree;
-    storage.mutate(() => { ensureDay(state, key).napFree = next; }, { meta: false, dayKey: key, immediate: true });
+    if (!storage.mutate(() => { ensureDay(state, key).napFree = next; }, { meta: false, dayKey: key, immediate: true })) return;
     renderGuardrails();
     renderLedger();
   });
 
   onClick('btn-toggle-groggy', () => {
     const card = byId('groggy-rescue');
+    const btn = byId('btn-toggle-groggy');
     const hidden = !card.hidden;
     card.hidden = hidden;
-    byId('groggy-label').textContent = hidden ? getVoiceCopy(state.voice).drowsyShow : 'Hide';
-    byId('btn-toggle-groggy').setAttribute('aria-expanded', String(!hidden));
+    byId('groggy-label').textContent = hidden ? `${getVoiceCopy(state.voice).drowsyShow} ▾` : 'Hide ▴';
+    btn.classList.toggle('is-open', !hidden);
+    btn.setAttribute('aria-expanded', String(!hidden));
   });
 
   // Today's Session Log: Manual Quick-Log, inline 1-5 rating, 2-tap remove & 1-line Day Review
@@ -895,8 +716,11 @@ function wireGuardrailsAndLogEvents() {
     const prev = state.days[key]?.review || '';
     if (prev === val && !(immediate && reviewDirty)) return;
     reviewDirty = !immediate;
-    storage.mutate(() => { ensureDay(state, key).review = val; }, { meta: false, dayKey: key, immediate });
     byId('day-review-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
+    if (!storage.mutate(() => { ensureDay(state, key).review = val; }, { meta: false, dayKey: key, immediate })) {
+      reviewDirty = false;
+      byId('day-review-status').textContent = prev ? 'Saved' : '';
+    }
   };
   dayRevInp.addEventListener('focus', () => { reviewDateKey = getActiveDateKey(); });
   dayRevInp.addEventListener('input', () => saveDayReview(false));
@@ -912,8 +736,8 @@ function wireSettingsAndBackupEvents() {
   onClick('btn-open-settings', () => openSettingsModal('prefs'));
   onClick('btn-open-guide', () => openSettingsModal('guide'));
   onClick('btn-close-settings', () => closeModal('settings-modal'));
-  onClick('tab-settings-prefs', () => { settingsUi.tab = 'prefs'; settingsUi.editingRuleId = null; renderSettingsModal(); });
-  onClick('tab-settings-guide', () => { settingsUi.tab = 'guide'; settingsUi.editingRuleId = null; renderSettingsModal(); });
+  onClick('tab-settings-prefs', () => { settingsUi.tab = 'prefs'; settingsUi.editingRuleId = null; settingsUi.editingRestId = null; renderSettingsModal(); });
+  onClick('tab-settings-guide', () => { settingsUi.tab = 'guide'; settingsUi.editingRuleId = null; settingsUi.editingRestId = null; renderSettingsModal(); });
   onClick('btn-voice-calm', () => setAppVoice('calm'));
   onClick('btn-voice-direct', () => setAppVoice('direct'));
   onClick('btn-rail-auto', () => setRailState('auto'));
@@ -922,103 +746,82 @@ function wireSettingsAndBackupEvents() {
   byId('chk-mod-posture').addEventListener('change', (ev) => setRailModule('posture', ev.target.checked));
   byId('chk-mod-cues').addEventListener('change', (ev) => setRailModule('cues', ev.target.checked));
   byId('chk-mod-sleep').addEventListener('change', (ev) => setRailModule('sleep', ev.target.checked));
+  byId('chk-rest-rating-prompt').addEventListener('change', (ev) => setRestRatingPrompt(ev.target.checked));
+  onClick('btn-text-scale-dec', () => stepTextScale(-1));
+  onClick('btn-text-scale-reset', () => setTextScale(100));
+  onClick('btn-text-scale-inc', () => stepTextScale(1));
+  byId('settings-craft-list').addEventListener('change', (ev) => {
+    const inp = ev.target.closest('[data-craft-key]');
+    if (inp) setDesignCraft(inp.dataset.craftKey, inp.checked);
+  });
+  onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
+  onClick('btn-toggle-settings-cues', () => toggleSettingsAccordion('cues'));
+  onClick('btn-rituals-reset-default', resetRestActivitiesToDefault);
+  onClick('btn-rituals-add', addRestRitualFromSettings);
+  for (const id of ['settings-ritual-add-title', 'settings-ritual-add-desc']) {
+    byId(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addRestRitualFromSettings(); } });
+  }
+  byId('settings-rituals-list').addEventListener('click', (ev) => {
+    const editBtn = ev.target.closest('[data-ritual-edit]');
+    if (editBtn) { startSettingsRowEdit('editingRestId', editBtn.dataset.ritualEdit, 'settings-rituals-list', 'data-ritual-title-input'); return; }
+    const saveBtn = ev.target.closest('[data-ritual-save]');
+    if (saveBtn) { saveRestRitualEdit(saveBtn.dataset.ritualSave); return; }
+    const cancelBtn = ev.target.closest('[data-ritual-cancel]');
+    if (cancelBtn) { cancelSettingsRowEdit('editingRestId', cancelBtn.dataset.ritualCancel, 'settings-rituals-list', 'data-ritual-edit'); return; }
+    const moveBtn = ev.target.closest('[data-ritual-move]');
+    if (moveBtn) {
+      const id = moveBtn.dataset.ritualMove;
+      const dir = Number(moveBtn.dataset.ritualDir);
+      if (mutateRestActivities((list) => swapListItem(list, id, dir))) {
+        focusMovedRowControl('settings-rituals-list', 'data-ritual-move', 'data-ritual-dir', 'data-ritual-edit', id, dir);
+      }
+      return;
+    }
+    const delBtn = ev.target.closest('[data-ritual-del]');
+    if (delBtn) deleteSettingsRowAndFocus(delBtn.dataset.ritualDel, () => getRestActivities(state), deleteRestActivity, 'settings-rituals-list', 'data-ritual-edit', 'settings-ritual-add-title');
+  });
+  byId('settings-rituals-list').addEventListener('keydown', (ev) => {
+    const tInp = ev.target.closest('[data-ritual-title-input]');
+    const dInp = ev.target.closest('[data-ritual-desc-input]');
+    if (!tInp && !dInp) return;
+    const id = tInp ? tInp.dataset.ritualTitleInput : dInp.dataset.ritualDescInput;
+    if (ev.key === 'Enter') { ev.preventDefault(); saveRestRitualEdit(id); }
+    else if (ev.key === 'Escape') { ev.stopPropagation(); cancelSettingsRowEdit('editingRestId', id, 'settings-rituals-list', 'data-ritual-edit'); }
+  });
+
   onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
   onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
   onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
   onClick('btn-settings-import-file', () => triggerBackupImportFile(true));
   onClick('btn-settings-paste-json', () => openPasteBackupModal(true));
-
-  const focusCueEditBtn = (id) => {
-    byId('settings-cues-list').querySelector(`[data-cue-edit="${id}"]`)?.focus();
-  };
-
-  const addCueItem = () => {
-    const inp = byId('settings-cue-add-input');
-    const text = inp.value.trim().slice(0, 96);
-    if (!text) { showToast('Enter a checklist cue first.'); inp.focus(); return; }
-    if (getFrictionRules(state).length >= MAX_FRICTION_RULES) { showToast(`Limit of ${MAX_FRICTION_RULES} cues reached.`); return; }
-    if (mutateFrictionRules((list) => [...list, { id: makeId('cue'), text }], 'Added checklist item.')) inp.value = '';
-  };
-  onClick('btn-cues-add', addCueItem);
+  onClick('btn-cues-add', addCueItemFromSettings);
   byId('settings-cue-add-input').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); addCueItem(); }
+    if (ev.key === 'Enter') { ev.preventDefault(); addCueItemFromSettings(); }
   });
-
-  const saveCueEdit = (id) => {
-    const inp = byId('settings-cues-list').querySelector(`[data-cue-input="${id}"]`);
-    const nextText = inp ? inp.value.trim().slice(0, 96) : '';
-    settingsUi.editingRuleId = null;
-    if (!nextText) {
-      renderSettingsModal();
-      focusCueEditBtn(id);
-      showToast('Checklist text cannot be empty.');
-      return;
-    }
-    if (!mutateFrictionRules((list) => list.map((r) => (r.id === id ? { ...r, text: nextText } : r)), 'Updated checklist item.')) {
-      renderSettingsModal();
-    }
-    focusCueEditBtn(id);
-  };
-
   byId('settings-cues-list').addEventListener('click', (ev) => {
     const editBtn = ev.target.closest('[data-cue-edit]');
-    if (editBtn) {
-      settingsUi.editingRuleId = editBtn.dataset.cueEdit;
-      renderSettingsModal();
-      const inp = byId('settings-cues-list').querySelector(`[data-cue-input="${settingsUi.editingRuleId}"]`);
-      if (inp) { inp.focus(); inp.select(); }
-      return;
-    }
+    if (editBtn) { startSettingsRowEdit('editingRuleId', editBtn.dataset.cueEdit, 'settings-cues-list', 'data-cue-input'); return; }
     const saveBtn = ev.target.closest('[data-cue-save]');
     if (saveBtn) { saveCueEdit(saveBtn.dataset.cueSave); return; }
-
+    const cancelBtn = ev.target.closest('[data-cue-cancel]');
+    if (cancelBtn) { cancelSettingsRowEdit('editingRuleId', cancelBtn.dataset.cueCancel, 'settings-cues-list', 'data-cue-edit'); return; }
     const moveBtn = ev.target.closest('[data-cue-move]');
     if (moveBtn) {
       const id = moveBtn.dataset.cueMove;
       const dir = Number(moveBtn.dataset.cueDir);
-      const moved = mutateFrictionRules((list) => {
-        const i = list.findIndex((r) => r.id === id);
-        const j = i + dir;
-        if (i < 0 || j < 0 || j >= list.length) return list;
-        const copy = list.slice();
-        [copy[i], copy[j]] = [copy[j], copy[i]];
-        return copy;
-      });
-      if (moved) {
-        const listEl = byId('settings-cues-list');
-        const sameBtn = listEl.querySelector(`[data-cue-move="${id}"][data-cue-dir="${dir}"]`);
-        const oppBtn = listEl.querySelector(`[data-cue-move="${id}"][data-cue-dir="${-dir}"]`);
-        const tgt = (sameBtn && !sameBtn.disabled) ? sameBtn : ((oppBtn && !oppBtn.disabled) ? oppBtn : null);
-        if (tgt) tgt.focus();
-        else focusCueEditBtn(id);
+      if (mutateFrictionRules((list) => swapListItem(list, id, dir))) {
+        focusMovedRowControl('settings-cues-list', 'data-cue-move', 'data-cue-dir', 'data-cue-edit', id, dir);
       }
       return;
     }
-
     const delBtn = ev.target.closest('[data-cue-del]');
-    if (delBtn) {
-      const id = delBtn.dataset.cueDel;
-      const prevRules = getFrictionRules(state);
-      const delIdx = prevRules.findIndex((r) => r.id === id);
-      if (deleteFrictionRule(id)) {
-        const nextRules = getFrictionRules(state);
-        const nextRow = nextRules[Math.min(Math.max(0, delIdx), nextRules.length - 1)];
-        if (nextRow) focusCueEditBtn(nextRow.id);
-        else byId('settings-cue-add-input').focus();
-      }
-    }
+    if (delBtn) deleteSettingsRowAndFocus(delBtn.dataset.cueDel, () => getFrictionRules(state), deleteFrictionRule, 'settings-cues-list', 'data-cue-edit', 'settings-cue-add-input');
   });
   byId('settings-cues-list').addEventListener('keydown', (ev) => {
     const inp = ev.target.closest('[data-cue-input]');
     if (!inp) return;
     if (ev.key === 'Enter') { ev.preventDefault(); saveCueEdit(inp.dataset.cueInput); }
-    else if (ev.key === 'Escape') {
-      ev.stopPropagation();
-      const id = inp.dataset.cueInput;
-      settingsUi.editingRuleId = null;
-      renderSettingsModal();
-      focusCueEditBtn(id);
-    }
+    else if (ev.key === 'Escape') { ev.stopPropagation(); cancelSettingsRowEdit('editingRuleId', inp.dataset.cueInput, 'settings-cues-list', 'data-cue-edit'); }
   });
 
   // Recovery modal, CSV & JSON Backup (File + Clipboard)
@@ -1086,8 +889,9 @@ function wireGlobalLifecycleEvents() {
         resetNotesSearch(); renderNotesSearch(); byId('notes-textarea').focus();
       } else if (openModalEl) closeModal(openModalEl.id);
       else if (viewUi.activeView === 'insights') setWorkspaceView('focus');
-      else if (timer.intervalsOpen) { timer.intervalsOpen = false; renderDurations(); }
+      else if (viewUi.intervalsOpen) { viewUi.intervalsOpen = false; renderDurations(); }
       else if (viewUi.weekdayFloorsOpen) { viewUi.weekdayFloorsOpen = false; renderFloorAndStats(); }
+      else if (viewUi.restListOpen) { viewUi.restListOpen = false; renderRestView(); }
       else if (viewUi.focusMode) setFocusMode(false);
       return;
     }
@@ -1104,14 +908,31 @@ function wireGlobalLifecycleEvents() {
       if (tag === 'BUTTON' || tag === 'A') return;
       ev.preventDefault();
       toggleTimer();
+    } else if (ev.key === 'd' || ev.key === 'D') {
+      if (timer.phase === 'focus') {
+        if (isTimerIdle()) return;
+        ev.preventDefault();
+        const evRes = evaluateFocusFinish();
+        if (!evRes.canLog) {
+          const minSec = evRes.minLogSec;
+          const minLbl = minSec % 60 === 0
+            ? `${minSec / 60}m`
+            : `${Math.floor(minSec / 60)}m ${minSec % 60}s`;
+          const ratioNote = minSec > TIMER_MIN_LOG_SEC ? ` (${Math.round(TIMER_MIN_RATIO * 100)}%)` : '';
+          showToast(`Focus at least ${minLbl}${ratioNote} before marking Done.`);
+          return;
+        }
+        handleFocusDoneClick();
+      } else {
+        ev.preventDefault();
+        if (isTimerIdle()) returnToFocusView();
+        else finishCurrentPhase();
+      }
     } else if (ev.key === 'f' || ev.key === 'F') {
       ev.preventDefault();
       setFocusMode(!viewUi.focusMode);
-    } else if (ev.key === 'u' || ev.key === 'U') {
-      ev.preventDefault();
-      openRecoveryModal();
     } else if (ev.key === 'r' || ev.key === 'R') {
-      if (isTimerIdle() && !timer.isRecoverySprint) return;
+      if ((isTimerIdle() && !isRecoveryMode()) || isTimerOvertime()) return;
       ev.preventDefault();
       resetTimer();
     }
@@ -1121,20 +942,20 @@ function wireGlobalLifecycleEvents() {
     if (document.hidden) {
       stopCalendarGuard();
       releaseWakeLock();
-      if (timer.running) writeLiveTimer();
+      if (isTimerRunning()) writeLiveTimer();
       storage.flushEmergencySync();
     } else {
       startCalendarGuard();
       checkMidnightRollover();
       tickTimer();
-      if (timer.running) void acquireWakeLock();
+      if (isTimerRunning()) void acquireWakeLock();
       else if (remoteSyncPending) void maybeApplyRemoteSync();
     }
   });
 
   window.addEventListener('pagehide', () => {
     releaseWakeLock();
-    if (timer.running) writeLiveTimer();
+    if (isTimerRunning()) writeLiveTimer();
     storage.flushEmergencySync();
   });
 }

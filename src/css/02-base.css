@@ -3,19 +3,24 @@
 html.grayscale-mode { filter: grayscale(100%); }
 *, *::before, *::after { box-sizing: border-box; }
 
+html[data-text-scale="90"] { font-size: 90%; }
+html[data-text-scale="95"] { font-size: 95%; }
+html[data-text-scale="110"] { font-size: 110%; }
+html[data-text-scale="120"] { font-size: 120%; }
+
 html, body {
   margin: 0;
   min-height: 100%;
   min-height: 100dvh;
   background-color: var(--paper);
   color: var(--ink);
-  font: 14px/1.48 var(--sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: none;
   transition: background-color 180ms ease, color 180ms ease;
 }
+body { font: 0.875rem/1.48 var(--sans); }
 body.modal-open { overflow: hidden; }
 ::selection { background: var(--sage-soft); color: var(--ink); }
 
@@ -31,13 +36,22 @@ button {
   font-weight: 500;
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 60ms ease;
 }
-button:active { transform: translateY(1px); }
+button:active:not(:disabled) { transform: translateY(1px) scale(0.985); }
 button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; margin: 0; cursor: pointer; flex-shrink: 0; }
+input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .clock-readout.is-ticking .clock-colon { animation: none !important; opacity: 0.72; }
+  html.fx-atmosphere .focus-hero::before,
+  html.fx-atmosphere .progress-head,
+  .focus-hero.is-morphing,
+  .focus-hero.is-morphing + .focus-setup-tray,
+  .focus-hero.is-morphing + .rest-ritual-tray,
+  .floor-block.is-igniting::after { animation: none !important; }
 }
 
 /* Composable layout, spacing & typography primitives */
@@ -52,40 +66,38 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
 .gap-lg { gap: 14px; }
 .center { justify-content: center; }
 .align-start { align-items: flex-start; }
-.align-base { align-items: baseline; }
 .flex-1 { flex: 1; }
 .min-w-0 { min-width: 0; }
-.goal-name, .goal-status, .phase-label-text, .status-line, .log-task, .gm-domain-name, .ins-bar-label, .stale-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-name, .goal-status, .phase-label-text, .rest-row-title, .log-task, .ins-bar-label, .stale-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-scroll, .gm-rail { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding: 3px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .chip-scroll::-webkit-scrollbar, .gm-rail::-webkit-scrollbar { display: none; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .txt-sage { color: var(--sage-ink); }
 .txt-track { color: var(--track-ink); }
-.txt-xs { font-size: 11px; }
-.txt-sm { font-size: 12px; }
-.txt-md { font-size: 13px; }
+.txt-xs { font-size: 0.6875rem; }
+.txt-sm { font-size: 0.75rem; }
+.txt-md { font-size: 0.8125rem; }
 .fw-600 { font-weight: 600; }
 .m-0 { margin: 0; }
 .icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
-.kicker { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 20px; box-shadow: var(--sh-xs); }
+.kicker { margin: 0; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 20px; box-shadow: var(--card-depth); }
 
 /* Shared interactive field focus & quiet subtext */
 .date-input:focus, .text-field:focus, .notes-select:focus, .notes-editor:focus { background: var(--surface); border-color: var(--sage); }
-.goal-sub, .duration-foot, .floor-sub, .ins-stat-sub, .insp-head-meta { font-size: 11.5px; color: var(--muted); }
+.goal-sub, .duration-foot, .floor-sub, .ins-stat-sub, .insp-head-meta { font-size: 0.71875rem; color: var(--muted); }
 
 /* Button variants */
-.btn-sm { padding: 5px 10px; font-size: 12px; }
-.btn-xs { padding: 3px 8px; font-size: 11px; }
-.btn-sage { background: var(--sage); border-color: var(--sage); color: var(--on-accent); }
-.btn-sage-soft { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
-.btn-ink { background: var(--btn-ink-bg); border-color: var(--btn-ink-bg); color: var(--btn-ink-text); }
-.btn-terra { background: var(--terra); border-color: var(--terra); color: var(--on-accent); }
+.btn-sm { padding: 5px 10px; font-size: 0.75rem; }
+.btn-xs { padding: 3px 8px; font-size: 0.6875rem; }
+.btn-sage { background: var(--sage); border-color: var(--sage); color: var(--on-accent); box-shadow: var(--cta-depth); }
+.btn-ink { background: var(--btn-ink-bg); border-color: var(--btn-ink-bg); color: var(--btn-ink-text); box-shadow: var(--cta-depth); }
+.btn-terra { background: var(--terra); border-color: var(--terra); color: var(--on-accent); box-shadow: var(--cta-depth); }
 .btn-terra-soft { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
-.btn-ghost.is-on { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
-.btn-link { border: 1px solid transparent; background: transparent; padding: 3px 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; color: var(--muted); }
+.btn-sage-soft, .btn-ghost.is-on, .btn-link.is-on { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
+.btn-link { border: 1px solid transparent; background: transparent; padding: 3px 8px; border-radius: var(--r-md); font-size: 0.75rem; font-weight: 500; color: var(--muted); }
 .btn-modal-cta { padding: 10px 14px; }
 
 @media (hover: hover) {
@@ -96,7 +108,9 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
   .btn-terra:hover:not(:disabled) { background: var(--terra-hover); border-color: var(--terra-hover); }
   .btn-terra-soft:hover:not(:disabled) { background: var(--terra-soft-hover); border-color: var(--terra); }
   .btn-ghost:hover:not(:disabled), .btn-link:hover:not(:disabled), .view-tab:hover:not(:disabled), .pref-btn:hover:not(:disabled), .posture-seg-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
-  .btn-ghost.is-on:hover:not(:disabled), .pill-toggle.is-on:hover:not(:disabled), .posture-seg-btn.is-active:hover:not(:disabled), .chip.is-active:hover { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
+  .btn-ghost.is-on:hover:not(:disabled), .btn-link.is-on:hover:not(:disabled), .pill-toggle.is-on:hover:not(:disabled), .posture-seg-btn.is-active:hover:not(:disabled), .chip.is-active:hover { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
+  .rest-row:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
+  .rest-row.is-active:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: transparent; color: var(--sage-ink); }
   .live-jump-pill:hover:not(:disabled) { background: var(--sage-hover); border-color: transparent; color: var(--on-accent); }
   .live-jump-pill.is-paused:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
   .goal-card:hover { background: var(--surface); border-color: var(--sage-line); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
@@ -110,9 +124,16 @@ input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; c
   .rating-pill.is-active:hover:not(:disabled) { background: var(--sage-hover); border-color: var(--sage-hover); color: var(--on-accent); }
   .seg-tab:hover { background: var(--hover-tint); color: var(--ink); }
   .preset-btn:hover, .nudge-btn:hover { color: var(--ink); }
-  .rest-opt-btn:hover { background: var(--surface); border-color: var(--sage-line); }
-  .floor-stepper button:hover, .wf-step:hover { color: var(--ink); background: var(--paper); }
-  .checklist-item label:hover { background: var(--paper); }
+  .floor-stepper button:hover, .text-scale-stepper button:hover:not(:disabled), .wf-step:hover { color: var(--ink); background: var(--paper); }
+  .text-scale-val.is-custom:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
+  .checklist-item label:hover, .rail-mod-opt:hover { background: var(--paper); }
+  .checklist-item label:hover input[type="checkbox"]:not(:checked),
+  .rail-mod-opt:hover input[type="checkbox"]:not(:checked),
+  .check-inline:hover input[type="checkbox"]:not(:checked),
+  .done-pill:hover input[type="checkbox"]:not(:checked),
+  .reset-check:hover input[type="checkbox"]:not(:checked) { border-color: var(--sage); }
+  .settings-acc-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
+  .groggy-trigger:hover:not(:disabled) { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
   .modal-close:hover { background: var(--paper); color: var(--ink); }
   .chip:hover, .gm-tab:hover, .notes-hit-btn:hover, .ref-row:hover { color: var(--ink); background: var(--surface); }
   .cluster-btn:hover:not(:disabled) { background: var(--paper); color: var(--ink); border-color: transparent; }

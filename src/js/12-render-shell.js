@@ -1,30 +1,76 @@
 /* =========================================================================
  * 5D. SHELL, THEME SURFACE, DUAL-VOICE SYNC & ROOT RENDERER
  * ========================================================================= */
-function applyThemeSurface(theme, grayscale = false) {
+function applyThemeSurface(theme, grayscale = false, textScale = 100) {
   const dark = theme === 'dark';
   const gray = Boolean(grayscale);
-  const nextVal = `${dark ? 'dark' : 'light'}${gray ? ':gray' : ''}`;
-  if (dark) document.documentElement.setAttribute('data-theme', 'dark');
-  else document.documentElement.removeAttribute('data-theme');
-  document.documentElement.classList.toggle('grayscale-mode', gray);
+  const scale = sanitizeTextScale(textScale);
+  const nextVal = `${dark ? 'dark' : 'light'}${scale !== 100 ? `:${scale}` : ''}${gray ? ':gray' : ''}`;
+  const rootEl = document.documentElement;
+  if (dark) rootEl.setAttribute('data-theme', 'dark');
+  else rootEl.removeAttribute('data-theme');
+  rootEl.classList.toggle('grayscale-mode', gray);
+  if (scale !== 100) rootEl.setAttribute('data-text-scale', String(scale));
+  else rootEl.removeAttribute('data-text-scale');
   byId('meta-theme-color')?.setAttribute('content', dark ? '#131514' : '#F6F5F1');
   byId('meta-apple-bar')?.setAttribute('content', dark ? 'black' : 'default');
   if (lsGet(THEME_HINT_KEY) !== nextVal) lsSet(THEME_HINT_KEY, nextVal);
 }
 
+let activeViewTransition = false;
+function canUseViewTransition() {
+  if (activeViewTransition || document.hidden || document.body.classList.contains('modal-open')) return false;
+  if (typeof document.startViewTransition !== 'function') return false;
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  return true;
+}
+
+function runViewTransition(updateFn, vtType = '') {
+  if (!canUseViewTransition()) {
+    updateFn(false);
+    return false;
+  }
+  const rootEl = document.documentElement;
+  if (vtType) rootEl.dataset.vt = vtType;
+  activeViewTransition = true;
+  let vt;
+  try {
+    vt = document.startViewTransition(() => { updateFn(true); });
+  } catch (_err) {
+    activeViewTransition = false;
+    if (vtType && rootEl.dataset.vt === vtType) delete rootEl.dataset.vt;
+    updateFn(false);
+    return false;
+  }
+  const cleanup = () => {
+    activeViewTransition = false;
+    if (vtType && rootEl.dataset.vt === vtType) delete rootEl.dataset.vt;
+  };
+  Promise.resolve(vt?.finished).then(cleanup, cleanup);
+  return true;
+}
+
 function setWorkspaceView(nextView) {
   const v = nextView === 'insights' ? 'insights' : 'focus';
+  const changed = viewUi.activeView !== v;
   viewUi.activeView = v;
   const isIns = v === 'insights';
   if (isIns && viewUi.focusMode) viewUi.focusMode = false;
-  byId('main-view-focus').hidden = isIns;
-  byId('main-view-insights').hidden = !isIns;
-  setActiveTab('nav-tab-focus', !isIns);
-  setActiveTab('nav-tab-insights', isIns);
-  renderFocusMode();
-  if (isIns) renderInsightsView();
-  renderClockTick();
+  const applyDom = () => {
+    if (isIns) {
+      byId('focus-hero-canvas').classList.remove('is-morphing');
+      byId('rest-clock-bar').classList.remove('is-morphing');
+    }
+    byId('main-view-focus').hidden = isIns;
+    byId('main-view-insights').hidden = !isIns;
+    setActiveTab('nav-tab-focus', !isIns);
+    setActiveTab('nav-tab-insights', isIns);
+    renderFocusMode();
+    if (isIns) renderInsightsView();
+    renderClockTick();
+  };
+  if (changed) runViewTransition(applyDom, 'view');
+  else applyDom();
 }
 
 function syncToggleBtn(id, active, label) {
@@ -35,9 +81,15 @@ function syncToggleBtn(id, active, label) {
   btn.classList.toggle('is-on', active);
 }
 
+function applyDesignCraft(s = state) {
+  const craft = getDesignCraft(s);
+  const rootEl = document.documentElement;
+  for (const k of DESIGN_CRAFT_KEYS) rootEl.classList.toggle(DESIGN_CRAFT_CLASSES[k], craft[k]);
+}
+
 function renderHeaderControls() {
   const dark = state.theme === 'dark';
-  applyThemeSurface(state.theme, state.grayscale);
+  applyThemeSurface(state.theme, state.grayscale, state.textScale);
   syncToggleBtn('btn-theme', dark, dark ? 'Theme: Night (switch to Day)' : 'Theme: Day (switch to Night)');
   byId('icon-theme-day').hidden = dark;
   byId('icon-theme-night').hidden = !dark;
@@ -51,7 +103,6 @@ function renderHeaderControls() {
 
 const VOICE_DOM_BINDINGS = [
   ['rail-title', (vc) => vc.railTitle],
-  ['rail-sub', (vc) => vc.railSub],
   ['btn-open-recovery', (vc) => vc.railRecoveryTitle, 'title'],
   ['lbl-recovery-full', (vc) => vc.railRecoveryFull],
   ['posture-sec-title', (vc) => vc.postureTitle],
@@ -67,7 +118,6 @@ const VOICE_DOM_BINDINGS = [
   ['cues-card-title', (vc) => vc.cuesTitle],
   ['cues-card-sub', (vc) => vc.cuesSub],
   ['sleep-card-title', (vc) => vc.sleepTitle],
-  ['sleep-card-sub', (vc) => vc.sleepSub],
   ['groggy-btn-title', (vc) => vc.drowsyBtn],
   ['groggy-rescue-head', (vc) => vc.drowsyHead],
   ['groggy-step-1', (vc) => vc.drowsySteps[0]],
@@ -100,13 +150,7 @@ const VOICE_DOM_BINDINGS = [
 
 function renderVoiceCopy() {
   const vc = getVoiceCopy(state.voice);
-  if (timer.statusMsg === VOICE_COPY.calm.timerInit || timer.statusMsg === VOICE_COPY.direct.timerInit) {
-    timer.statusMsg = vc.timerInit;
-  } else if (timer.statusMsg === VOICE_COPY.calm.timerPaused || timer.statusMsg === VOICE_COPY.direct.timerPaused) {
-    timer.statusMsg = vc.timerPaused;
-  } else if (timer.running && timer.phase === 'focus' && timer.isRecoverySprint) {
-    timer.statusMsg = buildActiveFocusStatus();
-  }
+  syncTimerVoiceCopy();
   for (const [id, pick, target] of VOICE_DOM_BINDINGS) {
     const node = byId(id);
     const val = pick(vc);
@@ -114,13 +158,14 @@ function renderVoiceCopy() {
     else if (target) node[target] = val;
     else node.textContent = val;
   }
-  byId('groggy-label').textContent = byId('groggy-rescue').hidden ? vc.drowsyShow : 'Hide';
+  byId('groggy-label').textContent = byId('groggy-rescue').hidden ? `${vc.drowsyShow} ▾` : 'Hide ▴';
   const [s3a, s3b, s3c] = vc.drowsyStep3Parts;
   byId('groggy-step-3').replaceChildren(s3a, el('strong', null, s3b), s3c);
 }
 
 function renderAll() {
   renderVoiceCopy();
+  applyDesignCraft();
   renderHeaderControls();
   renderFocusMode();
   renderGoalStrip();

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va20 — Zero-Dependency Modular Single-File & PWA Builder
+Ekagra Patta va40 — Zero-Dependency Modular Single-File & PWA Builder
 --------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
 lexicographical order into:
-  1. dist/epva20.html  — 100% offline portable single-file HTML bundle
+  1. dist/epva40.html  — 100% offline portable single-file HTML bundle
   2. dist/pwa/        — Firebase-ready Progressive Web App bundle (index.html,
                         manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build dist/epva20.html + dist/pwa/
+  python3 build.py                   # Build dist/epva40.html + dist/pwa/
   python3 build.py --check           # Build + run full CLEER static & PWA QA suite
   python3 build.py --out path.html   # Custom single-file output path
   python3 build.py --no-pwa          # Build only the single-file HTML bundle
@@ -37,7 +37,7 @@ TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
 PWA_SRC_DIR = SRC_DIR / "pwa"
-DEFAULT_OUT = ROOT / "dist" / "epva20.html"
+DEFAULT_OUT = ROOT / "dist" / "epva40.html"
 DEFAULT_PWA_DIR = ROOT / "dist" / "pwa"
 
 STANDALONE_HEAD = (
@@ -717,6 +717,7 @@ class AuditHTMLParser(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.stack: list[str] = []
         self.ids: list[str] = []
+        self.id_attr_refs: list[tuple[str, str]] = []
         self.inline_handlers: list[tuple[str, str]] = []
         self.inline_styles: list[str] = []
         self.nested_interactive: list[tuple[str, str]] = []
@@ -731,6 +732,9 @@ class AuditHTMLParser(HTMLParser):
             kl = k.lower()
             if kl == "id" and v:
                 self.ids.append(v)
+            elif kl in ("aria-controls", "aria-labelledby", "for") and v:
+                for tok in v.split():
+                    self.id_attr_refs.append((kl, tok))
             elif kl.startswith("on"):
                 self.inline_handlers.append((tag, kl))
             elif kl == "style":
@@ -793,6 +797,11 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         seen_ids.add(dom_id)
     if dup_ids:
         errors.append(f"Duplicate DOM IDs: {dup_ids}")
+
+    # HTML aria-controls / aria-labelledby / <label for> target ID verification
+    missing_aria_refs = sorted({f"{attr}={ref}" for attr, ref in parser.id_attr_refs if ref not in seen_ids})
+    if missing_aria_refs:
+        errors.append(f"HTML ARIA/label attributes reference missing DOM IDs: {missing_aria_refs}")
 
     # DOM ID references in JS
     js_id_refs = set(re.findall(
@@ -897,8 +906,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
             errors.append(f"DEFAULT_OUT ({DEFAULT_OUT.name}) does not match APP_VERSION ({expected_out})")
         if "<title>Ekagra Patta</title>" not in html_skeleton:
             errors.append("HTML <title> must be exact <title>Ekagra Patta</title> (no version suffix on tab hover)")
-        if f"Ekagra Patta v{app_v} · Offline" not in html_skeleton:
-            errors.append(f"Footer missing expected Ekagra Patta v{app_v} · Offline")
+        if f"Personalize · Local-First · v{app_v}" not in html_skeleton:
+            errors.append(f"Settings modal missing expected version badge Personalize · Local-First · v{app_v}")
 
     # Schema version & pre-paint theme hint alignment check
     sv_m = re.search(r"const\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js_clean)
@@ -909,9 +918,10 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         if expected_theme_key not in (script_blocks[0] if script_blocks else ""):
             errors.append(f"Pre-paint theme script missing expected key {expected_theme_key}")
 
-    # Active JS functions check (comments stripped)
+    # Active JS functions & top-level arrow helpers check (comments stripped)
     fn_names = re.findall(r"^\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)\s*\(", app_js_clean, re.M)
-    dead_fns = [fn for fn in fn_names if len(re.findall(rf"\b{re.escape(fn)}\b", app_js_clean)) < 2]
+    arrow_names = re.findall(r"^  const\s+([a-zA-Z0-9_]+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>", app_js_clean, re.M)
+    dead_fns = [fn for fn in fn_names + arrow_names if len(re.findall(rf"\b{re.escape(fn)}\b", app_js_clean)) < 2]
     if dead_fns:
         errors.append(f"Potentially dead JS functions: {dead_fns}")
 
@@ -929,8 +939,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va20 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva20.html)")
+    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va40 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva40.html)")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--no-pwa", action="store_true", help="Skip building the dist/pwa/ Firebase PWA bundle")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static & PWA QA verification after build")

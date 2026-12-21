@@ -7,8 +7,8 @@ renderAll();
 initPwa();
 startCalendarGuard();
 storage.hydrate().then(async () => {
-  if (!timer.running && isTimerIdle() && !timer.isRecoverySprint) {
-    timer.selectedRestIdx = state.lastRestIdx;
+  if (!isTimerRunning() && isTimerIdle() && !isRecoveryMode()) {
+    syncIdleTimerFromState(false);
     if (!(await restoreLiveTimerIfUnowned())) syncTimerClock();
   }
   renderAll();

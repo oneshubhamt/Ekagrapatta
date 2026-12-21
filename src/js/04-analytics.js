@@ -26,7 +26,7 @@ function buildLedgerDays(s, todayIso = localDateKey()) {
       dayNum: dt.getDate(), blocks, floor,
       focusMinutes: rec ? rec.focusMinutes : 0,
       floorMet: Boolean(rec) && blocks >= floor && floor > 0,
-      hasActivity: blocks > 0,
+      hasActivity: blocks > 0 || (rec ? rec.focusMinutes > 0 : false),
       napFree: rec ? rec.napFree : (offset === 0),
       recoveryWins: rec ? rec.recoveryWins : 0
     });
@@ -66,6 +66,219 @@ function avgSessionRating(sessions) {
   return count > 0 ? Math.round((sum / count) * 10) / 10 : null;
 }
 
+function computeFloorStreaks(s, allDayKeys, todayIso) {
+  let bestStreak = 0;
+  let runStreak = 0;
+  let prevMetKey = null;
+  for (const k of allDayKeys) {
+    if (k > todayIso) break;
+    const rec = s.days[k];
+    if (!rec) continue;
+    const kFloor = getDayFloor(s, k, rec);
+    if (!(kFloor > 0 && rec.blocks >= kFloor)) continue;
+    if (prevMetKey && daysBetweenIso(prevMetKey, k) === 1) runStreak += 1;
+    else runStreak = 1;
+    if (runStreak > bestStreak) bestStreak = runStreak;
+    prevMetKey = k;
+  }
+
+  let currentStreak = 0;
+  const todayRec = s.days[todayIso];
+  const todayFloor = getDayFloor(s, todayIso, todayRec);
+  const todayMet = Boolean(todayRec && todayFloor > 0 && todayRec.blocks >= todayFloor);
+  let cursor = todayMet ? todayIso : dateKeyOffset(todayIso, -1);
+  while (true) {
+    const rec = s.days[cursor];
+    if (!rec) break;
+    const floor = getDayFloor(s, cursor, rec);
+    if (floor > 0 && rec.blocks >= floor) {
+      currentStreak += 1;
+      cursor = dateKeyOffset(cursor, -1);
+    } else {
+      break;
+    }
+  }
+  return { currentStreak, bestStreak };
+}
+
+function buildHeatmapDays(s, todayIso, heatSpan) {
+  const hSpan = heatSpan === 30 ? 30 : 90;
+  const heatmapDays = [];
+  let heatFloorsMet = 0;
+  for (let off = hSpan - 1; off >= 0; off -= 1) {
+    const key = dateKeyOffset(todayIso, -off);
+    const dt = parseIsoDate(key);
+    const rec = s.days[key] || null;
+    const blocks = rec ? (rec.blocks || 0) : 0;
+    const floor = getDayFloor(s, key, rec);
+    const minutes = rec ? (rec.focusMinutes || 0) : 0;
+    const floorMet = Boolean(rec && floor > 0 && blocks >= floor);
+    if (floorMet) heatFloorsMet += 1;
+    let level = 0;
+    if (blocks > 0) {
+      if (blocks > floor && floor > 0) level = 4;
+      else if (floorMet) level = 3;
+      else if (blocks * 2 >= floor) level = 2;
+      else level = 1;
+    } else if (minutes > 0) {
+      level = 1;
+    }
+    heatmapDays.push({
+      key,
+      dow: (dt.getDay() + 6) % 7, // 0=Mon .. 6=Sun
+      monthShort: dt.toLocaleDateString(undefined, { month: 'short' }),
+      dayNum: dt.getDate(),
+      isToday: off === 0,
+      blocks,
+      floor,
+      minutes,
+      floorMet,
+      level,
+      napFree: rec ? rec.napFree !== false : null,
+      recoveryWins: rec ? (rec.recoveryWins || 0) : 0,
+      avgRating: avgSessionRating(rec?.sessions),
+      review: rec ? (rec.review || '') : ''
+    });
+  }
+  return { hSpan, heatmapDays, heatFloorsMet };
+}
+
+function buildWeeklyBaseline(s, todayIso) {
+  const last14Days = [];
+  const thisWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0 };
+  const prevWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0 };
+
+  for (let off = 13; off >= 0; off -= 1) {
+    const key = dateKeyOffset(todayIso, -off);
+    const dt = parseIsoDate(key);
+    const rec = s.days[key] || null;
+    const blocks = rec ? (rec.blocks || 0) : 0;
+    const minutes = rec ? (rec.focusMinutes || 0) : 0;
+    const floor = getDayFloor(s, key, rec);
+    const floorMet = Boolean(rec && floor > 0 && blocks >= floor);
+    const hasFocus = minutes > 0 || blocks > 0;
+
+    last14Days.push({
+      key,
+      dowShort: dt ? dt.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2) : '',
+      monthShort: dt ? dt.toLocaleDateString(undefined, { month: 'short' }) : '',
+      dayNum: dt ? dt.getDate() : 0,
+      isToday: off === 0,
+      blocks,
+      minutes,
+      floor,
+      floorMet
+    });
+
+    const targetWk = off <= 6 ? thisWeek : prevWeek;
+    targetWk.minutes += minutes;
+    targetWk.blocks += blocks;
+    if (floorMet) targetWk.floorsMet += 1;
+    if (hasFocus) targetWk.activeDays += 1;
+  }
+
+  const deltaMinutes = thisWeek.minutes - prevWeek.minutes;
+  const deltaFloors = thisWeek.floorsMet - prevWeek.floorsMet;
+  const weeklyRecap = { thisWeek, prevWeek, deltaMinutes, deltaFloors };
+
+  const active14Mins = last14Days.filter((d) => d.minutes > 0).map((d) => d.minutes).sort((a, b) => a - b);
+  let usualBand = { ready: false, sampleDays: active14Mins.length, p25: null, p50: null, p75: null, weekAvgMin: 0, status: 'building' };
+  if (active14Mins.length >= 3) {
+    const p25 = Math.round(computePercentile(active14Mins, 0.25));
+    const p50 = Math.round(computePercentile(active14Mins, 0.50));
+    const p75 = Math.round(computePercentile(active14Mins, 0.75));
+    const weekAvgMin = thisWeek.activeDays > 0 ? Math.round(thisWeek.minutes / thisWeek.activeDays) : 0;
+    const status = thisWeek.activeDays === 0
+      ? 'idle'
+      : (weekAvgMin > p75 ? 'above' : (weekAvgMin < p25 ? 'below' : 'inside'));
+    usualBand = { ready: true, sampleDays: active14Mins.length, p25, p50, p75, weekAvgMin, status };
+  }
+  return { last14Days, weeklyRecap, usualBand };
+}
+
+function buildDomainStaleness(s, allDayKeys, todayIso, activeGoal) {
+  const lastTouchedByDomain = new Map();
+  for (const k of allDayKeys) {
+    if (k > todayIso) continue;
+    const sessions = Array.isArray(s.days[k]?.sessions) ? s.days[k].sessions : [];
+    for (const sess of sessions) {
+      if (sess.domainId) lastTouchedByDomain.set(sess.domainId, k);
+    }
+  }
+  return getActiveDomains(activeGoal).map((d) => {
+    const lastKey = lastTouchedByDomain.get(d.id) || null;
+    const daysAgo = lastKey ? Math.max(0, daysBetweenIso(lastKey, todayIso) ?? 0) : null;
+    const isUnstarted = daysAgo === null;
+    const isStale = daysAgo !== null && daysAgo >= STALE_THRESHOLD_DAYS;
+    return { id: d.id, name: d.name, defaultPosture: d.defaultPosture, lastKey, daysAgo, isUnstarted, isStale };
+  }).sort((a, b) => {
+    if (a.isStale !== b.isStale) return a.isStale ? -1 : 1;
+    if (a.isUnstarted !== b.isUnstarted) return a.isUnstarted ? -1 : 1;
+    return (b.daysAgo ?? -1) - (a.daysAgo ?? -1);
+  });
+}
+
+function buildPeriodSynthesis(s, ctx) {
+  const {
+    totalBlocks, totalMinutes, avgBlockMin, cuesActiveDays,
+    activeGoal, goalAlloc, sessionMinsTotal,
+    weeklyRecap, napFreeStat, napTakenStat,
+    bestQualityHour, qualCount, staleness
+  } = ctx;
+  const { thisWeek, prevWeek, deltaFloors } = weeklyRecap;
+  const vc = getVoiceCopy(s.voice);
+  const mods = getRailModules(s);
+  const synthParts = [];
+  let synthTone = 'neutral';
+  const activeGoalRow = goalAlloc.find((g) => g.id === activeGoal.id);
+  const activeGoalPct = sessionMinsTotal > 0 ? Math.round(((activeGoalRow?.minutes || 0) / sessionMinsTotal) * 100) : null;
+
+  if (totalBlocks === 0) {
+    if (totalMinutes > 0) {
+      synthParts.push(`${formatDurationCompact(totalMinutes)} of partial focus logged — reach 80% of a target block to build your daily floor.`);
+    } else {
+      synthParts.push(mods.cues && cuesActiveDays > 0
+        ? vc.synthCuesActive(cuesActiveDays)
+        : 'Quiet rear-view mirror ready — complete your first block in Focus to start building personal baselines.');
+    }
+  } else {
+    if (activeGoalPct !== null && activeGoalPct < 55) {
+      synthTone = 'terra';
+      synthParts.push(activeGoalPct === 0
+        ? `All ${formatDurationCompact(sessionMinsTotal)} logged went to parked targets while ${activeGoal.name} is active`
+        : `${activeGoal.name} holds ${activeGoalPct}% of logged time`);
+    } else if (prevWeek.activeDays > 0 && deltaFloors !== 0) {
+      synthTone = deltaFloors > 0 ? 'sage' : 'neutral';
+      synthParts.push(`Weekly floors ${deltaFloors > 0 ? `up +${deltaFloors}d` : `down ${deltaFloors}d`} (${thisWeek.floorsMet}/7)`);
+    } else if (thisWeek.floorsMet > 0) {
+      synthTone = 'sage';
+      synthParts.push(`${thisWeek.floorsMet}/7 daily floors met this week`);
+    } else {
+      synthParts.push(`${formatDurationCompact(totalMinutes)} across ${totalBlocks} ${totalBlocks === 1 ? 'block' : 'blocks'} (avg ${avgBlockMin}m/block)`);
+    }
+
+    if (mods.sleep && napFreeStat.days > 0 && napTakenStat.days > 0) {
+      const diff = (napFreeStat.blocks / napFreeStat.days) - (napTakenStat.blocks / napTakenStat.days);
+      if (diff >= 0.3) {
+        if (synthTone === 'neutral') synthTone = 'sage';
+        synthParts.push(`nap-free days average +${diff.toFixed(1)} blk/d`);
+      }
+    } else if (bestQualityHour && qualCount >= 2) {
+      if (synthTone === 'neutral') synthTone = 'sage';
+      synthParts.push(`sharpest focus around ${bestQualityHour.span} (${bestQualityHour.avgRating.toFixed(1)}/5)`);
+    }
+
+    const topStale = staleness.find((d) => d.isStale);
+    if (topStale) {
+      synthParts.push(vc.synthRadarTop(topStale.name, topStale.daysAgo));
+    }
+  }
+  return {
+    text: synthParts.join(' · ') + (synthParts.length > 0 && !synthParts[synthParts.length - 1].endsWith('.') ? '.' : ''),
+    tone: synthTone
+  };
+}
+
 function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   const allDayKeys = Object.keys(s.days).filter((k) => parseIsoDate(k)).sort();
   const earliestKey = allDayKeys.length > 0 ? allDayKeys[0] : todayIso;
@@ -74,16 +287,17 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     : rangeKey === '90d' ? 90
     : Math.max(1, (daysBetweenIso(earliestKey, todayIso) ?? 0) + 1);
   const startKey = rangeKey === 'all' ? (earliestKey <= todayIso ? earliestKey : todayIso) : dateKeyOffset(todayIso, -(spanDays - 1));
-
   const windowKeys = allDayKeys.filter((k) => k >= startKey && k <= todayIso);
 
   let totalMinutes = 0;
   let totalBlocks = 0;
   let totalStanding = 0;
-  let totalRecoverySessions = 0;
+  let partialCount = 0;
+  let partialMinutes = 0;
   let totalRecoveryWins = 0;
   let floorMetDays = 0;
   let engagedDays = 0;
+  let cuesActiveDays = 0;
 
   const goalMap = new Map();
   const domainMap = new Map();
@@ -107,11 +321,9 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   let seatedMinutes = 0;
   let standingMinutes = 0;
 
-  // Focus Quality Breakdown accumulators (within selected timeframe)
   const ratingDist = [0, 0, 0, 0, 0];
   let qualSum = 0;
   let qualCount = 0;
-  let totalSessionsInWindow = 0;
   const qualPosture = { standing: { sum: 0, count: 0 }, seated: { sum: 0, count: 0 } };
   const qualNap = { napFree: { sum: 0, count: 0 }, napTaken: { sum: 0, count: 0 } };
   const qualSource = { timer: { sum: 0, count: 0 }, manual: { sum: 0, count: 0 }, recovery: { sum: 0, count: 0 } };
@@ -151,6 +363,8 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     totalStanding += rec.standingBlocks || 0;
     totalRecoveryWins += rec.recoveryWins || 0;
 
+    if (fricCount > 0) cuesActiveDays += 1;
+
     if (engaged) {
       engagedDays += 1;
       if (dayBlocks >= dayFloor && dayFloor > 0) floorMetDays += 1;
@@ -180,43 +394,37 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       const mins = Math.max(0, Number(sess.minutes) || 0);
       const labels = resolveSessionLabels(sess, s, goalById, domainByKey);
       const gKey = sess.goalId || `name:${sess.goalName || 'Focus'}`;
-      const gName = labels.goalName;
-      const gStatus = labels.goalStatus;
-      const gKind = labels.goalKind;
       const dKey = sess.domainId || `${gKey}::${sess.domainName || 'Core Focus'}`;
-      const dName = labels.domainName;
 
-      if (!goalMap.has(gKey)) goalMap.set(gKey, { id: gKey, name: gName, kind: gKind, status: gStatus, minutes: 0, blocks: 0 });
+      if (!goalMap.has(gKey)) {
+        goalMap.set(gKey, { id: gKey, name: labels.goalName, kind: labels.goalKind, status: labels.goalStatus, minutes: 0, blocks: 0 });
+      }
       const gAgg = goalMap.get(gKey);
       gAgg.minutes += mins;
-      gAgg.blocks += 1;
+      if (!sess.isPartial) gAgg.blocks += 1;
 
       if (!domainMap.has(dKey)) {
         domainMap.set(dKey, {
-          id: dKey,
-          domainId: sess.domainId || '',
-          goalId: sess.goalId || '',
-          goalName: gName,
-          name: dName,
-          minutes: 0,
-          blocks: 0,
-          ratingSum: 0,
-          ratingCount: 0,
-          avgRating: null
+          id: dKey, domainId: sess.domainId || '', goalId: sess.goalId || '',
+          goalName: labels.goalName, name: labels.domainName,
+          minutes: 0, blocks: 0, ratingSum: 0, ratingCount: 0, avgRating: null
         });
       }
       const dAgg = domainMap.get(dKey);
       dAgg.minutes += mins;
-      dAgg.blocks += 1;
+      if (!sess.isPartial) dAgg.blocks += 1;
 
       if (sess.posture === 'standing') standingMinutes += mins;
       else seatedMinutes += mins;
 
-      totalSessionsInWindow += 1;
       const srcKey = sess.isRecovery ? 'recovery' : (sess.isManual ? 'manual' : 'timer');
-      sourceMix[srcKey].count += 1;
-      sourceMix[srcKey].minutes += mins;
-      if (sess.isRecovery) totalRecoverySessions += 1;
+      if (sess.isPartial) {
+        partialCount += 1;
+        partialMinutes += mins;
+      } else {
+        sourceMix[srcKey].count += 1;
+        sourceMix[srcKey].minutes += mins;
+      }
       const hasRating = isValidRating(sess.rating);
       if (hasRating) {
         ratingDist[sess.rating - 1] += 1;
@@ -259,142 +467,9 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     }
   }
 
-  // Full-history Floor Streaks (current & best)
-  let bestStreak = 0;
-  let runStreak = 0;
-  let prevMetKey = null;
-  for (const k of allDayKeys) {
-    if (k > todayIso) break;
-    const rec = s.days[k];
-    if (!rec) continue;
-    const kFloor = getDayFloor(s, k, rec);
-    if (!(kFloor > 0 && rec.blocks >= kFloor)) continue;
-    if (prevMetKey && daysBetweenIso(prevMetKey, k) === 1) runStreak += 1;
-    else runStreak = 1;
-    if (runStreak > bestStreak) bestStreak = runStreak;
-    prevMetKey = k;
-  }
-
-  let currentStreak = 0;
-  const todayRec = s.days[todayIso];
-  const todayFloor = getDayFloor(s, todayIso, todayRec);
-  const todayMet = Boolean(todayRec && todayFloor > 0 && todayRec.blocks >= todayFloor);
-  let cursor = todayMet ? todayIso : dateKeyOffset(todayIso, -1);
-  while (true) {
-    const rec = s.days[cursor];
-    if (!rec) break;
-    const floor = getDayFloor(s, cursor, rec);
-    if (floor > 0 && rec.blocks >= floor) {
-      currentStreak += 1;
-      cursor = dateKeyOffset(cursor, -1);
-    } else {
-      break;
-    }
-  }
-
-  // 30/90-Day Paper-and-Ink Heatmap (ending today)
-  const hSpan = heatSpan === 30 ? 30 : 90;
-  const heatmapDays = [];
-  let heatFloorsMet = 0;
-  for (let off = hSpan - 1; off >= 0; off -= 1) {
-    const key = dateKeyOffset(todayIso, -off);
-    const dt = parseIsoDate(key);
-    const rec = s.days[key] || null;
-    const blocks = rec ? (rec.blocks || 0) : 0;
-    const floor = getDayFloor(s, key, rec);
-    const minutes = rec ? (rec.focusMinutes || 0) : 0;
-    const floorMet = Boolean(rec && floor > 0 && blocks >= floor);
-    if (floorMet) heatFloorsMet += 1;
-    let level = 0;
-    if (blocks > 0) {
-      if (blocks > floor && floor > 0) level = 4;
-      else if (floorMet) level = 3;
-      else if (blocks * 2 >= floor) level = 2;
-      else level = 1;
-    }
-    const avgRating = avgSessionRating(rec?.sessions);
-    heatmapDays.push({
-      key,
-      dow: (dt.getDay() + 6) % 7, // 0=Mon .. 6=Sun
-      monthShort: dt.toLocaleDateString(undefined, { month: 'short' }),
-      dayNum: dt.getDate(),
-      isToday: off === 0,
-      blocks,
-      floor,
-      minutes,
-      floorMet,
-      level,
-      napFree: rec ? rec.napFree !== false : null,
-      recoveryWins: rec ? (rec.recoveryWins || 0) : 0,
-      avgRating,
-      review: rec ? (rec.review || '') : ''
-    });
-  }
-
-  // Rolling 14-Day Usual Baseline Band (p25–p75) & Weekly Floor/Minutes Recap (last 7d vs prior 7d)
-  const last14Days = [];
-  const thisWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0, ratedSum: 0, ratedCount: 0, avgRating: null };
-  const prevWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0 };
-
-  for (let off = 13; off >= 0; off -= 1) {
-    const key = dateKeyOffset(todayIso, -off);
-    const dt = parseIsoDate(key);
-    const rec = s.days[key] || null;
-    const blocks = rec ? (rec.blocks || 0) : 0;
-    const minutes = rec ? (rec.focusMinutes || 0) : 0;
-    const floor = getDayFloor(s, key, rec);
-    const floorMet = Boolean(rec && floor > 0 && blocks >= floor);
-    const hasFocus = minutes > 0 || blocks > 0;
-
-    last14Days.push({
-      key,
-      dowShort: dt ? dt.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2) : '',
-      monthShort: dt ? dt.toLocaleDateString(undefined, { month: 'short' }) : '',
-      dayNum: dt ? dt.getDate() : 0,
-      isToday: off === 0,
-      blocks,
-      minutes,
-      floor,
-      floorMet
-    });
-
-    const targetWk = off <= 6 ? thisWeek : prevWeek;
-    targetWk.minutes += minutes;
-    targetWk.blocks += blocks;
-    if (floorMet) targetWk.floorsMet += 1;
-    if (hasFocus) targetWk.activeDays += 1;
-    if (off <= 6 && rec && Array.isArray(rec.sessions)) {
-      for (const sess of rec.sessions) {
-        if (isValidRating(sess.rating)) {
-          thisWeek.ratedSum += sess.rating;
-          thisWeek.ratedCount += 1;
-        }
-      }
-    }
-  }
-  if (thisWeek.ratedCount > 0) {
-    thisWeek.avgRating = Math.round((thisWeek.ratedSum / thisWeek.ratedCount) * 10) / 10;
-  }
-
-  const deltaMinutes = thisWeek.minutes - prevWeek.minutes;
-  const deltaFloors = thisWeek.floorsMet - prevWeek.floorsMet;
-  const deltaPct = prevWeek.minutes > 0 ? Math.round((deltaMinutes / prevWeek.minutes) * 100) : null;
-  const weeklyRecap = { thisWeek, prevWeek, deltaMinutes, deltaFloors, deltaPct };
-
-  const active14Mins = last14Days.filter((d) => d.minutes > 0).map((d) => d.minutes).sort((a, b) => a - b);
-  const active14Blocks = last14Days.filter((d) => d.blocks > 0).map((d) => d.blocks).sort((a, b) => a - b);
-  let usualBand = { ready: false, sampleDays: active14Mins.length, p25: null, p50: null, p75: null, blocksP50: null, weekAvgMin: 0, status: 'building' };
-  if (active14Mins.length >= 3) {
-    const p25 = Math.round(computePercentile(active14Mins, 0.25));
-    const p50 = Math.round(computePercentile(active14Mins, 0.50));
-    const p75 = Math.round(computePercentile(active14Mins, 0.75));
-    const blocksP50 = Math.round((computePercentile(active14Blocks, 0.50) || 0) * 10) / 10;
-    const weekAvgMin = thisWeek.activeDays > 0 ? Math.round(thisWeek.minutes / thisWeek.activeDays) : 0;
-    const status = thisWeek.activeDays === 0
-      ? 'idle'
-      : (weekAvgMin > p75 ? 'above' : (weekAvgMin < p25 ? 'below' : 'inside'));
-    usualBand = { ready: true, sampleDays: active14Mins.length, p25, p50, p75, blocksP50, weekAvgMin, status };
-  }
+  const { currentStreak, bestStreak } = computeFloorStreaks(s, allDayKeys, todayIso);
+  const { hSpan, heatmapDays, heatFloorsMet } = buildHeatmapDays(s, todayIso, heatSpan);
+  const { last14Days, weeklyRecap, usualBand } = buildWeeklyBaseline(s, todayIso);
 
   const goalAlloc = Array.from(goalMap.values()).sort((a, b) => b.minutes - a.minutes || b.blocks - a.blocks);
   const domainAlloc = Array.from(domainMap.values()).map((d) => ({
@@ -403,7 +478,8 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   })).sort((a, b) => b.minutes - a.minutes || b.blocks - a.blocks);
   const sessionMinsTotal = goalAlloc.reduce((acc, g) => acc + g.minutes, 0);
   const seatedBlocks = Math.max(0, totalBlocks - totalStanding);
-  const avgBlockMin = totalBlocks > 0 ? Math.round(totalMinutes / totalBlocks) : 0;
+  const fullBlockMinutes = Math.max(0, totalMinutes - partialMinutes);
+  const avgBlockMin = totalBlocks > 0 ? Math.round(fullBlockMinutes / totalBlocks) : 0;
 
   const domainQuality = domainAlloc
     .filter((d) => d.ratingCount > 0)
@@ -411,7 +487,6 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
 
   const focusQuality = {
     ratedCount: qualCount,
-    totalSessions: totalSessionsInWindow,
     avgRating: qualCount > 0 ? Math.round((qualSum / qualCount) * 10) / 10 : null,
     dist: ratingDist,
     byPosture: {
@@ -431,7 +506,6 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     bestHour: bestQualityHour
   };
 
-  // Weekday Rhythm (Mon–Sun profile across selected timeframe)
   const weekdayProfile = WEEKDAYS.map((wd) => {
     const w = weekdayMap.get(wd.key);
     return {
@@ -442,7 +516,6 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     };
   });
 
-  // Recent Day Reflections (latest 1-line Day Reviews, full history up to today)
   const recentReviews = [];
   for (let i = allDayKeys.length - 1; i >= 0 && recentReviews.length < 8; i -= 1) {
     const k = allDayKeys[i];
@@ -462,75 +535,14 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     });
   }
 
-  // Domain Staleness Radar (full history scan — separates New/Unstarted vs genuinely Stale)
-  const lastTouchedByDomain = new Map();
-  for (const k of allDayKeys) {
-    if (k > todayIso) continue;
-    const sessions = Array.isArray(s.days[k]?.sessions) ? s.days[k].sessions : [];
-    for (const sess of sessions) {
-      if (sess.domainId) lastTouchedByDomain.set(sess.domainId, k);
-    }
-  }
   const activeGoal = getActiveGoal(s);
-  const staleness = getActiveDomains(activeGoal).map((d) => {
-    const lastKey = lastTouchedByDomain.get(d.id) || null;
-    const daysAgo = lastKey ? Math.max(0, daysBetweenIso(lastKey, todayIso) ?? 0) : null;
-    const isUnstarted = daysAgo === null;
-    const isStale = daysAgo !== null && daysAgo >= STALE_THRESHOLD_DAYS;
-    return { id: d.id, name: d.name, defaultPosture: d.defaultPosture, lastKey, daysAgo, isUnstarted, isStale };
-  }).sort((a, b) => {
-    if (a.isStale !== b.isStale) return a.isStale ? -1 : 1;
-    if (a.isUnstarted !== b.isUnstarted) return a.isUnstarted ? -1 : 1;
-    return (b.daysAgo ?? -1) - (a.daysAgo ?? -1);
+  const staleness = buildDomainStaleness(s, allDayKeys, todayIso, activeGoal);
+  const synthesis = buildPeriodSynthesis(s, {
+    totalBlocks, totalMinutes, avgBlockMin, cuesActiveDays,
+    activeGoal, goalAlloc, sessionMinsTotal,
+    weeklyRecap, napFreeStat, napTakenStat,
+    bestQualityHour, qualCount, staleness
   });
-
-  // 1-Line Period Synthesis ("Rear-View Takeaway")
-  const vc = getVoiceCopy(s.voice);
-  const synthParts = [];
-  let synthTone = 'neutral';
-  const activeGoalRow = goalAlloc.find((g) => g.id === activeGoal.id);
-  const activeGoalPct = sessionMinsTotal > 0 ? Math.round(((activeGoalRow?.minutes || 0) / sessionMinsTotal) * 100) : null;
-
-  if (totalBlocks === 0) {
-    synthParts.push(engagedDays > 0
-      ? vc.synthCuesActive(engagedDays)
-      : 'Quiet rear-view mirror ready — complete your first block in Focus to start building personal baselines.');
-  } else {
-    if (activeGoalPct !== null && activeGoalPct < 55) {
-      synthTone = 'terra';
-      synthParts.push(activeGoalPct === 0
-        ? `All ${formatDurationCompact(sessionMinsTotal)} logged went to parked targets while ${activeGoal.name} is active`
-        : `${activeGoal.name} holds ${activeGoalPct}% of logged time`);
-    } else if (prevWeek.activeDays > 0 && deltaFloors !== 0) {
-      synthTone = deltaFloors > 0 ? 'sage' : 'neutral';
-      synthParts.push(`Weekly floors ${deltaFloors > 0 ? `up +${deltaFloors}d` : `down ${deltaFloors}d`} (${thisWeek.floorsMet}/7)`);
-    } else if (thisWeek.floorsMet > 0) {
-      synthTone = 'sage';
-      synthParts.push(`${thisWeek.floorsMet}/7 daily floors met this week`);
-    } else {
-      synthParts.push(`${formatDurationCompact(totalMinutes)} across ${totalBlocks} ${totalBlocks === 1 ? 'block' : 'blocks'} (avg ${avgBlockMin}m/block)`);
-    }
-
-    if (napFreeStat.days > 0 && napTakenStat.days > 0) {
-      const diff = (napFreeStat.blocks / napFreeStat.days) - (napTakenStat.blocks / napTakenStat.days);
-      if (diff >= 0.3) {
-        if (synthTone === 'neutral') synthTone = 'sage';
-        synthParts.push(`nap-free days average +${diff.toFixed(1)} blk/d`);
-      }
-    } else if (bestQualityHour && qualCount >= 2) {
-      if (synthTone === 'neutral') synthTone = 'sage';
-      synthParts.push(`sharpest focus around ${bestQualityHour.span} (${bestQualityHour.avgRating.toFixed(1)}/5)`);
-    }
-
-    const topStale = staleness.find((d) => d.isStale);
-    if (topStale) {
-      synthParts.push(vc.synthRadarTop(topStale.name, topStale.daysAgo));
-    }
-  }
-  const synthesis = {
-    text: synthParts.join(' · ') + (synthParts.length > 0 && !synthParts[synthParts.length - 1].endsWith('.') ? '.' : ''),
-    tone: synthTone
-  };
 
   return {
     rangeKey,
@@ -543,7 +555,6 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     seatedBlocks,
     standingMinutes,
     seatedMinutes,
-    totalRecoverySessions,
     totalRecoveryWins,
     engagedDays,
     floorMetDays,
@@ -564,6 +575,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       lowFric: lowFricStat
     },
     avgBlockMin,
+    partialCount,
     sourceMix,
     weeklyRecap,
     usualBand,

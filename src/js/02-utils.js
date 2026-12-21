@@ -145,6 +145,11 @@ function formatClock(totalSec) {
   return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
 }
 
+function formatSignedClock(remainingSec) {
+  if (remainingSec > 0) return formatClock(remainingSec);
+  return `+${formatClock(Math.floor(Math.abs(remainingSec)))}`;
+}
+
 function formatTimeFromTs(ts) {
   if (!ts) return '';
   const d = new Date(ts);

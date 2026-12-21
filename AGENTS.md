@@ -34,15 +34,15 @@ Stay strictly inside your assigned lane; agree on shared contracts (`SCHEMA_VERS
 | **Build, PWA & docs** | `build.py`, `firebase.json`, `.firebaserc`, `src/pwa/**`, `.editorconfig`, `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`, `README.md`, `docs/**` |
 | **HTML & styles** | `src/index.template.html`, `src/css/**` |
 | **Core & analytics** | `src/js/01-constants.js`–`04-analytics.js` |
-| **Storage & timer** | `src/js/05-storage.js`, `src/js/06-timer.js` |
-| **Renderers** | `src/js/07-render-focus.js`–`11-render-shell.js` |
-| **Actions, platform & events** | `src/js/12-actions.js`–`15-bootstrap.js` |
+| **Storage, runtime & timer** | `src/js/05-storage.js`–`07-timer.js` |
+| **Renderers** | `src/js/08-render-focus.js`–`12-render-shell.js` |
+| **Actions, platform & events** | `src/js/13-actions.js`–`16-bootstrap.js` |
 | **QA & tests** | `tests/**` |
 
 ## Versioning rule (mandatory)
 
 When code, UI, accessibility, storage, or tooling changes merit a release:
-- Bump `APP_VERSION` (`src/js/01-constants.js`, e.g., `'a2'` -> `'a3'` -> `'1'`) and sync matching `v<tag>` / `epv<tag>` strings in `src/index.template.html` (footer; keep `<title>Ekagra Patta</title>` clean), `build.py` (`DEFAULT_OUT`, CLI help), `tests/behavioral.mjs`, `tests/qa_full.py`, `README.md`, and `CHANGELOG.md`. (`build.py --check` enforces `APP_VERSION` alignment.)
+- Bump `APP_VERSION` (`src/js/01-constants.js`, e.g., `'a2'` -> `'a3'` -> `'1'`) and sync matching `v<tag>` / `epv<tag>` strings in `src/index.template.html` (Settings modal badge; keep `<title>Ekagra Patta</title>` and the footer clean), `build.py` (`DEFAULT_OUT`, CLI help), `tests/behavioral.mjs`, `tests/qa_full.py`, `README.md`, and `CHANGELOG.md`. (`build.py --check` enforces `APP_VERSION` alignment.)
 - Keep `SCHEMA_VERSION` (`1`) unchanged unless persisted data breaks compatibility; prepend a release entry to `CHANGELOG.md`.
 
 ## Hard invariants & ask-first boundaries

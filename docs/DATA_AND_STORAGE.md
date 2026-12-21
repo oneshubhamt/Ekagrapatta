@@ -17,7 +17,7 @@ const IDB_VERSION = 1;
 
 | Object store | Key path | Indexes / contents |
 | --- | --- | --- |
-| `meta` | `key` | Single record keyed by `'settings'` from `extractMeta(state)` (active goal/domain, timer prefs, floor & weekday floor templates, posture, intent, theme/grayscale/chime, `lastRestIdx`, `voice`, `frictionRules`, `lastBackupAt`, `railState`, `railModules`, `version`, `seq`, `updatedAt`). |
+| `meta` | `key` | Single record keyed by `'settings'` from `extractMeta(state)` (active goal/domain, timer prefs & `timerEndBehavior`, floor & weekday templates, posture, intent, theme/grayscale/`textScale`/chime, `lastRestIdx`, `restActivities`, `restRatingPrompt`, `voice`, `frictionRules`, `lastBackupAt`, `railState`, `railModules`, `designCraft`, `version`, `seq`, `updatedAt`). |
 | `goals` | `id` | Index `status` (non-unique). Goal/track objects with nested `domains`. |
 | `days` | `date` | Per-day records keyed by `YYYY-MM-DD` from `extractDay(date, d)`. |
 | `notes` | `key` | Scratchpad (`'scratch'`) and per-domain durable notes (`'domain:<domainId>'`). Persisted on an isolated debounce/WAL pipeline so note typing never rewrites `meta`/`goals`/`days`. |
@@ -30,12 +30,15 @@ Every write goes through the single `lsSet()` helper in [`src/js/02-utils.js`](.
 | --- | --- | --- |
 | `ekagrapatta.v1.journal` | `JOURNAL_KEY` | Lean write-ahead journal for `meta`, `goals`, and modified `days` (capped by `WAL_MAX_BYTES = 160000`; full-fallback retains up to `FALLBACK_MAX_DAYS = 14` recent days). |
 | `ekagrapatta.v1.notes.wal` | `NOTE_WAL_KEY` | Isolated write-ahead journal for note edits/deletions (capped by `NOTE_WAL_MAX_BYTES = 250000`). |
-| `ekagrapatta.v1.live` | `LIVE_KEY` | Active running timer snapshot (`tabId`, `phase`, `endsAt`, `totalSec`, `startedDateKey`, `goalId`, `domainId`, `posture`, `intent`) for reload restoration (`LIVE_MAX_STALE_MS = 12h`). |
-| `ekagrapatta.v1.theme` | `THEME_HINT_KEY` | Pre-paint `'light'` / `'dark'` (optional `:gray` suffix) theme + grayscale hint read by the inline `<head>` script before first paint. |
+| `ekagrapatta.v1.live` | `LIVE_KEY` | Active running/overtime timer snapshot (`tabId`, `phase`, `mode`, `status`, `targetSec`, `accumulatedMs`, `segmentStartedAt`, `endsAt`, `overtimeChimed`, `startedDateKey`, active Goal/Domain/Posture/Intent) — written on timer start/overtime/update, cleared on pause/reset/finish, auto-discarded past `LIVE_MAX_STALE_MS = 12h`, and protected from hijacking by cross-tab `timer-ping`. |
+| `ekagrapatta.v1.theme` | `THEME_HINT_KEY` | Pre-paint `'light'` / `'dark'` (optional `:<90|95|110|120>` scale and `:gray` suffix) theme, text-scale & grayscale hint read by the inline `<head>` script before first paint. |
 
-After IndexedDB hydration succeeds, `storage.requestPersistence()` automatically checks `navigator.storage.persisted()` and calls `navigator.storage.persist()` (re-checking on `appinstalled`), updating the footer pill to `Storage: IndexedDB (Persistent) · Journal Standby` when granted to guard against browser storage-pressure eviction. Async IndexedDB boot, recovery, and flush cycles (`hydrate()`, `flushNow()`, `flushNotesNow()`) serialize across tabs via the **Web Locks API** (`STORAGE_LOCK_NAME = 'ekagrapatta.v1.storage'`), falling back cleanly when `navigator.locks` is unavailable or rejects prior to callback invocation (e.g., `file://` or restricted contexts). WAL cleanup checks committed `seq`/`ts` so concurrent tabs do not clear newer writes, and a feature-detected `BroadcastChannel` (`SYNC_CHANNEL_NAME = 'ekagrapatta.v1.sync'`) notifies sibling tabs after IndexedDB commits (`type: 'committed'`, draining pending syncs cleanly on input `focusout`, modal close, or tab focus without clobbering active inputs) when another tab starts a timer (`type: 'timer-started'`, pausing any concurrent sibling timer with `keepLiveTimer: true` so `ekagrapatta.v1.live` stays intact and blocks are never double-logged), and via a short `timer-ping` / `timer-alive` ownership probe (`TIMER_PROBE_MS = 120ms`) during boot so opening a second tab never hijacks an already-running timer in Tab A.
+### Durability, multi-tab coordination & failure modes
 
-If IndexedDB is unavailable or fails to open, `storage` drops into `'fallback'` mode using the lean `localStorage` journals, updates `#storage-status-text`, and notifies the user to export backups regularly. If an existing IndexedDB `meta.version` is newer than `SCHEMA_VERSION`, `storage` opens in `'readonly'` mode without overwriting IDB or `localStorage` journals (`storage.mutate()` and `storage.saveNote()` return `false` and trigger a single throttled read-only notice, while text inputs in Focus and Notes lock `readOnly`).
+- **Persistent storage:** After IndexedDB hydration succeeds (and on `appinstalled`), `storage.requestPersistence()` checks `navigator.storage.persisted()` and calls `navigator.storage.persist()`, updating `#settings-storage-status` in Settings while keeping the footer `#storage-pill` hidden unless a warning/fallback/read-only state occurs.
+- **Web Locks serialization:** Async IndexedDB boot, recovery, and flush cycles (`hydrate()`, `flushNow()`, `flushNotesNow()`) serialize across tabs via `STORAGE_LOCK_NAME = 'ekagrapatta.v1.storage'`, falling back cleanly when `navigator.locks` is unavailable or rejects.
+- **Cross-tab sync (`BroadcastChannel`):** `SYNC_CHANNEL_NAME = 'ekagrapatta.v1.sync'` broadcasts IndexedDB commits (`type: 'committed'`, deferred while modals/inputs are active), pauses concurrent timers in sibling tabs (`type: 'timer-started'` with `keepLiveTimer: true` so `ekagrapatta.v1.live` stays intact), and probes active remote timers on boot (`timer-ping` / `timer-alive`, `TIMER_PROBE_MS = 120ms`). WAL cleanup verifies committed `seq`/`ts` so concurrent tabs never drop newer writes.
+- **Fallback & read-only modes:** If IndexedDB is unavailable, `storage` drops into `'fallback'` mode using the `localStorage` journals and warns the user to export backups regularly. If IndexedDB `meta.version > SCHEMA_VERSION` (either at boot or during live remote sync), `storage` enters `'readonly'` mode without overwriting IDB or WALs (`storage.mutate()` / `storage.saveNote()` return `false` and inputs lock `readOnly`).
 
 ## State shape (`SCHEMA_VERSION = 1`)
 
@@ -69,21 +72,26 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
   focusMin: number,                   // 1..180, default 25
   restMin: number,                    // 1..60, default 5
   autoRest: boolean,                  // default true
+  timerEndBehavior: 'overtime' | 'auto', // default 'overtime'
   dailyFloor: number,                 // 1..16, default 4
   weekdayFloors: Record<'0'..'6', number>, // optional per-weekday floor overrides (1..16)
   posture: 'seated' | 'standing',
   intentText: string,                 // max 100 chars
   theme: 'light' | 'dark',
   grayscale: boolean,
+  textScale: 90 | 95 | 100 | 110 | 120, // default 100; rem root scaling + pre-paint hint
   chime: boolean,                     // default true
-  lastRestIdx: number,                // index into REST_ACTIVITIES
+  lastRestIdx: number,                // index into active rest rituals list
+  restActivities: { id, title, desc }[] | null, // null = voice-linked defaults (up to 12 custom)
+  restRatingPrompt: boolean,          // default true; show 1-5 rating strip in Rest
   voice: 'calm' | 'direct',           // default 'calm' (runtime UI copy tone)
   frictionRules: [                    // null (uses voice default) or 1..12 custom items
     { id: string, text: string }
   ] | null,
   lastBackupAt: numberEpochMs,        // 0 until first JSON export/copy (quiet Settings freshness readout)
-  railState: 'auto' | 'open' | 'collapsed', // default 'auto' (Calm: collapsed, Direct: open); panel toggle persists
+  railState: 'auto' | 'open' | 'collapsed', // default 'auto' (Calm: collapsed, Direct: open)
   railModules: { posture: boolean, cues: boolean, sleep: boolean }, // all true by default
+  designCraft: { atmosphere: boolean, veil: boolean }, // all true by default (depth & transitions always-on)
   days: {
     ['YYYY-MM-DD']: {
       blocks: number,                 // 0..100
@@ -107,6 +115,8 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
           posture: 'seated' | 'standing',
           isRecovery: boolean,
           isManual: boolean,
+          isPartial: boolean,         // true when finished between 10% (>=60s) and <80% of target
+          plannedMinutes: number | null,
           rating: 1 | 2 | 3 | 4 | 5 | null
         }
       ]
@@ -126,19 +136,18 @@ Produced by `createDefaultState()` and validated on load and import by `sanitize
 
 ## Validation, compatibility & recovery
 
-- **`sanitizeState()`** enforces schema bounds without migration shims: exactly one goal/track stays `'active'`, lists are bounded by `MAX_GOALS = 40` and `MAX_DOMAINS_PER_GOAL = 30` (enforced in both `sanitizeGoals()` and Goal Manager UI), each goal retains at least one non-archived domain (falling back to `'Core Focus'`), invalid day keys are dropped, and `weekdayFloors` keeps integer overrides in `1..16` for keys `'0'` (Sun)–`'6'` (Sat).
-- **Backup compatibility:** Ekagra Patta uses a clean IndexedDB namespace (`ekagrapatta_db`, `SCHEMA_VERSION = 1`) with zero runtime migration shims. Exported legacy `afv16`–`afv22` JSON backups import losslessly through `hasEkagraBackupSignature()` and `sanitizeState()` (missing `weekdayFloors`, `review`, `isManual`, or `rating` default cleanly and `version` normalizes to `1`).
+- **`sanitizeState()`** enforces schema bounds without migration shims: exactly one goal/track stays `'active'`, lists cap at `MAX_GOALS = 40`, `MAX_DOMAINS_PER_GOAL = 30`, `MAX_FRICTION_RULES = 12`, and `MAX_REST_ACTIVITIES = 12`, each goal retains at least one non-archived domain (falling back to `'Core Focus'`), invalid day keys are dropped, and `weekdayFloors` keeps integer overrides in `1..16` for keys `'0'` (Sun)–`'6'` (Sat).
+- **Backup compatibility:** Clean IndexedDB namespace (`ekagrapatta_db`, `SCHEMA_VERSION = 1`) with zero runtime migration shims; legacy `afv16`–`afv22` JSON backups still import losslessly through `hasEkagraBackupSignature()` and `sanitizeState()`.
 - **Floor resolution:** `getFloorForDate(state, dateKey)` returns the weekday override if defined, else `dailyFloor`. Adjusting `dailyFloor` prunes redundant matching entries from `weekdayFloors`.
 - **WAL recovery on startup:** During `storage.hydrate()`, any `ekagrapatta.v1.journal` entry with higher `seq`/`ts` (or missing IDB store) and any newer `ekagrapatta.v1.notes.wal` entry are merged into IndexedDB, then cleared once committed.
 - **Midnight rollover:** `startCalendarGuard()` checks every 30s (`30000ms`) so crossing midnight switches `activeDateKey` and clears transient selection state.
 
 ## Backups & exports
 
-All export actions live in [`src/js/12-actions.js`](../src/js/12-actions.js) and trigger local downloads/clipboard copies:
+All export actions live in [`src/js/13-actions.js`](../src/js/13-actions.js) and trigger local downloads/clipboard copies:
 
-- **JSON backup (`Export` / `Copy` / `Import` / `Paste`):** Downloads `ekagrapatta-v<tag>-backup-YYYY-MM-DD.json` containing the full `state` (`goals`, `days`, `notes`, settings). Importing validates via `sanitizeState()`, requires confirmation summary before replacing current data, and commits via `replaceAll` to IndexedDB + WAL.
-- **CSV export (`CSV`):** Downloads `ekagrapatta-v<tag>-sessions-YYYY-MM-DD.csv` with columns:
-  `date, time, goal, kind, domain, intent, minutes, posture, source, rating_1to5, day_blocks, day_floor, day_minutes, nap_free, recovery_wins, day_review`.
-  Every cell passes through `formatCsvCell()`, which neutralizes spreadsheet formula injection prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading `'`.
+- **JSON backup (`Export` / `Copy` / `Import` / `Paste`):** Downloads `ekagrapatta-v<tag>-backup-YYYY-MM-DD.json` containing the full `state` (`goals`, `days`, `notes`, settings). Importing validates via `sanitizeState()`, requires confirmation before replacing current data, and commits via `replaceAll` to IndexedDB + WAL.
+- **CSV export (`CSV`):** Downloads `ekagrapatta-v<tag>-sessions-YYYY-MM-DD.csv` (`date, time, goal, kind, domain, intent, minutes, posture, source, rating_1to5, day_blocks, day_floor, day_minutes, nap_free, recovery_wins, day_review`). Every cell passes through `formatCsvCell()`, neutralizing spreadsheet formula injection prefixes (`=`, `+`, `-`, `@`, `	`, `
+`) with a leading `'`.
 - **Markdown notes export (`Export .md` / `All .md`):** Downloads either the active Scratchpad/Domain Note or a combined Markdown file of all non-empty notes.
-- Because `file://` URLs can isolate IndexedDB/`localStorage` by path depending on browser, export a JSON backup before moving or renaming the compiled HTML file in `dist/`. Hosting the `dist/pwa/` bundle on a stable HTTPS origin (such as Firebase Hosting) gives IndexedDB and `localStorage` a permanent origin-scoped store; moving data from a local `file://` copy into the hosted PWA takes one **Export** / **Import** (or **Copy** / **Paste**) JSON backup.
+- Because `file://` URLs can isolate IndexedDB/`localStorage` by path, export a JSON backup before moving or renaming the compiled HTML file, or migrate into a hosted `dist/pwa/` HTTPS origin via one **Export** / **Import** (or **Copy** / **Paste**) JSON backup.

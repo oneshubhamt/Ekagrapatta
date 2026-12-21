@@ -55,6 +55,16 @@
   --sh-sm: 0 2px 8px rgba(31, 31, 29, 0.05);
   --sh-lg: 0 16px 36px rgba(31, 31, 29, 0.16);
 
+  --card-depth: 0 1px 2px rgba(31, 31, 29, 0.05), 0 8px 24px -12px rgba(31, 31, 29, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --well-depth: inset 0 1px 3px rgba(31, 31, 29, 0.06), inset 0 0 0 1px rgba(31, 31, 29, 0.04);
+  --cta-depth: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(31, 31, 29, 0.14);
+  --halo-idle: rgba(63, 94, 83, 0.045);
+  --halo-sage: rgba(63, 94, 83, 0.13);
+  --halo-terra: rgba(179, 86, 52, 0.14);
+  --ruler-tick: rgba(31, 31, 29, 0.22);
+  --ruler-glow: 0 0 0 3px rgba(63, 94, 83, 0.20);
+  --ruler-glow-terra: 0 0 0 3px rgba(179, 86, 52, 0.22);
+
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --safe-t: env(safe-area-inset-top, 0px);
@@ -116,4 +126,14 @@ html[data-theme="dark"] {
   --sh-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
   --sh-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
   --sh-lg: 0 18px 40px rgba(0, 0, 0, 0.55);
+
+  --card-depth: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px -14px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --well-depth: inset 0 2px 6px rgba(0, 0, 0, 0.38), inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --cta-depth: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 6px rgba(0, 0, 0, 0.38);
+  --halo-idle: rgba(236, 233, 226, 0.04);
+  --halo-sage: rgba(139, 192, 172, 0.16);
+  --halo-terra: rgba(229, 150, 120, 0.17);
+  --ruler-tick: rgba(236, 233, 226, 0.24);
+  --ruler-glow: 0 0 0 3px rgba(139, 192, 172, 0.28), 0 0 10px rgba(139, 192, 172, 0.45);
+  --ruler-glow-terra: 0 0 0 3px rgba(229, 150, 120, 0.30), 0 0 10px rgba(229, 150, 120, 0.45);
 }

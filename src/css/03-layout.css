@@ -13,9 +13,9 @@
 }
 .brand { justify-self: start; }
 .brand-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--sage); color: var(--on-accent); display: grid; place-items: center; flex-shrink: 0; }
-.brand h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; }
+.brand h1 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; }
 .header-controls { justify-self: end; gap: 7px; }
-.pill-toggle { padding: 6px 11px; font-size: 12px; background: var(--surface); }
+.pill-toggle { padding: 6px 11px; font-size: 0.75rem; background: var(--surface); }
 .pill-toggle.is-on { background: var(--sage-soft); border-color: var(--sage); color: var(--sage-ink); }
 .pref-cluster {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;
@@ -43,7 +43,7 @@
 .bottom-grid > .card, .ins-grid-2 > .card { display: flex; flex-direction: column; }
 .strip-head { margin-bottom: 6px; }
 
-/* Distraction-Free Focus Mode */
+/* Distraction-Free Zen Mode */
 body.is-focus-mode #goal-strip-section,
 body.is-focus-mode #readiness-panel,
 body.is-focus-mode .bottom-grid,
@@ -52,3 +52,12 @@ body.is-focus-mode .view-nav { display: none; }
 body.is-focus-mode .topbar-inner { grid-template-columns: 1fr auto; }
 body.is-focus-mode .workspace-grid { grid-template-columns: minmax(0, 680px); justify-content: center; }
 body.is-focus-mode .container { padding-top: 24px; }
+
+/* Scoped Native View Transitions (Zen/Rail layout glide, Focus <-> Rest phase morph, Focus <-> Insights cross-fade) */
+html[data-vt] .topbar { view-transition-name: vt-topbar; }
+html[data-vt="layout"] #session-stage,
+html[data-vt="phase"] #session-stage { view-transition-name: vt-stage; }
+::view-transition-group(vt-topbar) { z-index: 2; animation-duration: 0ms; }
+::view-transition-group(vt-stage) { animation-duration: 280ms; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+::view-transition-old(vt-stage), ::view-transition-new(vt-stage) { animation-duration: 220ms; animation-timing-function: ease; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 190ms; animation-timing-function: ease; }

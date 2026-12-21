@@ -17,26 +17,26 @@
 .notes-select {
   flex: 1; min-width: 0; padding: 7px 10px;
   border: 1px solid var(--line); border-radius: var(--r-md);
-  background: var(--stage); font-size: 12.5px; font-weight: 500;
+  background: var(--stage); font-size: 0.78125rem; font-weight: 500;
 }
 .notes-editor {
   flex: 1; min-height: 180px; width: 100%; resize: none;
   padding: 12px 13px; border-radius: var(--r-lg);
   border: 1px solid var(--line); background: var(--stage);
-  font: 13.5px/1.55 var(--sans); color: var(--ink);
+  font: 0.84375rem/1.55 var(--sans); color: var(--ink);
   -webkit-overflow-scrolling: touch;
 }
 .notes-editor::placeholder { color: var(--muted); }
 .notes-foot { padding-top: 8px; border-top: 1px solid var(--line); flex-shrink: 0; }
 .notes-status {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 20px; padding: 0 4px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; line-height: 1; color: var(--muted);
+  min-width: 1.125rem; min-height: 1.25rem; padding: 2px 5px; border-radius: 999px;
+  font-size: 0.75rem; font-weight: 600; line-height: 1; color: var(--muted);
   white-space: nowrap; flex-shrink: 0;
 }
 .notes-status.is-saved { color: var(--sage-ink); }
 .notes-status.is-warn {
-  padding: 0 7px; font-size: 11px;
+  padding: 0 7px; font-size: 0.6875rem;
   background: var(--terra-soft); border: 1px solid var(--terra-line); color: var(--terra-ink);
 }
 .notes-actions {
@@ -51,5 +51,5 @@
 .notes-search-wrap { gap: 6px; }
 .notes-search-results { max-height: 150px; overflow-y: auto; gap: 5px; -webkit-overflow-scrolling: touch; }
 .notes-hit-btn { width: 100%; text-align: left; padding: 7px 10px; border-radius: var(--r-md); background: var(--stage); gap: 2px; }
-.notes-hit-title { font-size: 12px; font-weight: 600; color: var(--sage-ink); }
-.notes-hit-snip { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-hit-title { font-size: 0.75rem; font-weight: 600; color: var(--sage-ink); }
+.notes-hit-snip { font-size: 0.71875rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

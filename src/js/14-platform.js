@@ -4,11 +4,11 @@
 let wakeLock = null;
 let wakeLockPending = false;
 async function acquireWakeLock() {
-  if (!timer.running || document.hidden || wakeLock || wakeLockPending || !navigator.wakeLock?.request) return;
+  if (!isTimerRunning() || document.hidden || wakeLock || wakeLockPending || !navigator.wakeLock?.request) return;
   wakeLockPending = true;
   try {
     const sentinel = await navigator.wakeLock.request('screen');
-    if (!timer.running || document.hidden || wakeLock) {
+    if (!isTimerRunning() || document.hidden || wakeLock) {
       sentinel.release().catch(() => {});
       return;
     }
@@ -183,7 +183,7 @@ function initPwa() {
 
   const flushAndReload = () => {
     reloadOnControl = false;
-    if (timer.running) writeLiveTimer();
+    if (isTimerRunning()) writeLiveTimer();
     storage.flushEmergencySync();
     window.location.reload();
   };

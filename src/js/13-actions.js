@@ -1,14 +1,15 @@
 /* =========================================================================
  * 6. SHARED MODAL CONTROLLER, UI ACTIONS & BACKUP / EXPORTS
  * ========================================================================= */
-const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal', 'rest-menu-modal', 'settings-modal'];
+const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal', 'settings-modal'];
 const getOpenModal = () => MODAL_IDS.map(byId).find((m) => m && !m.hidden) || null;
 
-function openModal(id, focusSelector) {
+function openModal(id, focusSelector, onBeforeFocus) {
   lastFocusedModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const modal = byId(id);
   modal.hidden = false;
   document.body.classList.add('modal-open');
+  if (typeof onBeforeFocus === 'function') onBeforeFocus();
   const preferred = focusSelector ? modal.querySelector(focusSelector) : null;
   const target = (preferred && !preferred.disabled && !preferred.hidden && preferred.offsetParent !== null)
     ? preferred
@@ -29,7 +30,7 @@ function closeModal(id, opts = {}) {
   if (!modal || modal.hidden) return;
   if (id === 'notes-drawer' && !opts.skipFlush) void storage.flushNotesNow();
   modal.hidden = true;
-  if (id === 'settings-modal') settingsUi.editingRuleId = null;
+  if (id === 'settings-modal') { settingsUi.editingRuleId = null; settingsUi.editingRestId = null; settingsUi.ritualsOpen = false; settingsUi.cuesOpen = false; }
   if (id === 'notes-drawer') {
     resetNotesSearch();
     renderNotesSearch();
@@ -48,9 +49,7 @@ function closeModal(id, opts = {}) {
 function openNotesDrawer(tab) {
   if (tab === 'scratch' || tab === 'domain') notesUi.tab = tab;
   notesUi.pinnedDomainId = null;
-  openModal('notes-drawer', '#notes-textarea');
-  renderNotesDrawer(true);
-  byId('notes-textarea').focus();
+  openModal('notes-drawer', '#notes-textarea', () => renderNotesDrawer(true));
 }
 
 function appendToActiveDomainNote(chunk) {
@@ -71,18 +70,6 @@ function appendToActiveDomainNote(chunk) {
   return { ok: true, destKey, goalId: goal.id, domName: dom.name, appended };
 }
 
-function saveRestTakeaway() {
-  if (!ensureWritable()) return;
-  const inp = byId('input-rest-takeaway');
-  const text = inp.value.trim();
-  if (!text) return;
-  const res = appendToActiveDomainNote(text);
-  if (!res.ok) return;
-  storage.saveNote(res.destKey, res.appended, { goalId: res.goalId }, true);
-  inp.value = '';
-  renderNotesDrawer(true);
-  showToast(`Saved takeaway to ${res.domName} Note.`);
-}
 
 function insertScratchStamp() {
   if (notesUi.tab !== 'scratch') return;
@@ -94,7 +81,7 @@ function insertScratchStamp() {
   const prefix = (start > 0 && val[start - 1] !== '\n') ? '\n' : '';
   const stamp = `${prefix}[${formatTimeNow()}] `;
   if (val.length - (end - start) + stamp.length > NOTE_MAX_CHARS) {
-    showToast('Scratchpad is at the 50,000-character limit.');
+    showToast(`Scratchpad is at the ${NOTE_MAX_CHARS.toLocaleString()}-character limit.`);
     return;
   }
   const next = val.slice(0, start) + stamp + val.slice(end);
@@ -182,27 +169,31 @@ function exportAllNotesMd() {
   showToast(`Exported ${fname}`);
 }
 
-function openSettingsModal(tab = 'prefs') {
+function openSettingsModal(tab = 'prefs', focusSelector = null) {
   settingsUi.tab = tab === 'guide' ? 'guide' : 'prefs';
   settingsUi.editingRuleId = null;
-  openModal('settings-modal');
-  renderSettingsModal();
+  settingsUi.editingRestId = null;
+  settingsUi.ritualsOpen = focusSelector === '#settings-ritual-add-title';
+  settingsUi.cuesOpen = false;
+  openModal('settings-modal', focusSelector, () => {
+    renderSettingsModal();
+    if (settingsUi.ritualsOpen) {
+      byId('settings-rituals-panel')?.scrollIntoView?.({ block: 'nearest' });
+    }
+  });
 }
 
 let remoteSyncPending = false;
 async function maybeApplyRemoteSync() {
   const tag = document.activeElement?.tagName || '';
-  if (document.hidden || timer.running || getOpenModal() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+  if (document.hidden || isTimerRunning() || getOpenModal() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     remoteSyncPending = true;
     return false;
   }
   remoteSyncPending = false;
   const updated = await storage.syncFromRemote();
   if (updated) {
-    if (isTimerIdle() && !timer.isRecoverySprint) {
-      timer.selectedRestIdx = state.lastRestIdx;
-      syncTimerClock();
-    }
+    syncIdleTimerFromState();
     renderAll();
   }
   return updated;
@@ -243,8 +234,10 @@ function toggleRailExpanded() {
   if (!ensureWritable()) return;
   const next = isRailExpanded(state) ? 'collapsed' : 'open';
   storage.mutate(() => { state.railState = next; }, { meta: true, immediate: true });
-  renderGuardrails();
-  renderSettingsModal();
+  runViewTransition(() => {
+    renderGuardrails();
+    renderSettingsModal();
+  }, 'layout');
 }
 
 function setRailModule(modKey, enabled) {
@@ -260,6 +253,187 @@ function setRailModule(modKey, enabled) {
   renderAll();
 }
 
+function setRestRatingPrompt(enabled) {
+  if (!ensureWritable()) {
+    renderSettingsModal();
+    return false;
+  }
+  const next = Boolean(enabled);
+  if (state.restRatingPrompt === next) return false;
+  storage.mutate(() => { state.restRatingPrompt = next; }, { meta: true, immediate: true });
+  renderRestView();
+  renderSettingsModal();
+  return true;
+}
+
+function setTextScale(nextScale) {
+  const clean = sanitizeTextScale(nextScale);
+  if (sanitizeTextScale(state.textScale) === clean) return false;
+  if (!ensureWritable()) {
+    renderSettingsModal();
+    return false;
+  }
+  storage.mutate(() => { state.textScale = clean; }, { meta: true, immediate: true });
+  applyThemeSurface(state.theme, state.grayscale, state.textScale);
+  renderSettingsModal();
+  return true;
+}
+
+function stepTextScale(delta) {
+  const cur = sanitizeTextScale(state.textScale);
+  const idx = TEXT_SCALES.indexOf(cur);
+  const nextIdx = clampInt(idx + delta, 0, TEXT_SCALES.length - 1, idx);
+  return setTextScale(TEXT_SCALES[nextIdx]);
+}
+
+function setDesignCraft(key, enabled) {
+  if (!DESIGN_CRAFT_KEYS.includes(key)) return false;
+  if (!ensureWritable()) {
+    renderSettingsModal();
+    return false;
+  }
+  const next = Boolean(enabled);
+  const cur = getDesignCraft(state);
+  if (cur[key] === next) return false;
+  storage.mutate(() => {
+    state.designCraft = { ...cur, [key]: next };
+  }, { meta: true, immediate: true });
+  applyDesignCraft();
+  syncActiveFocusContext(false);
+  renderStageChrome();
+  renderRestView();
+  renderSettingsModal();
+  return true;
+}
+
+function swapListItem(list, id, dir) {
+  const i = list.findIndex((r) => r.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return list;
+  const copy = list.slice();
+  [copy[i], copy[j]] = [copy[j], copy[i]];
+  return copy;
+}
+
+function toggleSettingsAccordion(section) {
+  if (section === 'rituals') {
+    settingsUi.ritualsOpen = !settingsUi.ritualsOpen;
+    if (!settingsUi.ritualsOpen) settingsUi.editingRestId = null;
+  } else if (section === 'cues') {
+    if (!getRailModules(state).cues) return false;
+    settingsUi.cuesOpen = !settingsUi.cuesOpen;
+    if (!settingsUi.cuesOpen) settingsUi.editingRuleId = null;
+  } else return false;
+  renderSettingsModal();
+  return true;
+}
+
+function startSettingsRowEdit(uiKey, id, listId, inputAttr) {
+  settingsUi[uiKey] = id;
+  renderSettingsModal();
+  const inp = byId(listId).querySelector(`[${inputAttr}="${id}"]`);
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+function cancelSettingsRowEdit(uiKey, id, listId, editAttr) {
+  settingsUi[uiKey] = null;
+  renderSettingsModal();
+  byId(listId).querySelector(`[${editAttr}="${id}"]`)?.focus();
+}
+
+function deleteSettingsRowAndFocus(id, getListFn, deleteFn, listId, editAttr, fallbackId) {
+  const delIdx = getListFn().findIndex((r) => r.id === id);
+  if (!deleteFn(id)) return;
+  const next = getListFn();
+  const row = next[Math.min(Math.max(0, delIdx), next.length - 1)];
+  (row ? byId(listId).querySelector(`[${editAttr}="${row.id}"]`) : byId(fallbackId))?.focus();
+}
+
+function focusMovedRowControl(listId, moveAttr, dirAttr, editAttr, id, dir) {
+  const listEl = byId(listId);
+  const sameBtn = listEl.querySelector(`[${moveAttr}="${id}"][${dirAttr}="${dir}"]`);
+  const oppBtn = listEl.querySelector(`[${moveAttr}="${id}"][${dirAttr}="${-dir}"]`);
+  const tgt = (sameBtn && !sameBtn.disabled) ? sameBtn : ((oppBtn && !oppBtn.disabled) ? oppBtn : null);
+  (tgt || listEl.querySelector(`[${editAttr}="${id}"]`))?.focus();
+}
+
+function mutateRestActivities(updater, toastMsg) {
+  if (!ensureWritable()) return false;
+  const curList = getRestActivities(state);
+  const activeId = curList[clampInt(timer.selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
+  storage.mutate(() => {
+    const base = cloneRestActivities(getRestActivities(state));
+    const next = updater(base);
+    state.restActivities = sanitizeRestActivities(next);
+    syncRestSelectionBounds(activeId);
+  }, { meta: true, immediate: true });
+  renderRestView();
+  renderSettingsModal();
+  if (toastMsg) showToast(toastMsg);
+  return true;
+}
+
+function addRestRitualFromSettings() {
+  const titleInp = byId('settings-ritual-add-title');
+  const descInp = byId('settings-ritual-add-desc');
+  const title = titleInp.value.trim().slice(0, 64);
+  const desc = descInp.value.trim().slice(0, 160);
+  if (!title) { showToast('Enter a rest ritual title first.'); titleInp.focus(); return; }
+  if (getRestActivities(state).length >= MAX_REST_ACTIVITIES) { showToast(`Limit of ${MAX_REST_ACTIVITIES} rest rituals reached.`); return; }
+  if (mutateRestActivities((list) => [...list, { id: makeId('rest'), title, desc }], 'Added rest ritual.')) {
+    titleInp.value = '';
+    descInp.value = '';
+  }
+}
+
+function saveRestRitualEdit(id) {
+  const listEl = byId('settings-rituals-list');
+  const tInp = listEl.querySelector(`[data-ritual-title-input="${id}"]`);
+  const dInp = listEl.querySelector(`[data-ritual-desc-input="${id}"]`);
+  const nextTitle = tInp ? tInp.value.trim().slice(0, 64) : '';
+  const nextDesc = dInp ? dInp.value.trim().slice(0, 160) : '';
+  settingsUi.editingRestId = null;
+  if (!nextTitle) {
+    renderSettingsModal();
+    listEl.querySelector(`[data-ritual-edit="${id}"]`)?.focus();
+    showToast('Rest ritual title cannot be empty.');
+    return;
+  }
+  if (!mutateRestActivities((list) => list.map((r) => (r.id === id ? { ...r, title: nextTitle, desc: nextDesc } : r)), 'Updated rest ritual.')) {
+    renderSettingsModal();
+  }
+  listEl.querySelector(`[data-ritual-edit="${id}"]`)?.focus();
+}
+
+function deleteRestActivity(id) {
+  if (!ensureWritable()) return false;
+  const curList = getRestActivities(state);
+  if (curList.length <= 1) return false;
+  const activeId = curList[clampInt(timer.selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
+  const next = cloneRestActivities(curList).filter((r) => r.id !== id);
+  storage.mutate(() => {
+    state.restActivities = sanitizeRestActivities(next);
+    syncRestSelectionBounds(activeId === id ? null : activeId);
+  }, { meta: true, immediate: true });
+  renderRestView();
+  renderSettingsModal();
+  showToast('Removed rest ritual.');
+  return true;
+}
+
+function resetRestActivitiesToDefault() {
+  if (!ensureWritable()) return false;
+  settingsUi.editingRestId = null;
+  storage.mutate(() => {
+    state.restActivities = null;
+    syncRestSelectionBounds();
+  }, { meta: true, immediate: true });
+  renderRestView();
+  renderSettingsModal();
+  showToast('Rest rituals linked to active voice default.');
+  return true;
+}
+
 function mutateFrictionRules(updater, toastMsg) {
   if (!ensureWritable()) return false;
   storage.mutate(() => {
@@ -272,6 +446,31 @@ function mutateFrictionRules(updater, toastMsg) {
   renderInsightsView();
   if (toastMsg) showToast(toastMsg);
   return true;
+}
+
+function addCueItemFromSettings() {
+  const inp = byId('settings-cue-add-input');
+  const text = inp.value.trim().slice(0, 96);
+  if (!text) { showToast('Enter a checklist cue first.'); inp.focus(); return; }
+  if (getFrictionRules(state).length >= MAX_FRICTION_RULES) { showToast(`Limit of ${MAX_FRICTION_RULES} cues reached.`); return; }
+  if (mutateFrictionRules((list) => [...list, { id: makeId('cue'), text }], 'Added checklist item.')) inp.value = '';
+}
+
+function saveCueEdit(id) {
+  const listEl = byId('settings-cues-list');
+  const inp = listEl.querySelector(`[data-cue-input="${id}"]`);
+  const nextText = inp ? inp.value.trim().slice(0, 96) : '';
+  settingsUi.editingRuleId = null;
+  if (!nextText) {
+    renderSettingsModal();
+    listEl.querySelector(`[data-cue-edit="${id}"]`)?.focus();
+    showToast('Checklist text cannot be empty.');
+    return;
+  }
+  if (!mutateFrictionRules((list) => list.map((r) => (r.id === id ? { ...r, text: nextText } : r)), 'Updated checklist item.')) {
+    renderSettingsModal();
+  }
+  listEl.querySelector(`[data-cue-edit="${id}"]`)?.focus();
 }
 
 function deleteFrictionRule(id) {
@@ -321,12 +520,6 @@ function openRecoveryModal() {
   openModal('recovery-modal');
 }
 
-function openRestMenuModal() {
-  if (timer.phase !== 'focus') return;
-  openModal('rest-menu-modal');
-  renderRestMenuModal();
-  renderClockTick();
-}
 
 function openGoalManager(focusAddDomain = false) {
   gm.creating = false;
@@ -334,11 +527,7 @@ function openGoalManager(focusAddDomain = false) {
   gm.renamingDomainId = null;
   gm.confirmDeleteId = null;
   byId('gm-add-domain-input').value = '';
-  const modal = byId('goal-manager-modal');
-  modal.hidden = false;
-  renderGoalManager();
-  modal.hidden = true;
-  openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name');
+  openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name', renderGoalManager);
 }
 
 function syncActiveDomainPosture(goal) {
@@ -407,6 +596,7 @@ function saveDomainRename(domainId) {
       if (tgt) tgt.name = nextName;
     }, { meta: false, goals: true, immediate: true });
   }
+  if (goalId === state.activeGoalId && domainId === state.activeDomainId) syncActiveFocusContext();
   gm.renamingDomainId = null;
   renderGoalManager(false);
   renderDomainAndIntent();
@@ -420,14 +610,27 @@ function saveDomainRename(domainId) {
 
 function setFocusMode(next) {
   const on = Boolean(next);
-  if (on && viewUi.activeView !== 'focus') setWorkspaceView('focus');
+  const needsFocusView = on && viewUi.activeView !== 'focus';
+  if (!needsFocusView && on === viewUi.focusMode) return;
   viewUi.focusMode = on;
-  renderFocusMode();
+  if (needsFocusView) {
+    viewUi.activeView = 'focus';
+    runViewTransition(() => {
+      byId('main-view-focus').hidden = false;
+      byId('main-view-insights').hidden = true;
+      setActiveTab('nav-tab-focus', true);
+      setActiveTab('nav-tab-insights', false);
+      renderFocusMode();
+      renderClockTick();
+    }, 'layout');
+    return;
+  }
+  runViewTransition(() => { renderFocusMode(); }, 'layout');
 }
 
-function setSessionRating(idx, nextVal) {
+function setSessionRating(idx, nextVal, dayKeyOverride = null) {
   if (!ensureWritable()) return;
-  const key = getActiveDateKey();
+  const key = (dayKeyOverride && parseIsoDate(dayKeyOverride)) ? dayKeyOverride : getActiveDateKey();
   const day = state.days[key];
   if (!day || !Array.isArray(day.sessions) || !day.sessions[idx]) return;
   const clean = clampInt(nextVal, 1, 5, 0);
@@ -454,8 +657,7 @@ function openManualLogModal() {
   mlUi.rating = null;
   byId('ml-intent').value = '';
   byId('ml-time').value = formatTimeNow();
-  openModal('manual-log-modal', '#ml-intent');
-  renderManualLogModal();
+  openModal('manual-log-modal', '#ml-intent', renderManualLogModal);
 }
 
 function saveManualLog() {
@@ -502,6 +704,7 @@ function saveManualLog() {
     isManual: true,
     rating: mlUi.rating
   });
+  if (!logged) return;
   closeModal('manual-log-modal');
   renderDayViews();
   showToast(`Logged ${logged}m ${dom.name} session.`);
@@ -546,7 +749,7 @@ function buildCsvExport(s) {
     } else {
       for (const sess of sessions) {
         const labels = resolveSessionLabels(sess, s);
-        const src = sess.isRecovery ? 'recovery' : (sess.isManual ? 'manual' : 'timer');
+        const src = sess.isRecovery ? (sess.isPartial ? 'recovery-partial' : 'recovery') : (sess.isManual ? 'manual' : (sess.isPartial ? 'timer-partial' : 'timer'));
         rows.push([
           k,
           sess.time || formatTimeFromTs(sess.ts),
@@ -622,7 +825,11 @@ function applyBackupJsonText(rawText) {
     const nextState = sanitizeState(parsed);
     if (parsed.voice !== 'calm' && parsed.voice !== 'direct') nextState.voice = state.voice;
     if (parsed.railState !== 'auto' && parsed.railState !== 'open' && parsed.railState !== 'collapsed') nextState.railState = state.railState;
+    if (parsed.timerEndBehavior !== 'overtime' && parsed.timerEndBehavior !== 'auto') nextState.timerEndBehavior = state.timerEndBehavior;
     if (!parsed.railModules || typeof parsed.railModules !== 'object') nextState.railModules = { ...getRailModules(state) };
+    if (typeof parsed.restRatingPrompt !== 'boolean') nextState.restRatingPrompt = state.restRatingPrompt !== false;
+    if (!parsed.designCraft || typeof parsed.designCraft !== 'object' || Array.isArray(parsed.designCraft)) nextState.designCraft = { ...getDesignCraft(state) };
+    if (typeof parsed.textScale !== 'number' || !Number.isFinite(parsed.textScale)) nextState.textScale = sanitizeTextScale(state.textScale);
     const goalCount = nextState.goals.length;
     const dayCount = Object.keys(nextState.days).length;
     const noteCount = Object.values(nextState.notes).filter((n) => n && n.body.trim()).length;
@@ -649,15 +856,21 @@ function applyBackupJsonText(rawText) {
     viewUi.confirmDeleteSessionKey = null;
     viewUi.ratingSessionKey = null;
     viewUi.focusMode = false;
+    viewUi.intervalsOpen = false;
     viewUi.weekdayFloorsOpen = false;
+    viewUi.restListOpen = false;
+    viewUi.igniteFloorIdx = null;
     gm.creating = false;
     gm.renamingDomainId = null;
     gm.confirmDeleteId = null;
     settingsUi.tab = 'prefs';
     settingsUi.editingRuleId = null;
+    settingsUi.editingRestId = null;
+    settingsUi.ritualsOpen = false;
+    settingsUi.cuesOpen = false;
     clearLiveTimer();
     storage.mutate(null, { replaceAll: true, immediate: true });
-    resetTimer({ resetPhase: true });
+    resetTimer({ resetPhase: true, statusMsg: getVoiceCopy(state.voice).timerInit });
     renderAll();
     const storageMode = storage.getMode();
     showToast(storageMode === 'idb'
@@ -678,16 +891,249 @@ function importBackup(file) {
   reader.readAsText(file);
 }
 
-function returnToFocusView() {
-  if (timer.phase === 'rest') {
-    switchPhase('focus', { autoStart: false, statusMsg: 'Back in Focus. Ready when you are.' });
+function createGoalFromModal() {
+  if (!ensureWritable()) return false;
+  if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return false; }
+  const name = byId('gm-new-name').value.trim().slice(0, 48);
+  if (!name) { showToast('Enter a Goal or Track name.'); byId('gm-new-name').focus(); return false; }
+  const rawDate = byId('gm-new-date').value;
+  const targetDate = parseIsoDate(rawDate) ? rawDate : '';
+  const firstDomName = byId('gm-new-domain').value.trim().slice(0, 40) || 'Core Focus';
+  const tentative = byId('gm-new-tentative').value.trim().slice(0, 40);
+
+  const created = {
+    id: makeId(gm.newKind),
+    kind: gm.newKind,
+    name,
+    targetDate,
+    tentative,
+    status: 'parked',
+    domains: [{ id: makeId('dom'), name: firstDomName, defaultPosture: 'seated', archived: false }]
+  };
+  if (!storage.mutate(() => { state.goals.push(created); }, { meta: false, goals: true, immediate: true })) return false;
+  gm.creating = false;
+  gm.selectedGoalId = created.id;
+  renderGoalManager();
+  renderGoalStrip();
+  showToast(`Created ${gm.newKind === 'track' ? 'Track' : 'Goal'} "${name}" (Parked).`);
+  return true;
+}
+
+function setSelectedGoalKind(kind) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g) return false;
+  const goalId = g.id;
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (tgt) tgt.kind = kind;
+  }, { meta: false, goals: true, immediate: true })) return false;
+  renderGoalManager(false);
+  renderGoalStrip();
+  renderStageChrome();
+  renderSessionLog();
+  renderInsightsView();
+  return true;
+}
+
+function saveSelectedGoalDetails() {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g) return false;
+  const goalId = g.id;
+  const name = byId('gm-edit-name').value.trim().slice(0, 48);
+  if (!name) { showToast('Name cannot be empty.'); byId('gm-edit-name').focus(); return false; }
+  const rawDate = byId('gm-edit-date').value;
+  const targetDate = parseIsoDate(rawDate) ? rawDate : '';
+  const tentative = byId('gm-edit-tentative').value.trim().slice(0, 40);
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (!tgt) return;
+    tgt.name = name;
+    tgt.targetDate = targetDate;
+    tgt.tentative = tentative;
+  }, { meta: false, goals: true, immediate: true })) return false;
+  renderGoalManager();
+  renderGoalStrip();
+  renderStageChrome();
+  renderSessionLog();
+  renderInsightsView();
+  showToast('Saved details.');
+  return true;
+}
+
+function archiveSelectedGoal() {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.status === 'active') return false;
+  const goalId = g.id;
+  gm.confirmDeleteId = null;
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (tgt && tgt.status !== 'active') tgt.status = 'archived';
+  }, { meta: false, goals: true, immediate: true })) return false;
+  renderGoalManager(false);
+  renderGoalStrip();
+  showToast(`Archived "${g.name}".`);
+  return true;
+}
+
+function restoreSelectedGoal() {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.status !== 'archived') return false;
+  const goalId = g.id;
+  gm.confirmDeleteId = null;
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (tgt && tgt.status === 'archived') tgt.status = 'parked';
+  }, { meta: false, goals: true, immediate: true })) return false;
+  renderGoalManager(false);
+  renderGoalStrip();
+  showToast(`Restored "${g.name}" to Parked.`);
+  return true;
+}
+
+function deleteSelectedGoal() {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.status !== 'archived' || state.goals.length <= 1) return false;
+  if (gm.confirmDeleteId !== g.id) {
+    gm.confirmDeleteId = g.id;
+    const noteCnt = g.domains.filter((d) => state.notes[domainNoteKey(d.id)]?.body?.trim()).length;
+    renderGoalManager(false);
+    showToast(noteCnt > 0
+      ? `Tap "Confirm Delete" again to permanently remove this item and its ${noteCnt} domain ${noteCnt === 1 ? 'note' : 'notes'}.`
+      : 'Tap "Confirm Delete" again to permanently remove this archived item.');
+    return false;
   }
+  const goalId = g.id;
+  const name = g.name;
+  const orphanNoteKeys = g.domains.map((d) => domainNoteKey(d.id));
+  gm.confirmDeleteId = null;
+  if (!storage.mutate(() => {
+    state.goals = state.goals.filter((item) => item.id !== goalId);
+  }, { meta: false, goals: true, immediate: true })) return false;
+  storage.deleteNotes(orphanNoteKeys);
+  gm.selectedGoalId = getActiveGoal().id;
+  renderGoalManager(true);
+  renderGoalStrip();
+  renderNotesDrawer();
+  showToast(`Deleted "${name}". Historical session logs remain intact.`);
+  return true;
+}
+
+function toggleDomainPosture(goalId, domId) {
+  if (!ensureWritable()) return false;
+  const dom = findDomainById(goalId, domId);
+  if (!dom) return false;
+  const nextPosture = dom.defaultPosture === 'standing' ? 'seated' : 'standing';
+  if (!storage.mutate(() => {
+    const tgt = findDomainById(goalId, domId);
+    if (!tgt) return;
+    tgt.defaultPosture = nextPosture;
+    if (goalId === state.activeGoalId && domId === state.activeDomainId) state.posture = nextPosture;
+  }, { meta: true, goals: true, immediate: true })) return false;
+  if (isTimerRunning() && goalId === state.activeGoalId && domId === state.activeDomainId) writeLiveTimer();
+  renderGoalManager(false);
+  renderDomainAndIntent();
+  renderStageChrome();
+  renderGuardrails();
+  return true;
+}
+
+function archiveDomain(goalId, domId) {
+  const g = findGoalById(goalId);
+  if (!g || !ensureWritable() || getActiveDomains(g).length <= 1) return false;
+  const dom = findDomainById(goalId, domId);
+  if (!dom) return false;
+  const domName = dom.name;
+  const wasActiveDom = goalId === state.activeGoalId && domId === state.activeDomainId;
+  if (!storage.mutate(() => {
+    const tgtGoal = findGoalById(goalId);
+    const tgtDom = findDomainById(goalId, domId);
+    if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
+    tgtDom.archived = true;
+    syncActiveDomainPosture(tgtGoal);
+  }, { meta: true, goals: true, immediate: true })) return false;
+  if (wasActiveDom) syncActiveFocusContext();
+  renderGoalManager(false);
+  renderDomainAndIntent();
+  renderStageChrome();
+  renderRestView();
+  renderNotesDrawer();
+  renderInsightsView();
+  showToast(`Archived domain "${domName}".`);
+  return true;
+}
+
+function restoreDomain(goalId, domId) {
+  if (!ensureWritable()) return false;
+  const dom = findDomainById(goalId, domId);
+  if (!dom) return false;
+  const domName = dom.name;
+  if (!storage.mutate(() => {
+    const tgtDom = findDomainById(goalId, domId);
+    if (tgtDom) tgtDom.archived = false;
+  }, { meta: false, goals: true, immediate: true })) return false;
+  renderGoalManager(false);
+  renderDomainAndIntent();
+  renderNotesDrawer();
+  renderInsightsView();
+  showToast(`Restored domain "${domName}".`);
+  return true;
+}
+
+function activateGoal(goalId, scrollIntoView = false) {
+  const target = findGoalById(goalId);
+  if (!target) return false;
+  const openDomains = getActiveDomains(target);
+  const nextDom = openDomains[0];
+
+  if (!storage.mutate(() => {
+    for (const g of state.goals) {
+      if (g.id === target.id) g.status = 'active';
+      else if (g.status === 'active') g.status = 'parked';
+    }
+    state.activeGoalId = target.id;
+    if (nextDom) {
+      state.activeDomainId = nextDom.id;
+      state.posture = nextDom.defaultPosture;
+    }
+  }, { meta: true, goals: true, immediate: true })) return false;
+
+  syncActiveFocusContext();
+  renderGoalStrip(scrollIntoView);
+  renderStageChrome();
+  renderDomainAndIntent();
+  renderGuardrails();
+  renderRestView();
+  renderNotesDrawer();
+  return true;
+}
+
+function selectDomain(domainId) {
+  const goal = getActiveGoal();
+  const dom = getActiveDomains(goal).find((d) => d.id === domainId);
+  if (!dom) return false;
+  if (!storage.mutate(() => {
+    state.activeDomainId = dom.id;
+    state.posture = dom.defaultPosture;
+  }, { meta: true })) return false;
+  syncActiveFocusContext();
+  renderDomainAndIntent();
+  renderStageChrome();
+  renderGuardrails();
+  renderRestView();
+  renderNotesDrawer();
+  return true;
 }
 
 function setPosture(next) {
-  storage.mutate(() => { state.posture = next; }, { meta: true });
-  if (timer.running) writeLiveTimer();
+  if (!storage.mutate(() => { state.posture = next; }, { meta: true })) return false;
+  if (isTimerRunning()) writeLiveTimer();
   renderGuardrails();
+  return true;
 }
 
 let deleteArmTimer = null;
@@ -719,9 +1165,11 @@ function handleSessionDeleteClick(idx, rowKey) {
     const rec = ensureDay(state, key);
     if (!rec.sessions[idx]) return;
     removed = rec.sessions.splice(idx, 1)[0];
-    rec.blocks = Math.max(0, rec.blocks - 1);
+    if (!removed.isPartial) {
+      rec.blocks = Math.max(0, rec.blocks - 1);
+      if (removed.posture === 'standing') rec.standingBlocks = Math.max(0, rec.standingBlocks - 1);
+    }
     rec.focusMinutes = Math.max(0, rec.focusMinutes - (Number(removed.minutes) || 0));
-    if (removed.posture === 'standing') rec.standingBlocks = Math.max(0, rec.standingBlocks - 1);
   }, { meta: true, dayKey: key, immediate: true });
 
   renderDayViews();
@@ -735,7 +1183,8 @@ function adjustFloor(delta) {
   const hasTodayTpl = Number.isInteger(state.weekdayFloors?.[dowKey]);
   const baseFloor = hasTodayTpl ? state.weekdayFloors[dowKey] : state.dailyFloor;
   const nextFloor = clampInt(baseFloor + delta, 1, 16, 4);
-  storage.mutate(() => {
+  if (nextFloor === baseFloor) return false;
+  if (!storage.mutate(() => {
     if (hasTodayTpl) {
       if (nextFloor === state.dailyFloor) delete state.weekdayFloors[dowKey];
       else state.weekdayFloors[dowKey] = nextFloor;
@@ -748,28 +1197,31 @@ function adjustFloor(delta) {
       }
     }
     ensureDay(state, todayKey).floor = nextFloor;
-  }, { meta: true, dayKey: todayKey });
+  }, { meta: true, dayKey: todayKey })) return false;
   renderFloorAndStats();
   renderLedger();
   renderInsightsView();
+  return true;
 }
 
 function stepWeekdayFloor(dowKey, delta) {
-  if (!WEEKDAYS.some((w) => w.key === dowKey)) return;
+  if (!WEEKDAYS.some((w) => w.key === dowKey)) return false;
   const todayKey = getActiveDateKey();
   const todayDt = parseIsoDate(todayKey) || new Date();
   const isToday = String(todayDt.getDay()) === dowKey;
   const cur = Number.isInteger(state.weekdayFloors?.[dowKey]) ? state.weekdayFloors[dowKey] : state.dailyFloor;
   const nextVal = clampInt(cur + delta, 1, 16, state.dailyFloor);
-  storage.mutate(() => {
+  if (nextVal === cur) return false;
+  if (!storage.mutate(() => {
     state.weekdayFloors ||= {};
     if (nextVal === state.dailyFloor) delete state.weekdayFloors[dowKey];
     else state.weekdayFloors[dowKey] = nextVal;
     if (isToday) ensureDay(state, todayKey).floor = nextVal;
-  }, { meta: true, dayKey: isToday ? todayKey : null, immediate: true });
+  }, { meta: true, dayKey: isToday ? todayKey : null, immediate: true })) return false;
   renderFloorAndStats();
   renderLedger();
   renderInsightsView();
+  return true;
 }
 
 function resetWeekdayFloors() {

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va20 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * Ekagra Patta va40 — Zero-Dependency Behavioral Test Harness (Node 18+)
  * ----------------------------------------------------------------------
- * Loads the compiled dist/epva20.html app script inside an isolated vm context
+ * Loads the compiled dist/epva40.html app script inside an isolated vm context
  * with minimal DOM/localStorage mocks and verifies core runtime behaviors:
  *   - Clean v1 schema sanitization & weekday floor templates
  *   - Focus & manual block logging (active domain resolution, sorting, ratings)
@@ -18,11 +18,11 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva20.html');
+const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva40.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva20.html');
+assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva40.html');
 const appScript = scriptMatches[1][1];
 
 const bootMarker = 'wireEvents();';
@@ -30,13 +30,13 @@ const bootIdx = appScript.lastIndexOf(bootMarker);
 assert.ok(bootIdx > 0, 'Could not locate bootstrap section in app script');
 const coreCode = appScript.slice(0, bootIdx) + `
   globalThis.__EKAGRA__ = {
-    APP_VERSION, SCHEMA_VERSION, STORAGE_LOCK_NAME, SYNC_CHANNEL_NAME, SW_TRUSTED_POLICY_NAME, MAX_DOMAINS_PER_GOAL, NOTE_MAX_CHARS, NOTE_WAL_MAX_BYTES,
-    parseIsoDate, clampInt, formatBackupFreshness,
-    createDefaultState, sanitizeState, sanitizeDay, sanitizeGoals, sanitizeNotes, sanitizeWeekdayFloors, sanitizeFrictionRules, getFrictionRules, getHighFrictionMin, getVoiceCopy, sanitizeRailState, sanitizeRailModules, getRailModules, hasAnyRailModule, isRailExpanded,
+    APP_VERSION, SCHEMA_VERSION, STORAGE_LOCK_NAME, SYNC_CHANNEL_NAME, SW_TRUSTED_POLICY_NAME, MAX_DOMAINS_PER_GOAL, MAX_REST_ACTIVITIES, DESIGN_CRAFT_KEYS, TEXT_SCALES, NOTE_MAX_CHARS, NOTE_WAL_MAX_BYTES,
+    parseIsoDate, localDateKey, dateKeyOffset, clampInt, formatBackupFreshness, formatSignedClock,
+    createDefaultState, sanitizeState, sanitizeDay, sanitizeGoals, sanitizeNotes, sanitizeWeekdayFloors, sanitizeFrictionRules, getFrictionRules, getHighFrictionMin, sanitizeRestActivities, getRestActivities, getVoiceCopy, sanitizeTimerEndBehavior, sanitizeRailState, sanitizeRailModules, getRailModules, hasAnyRailModule, isRailExpanded, sanitizeDesignCraft, getDesignCraft, sanitizeTextScale,
     getFloorForDate, buildLedgerDays, computeInsights,
-    extractMeta, formatCsvCell, hasEkagraBackupSignature, applyThemeSurface, storage,
+    extractMeta, formatCsvCell, buildCsvExport, hasEkagraBackupSignature, applyThemeSurface, applyDesignCraft, setWorkspaceView, runViewTransition, storage,
     logFocusBlock, adjustFloor, stepWeekdayFloor, resetWeekdayFloors, checkMidnightRollover, viewUi, setRovingFocus,
-    timer, startTimer, pauseTimer, resetTimer, restoreLiveTimer, restoreLiveTimerIfUnowned, readLiveTimer, launchRecoverySprint, setSessionRating, addDomainToSelectedGoal, insertScratchStamp, renderDomainAndIntent, renderSessionLog, renderNotesDrawer, renderVoiceCopy, renderHeaderControls, renderClockTick, renderInsightsView, renderAll, formatHeatDaySummary, readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, setAppVoice, applyFrictionPreset, deleteFrictionRule, ensureWritable, openSettingsModal, openRestMenuModal, renderStageChrome, renderGuardrails, switchPhase, applyBackupJsonText, recordBackupTimestamp, setRailState, toggleRailExpanded, setRailModule, setPosture, setFocusMode, gm,
+    timer, dispatchTimer, evaluateFocusFinish, handleFocusDoneClick, handleSessionDeleteClick, isTimerRunning, isTimerOvertime, getTargetMinutes, pauseTimer, setDurations, stepFocus, stepRest, getFocusStep, getRestCueText, syncActiveFocusContext, selectRestActivity, shuffleRestActivity, setRestActivityDone, syncRestSelectionBounds, setSelectedGoalKind, getRestRatingDayKey, selectDomain, activateGoal, formatBaselineDaySummary, saveDomainRename, resetTimer, finishCurrentPhase, takeStandaloneRest, tickTimer, setTimerEndBehavior, returnToFocusView, restoreLiveTimer, restoreLiveTimerIfUnowned, readLiveTimer, launchRecoverySprint, setSessionRating, addDomainToSelectedGoal, insertScratchStamp, renderDomainAndIntent, renderSessionLog, renderNotesDrawer, renderVoiceCopy, renderHeaderControls, renderClockTick, renderInsightsView, renderRestView, renderAll, formatHeatDaySummary, readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, setAppVoice, applyFrictionPreset, deleteFrictionRule, ensureWritable, closeModal, openSettingsModal, setRestRatingPrompt, setDesignCraft, setTextScale, stepTextScale, mutateRestActivities, deleteRestActivity, resetRestActivitiesToDefault, renderStageChrome, renderDurations, renderFloorAndStats, renderGuardrails, applyBackupJsonText, recordBackupTimestamp, setRailState, toggleRailExpanded, setRailModule, setPosture, setFocusMode, gm, settingsUi, renderSettingsModal, renderGoalManager, renderManualLogModal, toggleDomainPosture, toggleSettingsAccordion,
     getState: () => state,
     setState: (s) => { state = s; },
     setActiveDateKey: (k) => { activeDateKey = k; }
@@ -64,7 +64,7 @@ const makeEl = (id = '') => ({
   querySelector() { return null; }, querySelectorAll() { return []; }
 });
 
-const MODAL_MOCK_IDS = new Set(['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal', 'settings-modal', 'rest-menu-modal']);
+const MODAL_MOCK_IDS = new Set(['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal', 'settings-modal']);
 const domMap = new Map();
 const getMockEl = (id) => {
   if (!domMap.has(id)) {
@@ -121,8 +121,8 @@ function test(name, fn) {
   suite.push({ name, fn });
 }
 
-test("1. Version lock: APP_VERSION='a20', SCHEMA_VERSION=1", () => {
-  assert.equal(EP.APP_VERSION, 'a20');
+test("1. Version lock: APP_VERSION='a40', SCHEMA_VERSION=1", () => {
+  assert.equal(EP.APP_VERSION, 'a40');
   assert.equal(EP.SCHEMA_VERSION, 1);
 });
 
@@ -378,16 +378,17 @@ test('12. Backup signature, timer phase reset, and live timer guards', () => {
     v: 1, phase: 'rest', endsAt: Date.now() + 60000, totalSec: 300,
     activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: '2026-12-19'
   }));
-  EP.timer.running = true;
+  EP.timer.status = 'running';
   EP.timer.phase = 'focus';
   assert.equal(EP.restoreLiveTimer(), false);
   assert.equal(EP.timer.phase, 'focus');
 
-  EP.timer.running = false;
+  EP.timer.status = 'idle';
   EP.timer.phase = 'rest';
   EP.timer.restDone = true;
   EP.resetTimer({ resetPhase: true });
   assert.equal(EP.timer.phase, 'focus');
+  assert.equal(EP.timer.status, 'idle');
   assert.equal(EP.timer.restDone, false);
   assert.equal(EP.timer.startedDateKey, null);
 });
@@ -487,7 +488,7 @@ test('15. PWA shortcut launch params parse, clean URL, and apply post-hydration 
   getMockEl('notes-drawer').hidden = true;
   assert.equal(EP.applyLaunchParams({ view: null, action: 'notes' }), true);
   assert.equal(getMockEl('notes-drawer').hidden, false);
-  getMockEl('notes-drawer').hidden = true;
+  EP.closeModal('notes-drawer', { skipFlush: true });
 });
 
 test('16. initPwa lifecycle & Trusted Types SW policy: no-op without manifest, TrustedScriptURL, install prompt, persist, waiting/activated/redundant updates', async () => {
@@ -642,18 +643,17 @@ test('17. Pre-paint grayscale theme hint & Web Locks cross-tab storage guard', a
 });
 
 test('18. Tab hover title stays clean ("Ekagra Patta") without version suffix', () => {
-  EP.timer.running = false;
-  EP.timer.phase = 'focus';
-  EP.timer.remainingSec = 1500;
-  EP.timer.totalSec = 1500;
+  EP.resetTimer({ resetPhase: true });
   EP.renderClockTick();
   assert.equal(ctx.document.title, 'Ekagra Patta');
 
-  EP.timer.running = true;
-  EP.timer.remainingSec = 1499;
+  EP.timer.status = 'running';
+  EP.timer.targetSec = 1500;
+  EP.timer.accumulatedMs = 1000;
+  EP.timer.segmentStartedAt = 0;
   EP.renderClockTick();
   assert.equal(ctx.document.title, '24:59 · Focus — Ekagra Patta');
-  EP.timer.running = false;
+  EP.resetTimer({ resetPhase: true });
 });
 
 test('19. Calm/Direct voice toggle, customizable daily checklist, presets & Guide modal', () => {
@@ -770,7 +770,7 @@ test('19. Calm/Direct voice toggle, customizable daily checklist, presets & Guid
   assert.equal(getMockEl('settings-modal').hidden, false);
   assert.equal(getMockEl('settings-panel-guide').hidden, false);
   assert.equal(getMockEl('settings-panel-prefs').hidden, true);
-  getMockEl('settings-modal').hidden = true;
+  EP.closeModal('settings-modal');
 });
 
 test('20. BroadcastChannel multi-tab commit & concurrent-timer protection preserve LIVE_KEY', () => {
@@ -787,7 +787,7 @@ test('20. BroadcastChannel multi-tab commit & concurrent-timer protection preser
   EP.storage.setRemoteSyncListener(() => { remoteEvents += 1; });
   EP.storage.setRemoteTimerListener((msg) => {
     remoteTimerEvents.push(msg);
-    if (EP.timer.running) EP.pauseTimer({ keepLiveTimer: true, statusMsg: 'Paused by remote tab.' });
+    if (EP.isTimerRunning()) EP.pauseTimer({ keepLiveTimer: true, statusMsg: 'Paused by remote tab.' });
   });
   assert.equal(channels.length, 1);
   ctx.__testBroadcastChannel = channels[0];
@@ -801,13 +801,13 @@ test('20. BroadcastChannel multi-tab commit & concurrent-timer protection preser
 
   // Starting timer broadcasts timer-started + writes tabId into LIVE_KEY; remote start pauses cleanly without wiping LIVE_KEY
   EP.resetTimer({ resetPhase: true });
-  EP.startTimer();
-  assert.equal(EP.timer.running, true);
+  EP.dispatchTimer('START');
+  assert.equal(EP.isTimerRunning(), true);
   assert.equal(channels[0].posted.some((m) => m.type === 'timer-started' && m.phase === 'focus'), true);
   assert.equal(EP.readLiveTimer().tabId, EP.storage.getTabId());
   channels[0].onmessage({ data: { type: 'timer-started', tabId: 'tab_other', phase: 'focus' } });
   assert.equal(remoteTimerEvents.length, 1);
-  assert.equal(EP.timer.running, false);
+  assert.equal(EP.isTimerRunning(), false);
   assert.notEqual(EP.readLiveTimer(), null);
   EP.resetTimer({ resetPhase: true });
   delete ctx.BroadcastChannel;
@@ -884,14 +884,14 @@ test('22. launchQueue consumer, timer-ping non-hijack, goal/domain caps, readonl
       activeChannel = this;
     };
   }
-  EP.storage.setTimerActiveProvider(() => EP.timer.running);
+  EP.storage.setTimerActiveProvider(() => EP.isTimerRunning());
   EP.resetTimer({ resetPhase: true });
   lsStore.set('ekagrapatta.v1.live', JSON.stringify({
     v: 1, tabId: 'tab_owner', phase: 'focus', endsAt: Date.now() + 300000, totalSec: 1500,
     activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: '2026-12-20'
   }));
   assert.equal(await EP.restoreLiveTimerIfUnowned(), false);
-  assert.equal(EP.timer.running, false);
+  assert.equal(EP.isTimerRunning(), false);
 
   // When owning tab is gone (timeout), restoreLiveTimerIfUnowned resumes cleanly
   respondAlive = false;
@@ -899,7 +899,7 @@ test('22. launchQueue consumer, timer-ping non-hijack, goal/domain caps, readonl
   ctx.setTimeout = (fn) => { fn(); return 1; };
   try {
     assert.equal(await EP.restoreLiveTimerIfUnowned(), true);
-    assert.equal(EP.timer.running, true);
+    assert.equal(EP.isTimerRunning(), true);
   } finally {
     ctx.setTimeout = origSetTimeout;
     if (activeChannel && origPost) activeChannel.postMessage = origPost;
@@ -937,7 +937,7 @@ test('22. launchQueue consumer, timer-ping non-hijack, goal/domain caps, readonl
     EP.setSessionRating(0, 5);
     assert.equal(EP.getState().days['2026-12-20'].sessions[0].rating, null);
     EP.launchRecoverySprint(10);
-    assert.equal(EP.timer.running, false);
+    assert.equal(EP.isTimerRunning(), false);
   } finally {
     EP.storage.getMode = origGetMode;
     getMockEl('notes-drawer').hidden = true;
@@ -1057,31 +1057,24 @@ test('24. Minimal top Notes status (checkmark, hidden empty, near-cap badge) & 1
   }
 });
 
-test('25. Floating Focus-only Rest Menu modal & pruned stage preview state', () => {
+test('25. Pruned stage preview state & unified Focus <-> Rest top-bar transition', () => {
   EP.setState(EP.createDefaultState());
   EP.resetTimer({ resetPhase: true });
-  getMockEl('rest-menu-modal').hidden = true;
 
-  // 1) In Focus phase, Rest Menu button is visible and openRestMenuModal() opens the floating modal
+  // 1) In Focus idle, Take Rest is shown, <- Focus is hidden, restPreviewOpen stays retired
   EP.renderStageChrome();
-  assert.equal(getMockEl('btn-rest-menu').hidden, false);
-  assert.equal(getMockEl('view-focus').hidden, false);
-  assert.equal(getMockEl('view-rest').hidden, true);
-
-  EP.openRestMenuModal();
-  assert.equal(getMockEl('rest-menu-modal').hidden, false);
+  assert.equal(getMockEl('btn-take-rest').hidden, false);
+  assert.equal(getMockEl('btn-back-to-focus').hidden, true);
   assert.equal(getMockEl('view-focus').hidden, false);
   assert.equal(getMockEl('view-rest').hidden, true);
   assert.equal(EP.timer.restPreviewOpen, undefined);
 
-  // 2) Entering Active Rest hides #btn-rest-menu, auto-closes #rest-menu-modal, and refuses to reopen in Rest
-  EP.switchPhase('rest', { rotateRest: false, autoStart: false });
-  assert.equal(getMockEl('rest-menu-modal').hidden, true);
-  assert.equal(getMockEl('btn-rest-menu').hidden, true);
+  // 2) Entering Rest flips top-bar switch cleanly to <- Focus and updates stage pill to 'Rest'
+  EP.takeStandaloneRest();
+  assert.equal(getMockEl('btn-take-rest').hidden, true);
+  assert.equal(getMockEl('btn-back-to-focus').hidden, false);
+  assert.equal(getMockEl('stage-phase-text').textContent, 'Rest');
   assert.equal(getMockEl('view-rest').hidden, false);
-
-  EP.openRestMenuModal();
-  assert.equal(getMockEl('rest-menu-modal').hidden, true);
 
   // Clean up back to focus
   EP.resetTimer({ resetPhase: true });
@@ -1101,7 +1094,13 @@ test('26. Unified collapsible right panel (Calm/Direct auto defaults, persisted 
   EP.setState(s);
   EP.renderAll();
   assert.equal(getMockEl('workspace-grid').classList.contains('is-rail-collapsed'), true);
-  assert.equal(getMockEl('rail-body').hidden, true);
+  assert.equal(getMockEl('rail-sec-posture').hidden, true);
+  assert.equal(getMockEl('rail-sec-sleep').hidden, true);
+  assert.equal(getMockEl('rail-sec-cues').hidden, true);
+  assert.equal(getMockEl('wins-card-title').hidden, true);
+  assert.equal(getMockEl('wins-meta').hidden, true); // Compact collapsed bar keeps Recovery CTA inline
+  assert.equal(getMockEl('recovery-wins-val').classList.contains('is-earned'), false);
+  assert.equal(getMockEl('rail-summary').textContent, 'Seated · Upright · 0/7 cues');
   assert.equal(getMockEl('btn-posture-pill').hidden, false); // Visible when collapsed
   assert.equal(getMockEl('lbl-posture-seated').textContent, 'Seated · Desk');
 
@@ -1109,7 +1108,16 @@ test('26. Unified collapsible right panel (Calm/Direct auto defaults, persisted 
   EP.setAppVoice('direct');
   assert.equal(EP.isRailExpanded(EP.getState()), true);
   assert.equal(getMockEl('workspace-grid').classList.contains('is-rail-collapsed'), false);
-  assert.equal(getMockEl('rail-body').hidden, false);
+  assert.equal(getMockEl('rail-sec-posture').hidden, false);
+  assert.equal(getMockEl('rail-sec-sleep').hidden, false);
+  assert.equal(getMockEl('rail-sec-cues').hidden, false);
+  assert.equal(getMockEl('wins-card-title').hidden, false);
+  assert.equal(getMockEl('wins-meta').hidden, false); // Expanded shows Posture -> Urge/Wins -> Sleep -> Envt Guardrails
+  EP.getState().days['2026-12-20'] = EP.sanitizeDay({ recoveryWins: 2 }, 4);
+  EP.setActiveDateKey('2026-12-20');
+  EP.renderGuardrails();
+  assert.equal(getMockEl('recovery-wins-val').textContent, '2');
+  assert.equal(getMockEl('recovery-wins-val').classList.contains('is-earned'), true);
   assert.equal(getMockEl('btn-posture-pill').hidden, true); // Zero duplication while expanded
   assert.equal(getMockEl('lbl-posture-seated').textContent, 'Seated · Pen & Paper');
 
@@ -1178,10 +1186,1339 @@ test('26. Unified collapsible right panel (Calm/Direct auto defaults, persisted 
     assert.equal(getMockEl('chk-mod-posture').checked, false);
   } finally {
     EP.storage.getMode = origGetMode;
-    getMockEl('settings-modal').hidden = true;
+    EP.closeModal('settings-modal');
   }
 
   // Restore defaults
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('27. Module-aware Insights synthesis, Settings disabled states & warning-only #storage-pill lifecycle', async () => {
+  // 1) Synthesis respects railModules.cues (0 blocks) & railModules.sleep (nap-free clause falls through to sharpest focus hour)
+  const s0 = EP.createDefaultState();
+  s0.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: 0, focusMinutes: 0 }, 4);
+  s0.railModules = { posture: true, cues: false, sleep: true };
+  const insNoCues = EP.computeInsights(s0, '30d', '2026-12-19', 90);
+  assert.equal(insNoCues.synthesis.text.includes('Workspace cues active'), false);
+  assert.ok(insNoCues.synthesis.text.includes('Quiet rear-view mirror ready'));
+
+  const sReviewOnly = EP.createDefaultState();
+  sReviewOnly.days['2026-12-19'] = EP.sanitizeDay({ review: 'Just reflecting', blocks: 0, focusMinutes: 0 }, 4);
+  const insReviewOnly = EP.computeInsights(sReviewOnly, '30d', '2026-12-19', 90);
+  assert.equal(insReviewOnly.synthesis.text.includes('Workspace cues active'), false);
+
+  const sSleep = EP.createDefaultState();
+  const g = sSleep.goals[0];
+  const d0 = g.domains[0];
+  const ts9 = new Date(2026, 11, 18, 9, 15).getTime();
+  const ts9b = new Date(2026, 11, 19, 9, 30).getTime();
+  sSleep.days['2026-12-17'] = EP.sanitizeDay({
+    blocks: 1, focusMinutes: 25, floor: 4, napFree: false,
+    sessions: [{ ts: new Date(2026, 11, 17, 15, 0).getTime(), time: '15:00', goalId: g.id, goalName: g.name, domainId: d0.id, domainName: d0.name, minutes: 25, posture: 'seated', rating: 2 }]
+  }, 4);
+  sSleep.days['2026-12-18'] = EP.sanitizeDay({
+    blocks: 3, focusMinutes: 75, floor: 4, napFree: true,
+    sessions: [{ ts: ts9, time: '09:15', goalId: g.id, goalName: g.name, domainId: d0.id, domainName: d0.name, minutes: 25, posture: 'seated', rating: 5 }]
+  }, 4);
+  sSleep.days['2026-12-19'] = EP.sanitizeDay({
+    blocks: 3, focusMinutes: 75, floor: 4, napFree: true,
+    sessions: [{ ts: ts9b, time: '09:30', goalId: g.id, goalName: g.name, domainId: d0.id, domainName: d0.name, minutes: 25, posture: 'seated', rating: 5 }]
+  }, 4);
+  const insSleepOn = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
+  assert.ok(insSleepOn.synthesis.text.includes('nap-free days average'));
+  sSleep.railModules = { posture: true, cues: true, sleep: false };
+  const insSleepOff = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
+  assert.equal(insSleepOff.synthesis.text.includes('nap-free'), false);
+  assert.ok(insSleepOff.synthesis.text.includes('sharpest focus around'));
+
+  // 2) Settings disables Auto/Open/Collapsed & hides #settings-cues-body when cues/all modules are off
+  const sMod = EP.createDefaultState();
+  sMod.railState = 'open';
+  sMod.railModules = { posture: false, cues: false, sleep: false };
+  EP.setState(sMod);
+  EP.openSettingsModal('prefs');
+  assert.equal(getMockEl('btn-rail-auto').disabled, true);
+  assert.equal(getMockEl('btn-rail-open').disabled, true);
+  assert.equal(getMockEl('btn-rail-collapsed').disabled, true);
+  assert.ok(getMockEl('settings-rail-note').textContent.includes('All optional modules are off'));
+  assert.equal(getMockEl('settings-cues-body').hidden, true);
+  assert.equal(getMockEl('btn-toggle-settings-cues').disabled, true);
+  assert.equal(getMockEl('settings-cues-hidden-note').hidden, false);
+  EP.setRailModule('cues', true);
+  assert.equal(getMockEl('btn-rail-auto').disabled, false);
+  assert.equal(getMockEl('btn-toggle-settings-cues').disabled, false);
+  assert.equal(getMockEl('settings-cues-hidden-note').hidden, true);
+  assert.equal(getMockEl('settings-cues-body').hidden, true); // collapsed by default until expanded
+  EP.settingsUi.cuesOpen = true;
+  EP.renderSettingsModal();
+  assert.equal(getMockEl('settings-cues-body').hidden, false);
+  EP.closeModal('settings-modal');
+
+  // 3) Warning-only #storage-pill runtime lifecycle: fallback (warn=true) -> healthy IDB (warn=false) -> readonly newer DB (warn=true)
+  lsStore.delete('ekagrapatta.v1.journal');
+  lsStore.delete('ekagrapatta.v1.notes.wal');
+  delete ctx.indexedDB;
+  await EP.storage.hydrate();
+  assert.equal(EP.storage.getMode(), 'fallback');
+  assert.equal(getMockEl('storage-pill').hidden, false);
+  assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
+  assert.ok(getMockEl('settings-storage-status').textContent.includes('Emergency Journal Only'));
+
+  const makeMockIdb = (metaRec, goalsRec = []) => {
+    let connRef = null;
+    const api = {
+      open() {
+        const req = {};
+        const conn = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore() { return { createIndex() {} }; },
+          close() {},
+          transaction() {
+            const tx = {};
+            const mkStore = (name) => ({
+              get() { return { result: name === 'meta' ? metaRec : null }; },
+              getAll() { return { result: name === 'goals' ? goalsRec : [] }; },
+              put() {},
+              clear() {}
+            });
+            tx.objectStore = mkStore;
+            setImmediate(() => { if (tx.oncomplete) tx.oncomplete(); });
+            return tx;
+          }
+        };
+        connRef = conn;
+        setImmediate(() => {
+          req.result = conn;
+          if (req.onsuccess) req.onsuccess();
+        });
+        return req;
+      }
+    };
+    return { api, closeConn: () => { if (connRef && connRef.onversionchange) connRef.onversionchange(); } };
+  };
+
+  const healthyBase = EP.createDefaultState();
+  const healthyMock = makeMockIdb(EP.extractMeta(healthyBase), healthyBase.goals);
+  ctx.indexedDB = healthyMock.api;
+  await EP.storage.hydrate();
+  assert.equal(EP.storage.getMode(), 'idb');
+  assert.equal(getMockEl('storage-pill').hidden, true);
+  assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), false);
+  assert.ok(getMockEl('settings-storage-status').textContent.includes('IndexedDB'));
+  healthyMock.closeConn();
+
+  const newerMock = makeMockIdb({ version: EP.SCHEMA_VERSION + 1 }, healthyBase.goals);
+  ctx.indexedDB = newerMock.api;
+  await EP.storage.hydrate();
+  assert.equal(EP.storage.getMode(), 'readonly');
+  assert.equal(getMockEl('storage-pill').hidden, false);
+  assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
+  assert.ok(getMockEl('settings-storage-status').textContent.includes('Read-Only'));
+  newerMock.closeConn();
+
+  // Restore clean environment
+  delete ctx.indexedDB;
+  await EP.storage.hydrate();
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+
+test('28. Timer FSM overhaul: 10%/80% partial blocks, 2-tap armed Done, Overtime vs Auto-finish, Take Rest & reload recovery', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+
+  // 1) Defaults & signed clock formatting
+  assert.equal(EP.getState().timerEndBehavior, 'overtime');
+  assert.equal(EP.extractMeta(EP.getState()).timerEndBehavior, 'overtime');
+  assert.equal(EP.sanitizeTimerEndBehavior('bogus'), 'overtime');
+  assert.equal(EP.sanitizeTimerEndBehavior('auto'), 'auto');
+  assert.equal(EP.formatSignedClock(125), '02:05');
+  assert.equal(EP.formatSignedClock(0), '+00:00');
+  assert.equal(EP.formatSignedClock(-75.9), '+01:15');
+
+  // 2) evaluateFocusFinish thresholds (10% min & >=60s floor, 80% full threshold)
+  const under10 = EP.evaluateFocusFinish(140, 1500); // 140s < 150s (10% of 25m)
+  assert.equal(under10.canLog, false);
+  const partial12 = EP.evaluateFocusFinish(12 * 60, 1500); // 48%
+  assert.equal(partial12.canLog, true);
+  assert.equal(partial12.isPartial, true);
+  assert.equal(partial12.isFull, false);
+  assert.equal(partial12.minutes, 12);
+  const full80 = EP.evaluateFocusFinish(20 * 60, 1500); // 80%
+  assert.equal(full80.canLog, true);
+  assert.equal(full80.isPartial, false);
+  assert.equal(full80.isFull, true);
+  assert.equal(full80.minutes, 20);
+  const shortTarget = EP.evaluateFocusFinish(45, 300); // 15% of 5m, but < 60s min floor
+  assert.equal(shortTarget.canLog, false);
+
+  // 3) Take Rest only allowed when focus:idle; blocked while running
+  assert.equal(getMockEl('btn-take-rest').hidden, false);
+  assert.equal(EP.takeStandaloneRest(), true);
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.timer.status, 'idle');
+  assert.equal(getMockEl('btn-rest-done').hidden, true);
+  assert.equal(getMockEl('btn-back-to-focus').hidden, false);
+  EP.returnToFocusView();
+  assert.equal(EP.timer.phase, 'focus');
+
+  // 4) Running Focus: Done hidden < 10%, 2-tap armed while running -> logs Partial (+0 blocks, +12m mins)
+  EP.getState().autoRest = false;
+  EP.dispatchTimer('START');
+  assert.equal(EP.takeStandaloneRest(), false); // blocked while active
+  assert.equal(getMockEl('btn-take-rest').hidden, true);
+  EP.timer.accumulatedMs = 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.renderClockTick();
+  assert.equal(getMockEl('btn-focus-done').hidden, true); // <10% of 25m
+
+  EP.timer.accumulatedMs = 12 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.renderClockTick();
+  assert.equal(getMockEl('btn-focus-done').hidden, false);
+  assert.equal(getMockEl('btn-focus-done').textContent, 'Done');
+
+  // First tap arms; second tap commits Partial and moves to Rest
+  assert.equal(EP.handleFocusDoneClick(), false);
+  assert.ok(getMockEl('btn-focus-done').textContent.includes('Partial?'));
+  assert.equal(EP.handleFocusDoneClick(), true);
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.timer.status, 'idle');
+
+  const day = EP.getState().days[todayKey];
+  assert.equal(day.blocks, 0);
+  assert.equal(day.standingBlocks, 0);
+  assert.equal(day.focusMinutes, 12);
+  assert.equal(day.sessions.length, 1);
+  assert.equal(day.sessions[0].isPartial, true);
+  assert.equal(day.sessions[0].plannedMinutes, 25);
+
+  // CSV tags partial sessions as timer-partial & ledger marks partial-only day active
+  const { csv } = EP.buildCsvExport(EP.getState());
+  assert.ok(csv.includes('"timer-partial"'));
+  const ledger = EP.buildLedgerDays(EP.getState(), todayKey);
+  assert.equal(ledger[6].hasActivity, true);
+  assert.equal(ledger[6].floorMet, false);
+
+  // 5) Overtime mode: crossing 00:00 stays in focus:overtime, promotes Done, logs actual 28m full block
+  EP.returnToFocusView();
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 28 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.phase, 'focus');
+  assert.equal(EP.timer.status, 'overtime');
+  assert.equal(EP.isTimerOvertime(), true);
+  assert.equal(getMockEl('btn-focus-done').textContent, 'Done · 28m');
+  assert.equal(getMockEl('btn-reset').hidden, true); // Reset hidden in overtime
+
+  // Pausing overtime retains +MM:SS overtime styling & reveals Reset; resuming returns to overtime
+  EP.pauseTimer();
+  assert.equal(EP.timer.status, 'paused');
+  assert.equal(getMockEl('btn-reset').hidden, false);
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-overtime'), true);
+  assert.ok(getMockEl('stage-phase-text').textContent.includes('Overtime (Paused)'));
+  EP.dispatchTimer('START');
+  assert.equal(EP.timer.status, 'overtime');
+  assert.equal(getMockEl('btn-reset').hidden, true);
+
+  // 1-tap Done in overtime logs full 28m block & enters Rest
+  assert.equal(EP.handleFocusDoneClick(), true);
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.getState().days[todayKey].blocks, 1);
+  assert.equal(EP.getState().days[todayKey].focusMinutes, 40);
+
+  // 6) Rest Active & Overtime -> Back to Focus hidden while active, Reset hidden in overtime
+  EP.dispatchTimer('START');
+  assert.equal(getMockEl('btn-rest-done').hidden, false);
+  assert.equal(getMockEl('btn-back-to-focus').hidden, true);
+  EP.timer.accumulatedMs = 6 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.timer.status, 'overtime');
+  assert.equal(getMockEl('btn-rest-reset').hidden, true);
+  assert.equal(getMockEl('btn-rest-done').textContent, 'Done · Back to Focus');
+  assert.equal(EP.finishCurrentPhase(), true);
+  assert.equal(EP.timer.phase, 'focus');
+  assert.equal(EP.timer.status, 'idle');
+
+  // 7) Partial-safe deletion: deleting Partial subtracts minutes ONLY, preserving full block count
+  const partialIdx = EP.getState().days[todayKey].sessions.findIndex((s) => s.isPartial);
+  const pSess = EP.getState().days[todayKey].sessions[partialIdx];
+  const rowKey = `${todayKey}:${pSess.ts}:${partialIdx}`;
+  EP.handleSessionDeleteClick(partialIdx, rowKey); // arm
+  EP.handleSessionDeleteClick(partialIdx, rowKey); // confirm
+  assert.equal(EP.getState().days[todayKey].blocks, 1);
+  assert.equal(EP.getState().days[todayKey].focusMinutes, 28);
+
+  // 8) Auto-finish mode: crossing 00:00 immediately logs planned 25m and transitions to Rest
+  EP.setTimerEndBehavior('auto');
+  assert.equal(EP.getState().timerEndBehavior, 'auto');
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 25 * 60 * 1000 + 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.getState().days[todayKey].blocks, 2);
+  assert.equal(EP.getState().days[todayKey].focusMinutes, 53);
+
+  // 9) Reload recovery in Overtime mode restores into live overtime (+3m) without premature log
+  EP.setTimerEndBehavior('overtime');
+  EP.resetTimer({ resetPhase: true });
+  const now = Date.now();
+  lsStore.set('ekagrapatta.v1.live', JSON.stringify({
+    v: 1, phase: 'focus', mode: 'standard', status: 'overtime',
+    targetSec: 1500, totalSec: 1500,
+    accumulatedMs: 0, segmentStartedAt: now - 28 * 60 * 1000,
+    endsAt: now - 3 * 60 * 1000, overtimeChimed: true,
+    activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: todayKey
+  }));
+  assert.equal(EP.restoreLiveTimer(), true);
+  assert.equal(EP.timer.phase, 'focus');
+  assert.equal(EP.timer.status, 'overtime');
+  assert.equal(EP.getState().days[todayKey].blocks, 2); // Not prematurely logged
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('29. va26 Timer CLEER pass: 6 edge-case fixes, 4 partial-only Insights surfaces & viewUi.intervalsOpen', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) setDurations() syncs nudge button labels & disabled bounds via renderStageChrome()
+  EP.setDurations(15, 5);
+  assert.equal(getMockEl('btn-nudge-minus').textContent, '−5m');
+  assert.equal(getMockEl('btn-nudge-minus').disabled, false);
+  EP.setDurations(10, 5);
+  assert.equal(getMockEl('btn-nudge-minus').textContent, '−1m');
+  assert.equal(getMockEl('btn-nudge-plus').textContent, '+5m');
+  EP.setDurations(1, 5);
+  assert.equal(getMockEl('btn-nudge-minus').disabled, true);
+  EP.setDurations(180, 5);
+  assert.equal(getMockEl('btn-nudge-plus').disabled, true);
+  EP.setDurations(25, 5);
+
+  // 2) Toggling Auto-finish mid-overtime does NOT clip earned overtime on subsequent TICK
+  EP.setTimerEndBehavior('overtime');
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 28 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.status, 'overtime');
+  EP.setTimerEndBehavior('auto');
+  EP.tickTimer();
+  assert.equal(EP.timer.phase, 'focus');
+  assert.equal(EP.timer.status, 'overtime'); // Still in overtime, not ejected!
+
+  // 3) syncActiveFocusContext() mid-overtime preserves overtime status message (does not clobber)
+  const otMsg = EP.timer.statusMsg;
+  EP.syncActiveFocusContext(true);
+  assert.equal(EP.timer.statusMsg, otMsg);
+
+  // 4) Paused overtime retains primary Done styling (Focus & Rest) and sets .is-paused to freeze pulse
+  EP.pauseTimer();
+  assert.equal(EP.timer.status, 'paused');
+  assert.equal(getMockEl('stage-phase-pill').classList.contains('is-overtime'), true);
+  assert.equal(getMockEl('stage-phase-pill').classList.contains('is-paused'), true);
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-paused'), true);
+  assert.equal(getMockEl('btn-focus-done').textContent, 'Done · 28m');
+  assert.ok(getMockEl('btn-focus-done').className.includes('btn-start'));
+
+  // 5) Read-only mode blocks FINISH cleanly (no false "Block logged", no transition to Rest)
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    assert.equal(EP.finishCurrentPhase(), false);
+    assert.equal(EP.timer.phase, 'focus');
+    assert.ok(EP.timer.statusMsg.includes('read-only'));
+    assert.equal(EP.getState().days[todayKey], undefined);
+  } finally {
+    EP.storage.getMode = origGetMode;
+  }
+
+  // Now commit the 28m overtime block normally and verify paused Rest overtime Done styling
+  EP.getState().autoRest = false;
+  assert.equal(EP.finishCurrentPhase(), true);
+  assert.equal(EP.timer.phase, 'rest');
+  EP.setTimerEndBehavior('overtime');
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 6 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.status, 'overtime');
+  EP.pauseTimer();
+  assert.equal(getMockEl('btn-rest-done').textContent, 'Done · Back to Focus');
+  assert.equal(getMockEl('stage-phase-pill').classList.contains('is-rest-overtime'), true);
+  assert.equal(getMockEl('stage-phase-pill').classList.contains('is-paused'), true);
+  EP.resetTimer({ resetPhase: true });
+
+  // 6) Partial-only day Insights fixes (Heatmap level=1, Heatmap/Baseline "Partial focus", KPI dots, Allocation label)
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.logFocusBlock(todayKey, 12, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() });
+  const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+  const todayHeat = ins.heatmapDays.find((d) => d.key === todayKey);
+  assert.equal(todayHeat.blocks, 0);
+  assert.equal(todayHeat.minutes, 12);
+  assert.equal(todayHeat.level, 1);
+  assert.ok(EP.formatHeatDaySummary(todayHeat).includes('Partial focus'));
+  const todayBase = ins.last14Days.find((d) => d.key === todayKey);
+  assert.ok(EP.formatBaselineDaySummary(todayBase).includes('Partial focus'));
+  assert.equal(EP.viewUi.intervalsOpen, false);
+  assert.equal(EP.getTargetMinutes(), 25);
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('30. va27 Timer polish & hardening: autoStart statusMsg, partial no-autoRest, readonly reload safety, overtime reload, cross-midnight rest rating, voice sync & partial analytics', () => {
+  const todayKey = EP.localDateKey();
+  const yesterdayKey = EP.dateKeyOffset(todayKey, -1);
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) LAUNCH_RECOVERY preserves vc.timerRecLaunch statusMsg (not overwritten by START or renderVoiceCopy)
+  EP.launchRecoverySprint(10);
+  assert.equal(EP.timer.status, 'running');
+  assert.ok(EP.timer.statusMsg.includes('10m'));
+  assert.ok(EP.timer.statusMsg.includes('25m'));
+  // Switching voice mid-recovery translates timerRecLaunch cleanly
+  EP.setAppVoice('direct');
+  assert.ok(EP.timer.statusMsg.includes('normal 25m preserved'));
+  EP.resetTimer({ resetPhase: true });
+
+  // 2) Standard running Focus status refreshes when switching Calm <-> Direct voice
+  EP.setAppVoice('calm');
+  EP.dispatchTimer('START');
+  assert.ok(EP.timer.statusMsg.includes('Steady focus.'));
+  EP.setAppVoice('direct');
+  assert.ok(EP.timer.statusMsg.includes('Upright posture.'));
+  EP.setAppVoice('calm');
+  EP.resetTimer({ resetPhase: true });
+
+  // 3) Read-only restoreLiveTimer() preserves LIVE_KEY when logFocusBlock() fails
+  const origGetMode = EP.storage.getMode;
+  EP.setTimerEndBehavior('auto');
+  const now = Date.now();
+  const expiredSnap = JSON.stringify({
+    v: 1, phase: 'focus', mode: 'standard', status: 'running',
+    targetSec: 1500, totalSec: 1500,
+    accumulatedMs: 0, segmentStartedAt: now - 30 * 60 * 1000,
+    endsAt: now - 5 * 60 * 1000, overtimeChimed: false,
+    activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: todayKey
+  });
+  lsStore.set('ekagrapatta.v1.live', expiredSnap);
+  EP.storage.getMode = () => 'readonly';
+  try {
+    assert.equal(EP.restoreLiveTimer(), false);
+    assert.ok(lsStore.has('ekagrapatta.v1.live')); // Not wiped on readonly failure!
+    // Also verify setDurations() rejects in readonly without mutating focusMin
+    EP.setDurations(45, 10);
+    assert.equal(EP.getState().focusMin, 25);
+  } finally {
+    EP.storage.getMode = origGetMode;
+    lsStore.delete('ekagrapatta.v1.live');
+  }
+
+  // 4) Reloading after flipping Auto-finish mid-overtime still restores live overtime (does not clip)
+  EP.setTimerEndBehavior('auto');
+  lsStore.set('ekagrapatta.v1.live', JSON.stringify({
+    v: 1, phase: 'focus', mode: 'standard', status: 'overtime',
+    targetSec: 1500, totalSec: 1500,
+    accumulatedMs: 0, segmentStartedAt: now - 28 * 60 * 1000,
+    endsAt: now - 3 * 60 * 1000, overtimeChimed: true,
+    activeBlockMinutes: 25, isRecoverySprint: false, startedDateKey: todayKey
+  }));
+  assert.equal(EP.restoreLiveTimer(), true);
+  assert.equal(EP.timer.phase, 'focus');
+  assert.equal(EP.timer.status, 'overtime');
+  EP.resetTimer({ resetPhase: true });
+
+  // 5) Partial Focus finish lands in rest:idle even when autoRest=true; full block honors autoRest=true + preserves statusMsg
+  EP.getState().autoRest = true;
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 12 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  assert.equal(EP.finishCurrentPhase(), true);
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.timer.status, 'idle'); // Partial finish does not force-run Rest timer
+  EP.returnToFocusView();
+
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 25 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  assert.equal(EP.finishCurrentPhase(), true);
+  assert.equal(EP.timer.phase, 'rest');
+  assert.equal(EP.timer.status, 'running'); // Full block auto-starts Rest
+  assert.ok(EP.timer.statusMsg.includes('Focus block complete'));
+  EP.resetTimer({ resetPhase: true });
+  EP.getState().autoRest = false;
+
+  // 6) Cross-midnight Focus -> Rest preserves lastLoggedDayKey for rating widget
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.dispatchTimer('START');
+  EP.timer.startedDateKey = yesterdayKey;
+  EP.timer.accumulatedMs = 25 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  assert.equal(EP.finishCurrentPhase(), true);
+  assert.equal(EP.getRestRatingDayKey(), yesterdayKey);
+  assert.equal(getMockEl('rest-rating-row').hidden, false);
+  EP.setSessionRating(0, 5, EP.getRestRatingDayKey());
+  assert.equal(EP.getState().days[yesterdayKey].sessions[0].rating, 5);
+  EP.resetTimer({ resetPhase: true });
+
+  // 7) Partial-only & mixed analytics math (avgBlockMin excludes partials, partialCount, synthesis copy)
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.logFocusBlock(todayKey, 12, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() - 3600000 });
+  const insPart = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+  assert.equal(insPart.totalBlocks, 0);
+  assert.equal(insPart.partialCount, 1);
+  assert.equal(insPart.sourceMix.timer.count, 0);
+  assert.equal(insPart.avgBlockMin, 0);
+  assert.ok(insPart.synthesis.text.includes('partial focus logged'));
+
+  EP.logFocusBlock(todayKey, 25, false, { isPartial: false, plannedMinutes: 25, ts: Date.now() });
+  const insMix = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+  assert.equal(insMix.totalBlocks, 1);
+  assert.equal(insMix.partialCount, 1);
+  assert.equal(insMix.avgBlockMin, 25); // Not inflated to 37m!
+
+  // 8) Shared timer helpers & backup import resets viewUi.intervalsOpen + restores timerInit copy
+  assert.equal(EP.getFocusStep(10, -1), 1);
+  assert.equal(EP.getFocusStep(10, 1), 5);
+  EP.selectRestActivity(2);
+  assert.equal(EP.timer.selectedRestIdx, 2);
+  EP.setRestActivityDone(true);
+  assert.equal(EP.timer.restDone, true);
+  EP.viewUi.intervalsOpen = true;
+  const origConfirm = ctx.confirm;
+  ctx.confirm = () => true;
+  try {
+    const cleanPayload = JSON.stringify({ version: 1, goals: EP.createDefaultState().goals, days: {}, notes: {} });
+    assert.equal(EP.applyBackupJsonText(cleanPayload), true);
+    assert.equal(EP.viewUi.intervalsOpen, false);
+    assert.equal(EP.timer.statusMsg, EP.getVoiceCopy(EP.getState().voice).timerInit);
+  } finally {
+    ctx.confirm = origConfirm;
+  }
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+test('31. va28 CLEER pass: #rest-status-line cue/overtime voice sync, silent readonly rest rotation, readonly actions, stepFocus & saveDomainRename sync', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) stepFocus uses getFocusStep cleanly across 10m boundary
+  EP.setDurations(15, 5);
+  EP.stepFocus(-1);
+  assert.equal(EP.getState().focusMin, 10);
+  EP.stepFocus(-1);
+  assert.equal(EP.getState().focusMin, 9);
+  EP.stepFocus(1);
+  assert.equal(EP.getState().focusMin, 10);
+  EP.stepFocus(1);
+  assert.equal(EP.getState().focusMin, 15);
+  EP.setDurations(25, 5);
+
+  // 2) #rest-status-line displays Rest overtime & voice-synced status without mutating hidden #status-line
+  const focusMsgBefore = getMockEl('status-line').textContent;
+  assert.equal(EP.takeStandaloneRest(), true);
+  assert.equal(getMockEl('rest-status-line').textContent, EP.getRestCueText('calm', 5));
+  assert.equal(getMockEl('status-line').textContent, focusMsgBefore); // Hidden focus line untouched
+  EP.dispatchTimer('START');
+  EP.timer.accumulatedMs = 6 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.status, 'overtime');
+  assert.equal(getMockEl('rest-status-line').textContent, EP.getVoiceCopy('calm').timerOvertimeRest);
+  EP.setAppVoice('direct');
+  assert.equal(getMockEl('rest-status-line').textContent, EP.getVoiceCopy('direct').timerOvertimeRest);
+  EP.setAppVoice('calm');
+  EP.resetTimer({ resetPhase: true });
+
+  // 3) saveDomainRename refreshes active running Focus status line immediately
+  const actGoal = EP.getState().goals[0];
+  const actDom = actGoal.domains[0];
+  EP.gm.selectedGoalId = actGoal.id;
+  EP.dispatchTimer('START');
+  assert.ok(EP.timer.statusMsg.includes(actDom.name));
+  const origQuery = getMockEl('gm-domain-list').querySelector;
+  getMockEl('gm-domain-list').querySelector = (sel) => (sel.includes('data-gm-rename-input') ? { value: 'Deep Writing', focus() {} } : null);
+  try {
+    EP.saveDomainRename(actDom.id);
+    assert.equal(actDom.name, 'Deep Writing');
+    assert.ok(EP.timer.statusMsg.includes('Deep Writing'));
+  } finally {
+    getMockEl('gm-domain-list').querySelector = origQuery;
+  }
+  EP.resetTimer({ resetPhase: true });
+
+  // 4) Read-only mode: Take Rest & selectRestActivity stay silent (0 readonly toasts), takeaway input locked, actions return false
+  let roHits = 0;
+  EP.storage.setReadOnlyListener(() => { roHits += 1; });
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    assert.equal(EP.takeStandaloneRest(), true);
+    EP.selectRestActivity(3);
+    assert.equal(EP.timer.selectedRestIdx, 3);
+    assert.equal(roHits, 0); // Silent in-memory rotation, no spurious readonly error toast
+    EP.renderRestView();
+    EP.renderStageChrome();
+    assert.equal(getMockEl('btn-rest-nudge-minus').disabled, true);
+    assert.equal(getMockEl('btn-rest-nudge-plus').disabled, true);
+    EP.returnToFocusView();
+
+    const otherGoal = EP.getState().goals[1];
+    const otherDom = EP.getState().goals[0].domains[1];
+    assert.equal(EP.activateGoal(otherGoal.id, false), false);
+    assert.equal(EP.selectDomain(otherDom.id), false);
+    assert.equal(EP.setPosture('standing'), false);
+    assert.equal(EP.adjustFloor(1), false);
+    assert.equal(EP.stepWeekdayFloor('1', 1), false);
+  } finally {
+    EP.storage.getMode = origGetMode;
+    EP.storage.setReadOnlyListener(null);
+  }
+  EP.renderRestView();
+  EP.renderStageChrome();
+
+  // 5) Writable activateGoal / selectDomain return true
+  const secondGoal = EP.getState().goals[1];
+  assert.equal(EP.activateGoal(secondGoal.id, false), true);
+  assert.equal(EP.getState().activeGoalId, secondGoal.id);
+  const secondDom = secondGoal.domains[1];
+  assert.equal(EP.selectDomain(secondDom.id), true);
+  assert.equal(EP.getState().activeDomainId, secondDom.id);
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('32. va29 polish & deep audit fixes: Recovery overtime hero pulse, shuffleRestActivity, setSelectedGoalKind Insights sync & stepWeekdayFloor return', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) Recovery Sprint crossing 00:00 sets .is-overtime alongside .is-recovery on #focus-hero-canvas (for dot pulse + terra clock)
+  EP.launchRecoverySprint(10);
+  EP.timer.accumulatedMs = 11 * 60 * 1000;
+  EP.timer.segmentStartedAt = Date.now();
+  EP.tickTimer();
+  assert.equal(EP.timer.status, 'overtime');
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-recovery'), true);
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-overtime'), true);
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-paused'), false);
+  EP.pauseTimer();
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-paused'), true);
+  EP.resetTimer({ resetPhase: true });
+
+  // 2) shuffleRestActivity rotates index cleanly via 07-timer.js
+  EP.selectRestActivity(0);
+  EP.shuffleRestActivity();
+  assert.notEqual(EP.timer.selectedRestIdx, 0);
+
+  // 3) setSelectedGoalKind updates goal kind & returns false in readonly
+  const g0 = EP.getState().goals[0];
+  EP.gm.selectedGoalId = g0.id;
+  assert.equal(EP.setSelectedGoalKind('track'), true);
+  assert.equal(g0.kind, 'track');
+  assert.equal(EP.setSelectedGoalKind('goal'), true);
+  assert.equal(g0.kind, 'goal');
+
+  // 4) stepWeekdayFloor returns false for invalid weekday key
+  assert.equal(EP.stepWeekdayFloor('99', 1), false);
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('33. va30 app-wide hardening & pruning: live remote readonly upgrade, stepper bounds & no-op guards, readonly durations & pruned analytics', async () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) Stepper disabled bounds & no-op mutation guards (setDurations, adjustFloor, stepWeekdayFloor)
+  assert.equal(EP.setDurations(1, 1), true);
+  assert.equal(getMockEl('btn-focus-dec').disabled, true);
+  assert.equal(getMockEl('btn-focus-inc').disabled, false);
+  assert.equal(getMockEl('btn-rest-dec').disabled, true);
+  assert.equal(getMockEl('btn-rest-inc').disabled, false);
+  const seqAtMin = EP.getState().seq;
+  assert.equal(EP.setDurations(1, 1), false); // No-op at bound -> no seq increment
+  assert.equal(EP.getState().seq, seqAtMin);
+
+  assert.equal(EP.setDurations(180, 60), true);
+  assert.equal(getMockEl('btn-focus-inc').disabled, true);
+  assert.equal(getMockEl('btn-rest-inc').disabled, true);
+  EP.setDurations(25, 5);
+
+  EP.getState().dailyFloor = 1;
+  EP.getState().days[todayKey] = EP.sanitizeDay({ floor: 1 }, 1);
+  EP.renderFloorAndStats();
+  assert.equal(getMockEl('btn-floor-dec').disabled, true);
+  assert.equal(getMockEl('btn-floor-inc').disabled, false);
+  const seqFloor = EP.getState().seq;
+  assert.equal(EP.adjustFloor(-1), false); // Clamped at 1 -> no-op
+  assert.equal(EP.getState().seq, seqFloor);
+  assert.equal(EP.stepWeekdayFloor('1', -1), false); // Clamped at 1 -> no-op
+  assert.equal(EP.getState().seq, seqFloor);
+
+  // 2) Read-only mode locks #input-focus-min, #input-rest-min & #chk-auto-rest
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    EP.renderDurations();
+    assert.equal(getMockEl('input-focus-min').readOnly, true);
+    assert.equal(getMockEl('input-rest-min').readOnly, true);
+    assert.equal(getMockEl('chk-auto-rest').disabled, true);
+  } finally {
+    EP.storage.getMode = origGetMode;
+  }
+  EP.renderDurations();
+  assert.equal(getMockEl('input-focus-min').readOnly, false);
+  assert.equal(getMockEl('input-rest-min').readOnly, false);
+  assert.equal(getMockEl('chk-auto-rest').disabled, false);
+
+  // 3) Pruned computeInsights() & gm fields stay absent
+  const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+  assert.equal('blocksP50' in ins.usualBand, false);
+  assert.equal('deltaPct' in ins.weeklyRecap, false);
+  assert.equal('ratedSum' in ins.weeklyRecap.thisWeek, false);
+  assert.equal('totalRecoverySessions' in ins, false);
+  assert.equal('totalSessions' in ins.focusQuality, false);
+  assert.equal('editKind' in EP.gm, false);
+
+  // 4) Live remote sync transitions open older tab into readonly if IDB schema version upgrades
+  const makeReq = (res) => { const r = { result: res }; queueMicrotask(() => r.onsuccess?.()); return r; };
+  let remoteVer = EP.SCHEMA_VERSION;
+  const fakeDb = {
+    objectStoreNames: { contains: () => true },
+    transaction: () => {
+      const tx = {
+        objectStore: (name) => ({
+          get: () => ({ result: { key: 'settings', version: remoteVer, seq: 99, updatedAt: Date.now() } }),
+          getAll: () => ({ result: [] }),
+          put: () => {},
+          clear: () => {},
+          delete: () => {}
+        })
+      };
+      queueMicrotask(() => tx.oncomplete?.());
+      return tx;
+    },
+    close() {}
+  };
+  ctx.indexedDB = { open: () => makeReq(fakeDb) };
+  try {
+    await EP.storage.hydrate();
+    assert.equal(EP.storage.getMode(), 'idb');
+    remoteVer = EP.SCHEMA_VERSION + 1;
+    assert.equal(await EP.storage.syncFromRemote(), true);
+    assert.equal(EP.storage.getMode(), 'readonly');
+  } finally {
+    delete ctx.indexedDB;
+    await EP.storage.hydrate();
+  }
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('34. va31 unified stage UX: Zen naming, rest -1m/+1m nudges, voice cue sync, colon pulse state & configurable restRatingPrompt', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) Zen mode naming & toggle
+  assert.equal(getMockEl('focus-mode-label').textContent, 'Zen');
+  EP.setFocusMode(true);
+  assert.equal(getMockEl('focus-mode-label').textContent, 'Exit Zen');
+  EP.setFocusMode(false);
+  assert.equal(getMockEl('focus-mode-label').textContent, 'Zen');
+
+  // 2) Clock colon pulse toggles .is-ticking strictly while running (not idle or paused)
+  assert.equal(getMockEl('clock-display').classList.contains('is-ticking'), false);
+  EP.dispatchTimer('START');
+  assert.equal(getMockEl('clock-display').classList.contains('is-ticking'), true);
+  EP.pauseTimer();
+  assert.equal(getMockEl('clock-display').classList.contains('is-ticking'), false);
+  EP.resetTimer({ resetPhase: true });
+
+  // 3) Rest idle -1m/+1m nudges, bounds, live cool-down cue duration/voice sync & hide while active
+  assert.equal(EP.takeStandaloneRest(), true);
+  assert.equal(getMockEl('btn-rest-nudge-minus').hidden, false);
+  assert.equal(getMockEl('btn-rest-nudge-plus').hidden, false);
+  assert.equal(EP.stepRest(1), true);
+  assert.equal(EP.getState().restMin, 6);
+  assert.ok(getMockEl('rest-status-line').textContent.includes('6 quiet minutes'));
+  EP.setAppVoice('direct');
+  assert.ok(getMockEl('rest-status-line').textContent.includes('Tolerate 6 quiet minutes'));
+  EP.setAppVoice('calm');
+  EP.setDurations(25, 1);
+  assert.equal(getMockEl('btn-rest-nudge-minus').disabled, true);
+  assert.equal(getMockEl('btn-rest-nudge-plus').disabled, false);
+  assert.ok(getMockEl('rest-status-line').textContent.includes('1 quiet minute'));
+  EP.setDurations(25, 60);
+  assert.equal(getMockEl('btn-rest-nudge-plus').disabled, true);
+  EP.setDurations(25, 5);
+  EP.dispatchTimer('START');
+  assert.equal(getMockEl('btn-rest-nudge-minus').hidden, true);
+  assert.equal(getMockEl('btn-rest-nudge-plus').hidden, true);
+  assert.equal(getMockEl('rest-clock-display').classList.contains('is-ticking'), true);
+  EP.resetTimer({ resetPhase: true });
+
+  // 4) Configurable restRatingPrompt preference (default true, persisted in extractMeta & sanitizeState, hides strip when false)
+  assert.equal(EP.createDefaultState().restRatingPrompt, true);
+  assert.equal(EP.sanitizeState({ restRatingPrompt: false }).restRatingPrompt, false);
+  assert.equal(EP.sanitizeState({}).restRatingPrompt, true);
+  EP.logFocusBlock(todayKey, 25, false, { ts: Date.now() });
+  EP.takeStandaloneRest();
+  assert.equal(getMockEl('rest-rating-row').hidden, false);
+  assert.equal(EP.setRestRatingPrompt(false), true);
+  assert.equal(EP.extractMeta(EP.getState()).restRatingPrompt, false);
+  assert.equal(getMockEl('rest-rating-row').hidden, true);
+  assert.equal(EP.setRestRatingPrompt(true), true);
+  assert.equal(getMockEl('rest-rating-row').hidden, false);
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('35. va32 Option B Rest Ritual quiet card + Switch drawer & configurable Rest Rituals CRUD', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) Default state keeps restActivities null (voice-linked) and Switch drawer collapsed
+  assert.equal(EP.getState().restActivities, null);
+  assert.equal(EP.getRestActivities().length, 5);
+  assert.equal(EP.viewUi.restListOpen, false);
+  assert.equal(getMockEl('rest-options-list').hidden, true);
+  assert.equal(getMockEl('rest-switch-label').textContent, 'Switch (5)');
+
+  // Voice switch updates voice-linked defaults (e.g. Water & Cool vs Water & Cold)
+  EP.selectRestActivity(3);
+  assert.equal(getMockEl('rest-featured-title').textContent, 'Water & Cool Face Splash');
+  EP.setAppVoice('direct');
+  assert.equal(getMockEl('rest-featured-title').textContent, 'Water & Cold Face Splash');
+  EP.setAppVoice('calm');
+
+  // 2) Toggling Option B inline Switch drawer opens & renders rows
+  EP.viewUi.restListOpen = true;
+  EP.renderRestView();
+  assert.equal(getMockEl('rest-options-list').hidden, false);
+  assert.equal(getMockEl('rest-switch-caret').textContent, '▴');
+  EP.viewUi.restListOpen = false;
+  EP.renderRestView();
+  assert.equal(getMockEl('rest-options-list').hidden, true);
+
+  // 3) Custom CRUD: add, edit (incl. title-only with empty desc), reorder, delete (min-1 guard) & clamping
+  assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'balcony', title: 'Balcony Air', desc: '' }], 'Added'), true);
+  assert.equal(EP.getRestActivities().length, 6);
+  assert.equal(getMockEl('rest-switch-label').textContent, 'Switch (6)');
+  assert.equal(EP.extractMeta(EP.getState()).restActivities.length, 6);
+
+  // Selecting custom title-only ritual hides empty desc node cleanly
+  EP.selectRestActivity(5);
+  assert.equal(getMockEl('rest-featured-title').textContent, 'Balcony Air');
+  assert.equal(getMockEl('rest-featured-desc').hidden, true);
+
+  // Deleting active last ritual clamps timer.selectedRestIdx & state.lastRestIdx safely
+  assert.equal(EP.deleteRestActivity('balcony'), true);
+  assert.equal(EP.getRestActivities().length, 5);
+  assert.ok(EP.timer.selectedRestIdx >= 0 && EP.timer.selectedRestIdx < 5);
+  assert.equal(EP.getState().lastRestIdx, EP.timer.selectedRestIdx);
+
+  // Reduce to 1 ritual: min-1 delete guard blocks removal, disables Switch & Shuffle, auto-collapses drawer
+  assert.equal(EP.mutateRestActivities((list) => [list[0]]), true);
+  assert.equal(EP.getRestActivities().length, 1);
+  assert.equal(EP.deleteRestActivity(EP.getRestActivities()[0].id), false);
+  assert.equal(getMockEl('btn-toggle-rest-list').disabled, true);
+  assert.equal(getMockEl('btn-shuffle-rest').disabled, true);
+  assert.equal(getMockEl('rest-options-list').hidden, true);
+
+  // Sanitization caps at MAX_REST_ACTIVITIES (12), deduplicates IDs, and clamps lastRestIdx
+  const many = Array.from({ length: 15 }, (_, i) => ({ id: 'dup', title: `Ritual ${i + 1}`, desc: '' }));
+  const cleanMany = EP.sanitizeRestActivities(many);
+  assert.equal(cleanMany.length, EP.MAX_REST_ACTIVITIES);
+  assert.equal(new Set(cleanMany.map((r) => r.id)).size, EP.MAX_REST_ACTIVITIES);
+  const sClamped = EP.sanitizeState({ restActivities: [{ id: 'only', title: 'Breathe' }], lastRestIdx: 9 });
+  assert.equal(sClamped.lastRestIdx, 0);
+
+  // 4) Reset back to voice default restores restActivities: null & 5 items
+  assert.equal(EP.resetRestActivitiesToDefault(), true);
+  assert.equal(EP.getState().restActivities, null);
+  assert.equal(EP.getRestActivities().length, 5);
+  assert.equal(getMockEl('btn-toggle-rest-list').disabled, false);
+
+  // 5) Read-only mode blocks mutations cleanly
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'x', title: 'Blocked', desc: '' }]), false);
+    assert.equal(EP.deleteRestActivity('pace'), false);
+    assert.equal(EP.resetRestActivitiesToDefault(), false);
+  } finally {
+    EP.storage.getMode = origGetMode;
+  }
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('36. va33 Design & Atmosphere upgrades (A-E): persisted designCraft toggles, html.fx-* flags, Focus Veil, Rest Decompression, Horizon ticks & Floor Ignition', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) Both configurable toggles (atmosphere & veil) default to true, apply html.fx-* classes, and sanitize cleanly (ignoring legacy depth/motion/decompression)
+  deepEq(EP.getDesignCraft(EP.getState()), { atmosphere: true, veil: true });
+  deepEq(EP.sanitizeDesignCraft({ depth: false, decompression: false, atmosphere: false, veil: 'invalid' }), { atmosphere: false, veil: true });
+  const rootEl = ctx.document.documentElement;
+  for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), true);
+
+  // 2) Focus Veil activates .is-veiled + promotes #focus-intent-pin while running; lifts on pause
+  EP.getState().intentText = 'Draft section 2';
+  EP.dispatchTimer('START');
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+  assert.equal(getMockEl('focus-intent-pin').hidden, false);
+  assert.equal(getMockEl('focus-intent-pin').textContent, 'Draft section 2');
+  assert.equal(getMockEl('progress-fill').classList.contains('is-active-fill'), true);
+  assert.equal(getMockEl('focus-horizon-ticks').dataset.mins, '25');
+
+  // Disabling Veil live removes .is-veiled and hides pin immediately while keeping other 4 flags on
+  assert.equal(EP.setDesignCraft('veil', false), true);
+  assert.equal(rootEl.classList.contains('fx-veil'), false);
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+  assert.equal(getMockEl('focus-intent-pin').hidden, true);
+  assert.equal(EP.extractMeta(EP.getState()).designCraft.veil, false);
+  assert.equal(EP.setDesignCraft('veil', true), true);
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+  EP.pauseTimer();
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+  assert.equal(getMockEl('focus-intent-pin').hidden, true);
+  EP.resetTimer({ resetPhase: true });
+
+  // 3) Unified Session Veil covers Rest too: activates .is-veiled + body.is-session-veiled & auto-collapses Switch drawer on Start
+  EP.takeStandaloneRest();
+  EP.viewUi.restListOpen = true;
+  EP.renderRestView();
+  EP.dispatchTimer('START');
+  assert.equal(EP.viewUi.restListOpen, false);
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+  assert.equal(getMockEl('rest-horizon-ticks').dataset.mins, '5');
+  assert.equal(EP.setDesignCraft('veil', false), true);
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+  assert.equal(EP.setDesignCraft('veil', true), true);
+  EP.resetTimer({ resetPhase: true });
+
+  // 4) Floor Block Ignition arms on full block only (not partial) and clears after one render
+  EP.logFocusBlock(todayKey, 10, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() });
+  assert.equal(EP.viewUi.igniteFloorIdx, null);
+  EP.logFocusBlock(todayKey, 25, false, { isPartial: false, plannedMinutes: 25, ts: Date.now() });
+  assert.equal(EP.viewUi.igniteFloorIdx, 0);
+  EP.renderFloorAndStats();
+  assert.equal(EP.viewUi.igniteFloorIdx, null);
+
+  // 5) Individual toggles switch both flags off independently; read-only blocks mutations
+  assert.equal(EP.setDesignCraft('atmosphere', false), true);
+  assert.equal(EP.setDesignCraft('veil', false), true);
+  for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), false);
+  assert.equal(EP.setDesignCraft('atmosphere', false), false); // no-op guard
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    assert.equal(EP.setDesignCraft('atmosphere', true), false);
+    assert.equal(EP.setDesignCraft('veil', true), false);
+  } finally {
+    EP.storage.getMode = origGetMode;
+  }
+  assert.equal(EP.setDesignCraft('atmosphere', true), true);
+  assert.equal(EP.setDesignCraft('veil', true), true);
+  for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), true);
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('37. va34 surgical polish: no duplicate Veil intent, live toggle status sync, START interval collapse & pre-va33 backup pref preservation', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  // 1) Under Focus Veil, Block Intent promotes to #focus-intent-pin (.is-intent-pinned) and is NOT duplicated in #status-line
+  EP.getState().intentText = 'Draft section 2';
+  EP.viewUi.intervalsOpen = true;
+  EP.dispatchTimer('START');
+  assert.equal(EP.viewUi.intervalsOpen, false);
+  assert.equal(getMockEl('focus-intent-pin').hidden, false);
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-intent-pinned'), true);
+  assert.equal(getMockEl('status-line').textContent.includes('Draft section 2'), false);
+
+  // Toggling Veil OFF live hides pin and restores intent in #status-line immediately; toggling ON removes duplicate again
+  assert.equal(EP.setDesignCraft('veil', false), true);
+  assert.equal(getMockEl('focus-intent-pin').hidden, true);
+  assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-intent-pinned'), false);
+  assert.equal(getMockEl('status-line').textContent.includes('Draft section 2'), true);
+  assert.equal(EP.setDesignCraft('veil', true), true);
+  assert.equal(getMockEl('focus-intent-pin').hidden, false);
+  assert.equal(getMockEl('status-line').textContent.includes('Draft section 2'), false);
+  EP.resetTimer({ resetPhase: true });
+
+  // 2) Importing an older backup without designCraft or restRatingPrompt preserves current user preferences
+  assert.equal(EP.setDesignCraft('atmosphere', false), true);
+  assert.equal(EP.setDesignCraft('veil', false), true);
+  assert.equal(EP.setRestRatingPrompt(false), true);
+  const origConfirm = ctx.window.confirm;
+  ctx.window.confirm = () => true;
+  try {
+    const legacyBackup = JSON.stringify({ version: 1, goals: EP.createDefaultState().goals, days: {}, notes: {} });
+    assert.equal(EP.applyBackupJsonText(legacyBackup), true);
+    deepEq(EP.getDesignCraft(EP.getState()), { atmosphere: false, veil: false });
+    assert.equal(EP.getState().restRatingPrompt, false);
+  } finally {
+    ctx.window.confirm = origConfirm;
+  }
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('38. va35 selective native View Transitions (Zen/rail layout, Focus<->Rest phase, Focus<->Insights view) & reduced-motion / modal guards', async () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  assert.equal(ctx.document.body.classList.contains('modal-open'), false);
+  EP.viewUi.activeView = 'focus';
+  EP.viewUi.focusMode = false;
+
+  const flushMicrotasks = () => Promise.resolve().then(() => {});
+  const vtCalls = [];
+  const origStartVt = ctx.document.startViewTransition;
+  const origMatchMedia = ctx.matchMedia;
+  const rootEl = ctx.document.documentElement;
+  ctx.document.startViewTransition = (cb) => {
+    vtCalls.push(rootEl.dataset.vt || '');
+    cb();
+    return { finished: Promise.resolve() };
+  };
+  try {
+    // 1) Zen toggle uses 'layout' VT
+    EP.setFocusMode(true);
+    await flushMicrotasks();
+    assert.deepEqual(vtCalls.slice(-1), ['layout']);
+    assert.equal(rootEl.dataset.vt, undefined);
+    EP.setFocusMode(false);
+    await flushMicrotasks();
+
+    // 2) Right-panel Hide/Expand uses 'layout' VT
+    EP.toggleRailExpanded();
+    await flushMicrotasks();
+    assert.deepEqual(vtCalls.slice(-1), ['layout']);
+    assert.equal(rootEl.dataset.vt, undefined);
+
+    // 3) Focus <-> Rest phase switch uses 'phase' VT and skips redundant CSS .is-morphing
+    EP.takeStandaloneRest();
+    await flushMicrotasks();
+    assert.deepEqual(vtCalls.slice(-1), ['phase']);
+    assert.equal(getMockEl('rest-clock-bar').classList.contains('is-morphing'), false);
+    EP.returnToFocusView();
+    await flushMicrotasks();
+    assert.deepEqual(vtCalls.slice(-1), ['phase']);
+
+    // 4) Focus <-> Insights tab switch uses 'view' VT
+    EP.setWorkspaceView('insights');
+    await flushMicrotasks();
+    assert.deepEqual(vtCalls.slice(-1), ['view']);
+    EP.setWorkspaceView('focus');
+    await flushMicrotasks();
+    assert.deepEqual(vtCalls.slice(-1), ['view']);
+
+    // 5) Reduced-motion & open modal cleanly bypass native VT while executing updates synchronously
+    const countBefore = vtCalls.length;
+    ctx.matchMedia = () => ({ matches: true });
+    EP.setFocusMode(true);
+    assert.equal(vtCalls.length, countBefore);
+    assert.equal(EP.viewUi.focusMode, true);
+    ctx.matchMedia = origMatchMedia;
+
+    ctx.document.body.classList.add('modal-open');
+    EP.setFocusMode(false);
+    assert.equal(vtCalls.length, countBefore);
+    assert.equal(EP.viewUi.focusMode, false);
+    ctx.document.body.classList.remove('modal-open');
+  } finally {
+    ctx.document.startViewTransition = origStartVt;
+    ctx.matchMedia = origMatchMedia;
+  }
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('39. va36 unified Session Veil: app-wide body.is-session-veiled scoping across Focus/Rest, Insights lift & Zen return', () => {
+  const todayKey = EP.localDateKey();
+  EP.setState(EP.createDefaultState());
+  EP.setActiveDateKey(todayKey);
+  EP.resetTimer({ resetPhase: true });
+  EP.renderAll();
+
+  deepEq(EP.DESIGN_CRAFT_KEYS, ['atmosphere', 'veil']);
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+
+  // Starting Focus engages body.is-session-veiled on the Focus workspace
+  EP.dispatchTimer('START');
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+
+  // Switching to Insights lifts body.is-session-veiled so Insights & topbar stay at 100% brightness
+  EP.setWorkspaceView('insights');
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+
+  // Returning to Focus (or entering Zen from Insights) re-engages body.is-session-veiled immediately
+  EP.setFocusMode(true);
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+  EP.setFocusMode(false);
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+
+  // Pausing lifts Session Veil across both stage and body
+  EP.pauseTimer();
+  assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+  assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+
+  EP.resetTimer({ resetPhase: true });
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('40. va37 streamlined Settings UI: collapsed-by-default accordions, Edit Rituals auto-expand, module-off collapse, read-only cue locks & close reset', () => {
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+
+  // 1) Normal open starts with both Rest Rituals & Daily Checklist collapsed
+  EP.openSettingsModal('prefs');
+  assert.equal(EP.settingsUi.ritualsOpen, false);
+  assert.equal(EP.settingsUi.cuesOpen, false);
+  assert.equal(getMockEl('settings-rituals-body').hidden, true);
+  assert.equal(getMockEl('settings-cues-body').hidden, true);
+  assert.equal(getMockEl('btn-toggle-settings-cues').disabled, false);
+
+  // Expanding cues via toggleSettingsAccordion() renders body and enforces read-only locks on add/preset controls
+  assert.equal(EP.toggleSettingsAccordion('cues'), true);
+  assert.equal(getMockEl('settings-cues-body').hidden, false);
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    EP.renderSettingsModal();
+    assert.equal(getMockEl('btn-cues-add').disabled, true);
+    assert.equal(getMockEl('settings-cue-add-input').readOnly, true);
+    assert.equal(getMockEl('btn-cues-preset-calm').disabled, true);
+    assert.equal(getMockEl('btn-cues-preset-direct').disabled, true);
+  } finally {
+    EP.storage.getMode = origGetMode;
+  }
+
+  // Disabling cues module auto-collapses & locks the cues accordion
+  EP.setRailModule('cues', false);
+  assert.equal(EP.settingsUi.cuesOpen, false);
+  assert.equal(getMockEl('settings-cues-body').hidden, true);
+  assert.equal(getMockEl('btn-toggle-settings-cues').disabled, true);
+  EP.closeModal('settings-modal');
+
+  // 2) Opening via Edit Rituals (#settings-ritual-add-title) auto-expands Rest Rituals; closing resets both
+  EP.openSettingsModal('prefs', '#settings-ritual-add-title');
+  assert.equal(EP.settingsUi.ritualsOpen, true);
+  assert.equal(EP.settingsUi.cuesOpen, false);
+  assert.equal(getMockEl('settings-rituals-body').hidden, false);
+  EP.closeModal('settings-modal');
+  assert.equal(EP.settingsUi.ritualsOpen, false);
+  assert.equal(EP.settingsUi.cuesOpen, false);
+
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('41. va38 app-wide Aa Text Size stepper: sanitizeTextScale, step/reset bounds, pre-paint THEME_HINT_KEY encoding, read-only lock & legacy backup preservation', () => {
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+
+  const rootEl = ctx.document.documentElement;
+  const attrs = new Map();
+  const origSetAttr = rootEl.setAttribute;
+  const origGetAttr = rootEl.getAttribute;
+  const origRemAttr = rootEl.removeAttribute;
+  rootEl.setAttribute = (k, v) => { attrs.set(k, String(v)); };
+  rootEl.getAttribute = (k) => (attrs.has(k) ? attrs.get(k) : null);
+  rootEl.removeAttribute = (k) => { attrs.delete(k); };
+  try {
+    // 1) Sanitization snaps to nearest stop in TEXT_SCALES & defaults to 100
+    deepEq(EP.TEXT_SCALES, [90, 95, 100, 110, 120]);
+    assert.equal(EP.sanitizeTextScale(undefined), 100);
+    assert.equal(EP.sanitizeTextScale(112), 110);
+    assert.equal(EP.sanitizeTextScale(80), 90);
+    assert.equal(EP.sanitizeTextScale(150), 120);
+
+    // 2) Stepper updates state, meta, data-text-scale, Settings buttons, and THEME_HINT_KEY (preserving :gray suffix)
+    EP.openSettingsModal('prefs');
+    assert.equal(getMockEl('btn-text-scale-reset').textContent, '100%');
+    assert.equal(getMockEl('btn-text-scale-reset').disabled, true);
+    assert.equal(EP.stepTextScale(1), true);
+    assert.equal(EP.getState().textScale, 110);
+    assert.equal(EP.extractMeta(EP.getState()).textScale, 110);
+    assert.equal(attrs.get('data-text-scale'), '110');
+    assert.equal(getMockEl('btn-text-scale-reset').textContent, '110%');
+    assert.equal(getMockEl('btn-text-scale-reset').disabled, false);
+    assert.equal(getMockEl('btn-text-scale-reset').classList.contains('is-custom'), true);
+    EP.applyThemeSurface('dark', true, 110);
+    assert.equal(lsStore.get('ekagrapatta.v1.theme'), 'dark:110:gray');
+
+    // Upper bound clamps cleanly
+    assert.equal(EP.stepTextScale(1), true);
+    assert.equal(EP.getState().textScale, 120);
+    assert.equal(getMockEl('btn-text-scale-inc').disabled, true);
+    assert.equal(EP.stepTextScale(1), false);
+
+    // Lower bound clamps cleanly
+    assert.equal(EP.setTextScale(90), true);
+    assert.equal(getMockEl('btn-text-scale-dec').disabled, true);
+    assert.equal(EP.stepTextScale(-1), false);
+
+    // 3) Read-only blocks textScale changes and locks all 3 stepper buttons
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      assert.equal(EP.setTextScale(100), false);
+      assert.equal(EP.getState().textScale, 90);
+      assert.equal(getMockEl('btn-text-scale-inc').disabled, true);
+      assert.equal(getMockEl('btn-text-scale-reset').disabled, true);
+    } finally {
+      EP.storage.getMode = origGetMode;
+    }
+
+    // 4) Legacy backup without textScale preserves user's current textScale
+    const origConfirm = ctx.window.confirm;
+    ctx.window.confirm = () => true;
+    try {
+      const legacy = JSON.stringify({ version: 1, goals: EP.createDefaultState().goals, days: {}, notes: {} });
+      assert.equal(EP.applyBackupJsonText(legacy), true);
+      assert.equal(EP.getState().textScale, 90);
+    } finally {
+      ctx.window.confirm = origConfirm;
+    }
+
+    // Reset back to 100 removes data-text-scale & restores clean theme hint
+    assert.equal(EP.setTextScale(100), true);
+    assert.equal(attrs.has('data-text-scale'), false);
+    EP.applyThemeSurface('light', false, 100);
+    assert.equal(lsStore.get('ekagrapatta.v1.theme'), 'light');
+    EP.closeModal('settings-modal');
+  } finally {
+    rootEl.setAttribute = origSetAttr;
+    rootEl.getAttribute = origGetAttr;
+    rootEl.removeAttribute = origRemAttr;
+  }
+
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+});
+
+test('42. va39 Goal Manager & Manual Log read-only locks + ensureWritable parity on setSelectedGoalKind & toggleDomainPosture', () => {
+  EP.setState(EP.createDefaultState());
+  EP.renderAll();
+
+  const g0 = EP.getState().goals[0];
+  const d0 = g0.domains[0];
+  EP.gm.selectedGoalId = g0.id;
+  EP.gm.creating = false;
+  getMockEl('goal-manager-modal').hidden = false;
+
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    EP.renderGoalManager(true);
+    assert.equal(getMockEl('btn-gm-new').disabled, true);
+    assert.equal(getMockEl('btn-gm-save').disabled, true);
+    assert.equal(getMockEl('gm-edit-kind-goal').disabled, true);
+    assert.equal(getMockEl('gm-edit-kind-track').disabled, true);
+    assert.equal(getMockEl('gm-edit-name').readOnly, true);
+    assert.equal(getMockEl('gm-edit-date').disabled, true);
+    assert.equal(getMockEl('gm-add-domain-input').readOnly, true);
+    assert.equal(getMockEl('btn-gm-add-domain').disabled, true);
+
+    assert.equal(EP.setSelectedGoalKind('track'), false);
+    assert.equal(g0.kind, 'goal');
+    assert.equal(EP.toggleDomainPosture(g0.id, d0.id), false);
+    assert.equal(d0.defaultPosture, 'seated');
+
+    EP.renderManualLogModal();
+    assert.equal(getMockEl('ml-minutes').readOnly, true);
+    assert.equal(getMockEl('ml-intent').readOnly, true);
+    assert.equal(getMockEl('ml-time').disabled, true);
+    assert.equal(getMockEl('btn-ml-save').disabled, true);
+  } finally {
+    EP.storage.getMode = origGetMode;
+    getMockEl('goal-manager-modal').hidden = true;
+  }
+
+  // Writable mode unlocks Goal Manager & Manual Log controls cleanly
+  getMockEl('goal-manager-modal').hidden = false;
+  EP.renderGoalManager(true);
+  assert.equal(getMockEl('btn-gm-save').disabled, false);
+  assert.equal(getMockEl('gm-edit-name').readOnly, false);
+  assert.equal(EP.toggleDomainPosture(g0.id, d0.id), true);
+  assert.equal(d0.defaultPosture, 'standing');
+  getMockEl('goal-manager-modal').hidden = true;
+
+  EP.renderManualLogModal();
+  assert.equal(getMockEl('btn-ml-save').disabled, false);
+  assert.equal(getMockEl('ml-minutes').readOnly, false);
+
   EP.setState(EP.createDefaultState());
   EP.renderAll();
 });
