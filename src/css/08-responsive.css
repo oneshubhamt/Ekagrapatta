@@ -2,14 +2,16 @@
 
 /* Prevent iOS Safari input auto-zoom (<16px) on touchscreens & tablets */
 @media (pointer: coarse), (max-width: 959px) {
-  .text-field, .stepper-input, .date-input, .notes-editor, .notes-select { font-size: 16px; font-size: max(16px, 1rem); }
+  .text-field, .stepper-input, .date-input, .notes-editor, .notes-select, .dl-time-input, .day-rhythm-select { font-size: 16px; font-size: max(16px, 1rem); }
 }
 
 /* Enlarge touch targets on coarse pointers (Android / iPhone / iPad) */
 @media (pointer: coarse) {
   .stepper-btn { width: 42px; height: 42px; font-size: 1.125rem; }
   .stepper-input { height: 42px; }
-  .date-input, .notes-select { min-height: 42px; }
+  .date-input, .notes-select, .day-rhythm-select { min-height: 42px; }
+  .plan-window-btn { min-height: 30px; padding: 3px 10px; font-size: 0.71875rem; }
+  .plan-studio-edge-btn { min-height: 32px; font-size: 0.71875rem; }
   .text-field { min-height: 44px; padding: 10px 13px; }
   .seg-tab { min-height: 36px; padding: 6px 14px; }
   .stage-bar .btn-sm { min-height: 36px; }
@@ -17,13 +19,18 @@
   .chip, .gm-tab { min-height: 36px; padding: 6px 13px; font-size: 0.78125rem; }
   .preset-btn { min-height: 38px; padding: 6px 12px; font-size: 0.78125rem; }
   .floor-stepper button { min-width: 40px; min-height: 38px; font-size: 1rem; }
-  .wf-step { min-width: 26px; min-height: 30px; font-size: 0.9375rem; }
+  .fr-step { min-width: 34px; min-height: 36px; font-size: 0.9375rem; }
+  .fr-day-chip { min-height: 40px; }
   .checklist-item label { padding: 9px 8px; font-size: 0.84375rem; }
   .btn-link { padding: 6px 8px; }
   .rest-row { min-height: 40px; padding: 10px 10px; }
   .pref-btn { width: 34px; height: 34px; }
   .posture-seg-btn { min-height: 38px; }
-  .btn-xs, .rail-rec-btn, .rail-toggle-btn { min-height: 34px; padding: 5px 10px; font-size: 0.75rem; }
+  .btn-xs, .rail-rec-btn, .rail-toggle-btn, .dl-action-btn { min-height: 34px; padding: 5px 10px; font-size: 0.75rem; }
+  .dl-mode-btn { min-height: 32px; padding: 4px 11px; font-size: 0.75rem; }
+  .dl-dur-chip { min-height: 30px; padding: 4px 9px; font-size: 0.71875rem; }
+  .plan-cell { min-height: 44px; }
+  .view-tab { min-height: 36px; }
   .rail-mod-opt { min-height: 36px; padding: 7px 8px; font-size: 0.8125rem; }
   .settings-acc-btn { min-height: 44px; padding: 11px 14px; }
   .text-scale-stepper button { min-height: 38px; padding: 6px 12px; }
@@ -68,7 +75,7 @@
     padding: 8px calc(10px + var(--safe-r)) 6px calc(10px + var(--safe-l)); gap: 6px;
   }
   .view-nav { order: 3; flex: 1 0 100%; display: flex; border-top: 1px solid var(--line); padding-top: 4px; }
-  .view-tab { flex: 1; text-align: center; padding: 6px 10px; }
+  .view-tab { flex: 1; text-align: center; padding: 6px 6px; font-size: 0.78125rem; }
   .header-controls { gap: 5px; }
   .brand-mark { width: 28px; height: 28px; }
   .lbl-full { display: none; }
@@ -92,6 +99,7 @@
     scrollbar-width: none; padding-bottom: 2px;
   }
   #goal-cards-grid::-webkit-scrollbar { display: none; }
+  .day-rhythm-grid { grid-template-columns: 1fr; }
   .goal-card { flex: 0 0 84%; scroll-snap-align: start; }
   #goal-cards-grid.is-single .goal-card { flex: 1 0 100%; }
 
@@ -104,7 +112,8 @@
   .rail-summary { white-space: normal; }
   .ins-stat { padding: 12px 13px; }
   .ins-stat-val { font-size: 1.1875rem; }
-  .wf-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .fr-modes-grid { grid-template-columns: 1fr; }
+  .fr-week-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .week-recap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .week-recap-grid > .recap-box:last-child { grid-column: 1 / -1; }
 
@@ -160,13 +169,20 @@
   .header-controls { gap: 4px; }
   .clock-row { gap: 8px; }
   .clock-readout { font-size: clamp(2rem, 10.5vw, 3.1rem); }
-  .wf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .fr-week-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .qual-lbl { width: 6rem; font-size: 0.6875rem; }
   .qual-pairs { grid-template-columns: 1fr; }
   .action-cluster { flex-wrap: wrap; gap: 4px; border: 0; background: transparent; }
   .cluster-btn { padding: 5px 8px; font-size: 0.6875rem; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .plan-month-grid, .plan-weekdays { gap: 2px; }
+  .plan-cell { padding: 3px 3px; }
 }
 
 @media (max-width: 420px) and (pointer: fine) {
   .pref-btn { width: 28px; height: 28px; }
+}
+
+@media (max-width: 380px) {
+  .brand h1 { font-size: 13.5px; }
+  .view-tab { padding: 6px 4px; font-size: 0.75rem; }
 }

@@ -1,0 +1,477 @@
+/**
+ * Ekagra Patta — Behavioral Suite: Interactive Dayline (Focus View)
+ */
+export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
+  function resetDaylineFixture() {
+    const s = EP.createDefaultState();
+    const todayKey = EP.localDateKey();
+    EP.setState(s);
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.focusUi.daylineMode = 'stream';
+    EP.focusUi.daylineSelectedId = null;
+    EP.focusUi.daylineComposerOpen = false;
+    return { s, todayKey };
+  }
+
+  test('45a. Dayline clock helpers, cross-midnight spillover, window auto-expansion & SVG densities', () => {
+    assert.equal(EP.formatMinAsClock(0), '00:00');
+    assert.equal(EP.formatMinAsClock(545), '09:05');
+    assert.equal(EP.formatMinAsClock(1440), '24:00');
+    assert.equal(EP.parseClockToMin('09:05'), 545);
+    assert.equal(EP.parseClockToMin('23:59'), 1439);
+    assert.equal(EP.parseClockToMin('24:00'), null);
+    assert.equal(EP.parseClockToMin('bad'), null);
+
+    // DST-safe wall-clock conversion clamps prior/next days cleanly
+    const midNoon = EP.parseIsoDate('2026-12-22').getTime() + 12 * 3600000 + 30 * 60000;
+    assert.equal(Math.round(EP.timestampToLocalDayMin(midNoon, '2026-12-22')), 750);
+    assert.equal(EP.timestampToLocalDayMin(midNoon, '2026-12-23'), 0);
+    assert.equal(EP.timestampToLocalDayMin(midNoon, '2026-12-21'), 1440);
+
+    const { s, todayKey } = resetDaylineFixture();
+    const prevKey = EP.dateKeyOffset(todayKey, -1);
+    const todayStartMs = EP.parseIsoDate(todayKey).getTime();
+    s.dayWindow = { dayStartMin: 360, dayEndMin: 1380 };
+    s.days[prevKey] = EP.sanitizeDay({
+      blocks: [{
+        id: 'blk_prev_night', kind: 'focus', state: 'inscribed',
+        goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id,
+        intent: 'Late wrap-up', plannedMin: 30,
+        startAt: todayStartMs - 15 * 60000, endAt: todayStartMs + 15 * 60000,
+        actualMin: 30, source: 'timer'
+      }]
+    });
+
+    const spill = EP.getCrossMidnightSpillover(EP.getState(), todayKey);
+    assert.ok(spill);
+    assert.equal(spill.prevDateKey, prevKey);
+    assert.equal(spill.startMin, 0);
+    assert.equal(spill.endMin, 15);
+    const win = EP.computeEffectiveDayWindow(EP.getState(), todayKey, EP.getDayProjection(EP.getState(), todayKey), null, spill);
+    assert.equal(win.startMin, 0);
+    assert.equal(win.endMin, 1380);
+
+    // Idle "Now" outside default 06:00-23:00 expands today's window outward
+    const earlyWin = EP.computeEffectiveDayWindow(EP.getState(), todayKey, EP.getDayProjection(EP.getState(), todayKey), null, null, 150);
+    assert.equal(earlyWin.startMin, 120);
+    const lateWin = EP.computeEffectiveDayWindow(EP.getState(), todayKey, EP.getDayProjection(EP.getState(), todayKey), null, null, 1410);
+    assert.equal(lateWin.endMin, 1440);
+
+    for (const density of ['ribbon', 'studio', 'inspector']) {
+      assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: todayKey, density }));
+    }
+    resetDaylineFixture();
+  });
+
+  test('45b. Dayline sketch CRUD: create, move, nudge, resize & deterministic shift-forward', () => {
+    const { todayKey } = resetDaylineFixture();
+    EP.openDaylineComposer(540);
+    getMockEl('dl-start-time').value = '09:03';
+    getMockEl('dl-duration-min').value = '30';
+    getMockEl('dl-intent-input').value = 'Core algebra';
+    assert.equal(EP.saveDaylineSketch(), true);
+    const created = EP.getState().days[todayKey].blocks.find((b) => b.state === 'anchored');
+    assert.ok(created);
+    assert.equal(created.plannedStartMin, 545);
+    assert.equal(created.plannedMin, 30);
+    assert.equal(created.intent, 'Core algebra');
+
+    assert.equal(EP.movePlannedBlock(created.id, 602), true);
+    assert.equal(created.plannedStartMin, 600);
+    assert.equal(EP.nudgePlannedBlock(created.id, -15), true);
+    assert.equal(created.plannedStartMin, 585);
+    assert.equal(EP.resizePlannedBlock(created.id, 92), true);
+    assert.equal(created.plannedMin, 90);
+
+    // Explicitly move to 00:00 so shiftPassedSketchForward always advances cleanly
+    assert.equal(EP.movePlannedBlock(created.id, 0), true);
+    assert.equal(EP.shiftPassedSketchForward(created.id), true);
+    assert.ok(created.plannedStartMin > 0);
+    resetDaylineFixture();
+  });
+
+  test('45c. Dayline Focus staging, >60m reload recovery, cross-Goal promotion & Goal-isolation guard', () => {
+    const { todayKey } = resetDaylineFixture();
+    EP.openDaylineComposer(540);
+    getMockEl('dl-start-time').value = '09:00';
+    getMockEl('dl-duration-min').value = '90';
+    getMockEl('dl-intent-input').value = 'Core algebra';
+    assert.equal(EP.saveDaylineSketch(), true);
+    const created = EP.getState().days[todayKey].blocks.find((b) => b.state === 'anchored');
+
+    // Load into Focus -> setDurations clears overrideFocusMin -> switching Domain detaches activeBlockId
+    assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
+    assert.equal(EP.timer.activeBlockId, created.id);
+    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.getState().intentText, 'Core algebra');
+    assert.equal(EP.setDurations(25, 5), true);
+    assert.equal(EP.timer.overrideFocusMin, null);
+
+    // Re-load and switch Domain while idle -> clears stale staged activeBlockId
+    assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
+    const secondDom = EP.getState().goals[0].domains[1];
+    if (secondDom) {
+      assert.equal(EP.selectDomain(secondDom.id), true);
+      assert.equal(EP.timer.activeBlockId, null);
+      assert.equal(EP.timer.overrideFocusMin, null);
+    }
+
+    // Reload recovery preserves >60m staged overrideFocusMin (90m) without clamping to 60m
+    assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.isBlockLiveActive(created.id), true);
+    assert.equal(EP.loadPlannedBlockIntoFocus(created.id), false);
+    assert.equal(EP.movePlannedBlock(created.id, 720), false);
+    assert.equal(EP.resizePlannedBlock(created.id, 60), false);
+    assert.equal(EP.removePlannedBlock(created.id), false);
+    const liveRaw = lsStore.get('ekagrapatta.v3.live');
+    assert.ok(liveRaw);
+    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.timer.activeBlockId, null);
+    lsStore.set('ekagrapatta.v3.live', liveRaw);
+    assert.equal(EP.restoreLiveTimer(), true);
+    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.timer.activeBlockId, created.id);
+    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.timer.activeBlockId, null);
+
+    // Loading a sketch belonging to a paused Goal & archived Domain promotes the Goal and falls back to an active Domain
+    const pausedGoal = EP.getState().goals[2];
+    const archivedDom = { id: 'dom_arc_test', name: 'Old Dom', defaultPosture: 'seated', archived: true };
+    pausedGoal.status = 'paused';
+    pausedGoal.domains.push(archivedDom);
+    const crossBlk = {
+      id: 'blk_cross_paused', kind: 'focus', state: 'anchored',
+      goalId: pausedGoal.id, domainId: archivedDom.id, intent: 'Paused sketch',
+      posture: 'seated', bucket: null, plannedStartMin: 660, plannedMin: 30,
+      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+    };
+    EP.getState().days[todayKey].blocks.push(crossBlk);
+    assert.equal(EP.loadPlannedBlockIntoFocus(crossBlk.id), true);
+    assert.equal(pausedGoal.status, 'active');
+    assert.equal(EP.getState().activeGoalContextId, pausedGoal.id);
+    assert.notEqual(EP.getState().activeDomainId, archivedDom.id);
+    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.removePlannedBlock(crossBlk.id), true);
+    assert.equal(EP.activateGoal(EP.getState().goals[0].id, false), true);
+
+    // Loading a sketch whose parent Goal is terminal (retired) falls back cleanly to active Goal
+    pausedGoal.status = 'retired';
+    const termBlk = {
+      id: 'blk_term_goal', kind: 'focus', state: 'anchored',
+      goalId: pausedGoal.id, domainId: pausedGoal.domains[0].id, intent: 'Old retired sketch',
+      posture: 'seated', bucket: null, plannedStartMin: 690, plannedMin: 25,
+      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+    };
+    EP.getState().days[todayKey].blocks.push(termBlk);
+    assert.equal(EP.loadPlannedBlockIntoFocus(termBlk.id), true);
+    assert.equal(EP.getState().activeGoalContextId, EP.getState().goals[0].id);
+    assert.equal(pausedGoal.status, 'retired');
+    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.removePlannedBlock(termBlk.id), true);
+
+    // Mid-session Goal switch never overwrites another Goal's staged planned sketch
+    const otherGoal = EP.getState().goals[1];
+    otherGoal.status = 'active';
+    const g0Sketch = {
+      id: 'blk_g0_guard', kind: 'focus', state: 'anchored',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      intent: 'Goal 0 planned', posture: 'seated', bucket: null, plannedStartMin: 720, plannedMin: 30,
+      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+    };
+    EP.getState().days[todayKey].blocks.push(g0Sketch);
+    EP.logFocusBlock(todayKey, 25, false, { goalId: otherGoal.id, domainId: otherGoal.domains[0].id, blockId: g0Sketch.id });
+    assert.equal(g0Sketch.state, 'anchored');
+    assert.equal(g0Sketch.goalId, EP.getState().goals[0].id);
+    assert.equal(EP.removePlannedBlock(g0Sketch.id), true);
+    resetDaylineFixture();
+  });
+
+  test('45d. Dayline in-place inscribing, Stream | List toggle, read-only parity & MAX_BLOCKS_PER_DAY non-eviction', () => {
+    const { s, todayKey } = resetDaylineFixture();
+    EP.openDaylineComposer(540);
+    getMockEl('dl-start-time').value = '09:00';
+    getMockEl('dl-duration-min').value = '90';
+    getMockEl('dl-intent-input').value = 'Deep derivation';
+    assert.equal(EP.saveDaylineSketch(), true);
+    const created = EP.getState().days[todayKey].blocks.find((b) => b.state === 'anchored');
+    const plannedStartSaved = created.plannedStartMin;
+
+    // In-place inscribing preserves plannedStartMin/plannedMin
+    assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
+    const endAt = Date.now() - 1000;
+    const mins = EP.logFocusBlock(todayKey, 80, false, {
+      ts: endAt, startAt: endAt - 80 * 60000, plannedMinutes: 90, blockId: EP.timer.activeBlockId
+    });
+    assert.equal(mins, 80);
+    assert.equal(created.state, 'inscribed');
+    assert.equal(created.plannedStartMin, plannedStartSaved);
+    assert.equal(created.plannedMin, 90);
+    assert.equal(created.actualMin, 80);
+    assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).blocks, 1);
+
+    // Stream | List toggle
+    assert.equal(EP.setDaylineMode('list'), true);
+    assert.equal(getMockEl('dayline-stream-panel').hidden, true);
+    assert.equal(getMockEl('session-log-list').hidden, false);
+    assert.equal(EP.setDaylineMode('stream'), true);
+
+    // Read-only parity rejects all sketch mutations cleanly
+    EP.openDaylineComposer(720);
+    getMockEl('dl-start-time').value = '12:00';
+    getMockEl('dl-duration-min').value = '25';
+    getMockEl('dl-intent-input').value = 'To dissolve';
+    assert.equal(EP.saveDaylineSketch(), true);
+    const toRemove = EP.getState().days[todayKey].blocks.find((b) => b.state === 'anchored');
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      EP.renderSessionLog();
+      assert.equal(getMockEl('btn-dayline-plan').disabled, true);
+      assert.equal(getMockEl('btn-open-manual-log').disabled, true);
+      assert.equal(EP.openDaylineComposer(780), false);
+      assert.equal(EP.saveDaylineSketch(), false);
+      assert.equal(EP.movePlannedBlock(toRemove.id, 780), false);
+      assert.equal(EP.resizePlannedBlock(toRemove.id, 45), false);
+      assert.equal(EP.removePlannedBlock(toRemove.id), false);
+      assert.equal(EP.loadPlannedBlockIntoFocus(toRemove.id), false);
+    } finally {
+      EP.storage.getMode = origGetMode;
+    }
+
+    // Remove planned sketch clears activeBlockId if bound
+    EP.setTimerActiveBlock(toRemove.id);
+    assert.equal(EP.removePlannedBlock(toRemove.id), true);
+    assert.equal(EP.timer.activeBlockId, null);
+
+    // MAX_BLOCKS_PER_DAY guard rejects new sketch without evicting completed blocks[0]
+    const dayBlocks = EP.getState().days[todayKey].blocks;
+    const newestCompletedId = dayBlocks[0].id;
+    while (dayBlocks.length < EP.MAX_BLOCKS_PER_DAY) {
+      dayBlocks.push({
+        id: `blk_fill_${dayBlocks.length}`, kind: 'focus', state: 'anchored',
+        goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, intent: '',
+        posture: 'seated', bucket: null, plannedStartMin: 600, plannedMin: 15,
+        startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+      });
+    }
+    EP.openDaylineComposer(800);
+    getMockEl('dl-start-time').value = '13:20';
+    getMockEl('dl-duration-min').value = '25';
+    getMockEl('dl-intent-input').value = 'Overflow';
+    assert.equal(EP.saveDaylineSketch(), false);
+    assert.equal(dayBlocks[0].id, newestCompletedId);
+    assert.equal(dayBlocks.length, EP.MAX_BLOCKS_PER_DAY);
+
+    resetDaylineFixture();
+    EP.renderAll();
+  });
+
+  test('48a. Custom Dayline hours, Night-Owl dayCutoffMin sanitization, presets, smart coupling & read-only guard', () => {
+    const { s } = resetDaylineFixture();
+
+    // Logical date rollover respects dayCutoffMin
+    const lateTue = new Date(2026, 11, 22, 23, 30, 0);
+    const earlyWed = new Date(2026, 11, 23, 1, 30, 0);
+    const afterCutWed = new Date(2026, 11, 23, 4, 0, 0);
+    assert.equal(EP.getLogicalDateKey(lateTue, 240), '2026-12-22');
+    assert.equal(EP.getLogicalDateKey(earlyWed, 240), '2026-12-22');
+    assert.equal(EP.getLogicalDateKey(afterCutWed, 240), '2026-12-23');
+    assert.equal(EP.getLogicalDateKey(earlyWed, 0), '2026-12-23');
+
+    // Logical minute projection & formatting
+    assert.equal(EP.toLogicalDayMin(90, 240), 1530);
+    assert.equal(EP.toLogicalDayMin(240, 240), 240);
+    assert.equal(EP.fromLogicalDayMin(1530), 90);
+    assert.equal(EP.formatLogicalClock(1440, false), '24:00');
+    assert.equal(EP.formatLogicalClock(1560, true), '02:00 (+1)');
+    assert.equal(EP.formatDayWindowSpan(360, 1380), '06:00–23:00');
+    assert.equal(EP.formatDayWindowSpan(600, 1560), '10:00–02:00 (+1)');
+
+    // Sanitization & backward-compatible v2 backup defaults
+    assert.equal(EP.sanitizeDayCutoff(999), 360);
+    assert.equal(EP.sanitizeDayCutoff(-5), 0);
+    const legacyV2 = EP.sanitizeState({ ...EP.extractMeta(s), dayCutoffMin: undefined, goals: s.goals, days: {} });
+    assert.equal(legacyV2.dayCutoffMin, 0);
+    assert.equal(legacyV2.dayWindow.dayStartMin, 360);
+    assert.equal(legacyV2.dayWindow.dayEndMin, 1380);
+    const clampedWin = EP.sanitizeDayWindow({ dayStartMin: 120, dayEndMin: 1800 }, 240);
+    assert.equal(clampedWin.dayStartMin, 240);
+    assert.equal(clampedWin.dayEndMin, 1680);
+
+    // Presets, smart coupling & read-only guard (with Settings modal open so renderSettingsModal() runs)
+    EP.openSettingsModal('prefs');
+    try {
+      assert.equal(EP.DAY_RHYTHM_PRESETS.length, 4);
+      assert.equal(EP.applyDayRhythmPreset('night'), true);
+      assert.equal(EP.getState().dayCutoffMin, 240);
+      assert.equal(EP.getState().dayWindow.dayStartMin, 600);
+      assert.equal(EP.getState().dayWindow.dayEndMin, 1560);
+      assert.equal(getMockEl('settings-day-span-pill').textContent, '10:00–02:00 (+1)');
+      assert.ok(getMockEl('settings-day-summary').textContent.includes('04:00'));
+
+      // Smart wrap & 2h rollover buffer: picking End=02:00 (120) while Start=06:00 wraps to 02:00 (+1) with 04:00 cutoff
+      assert.equal(EP.applyDayRhythmPreset('standard'), true);
+      assert.equal(EP.getState().dayCutoffMin, 0);
+      assert.equal(EP.setDayRhythm({ dayEndMin: 120 }), true);
+      assert.equal(EP.getState().dayWindow.dayEndMin, 1560);
+      assert.equal(EP.getState().dayCutoffMin, 240);
+      // Picking End=05:00 (+1) caps buffered rollover cleanly at 06:00 (360)
+      assert.equal(EP.setDayRhythm({ dayEndMin: 1740 }), true);
+      assert.equal(EP.getState().dayCutoffMin, 360);
+      // Picking Start earlier than cutoff auto-lowers cutoff cleanly
+      assert.equal(EP.setDayRhythm({ dayStartMin: 60 }), true);
+      assert.equal(EP.getState().dayCutoffMin, 60);
+      assert.equal(EP.getState().dayWindow.dayStartMin, 60);
+
+      // Read-only guard rejects mutations & disables selects
+      const origGetMode = EP.storage.getMode;
+      EP.storage.getMode = () => 'readonly';
+      try {
+        EP.renderSettingsModal();
+        assert.equal(getMockEl('settings-day-start').disabled, true);
+        assert.equal(getMockEl('settings-day-end').disabled, true);
+        assert.equal(getMockEl('settings-day-cutoff').disabled, true);
+        assert.equal(EP.setDayRhythm({ dayStartMin: 300 }), false);
+        assert.equal(EP.applyDayRhythmPreset('full'), false);
+      } finally {
+        EP.storage.getMode = origGetMode;
+      }
+    } finally {
+      EP.closeModal('settings-modal');
+    }
+
+    resetDaylineFixture();
+  });
+
+  test('48b. Night-Owl Dayline past-midnight sketches, cross-midnight nudge, event spans, manual log & Insights rotation', () => {
+    const { todayKey } = resetDaylineFixture();
+    const nextKey = EP.dateKeyOffset(todayKey, 1);
+    assert.equal(EP.applyDayRhythmPreset('night'), true);
+    const activeKey = EP.getState().dayCutoffMin > 0 ? EP.getLogicalDateKey(new Date(), EP.getState().dayCutoffMin) : todayKey;
+    EP.setActiveDateKey(activeKey);
+
+    // Planned sketch at 00:30 (+1) is NOT marked passed when now is 23:30 (1410)
+    const lateSketch = {
+      id: 'blk_night_owl', kind: 'focus', state: 'anchored',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      intent: 'Night sprint', posture: 'seated', bucket: null,
+      plannedStartMin: 30, plannedMin: 45,
+      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+    };
+    EP.getState().days[activeKey] = EP.sanitizeDay({ blocks: [lateSketch] });
+    const storedSketch = EP.getState().days[activeKey].blocks[0];
+    assert.equal(EP.isPlannedSketchPassed(storedSketch, activeKey, activeKey, 1410, 240), false);
+    assert.equal(EP.isPlannedSketchPassed(storedSketch, activeKey, activeKey, 1500, 240), true);
+    const iv = EP.getBlockDayInterval(storedSketch, activeKey, 240);
+    assert.equal(iv.startMin, 1470);
+    assert.equal(iv.endMin, 1515);
+
+    // Nudging 23:45 by +30m wraps cleanly across midnight to 00:15 (15)
+    assert.equal(EP.movePlannedBlock(storedSketch.id, 1425), true);
+    assert.equal(storedSketch.plannedStartMin, 1425);
+    assert.equal(EP.nudgePlannedBlock(storedSketch.id, 30), true);
+    assert.equal(storedSketch.plannedStartMin, 15);
+    assert.equal(EP.nudgePlannedBlock(storedSketch.id, -30), true);
+    assert.equal(storedSketch.plannedStartMin, 1425);
+
+    // Next civil day early-AM event projects onto logical night window [1440..1440+cut]
+    const nextCivil = EP.dateKeyOffset(activeKey, 1);
+    EP.getState().calendar.evt_night_anchor = {
+      id: 'evt_night_anchor', title: 'Late Call', kind: 'anchor', allDay: false,
+      startDate: nextCivil, endDate: nextCivil, startMin: 60, endMin: 120,
+      recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
+    };
+    const spans = EP.getDaylineEventSpans(EP.getState(), activeKey);
+    assert.equal(spans.length, 1);
+    assert.equal(spans[0].startMin, 1500);
+    assert.equal(spans[0].endMin, 1560);
+    delete EP.getState().calendar.evt_night_anchor;
+
+    // Manual Quick-Log on a past logical day at 01:30 stores timestamp on civil day + 1
+    const pastLogical = EP.dateKeyOffset(activeKey, -2);
+    EP.openManualLogModal(pastLogical);
+    getMockEl('ml-minutes').value = '30';
+    getMockEl('ml-time').value = '01:30';
+    getMockEl('ml-intent').value = 'Late night study';
+    EP.saveManualLog();
+    const logged = EP.getState().days[pastLogical].blocks[0];
+    assert.ok(logged);
+    assert.equal(EP.localDateKey(new Date(logged.endAt)), EP.dateKeyOffset(pastLogical, 1));
+    assert.equal(EP.timestampToLocalDayMin(logged.endAt, pastLogical, 240), 1530);
+
+    // Pre-rollover default sketch start never wraps to 00:00 in last 14 min before rollover
+    const lateStdMs = new Date(2026, 11, 22, 23, 50, 0).getTime();
+    assert.equal(EP.getDefaultSketchStartMin(0, lateStdMs), 1435);
+    const lateOwlMs = new Date(2026, 11, 23, 3, 50, 0).getTime();
+    assert.equal(EP.getDefaultSketchStartMin(240, lateOwlMs), 235);
+    const midOwlMs = new Date(2026, 11, 22, 23, 50, 0).getTime();
+    assert.equal(EP.getDefaultSketchStartMin(240, midOwlMs), 0);
+
+    // Ribbon & Studio SVG render cleanly across midnight seam, and >17h ribbons use scale-locked tiers
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'ribbon' }));
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'studio' }));
+    assert.equal(EP.applyDayRhythmPreset('full'), true);
+    const fullSvg = EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'ribbon' });
+    assert.ok(fullSvg);
+    assert.equal(EP.applyDayRhythmPreset('night'), true);
+    EP.setWorkspaceView('insights');
+    EP.renderInsightsView();
+    EP.setWorkspaceView('focus');
+
+    // Ephemeral + Earlier / + Later escape hatch in Plan Day Studio on a clean future date (100% time-of-day deterministic)
+    const studioKey = EP.dateKeyOffset(todayKey, 5);
+    assert.equal(EP.applyDayRhythmPreset('standard'), true);
+    EP.openPlanForDate(studioKey, 'day');
+    assert.equal(getMockEl('btn-plan-studio-earlier').hidden, false);
+    assert.equal(getMockEl('btn-plan-studio-later').hidden, false);
+    assert.equal(EP.expandPlanStudioWindow('earlier'), true);
+    assert.equal(EP.planUi.studioPadBeforeMin, 120);
+    assert.equal(EP.getState().dayWindow.dayStartMin, 360);
+    assert.equal(EP.expandPlanStudioWindow('later'), true);
+    assert.equal(EP.planUi.studioPadAfterMin, 60);
+    assert.equal(getMockEl('btn-plan-studio-later').hidden, true);
+    assert.equal(EP.expandPlanStudioWindow('later'), false);
+    // Switching date resets ephemeral Studio pads cleanly
+    assert.equal(EP.selectPlanDate(nextKey, true), true);
+    assert.equal(EP.planUi.studioPadBeforeMin, 0);
+    assert.equal(EP.planUi.studioPadAfterMin, 0);
+
+    // Pre-cutoff historical block (02:00 AM logged under Standard, viewed under Night Owl 04:00 cutoff) is not clipped in Day Studio
+    assert.equal(EP.applyDayRhythmPreset('night'), true);
+    const histKey = EP.dateKeyOffset(todayKey, -4);
+    const hist2am = EP.parseIsoDate(histKey).getTime() + 2 * 3600000;
+    EP.getState().days[histKey] = EP.sanitizeDay({
+      blocks: [{
+        id: 'blk_pre_cut_hist', kind: 'focus', state: 'inscribed',
+        goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+        intent: 'Early history', plannedMin: 30, startAt: hist2am, endAt: hist2am + 30 * 60000,
+        actualMin: 30, posture: 'seated', source: 'timer', rating: null
+      }]
+    });
+    EP.openPlanForDate(histKey, 'day');
+    assert.ok(getMockEl('plan-studio-window').textContent.startsWith('02:00'));
+    assert.equal(getMockEl('btn-plan-studio-earlier').hidden, true);
+    assert.equal(EP.expandPlanStudioWindow('earlier'), false);
+
+    // Logical-day countdowns & backup freshness honor dayCutoffMin between 00:00 and cutoff
+    assert.equal(EP.daysUntil('2026-12-25', '2026-12-22'), 3);
+    const nightBackupTs = new Date(2026, 11, 23, 1, 15, 0).getTime();
+    assert.equal(EP.formatBackupFreshness(nightBackupTs, '2026-12-22', 240), 'Last JSON backup: Today');
+
+    // Settings End select rebuilds cleanly for WebKit/iOS Safari when Start changes (state is already 'night' from above)
+    EP.openSettingsModal('prefs');
+    try {
+      assert.equal(getMockEl('settings-day-end').dataset.rangeKey, '600:1800');
+      assert.equal(EP.applyDayRhythmPreset('full'), true);
+      assert.equal(getMockEl('settings-day-end').dataset.rangeKey, '0:1440');
+    } finally {
+      EP.closeModal('settings-modal');
+    }
+
+    EP.setWorkspaceView('focus');
+    resetDaylineFixture();
+    EP.renderAll();
+  });
+}

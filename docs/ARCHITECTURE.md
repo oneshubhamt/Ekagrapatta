@@ -39,35 +39,45 @@ firebase.json                # Firebase Hosting config (serves dist/pwa with str
 src/
 ├── index.template.html      # HTML shell, {{PWA_HEAD}}, pre-paint theme script, views, drawer, modals
 ├── pwa/                     # Static PWA assets (manifest.webmanifest, sw.template.js, Bindu Slate icons/*)
-├── css/                     # Ordered stylesheets (8 files)
+├── css/                     # Ordered stylesheets (9 files)
 │   ├── 01-tokens.css        # Light/dark color tokens, radii, typography, semantic palettes
 │   ├── 02-base.css          # [hidden], grayscale filter, box-sizing, base controls
 │   ├── 03-layout.css        # Sticky topbar, container, workspace grid, Zen layout
 │   ├── 04-focus.css         # Goal/track strip, unified Focus/Rest stage, ritual drawer, floor/panel, logs
 │   ├── 05-modals.css        # Footer action cluster, modal dialogs, Goal Manager, Settings editors, toast
-│   ├── 06-notes.css         # Slide-over Dual Notes drawer
+│   ├── 06-notes.css         # Slide-over Notes & Daily Diary drawer
 │   ├── 07-insights.css      # View switcher, KPIs, heatmaps, charts, quality, correlations
+│   ├── 07b-temporal.css     # Shared Dayline SVG/ribbon/Studio, Stream|List, Focus Veil filament, [data-accent] styles
 │   └── 08-responsive.css    # Coarse-pointer targets, iOS 16px guard, 959px/680px/420px breakpoints
-└── js/                      # Ordered vanilla JS modules (16 files)
-    ├── 01-constants.js      # APP_VERSION, SCHEMA_VERSION, schema caps, storage keys, presets, defaults, voice copy
-    ├── 02-utils.js          # DOM/SVG helpers (el, svgEl, byId), lsGet/lsSet/lsDel, date/format/download helpers
-    ├── 03-schema.js         # Default state, sanitization, weekday floor & rest ritual helpers, entity lookups
-    ├── 04-analytics.js      # buildLedgerDays, computePercentile, computeInsights (recap, band, rhythm, quality, drift)
-    ├── 05-storage.js        # IndexedDB v1 + Web Locks + lean WAL + BroadcastChannel sync/timer-probe + read-only gate
-    ├── 06-runtime.js        # Runtime state, ephemeral UI stores (gm, notesUi, viewUi, settingsUi, mlUi), toast, midnight guard
-    ├── 07-timer.js          # Elapsed-anchored Timer FSM (TIMER_TRANSITIONS), 10%/80% partial blocks, live timer & reload restore
-    ├── 08-render-focus.js   # Clock ticks/colon pulse, unified stage chrome, Zen mode, Rest Ritual drawer, Goal Strip, floor/panel/log
-    ├── 09-render-modals.js  # Goal/Track & Domain Manager, Settings & Guide (incl. Rest Rituals & Cues), and Manual Quick-Log renderers
-    ├── 10-render-notes.js   # Dual Notes drawer target resolution, read-only guard, status, search, textarea sync
-    ├── 11-render-insights.js# Insights Day Inspector, shared SVG axis helpers, charts, KPIs, Focus Quality, Correlations, Radar
-    ├── 12-render-shell.js   # Theme surface, workspace view switcher, toggle helpers, declarative dual-voice sync, renderAll()
-    ├── 13-actions.js        # Modal lifecycle, goal/domain/ritual/cue/note/floor/log actions, CSV/JSON/Markdown exports, backups
-    ├── 14-platform.js       # Browser platform services: Screen Wake Lock, Web Audio chime, launch params, Trusted Types SW & PWA
-    ├── 15-events.js         # Domain-scoped delegated event binders (wireInsightsEvents..wireGlobalLifecycleEvents -> wireEvents)
-    └── 16-bootstrap.js      # Wires events, initial render, launch params, PWA init, calendar guard, async hydrate()
+└── js/                       # Ordered vanilla JS modules (24 files)
+    ├── 01-constants.js       # APP_VERSION, SCHEMA_VERSION, schema caps, storage keys, presets, defaults, voice copy
+    ├── 02-utils.js           # DOM/SVG helpers (el, svgEl, byId), lsGet/lsSet/lsDel, date/format/download helpers
+    ├── 03-schema.js          # Schema v3 default state & sanitization (goals, days/blocks, calendar, notes)
+    ├── 03b-selectors.js      # Pure v3 selectors, lookups, getDayProjection() & privacy-safe buildWorkspaceSnapshot()
+    ├── 04-analytics.js       # buildLedgerDays, computePercentile, computeInsights (recap, band, rhythm, quality, drift)
+    ├── 05-storage.js         # IndexedDB v3 (5 stores, delta-patch, 2-stage boot) + Web Locks + WAL + surgical BroadcastChannel
+    ├── 06-runtime.js         # Runtime state, partitioned UI stores (shellUi, focusUi, insightsUi, planUi, gm, notesUi, settingsUi, mlUi), onBlockEvent() hooks
+    ├── 07-timer.js           # Elapsed-anchored Timer FSM (TIMER_TRANSITIONS), 10%/80% partial blocks, activeBlockId & reload restore
+    ├── 08-render-focus.js    # Clock ticks/colon pulse, unified stage chrome, Zen mode, Rest Ritual drawer, Goal Strip, floor/panel/log
+    ├── 08a-dayline.js        # Reusable pure-SVG Dayline engine (Ribbon/Studio/Inspector), Stream|List & sketch UI
+    ├── 09-render-modals.js   # Goal/Track & Domain Manager, Settings & Guide (incl. Rest Rituals & Cues), and Manual Quick-Log renderers
+    ├── 10-render-notes.js    # Notes & Daily Diary drawer target resolution, read-only guard, status, search (incl. goal:* & diary:*), textarea sync
+    ├── 11a-insights-charts.js# Pure SVG chart primitives & formatters (Heatmap, KPIs, Rhythm, Baseline, Focus Quality, Correlations)
+    ├── 11b-render-insights.js# Insights Recent Reflections, Heatmap selection & renderInsightsView() orchestrator
+    ├── 11c-render-plan.js    # Native Calendar & Plan View (Month Grid, Week Stack, Day Studio, Calendar Events & Day Review)
+    ├── 12-render-shell.js    # Theme surface, registered WORKSPACE_VIEWS shell, lazy invalidateViews(scopes), dual-voice sync, renderAll()
+    ├── 13a-actions-focus.js  # Shell modals, Notes/Diary, Focus/Guardrails, Today-only floor & manual log actions
+    ├── 13b-actions-manage.js # Settings prefs, Floor Rhythm/Seasons, Dayline Hours, Rest Rituals/Cues CRUD, CSV & v3 JSON backups
+    ├── 13c-actions-goals.js  # Goal/Track & Domain 5-state lifecycle, Phases CRUD & completion plate actions
+    ├── 13d-actions-plan.js   # Dayline sketching, drag/resize timing & Plan/Calendar event CRUD actions
+    ├── 14-platform.js        # Browser platform services: Screen Wake Lock, Web Audio chime, launch params, Trusted Types SW & PWA
+    ├── 15a-events-core.js    # Unidirectional core event wiring (Header, Timer, Notes, Goals, Guardrails, Settings, Global lifecycle)
+    ├── 15b-events-temporal.js# Unidirectional temporal event wiring (Dayline drag/resize, Plan calendar & Insights charts)
+    └── 16-bootstrap.js       # Wires events, initial render, launch params, PWA init, calendar guard, hydrate()
 tests/
-├── behavioral.mjs           # Zero-dependency Node 18+ VM behavioral test harness
-└── qa_full.py               # Zero-dependency full QA suite (invoked by build.py --check)
+├── behavioral.mjs           # Zero-dependency Node 18+ VM behavioral test harness entry point
+├── suites/                  # Domain-grouped behavioral test suites (01-schema-storage..07-plan)
+└── qa_full.py               # Zero-dependency domain-grouped full QA suite (invoked by build.py --check)
 ```
 
 ---
@@ -75,16 +85,17 @@ tests/
 ## 3. UI surfaces & modal contracts
 
 Top-level views inside `<main>`:
-- **`#main-view-focus`:** Goal/Track focus strip (`#goal-strip-section`), unified Focus / Active Rest session stage (`#session-stage`, invariant top bar with `Take Rest` / `← Focus`, interval tuner, and `Zen`, quiet Rest Ritual card with collapsible `Switch` drawer, and Floor Dock), collapsible right panel (`#readiness-panel` ordered Posture Mode → `Re-center` / `Urge / Slip` & Recovery Wins → Daytime Energy / Sleep Guard → Environment Checklist), and Today's Session Log.
-- **`#main-view-insights`:** Period synthesis (`#ins-synthesis`), KPI cards with pure-SVG micro-visuals, 30/90-day Heatmap + Day Inspector & Recent Reflections, 14-day Baseline (`p25`–`p75`), Focus Rhythm (`By Hour` | `Mon–Sun`), Focus Quality Breakdown, Habit Correlations, and Domain Staleness Radar.
+- **`#main-view-plan`:** Native Calendar workspace (`Month | Week | Day` Studio), 7-column ink-and-paper Month Grid with Goal/Track accents and horizon markers, vertical hourly Day Studio reusing `renderDaylineSvg()`, local Calendar Events CRUD, Rest/Light Day Rhythm markers, and past-day Dayline + Day Review inspection.
+- **`#main-view-focus`:** Goal/Track focus strip (`#goal-strip-section`), unified Focus / Active Rest session stage (`#session-stage`, invariant top bar with `Take Rest` / `← Focus`, interval tuner, and `Zen`, quiet Rest Ritual card with collapsible `Switch` drawer, and Floor Dock), collapsible right panel (`#readiness-panel` ordered Posture Mode → `Re-center` / `Urge / Slip` & Recovery Wins → Daytime Energy / Sleep Guard → Environment Checklist), and Today's interactive Dayline (`#today-dayline-card`, unified `Stream | List`).
+- **`#main-view-insights`:** Period synthesis (`#ins-synthesis`), KPI cards with pure-SVG micro-visuals, 30/90-day Heatmap + Recent Reflections (with 1-tap `Inspect in Plan →` handoff), 14-day Baseline (`p25`–`p75`), Focus Rhythm (`By Hour` | `Mon–Sun`), Focus Quality Breakdown, Habit Correlations, and Domain Staleness Radar.
 
-Modal / drawer dialogs (`MODAL_IDS` in `src/js/13-actions.js` — checked for exact symmetry against `role="dialog"` elements by `tests/qa_full.py`):
-- `#notes-drawer` (Dual Scratchpad & Domain Note slide-over)
+Modal / drawer dialogs (`MODAL_IDS` in `src/js/13a-actions-focus.js` — checked for exact symmetry against `role="dialog"` elements by `tests/qa_full.py`):
+- `#notes-drawer` (Scratchpad, Domain Note & Date-Keyed Daily Diary slide-over)
 - `#goal-manager-modal` (Goals/Tracks & Domains CRUD)
 - `#manual-log-modal` (Manual focus block logging with rating)
 - `#paste-backup-modal` (Paste JSON backup restore)
 - `#recovery-modal` (Non-destructive 10m/15m gentle re-center / urge-slip recovery sprint)
-- `#settings-modal` (Preferences: Calm/Direct voice toggle, Workspace Panel & Modules configurator, 2-row sticky header with Preferences/Guide tabs, grouped Tone & Workspace controls, app-wide Aa Text Size stepper (`90%`–`120%`), Experience & Flow toggles (Living Atmosphere, Session Veil, Rest rating prompt; Depth & VTs always-on), collapsible Rest Rituals & Daily Environment Checklist accordions, compact Backup & Storage strip + built-in Guide tab)
+- `#settings-modal` (Preferences: Calm/Direct voice toggle, Workspace Panel & Modules configurator, 2-row sticky header with Preferences/Guide tabs, grouped Tone & Workspace controls, Floor & Rhythm configurator (`Blocks | Minutes` units, `Explicit | Relative` Day Modes, `Mo–Su` weekly rhythm, collapsible Rhythm Seasons accordion), Dayline Hours & Rollover configurator (Early/Standard/Night Owl/Full 24h presets + custom start/end/cutoff), app-wide Aa Text Size stepper (`90%`–`120%`), Experience & Flow toggles (Living Atmosphere, Session Veil, Rest rating prompt; Depth & VTs always-on), collapsible Rest Rituals & Daily Environment Checklist accordions, compact Backup & Storage strip + built-in Guide tab)
 
 All charts and micro-visuals are rendered as pure inline SVG created safely via `svgEl()` (no charting library and no HTML string injection).
 
@@ -95,11 +106,11 @@ All charts and micro-visuals are rendered as pure inline SVG created safely via 
 `python3 build.py --check` enforces all of the following on the assembled `dist/epv<tag>.html` and `dist/pwa/`:
 - **Single-file structure:** Exactly 1 `<style>` block and 2 `<script>` blocks (pre-paint theme hint + app code), balanced HTML tags, no duplicate DOM IDs, valid `aria-controls`/`aria-labelledby`/`for` ID targets, and no nested interactive elements.
 - **No external runtime surface:** Only `http://www.w3.org/2000/svg` is allowed as a URL; zero inline `on*=` handlers and zero inline `style=` attributes.
-- **Safe DOM, Trusted Types & JS hygiene:** Zero `.innerHTML`, `.outerHTML`, `insertAdjacentHTML`, `eval()`, `new Function()`, `document.write()`, `importScripts()`, `setTimeout(string)`, or `setInterval(string)`; Firebase Hosting sets `Cross-Origin-Opener-Policy: same-origin` and enforces build-time SHA-256 script/style CSP hashes (zero `'unsafe-inline'`) plus `require-trusted-types-for 'script'; trusted-types ekagrapatta-sw` with `getSwScriptUrl()` guarding `serviceWorker.register()` (if any optional Firebase JS SDK is added later, its policy name must also be allowlisted); balanced JS delimiters outside strings/comments/regexes/templates across both the compiled bundle and `tests/behavioral.mjs`.
+- **Safe DOM, Trusted Types & JS hygiene:** Zero `.innerHTML`, `.outerHTML`, `insertAdjacentHTML`, `eval()`, `new Function()`, `document.write()`, `importScripts()`, `setTimeout(string)`, or `setInterval(string)`; Firebase Hosting sets `Cross-Origin-Opener-Policy: same-origin` and enforces build-time SHA-256 script/style CSP hashes (zero `'unsafe-inline'`) plus `require-trusted-types-for 'script'; trusted-types ekagrapatta-sw` with `getSwScriptUrl()` guarding `serviceWorker.register()` (if any optional Firebase JS SDK is added later, its policy name must also be allowlisted); balanced JS delimiters outside strings/comments/regexes/templates across both the compiled bundle and `tests/behavioral.mjs` + `tests/suites/*.mjs` (via a shared scanner in `build.py` reused by `tests/qa_full.py`).
 - **Zero legacy shims & dead code:** Forbids legacy identifiers (`autoStartRest`, `soundEnabled`, `raw.note`, `needsVersionBump`), checks unused/undefined CSS custom properties, unused CSS classes (excluding dynamic `heat-l0`–`4`), missing `is-*` state modifiers, and dead JS functions.
 - **Storage write boundary:** `localStorage.setItem(` appears exactly once (inside `lsSet`), and `lsSet()` writes only approved key constants (`JOURNAL_KEY`, `NOTE_WAL_KEY`, `LIVE_KEY`, `THEME_HINT_KEY`).
 - **Version & pre-paint alignment:** `APP_VERSION` matches `DEFAULT_OUT` (`epv{APP_VERSION}.html`) and the Settings modal badge, while `<title>` stays clean (`Ekagra Patta`) and the footer stays uncluttered; theme script in `<head>` references `ekagrapatta.v{SCHEMA_VERSION}.theme`.
-- **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`6` dialogs), `extractMeta()`/`extractDay()` schema symmetry (including `timerEndBehavior`, `restActivities`, `restRatingPrompt`, `lastBackupAt`, `textScale`, `railState`, `railModules`, `designCraft`), consumed vs produced `data-*` event-delegation attributes, WCAG AA contrast across Day/Night and 100% Grayscale (`200` checks, baseline min `4.89:1`), `360px` mobile/UX/PWA/voice/hygiene rules, bidirectional PWA manifest (`launch_handler`)/icon/PNG-header/SW/CSP/COOP/Firebase verification, percentile/CSV math invariants, and runs `tests/behavioral.mjs` automatically when `node` is on `PATH`.
+- **Full QA (`tests/qa_full.py`):** Verifies `MODAL_IDS` vs `role="dialog"` symmetry (`6` dialogs), `extractMeta()`/`extractDay()` schema symmetry (including `dayWindow`, `dayCutoffMin`, `timerEndBehavior`, `restActivities`, `restRatingPrompt`, `lastBackupAt`, `textScale`, `railState`, `railModules`, `designCraft`), consumed vs produced `data-*` event-delegation attributes, WCAG AA contrast across Day/Night and 100% Grayscale (baseline min `4.89:1`), `360px` mobile/UX/PWA/voice/hygiene rules, bidirectional PWA manifest (`launch_handler`)/icon/PNG-header/SW/CSP/COOP/Firebase verification, percentile/CSV math invariants, and runs `tests/behavioral.mjs` automatically when `node` is on `PATH`.
 
 ---
 
@@ -112,4 +123,4 @@ Because Lighthouse retired its legacy PWA audit category, run this 6-step check 
 3. **Cold offline launch & reconnect check:** Enable **Network → Offline**, reload the installed PWA cold on desktop Chromium and iOS Safari Home Screen, confirm full offline operation, then go back online and verify `online` update discovery.
 4. **Cross-browser CSP & Trusted Types check:** Open DevTools Console on Chromium, Firefox, and Safari to confirm zero CSP, COOP, or Trusted Types violations.
 5. **iOS standalone status-bar & background persistence:** Toggle Day, Night, and Grayscale in standalone mode to confirm status-bar tinting tracks `--paper` (`#F6F5F1` / `#131514`), and background/reopen mid-timer to confirm `LIVE_KEY` restoration.
-6. **Two-tab BroadcastChannel sync & timer safety:** Open two tabs side-by-side, log blocks and edit notes/voice in Tab A (verifying Tab B updates without clobbering active inline inputs), and start a timer in Tab A while Tab B is running (verifying Tab B pauses cleanly without clearing `ekagrapatta.v1.live`).
+6. **Two-tab BroadcastChannel sync & timer safety:** Open two tabs side-by-side, log blocks and edit notes/voice in Tab A (verifying Tab B updates without clobbering active inline inputs), and start a timer in Tab A while Tab B is running (verifying Tab B pauses cleanly without clearing `ekagrapatta.v3.live`).

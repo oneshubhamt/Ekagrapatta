@@ -52,6 +52,19 @@
   ],
   "shortcuts": [
     {
+      "name": "Plan & Calendar",
+      "short_name": "Plan",
+      "description": "Open Month, Week, and Day Studio calendar view",
+      "url": "./?view=plan",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
       "name": "Focus Workspace",
       "short_name": "Focus",
       "description": "Open the Focus & Active Rest session stage",

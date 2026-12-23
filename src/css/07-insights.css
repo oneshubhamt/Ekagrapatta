@@ -1,8 +1,8 @@
-/* Header 2-View Switcher (Focus | Insights — distinct underline nav) */
+/* Header 3-View Switcher (Plan | Focus | Insights — distinct underline nav) */
 .view-nav { justify-self: center; flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
 .view-tab {
   border: 0; background: transparent; border-radius: var(--r-md);
-  padding: 6px 14px; font-size: 0.8125rem; font-weight: 600; color: var(--muted);
+  padding: 6px 12px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); white-space: nowrap;
   position: relative;
 }
 .view-tab.is-active { color: var(--ink); }
@@ -62,9 +62,6 @@
 .heat-svg-box { padding: 4px 2px 6px; }
 .heat-inspector { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 13px; gap: 10px; min-height: 196px; }
 .inspector-body { gap: 8px; }
-.insp-review { margin: 0; padding: 7px 10px; border-radius: var(--r-md); background: var(--surface); border-left: 2.5px solid var(--sage); font-size: 0.75rem; color: var(--ink); line-height: 1.4; }
-.insp-sess-list { max-height: 150px; overflow-y: auto; gap: 5px; }
-.insp-sess-row { padding: 6px 9px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); font-size: 0.71875rem; gap: 6px; }
 .ref-row { width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); gap: 3px; }
 .ref-text { font-size: 0.75rem; color: var(--ink); line-height: 1.38; }
 .svg-lbl { font: 500 10px/1 var(--mono); fill: var(--muted); }

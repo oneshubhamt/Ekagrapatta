@@ -51,7 +51,9 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .focus-hero.is-morphing,
   .focus-hero.is-morphing + .focus-setup-tray,
   .focus-hero.is-morphing + .rest-ritual-tray,
-  .floor-block.is-igniting::after { animation: none !important; }
+  .floor-block.is-igniting::after,
+  .floor-bar-fill.is-igniting,
+  .dl-now-dot.is-live { animation: none !important; }
 }
 
 /* Composable layout, spacing & typography primitives */
@@ -83,10 +85,21 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
 .kicker { margin: 0; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 20px; box-shadow: var(--card-depth); }
+.card-head { align-items: flex-start; margin-bottom: 10px; }
+.card-head h2 { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.card-head p { margin: 2px 0 0; font-size: 0.75rem; color: var(--muted); }
+.count-pill { font: 600 0.71875rem var(--mono); padding: 3px 8px; border-radius: 7px; background: var(--paper); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.count-pill-sage { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
+.count-pill-terra { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
+.tag-pill { padding: 1px 6px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); font-size: 0.625rem; color: var(--muted); }
+.tag-domain { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); font-weight: 600; }
+.tag-recovery { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); font-weight: 600; }
+.tag-manual { background: var(--track-soft); border-color: var(--track-line); color: var(--track-ink); font-weight: 600; }
+.tag-partial { background: var(--paper); border-color: var(--line-strong); color: var(--muted); font-weight: 600; }
 
 /* Shared interactive field focus & quiet subtext */
 .date-input:focus, .text-field:focus, .notes-select:focus, .notes-editor:focus { background: var(--surface); border-color: var(--sage); }
-.goal-sub, .duration-foot, .floor-sub, .ins-stat-sub, .insp-head-meta { font-size: 0.71875rem; color: var(--muted); }
+.goal-sub, .duration-foot, .floor-sub, .ins-stat-sub { font-size: 0.71875rem; color: var(--muted); }
 
 /* Button variants */
 .btn-sm { padding: 5px 10px; font-size: 0.75rem; }
@@ -113,18 +126,16 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .rest-row.is-active:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: transparent; color: var(--sage-ink); }
   .live-jump-pill:hover:not(:disabled) { background: var(--sage-hover); border-color: transparent; color: var(--on-accent); }
   .live-jump-pill.is-paused:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
-  .goal-card:hover { background: var(--surface); border-color: var(--sage-line); box-shadow: inset 3px 0 0 var(--sage), var(--sh-xs); }
-  .goal-card.is-track:hover { border-color: var(--track-line); box-shadow: inset 3px 0 0 var(--track), var(--sh-xs); }
-  .goal-card.is-active:hover { border-color: var(--sage); }
-  .goal-card.is-track.is-active:hover { border-color: var(--track); }
+  .goal-card:hover { background: var(--surface); border-color: var(--acc-line); box-shadow: inset 3px 0 0 var(--acc), var(--sh-xs); }
+  .goal-card.is-active:hover { border-color: var(--acc); }
   .pref-btn.is-on:hover:not(:disabled), .modal-close.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
   .btn-log-del:hover:not(:disabled) { background: var(--terra-soft); border-color: transparent; color: var(--terra-ink); }
   .btn-log-rate:hover:not(:disabled) { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
   .rating-pill:hover:not(:disabled) { background: var(--surface); border-color: var(--sage-line); color: var(--ink); }
   .rating-pill.is-active:hover:not(:disabled) { background: var(--sage-hover); border-color: var(--sage-hover); color: var(--on-accent); }
-  .seg-tab:hover { background: var(--hover-tint); color: var(--ink); }
+  .seg-tab:hover, .dl-mode-btn:not(.is-active):hover:not(:disabled) { background: var(--hover-tint); color: var(--ink); }
   .preset-btn:hover, .nudge-btn:hover { color: var(--ink); }
-  .floor-stepper button:hover, .text-scale-stepper button:hover:not(:disabled), .wf-step:hover { color: var(--ink); background: var(--paper); }
+  .floor-stepper button:hover, .text-scale-stepper button:hover:not(:disabled), .fr-step:hover:not(:disabled) { color: var(--ink); background: var(--paper); }
   .text-scale-val.is-custom:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
   .checklist-item label:hover, .rail-mod-opt:hover { background: var(--paper); }
   .checklist-item label:hover input[type="checkbox"]:not(:checked),
@@ -135,6 +146,6 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .settings-acc-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
   .groggy-trigger:hover:not(:disabled) { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
   .modal-close:hover { background: var(--paper); color: var(--ink); }
-  .chip:hover, .gm-tab:hover, .notes-hit-btn:hover, .ref-row:hover { color: var(--ink); background: var(--surface); }
+  .chip:hover, .gm-tab:hover, .notes-hit-btn:hover, .ref-row:hover, .plan-cell:hover, .plan-week-head-btn:hover, .ledger-col:hover { color: var(--ink); background: var(--surface); border-color: var(--line-strong); }
   .cluster-btn:hover:not(:disabled) { background: var(--paper); color: var(--ink); border-color: transparent; }
 }

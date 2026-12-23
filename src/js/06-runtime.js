@@ -1,5 +1,5 @@
 /* =========================================================================
- * 4A. APP-WIDE RUNTIME STATE, EPHEMERAL UI STORES & MIDNIGHT ROLLOVER GUARD
+ * 4A. APP-WIDE RUNTIME STATE, PARTITIONED EPHEMERAL UI & LIFECYCLE HOOKS
  * ========================================================================= */
 let state = createDefaultState();
 let activeDateKey = localDateKey();
@@ -14,38 +14,71 @@ const gm = {
   newKind: 'goal',
   addDomainPosture: 'seated',
   renamingDomainId: null,
-  confirmDeleteId: null
+  confirmDeleteId: null,
+  pauseOpen: false,
+  completeOpen: false,
+  phaseFormOpen: false,
+  editingPhaseId: null
 };
 
-// Ephemeral UI state for Slide-Over Dual Notes Drawer
+// Ephemeral UI state for Slide-Over Notes Drawer (Scratchpad | Domain | Daily Diary)
 const notesUi = {
-  tab: 'scratch',        // 'scratch' | 'domain'
+  tab: 'scratch',        // 'scratch' | 'domain' | 'diary'
   pinnedDomainId: null,  // null => auto-follow active Focus Domain
+  diaryDateKey: null,    // null => auto-follow activeDateKey
   searchOpen: false,
   searchQuery: ''
 };
 
-// Ephemeral UI state for Workspace View & Long-Term Insights
-const viewUi = {
-  activeView: 'focus',   // 'focus' | 'insights'
+// Ephemeral UI state for Top-Level Shell & Multi-View Navigation
+const shellUi = {
+  activeView: 'focus',   // registered key in WORKSPACE_VIEWS ('plan' | 'focus' | 'insights')
   focusMode: false,      // Distraction-Free Zen Mode (ephemeral)
+  dirtyViews: new Set(['plan', 'insights'])  // inactive views awaiting lazy re-render on tab switch
+};
+
+// Ephemeral UI state for Focus Workspace
+const focusUi = {
+  frictionExpanded: false,
+  confirmDeleteSessionKey: null,
+  ratingSessionKey: null,
+  intervalsOpen: false,
+  restListOpen: false,
+  igniteFloorIdx: null,
+  lastStagePhase: 'focus',
+  skipMorphOnce: false,
+  daylineMode: 'stream',
+  daylineSelectedId: null,
+  daylineComposerOpen: false,
+  daylineEditId: null,
+  daylineDraftStartMin: null,
+  daylineDraftMin: null
+};
+
+// Ephemeral UI state for Long-Term Insights Workspace
+const insightsUi = {
   range: '30d',          // '7d' | '30d' | '90d' | 'all'
   domainScope: 'active', // 'active' | 'all'
   heatSpan: 90,          // 30 | 90
   selectedHeatKey: null,
   pinnedBaseKey: null,
   pinnedRhythmKey: null,
-  inspTab: 'day',        // 'day' | 'reflections'
-  rhythmTab: 'hour',     // 'hour' | 'weekday'
-  frictionExpanded: false,
-  confirmDeleteSessionKey: null,
-  ratingSessionKey: null,
-  intervalsOpen: false,
-  weekdayFloorsOpen: false,
-  restListOpen: false,
-  igniteFloorIdx: null,
-  lastStagePhase: 'focus',
-  skipMorphOnce: false
+  rhythmTab: 'hour'      // 'hour' | 'weekday'
+};
+
+// Ephemeral UI state for Plan (Native Calendar) Workspace
+const planUi = {
+  mode: 'month',
+  cursorDateKey: null,
+  selectedDateKey: null,
+  selectedBlockId: null,
+  eventFormOpen: false,
+  editingEventId: null,
+  sketchFormOpen: false,
+  editingBlockId: null,
+  sketchDraftStartMin: null,
+  studioPadBeforeMin: 0,
+  studioPadAfterMin: 0
 };
 
 // Ephemeral UI state for Settings & Guide modal
@@ -54,17 +87,114 @@ const settingsUi = {
   editingRuleId: null,
   editingRestId: null,
   ritualsOpen: false,
-  cuesOpen: false
+  cuesOpen: false,
+  seasonsOpen: false,
+  seasonFormOpen: false,
+  editingSeasonId: null,
+  seasonDraftUnit: 'blocks',
+  seasonDraftModeCalc: 'explicit',
+  seasonDraftModes: null,
+  seasonDraftOffsets: null,
+  seasonDraftCustomWeek: false,
+  seasonDraftWeek: null
 };
+
+function getSeasonDraftProfile(unitOverride = null) {
+  const unit = sanitizeFloorUnit(unitOverride || settingsUi.seasonDraftUnit);
+  return sanitizeRhythmProfile({
+    modeCalc: settingsUi.seasonDraftModeCalc,
+    modes: settingsUi.seasonDraftModes,
+    offsets: settingsUi.seasonDraftOffsets,
+    week: settingsUi.seasonDraftCustomWeek ? settingsUi.seasonDraftWeek : null
+  }, unit, true);
+}
 
 // Ephemeral UI state for Manual Quick-Log modal
 const mlUi = {
+  dateKey: null,
   goalId: '',
   domainId: '',
   minutes: 25,
   posture: 'seated',
   rating: null
 };
+
+// Decoupled block lifecycle hook seam ('block:inscribed' | 'block:rated')
+const blockLifecycleListeners = new Set();
+function onBlockEvent(fn) {
+  if (typeof fn !== 'function') return () => {};
+  blockLifecycleListeners.add(fn);
+  return () => { blockLifecycleListeners.delete(fn); };
+}
+
+function emitBlockLifecycle(type, payload) {
+  for (const fn of blockLifecycleListeners) {
+    try { fn(type, payload); } catch (_err) { /* isolate listener failure */ }
+  }
+}
+
+function resetGmSubpanels() {
+  gm.pauseOpen = false;
+  gm.completeOpen = false;
+  gm.phaseFormOpen = false;
+  gm.editingPhaseId = null;
+}
+
+function resetEphemeralUiForMidnight() {
+  notesUi.diaryDateKey = null;
+  mlUi.dateKey = null;
+  insightsUi.selectedHeatKey = null;
+  insightsUi.pinnedBaseKey = null;
+  insightsUi.pinnedRhythmKey = null;
+  focusUi.confirmDeleteSessionKey = null;
+  focusUi.ratingSessionKey = null;
+  focusUi.daylineSelectedId = null;
+  focusUi.daylineComposerOpen = false;
+  focusUi.daylineEditId = null;
+  focusUi.daylineDraftStartMin = null;
+  focusUi.daylineDraftMin = null;
+  planUi.cursorDateKey = null;
+  planUi.selectedDateKey = null;
+  planUi.selectedBlockId = null;
+  planUi.eventFormOpen = false;
+  planUi.editingEventId = null;
+  planUi.sketchFormOpen = false;
+  planUi.editingBlockId = null;
+  planUi.sketchDraftStartMin = null;
+  planUi.studioPadBeforeMin = 0;
+  planUi.studioPadAfterMin = 0;
+}
+
+function resetEphemeralUiForBackup() {
+  resetEphemeralUiForMidnight();
+  shellUi.focusMode = false;
+  shellUi.dirtyViews.clear();
+  notesUi.pinnedDomainId = null;
+  resetNotesSearch();
+  insightsUi.rhythmTab = 'hour';
+  focusUi.frictionExpanded = false;
+  focusUi.intervalsOpen = false;
+  focusUi.restListOpen = false;
+  focusUi.igniteFloorIdx = null;
+  focusUi.daylineMode = 'stream';
+  planUi.mode = 'month';
+  gm.creating = false;
+  gm.renamingDomainId = null;
+  gm.confirmDeleteId = null;
+  resetGmSubpanels();
+  settingsUi.tab = 'prefs';
+  settingsUi.editingRuleId = null;
+  settingsUi.editingRestId = null;
+  settingsUi.ritualsOpen = false;
+  settingsUi.cuesOpen = false;
+  settingsUi.seasonsOpen = false;
+  settingsUi.seasonFormOpen = false;
+  settingsUi.editingSeasonId = null;
+  settingsUi.seasonDraftModes = null;
+  settingsUi.seasonDraftOffsets = null;
+  settingsUi.seasonDraftCustomWeek = false;
+  settingsUi.seasonDraftWeek = null;
+}
 
 function showToast(msg) {
   const t = byId('toast');
@@ -75,15 +205,11 @@ function showToast(msg) {
 }
 
 function checkMidnightRollover() {
-  const nowKey = localDateKey();
+  const nowKey = getLogicalDateKey(new Date(), state?.dayCutoffMin);
   if (nowKey !== activeDateKey) {
     activeDateKey = nowKey;
-    viewUi.selectedHeatKey = null;
-    viewUi.pinnedBaseKey = null;
-    viewUi.pinnedRhythmKey = null;
-    viewUi.confirmDeleteSessionKey = null;
-    viewUi.ratingSessionKey = null;
-    renderAll();
+    resetEphemeralUiForMidnight();
+    invalidateViews(['all']);
   }
 }
 
@@ -92,5 +218,5 @@ function getActiveDateKey() {
   return activeDateKey;
 }
 
-const startCalendarGuard = () => { if (calendarGuardId === null) calendarGuardId = setInterval(checkMidnightRollover, 30000); };
+const startCalendarGuard = () => { if (calendarGuardId === null) calendarGuardId = setInterval(() => { checkMidnightRollover(); renderDaylinePulse(false); }, 30000); };
 const stopCalendarGuard = () => { if (calendarGuardId !== null) { clearInterval(calendarGuardId); calendarGuardId = null; } };

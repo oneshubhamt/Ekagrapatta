@@ -1,9 +1,17 @@
 /* =========================================================================
- * 5B. DUAL NOTES DRAWER & ON-DEMAND SEARCH RENDERER
+ * 5B. NOTES & DAILY DIARY DRAWER + ON-DEMAND SEARCH RENDERER
  * ========================================================================= */
+function getNotesDiaryDateKey() {
+  return parseIsoDate(notesUi.diaryDateKey) ? notesUi.diaryDateKey : activeDateKey;
+}
+
 function getEffectiveNoteTarget() {
   if (notesUi.tab === 'scratch') {
-    return { key: SCRATCH_KEY, goal: null, domain: null, isActiveDomain: true };
+    return { key: SCRATCH_KEY, goal: null, domain: null, dateKey: null, isActiveDomain: true };
+  }
+  if (notesUi.tab === 'diary') {
+    const dk = getNotesDiaryDateKey();
+    return { key: diaryNoteKey(dk), goal: null, domain: null, dateKey: dk, isActiveDomain: dk === activeDateKey };
   }
   const activeGoal = getActiveGoal();
   const activeDom = getActiveDomain();
@@ -14,6 +22,7 @@ function getEffectiveNoteTarget() {
         key: domainNoteKey(ctx.domain.id),
         goal: ctx.goal,
         domain: ctx.domain,
+        dateKey: null,
         isActiveDomain: ctx.domain.id === activeDom.id
       };
     }
@@ -23,6 +32,7 @@ function getEffectiveNoteTarget() {
     key: domainNoteKey(activeDom.id),
     goal: activeGoal,
     domain: activeDom,
+    dateKey: null,
     isActiveDomain: true
   };
 }
@@ -93,7 +103,7 @@ function renderNotesStatus() {
       if (nonEmptyCount >= 2) break;
     }
   }
-  byId('btn-notes-stamp').hidden = notesUi.tab !== 'scratch';
+  byId('btn-notes-stamp').hidden = notesUi.tab === 'domain';
   byId('btn-notes-stamp').disabled = readOnly;
   byId('btn-notes-move').hidden = notesUi.tab !== 'scratch';
   byId('btn-notes-move').disabled = readOnly || !hasText;
@@ -127,16 +137,24 @@ function renderNotesSearch() {
     if (idx === -1) continue;
     let title = 'Scratchpad';
     let domainId = '';
-    if (key !== SCRATCH_KEY) {
+    let diaryDate = '';
+    if (key.startsWith('domain:')) {
       domainId = key.slice(7);
       const ctx = findDomainContext(domainId);
       title = ctx ? `${ctx.goal.name} · ${ctx.domain.name}` : key;
+    } else if (key.startsWith('goal:')) {
+      const g = findGoalById(key.slice(5));
+      title = g ? `${g.name} · Strategy Note` : key;
+    } else if (key.startsWith('diary:')) {
+      diaryDate = key.slice(6);
+      title = `Diary · ${formatDateNice(diaryDate, true)}`;
     }
     const start = Math.max(0, idx - 24);
     const rawSnip = rec.body.slice(start, start + 96).replace(/\s+/g, ' ').trim();
     const snip = `${start > 0 ? '…' : ''}${rawSnip}${start + 96 < rec.body.length ? '…' : ''}`;
-    hits.push({ key, domainId, title, snip });
+    hits.push({ key, domainId, diaryDate, title, snip, updatedAt: Number(rec.updatedAt) || 0 });
   }
+  hits.sort((a, b) => b.updatedAt - a.updatedAt);
 
   resultsEl.hidden = false;
   if (hits.length === 0) {
@@ -147,7 +165,7 @@ function renderNotesSearch() {
     el('button', {
       type: 'button',
       className: 'notes-hit-btn col',
-      dataset: { noteHitKey: h.key, noteHitDomain: h.domainId }
+      dataset: { noteHitKey: h.key, noteHitDomain: h.domainId, noteHitDate: h.diaryDate }
     },
       el('span', { className: 'notes-hit-title' }, h.title),
       el('span', { className: 'notes-hit-snip' }, h.snip)
@@ -164,20 +182,36 @@ function renderNotesDrawer(syncTextarea = true) {
   if (!isOpen) return;
 
   const isScratch = notesUi.tab === 'scratch';
+  const isDiary = notesUi.tab === 'diary';
+  const isDomain = !isScratch && !isDiary;
   const target = getEffectiveNoteTarget();
   const activeDom = getActiveDomain();
 
   setActiveTab('tab-notes-scratch', isScratch);
-  setActiveTab('tab-notes-domain', !isScratch);
+  setActiveTab('tab-notes-domain', isDomain);
+  setActiveTab('tab-notes-diary', isDiary);
 
-  byId('notes-domain-bar').hidden = isScratch;
-  byId('btn-notes-jump-active').hidden = isScratch || target.isActiveDomain;
+  byId('notes-domain-bar').hidden = !isDomain;
+  byId('notes-diary-bar').hidden = !isDiary;
+  byId('btn-notes-jump-active').hidden = !isDomain || target.isActiveDomain;
+
+  let diaryCount = 0;
+  if (isDiary) {
+    byId('notes-diary-date').value = target.dateKey;
+    byId('btn-notes-diary-today').hidden = target.dateKey === activeDateKey;
+    for (const [k, rec] of Object.entries(state.notes)) {
+      if (k.startsWith('diary:') && rec && rec.body && rec.body.trim()) diaryCount += 1;
+    }
+  }
+  const diaryCountBit = diaryCount > 0 ? ` · ${diaryCount} ${diaryCount === 1 ? 'entry' : 'entries'}` : '';
 
   byId('notes-drawer-sub').textContent = isScratch
     ? 'Global cognitive parking lot · cleared or moved when ready'
-    : `${target.goal.name} · ${target.domain.name}${target.isActiveDomain ? ' (Active)' : ' (Peek)'}`;
+    : (isDiary
+        ? `Daily Diary · ${formatDateNice(target.dateKey, true)}${target.dateKey === activeDateKey ? ' (Today)' : ''}${diaryCountBit}`
+        : `${target.goal.name} · ${target.domain.name}${target.isActiveDomain ? ' (Active)' : ' (Peek)'}`);
 
-  if (!isScratch) {
+  if (isDomain) {
     const sel = byId('notes-domain-select');
     const orderedGoals = orderedGoalsList();
     const groups = [];
@@ -188,7 +222,7 @@ function renderNotesDrawer(syncTextarea = true) {
         return el('option', { value: d.id }, label);
       });
       if (domOpts.length === 0) continue;
-      const grpLabel = `${g.name}${g.status === 'active' ? ' (Active)' : (g.status === 'archived' ? ' (Archived)' : '')}`;
+      const grpLabel = `${g.name}${g.status === 'active' ? ' (Active)' : (g.status === 'completed' ? ' (Completed)' : (g.status === 'retired' ? ' (Retired)' : ''))}`;
       groups.push(el('optgroup', { label: grpLabel }, ...domOpts));
     }
     sel.replaceChildren(...groups);
@@ -200,7 +234,9 @@ function renderNotesDrawer(syncTextarea = true) {
   ta.readOnly = storage.getMode() === 'readonly';
   ta.placeholder = isScratch
     ? getVoiceCopy(state.voice).scratchPlaceholder
-    : getVoiceCopy(state.voice).domainNotePlaceholder(target.domain.name);
+    : (isDiary
+        ? getVoiceCopy(state.voice).diaryPlaceholder(formatDateNice(target.dateKey, true))
+        : getVoiceCopy(state.voice).domainNotePlaceholder(target.domain.name));
   if (syncTextarea) {
     const nextBody = state.notes[target.key]?.body || '';
     if (ta.value !== nextBody) ta.value = nextBody;

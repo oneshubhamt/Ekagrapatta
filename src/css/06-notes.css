@@ -13,7 +13,8 @@
   display: flex; flex-direction: column; gap: 12px;
   overflow: hidden;
 }
-.notes-domain-bar { gap: 6px; }
+.notes-domain-bar, .notes-diary-bar { gap: 6px; align-items: center; }
+.notes-diary-date { flex: 1; min-width: 0; }
 .notes-select {
   flex: 1; min-width: 0; padding: 7px 10px;
   border: 1px solid var(--line); border-radius: var(--r-md);

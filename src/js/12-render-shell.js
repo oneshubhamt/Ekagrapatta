@@ -25,9 +25,10 @@ function canUseViewTransition() {
   return true;
 }
 
-function runViewTransition(updateFn, vtType = '') {
+function runViewTransition(updateFn, vtType = '', onSettled = null) {
   if (!canUseViewTransition()) {
     updateFn(false);
+    if (typeof onSettled === 'function') onSettled();
     return false;
   }
   const rootEl = document.documentElement;
@@ -40,33 +41,76 @@ function runViewTransition(updateFn, vtType = '') {
     activeViewTransition = false;
     if (vtType && rootEl.dataset.vt === vtType) delete rootEl.dataset.vt;
     updateFn(false);
+    if (typeof onSettled === 'function') onSettled();
     return false;
   }
   const cleanup = () => {
     activeViewTransition = false;
     if (vtType && rootEl.dataset.vt === vtType) delete rootEl.dataset.vt;
+    if (typeof onSettled === 'function') onSettled();
   };
   Promise.resolve(vt?.finished).then(cleanup, cleanup);
   return true;
 }
 
+function renderFocusWorkspace() {
+  shellUi.dirtyViews.delete('focus');
+  renderGoalStrip();
+  renderStageChrome();
+  renderClockTick();
+  renderDurations();
+  renderRestView();
+  renderDomainAndIntent();
+  renderFloorAndStats();
+  renderGuardrails();
+  renderSessionLog();
+  renderLedger();
+}
+
+const WORKSPACE_VIEWS = {
+  plan: {
+    panelId: 'main-view-plan',
+    tabId: 'nav-tab-plan',
+    allowFocusMode: false,
+    render: renderPlanView
+  },
+  focus: {
+    panelId: 'main-view-focus',
+    tabId: 'nav-tab-focus',
+    allowFocusMode: true,
+    render: renderFocusWorkspace
+  },
+  insights: {
+    panelId: 'main-view-insights',
+    tabId: 'nav-tab-insights',
+    allowFocusMode: false,
+    render: renderInsightsView
+  }
+};
+
+function syncWorkspaceDom(activeKey) {
+  for (const [key, cfg] of Object.entries(WORKSPACE_VIEWS)) {
+    const isAct = key === activeKey;
+    const panel = byId(cfg.panelId);
+    if (panel) panel.hidden = !isAct;
+    setActiveTab(cfg.tabId, isAct);
+  }
+}
+
 function setWorkspaceView(nextView) {
-  const v = nextView === 'insights' ? 'insights' : 'focus';
-  const changed = viewUi.activeView !== v;
-  viewUi.activeView = v;
-  const isIns = v === 'insights';
-  if (isIns && viewUi.focusMode) viewUi.focusMode = false;
+  const v = Object.prototype.hasOwnProperty.call(WORKSPACE_VIEWS, nextView) ? nextView : 'focus';
+  const targetCfg = WORKSPACE_VIEWS[v];
+  const changed = shellUi.activeView !== v;
+  shellUi.activeView = v;
+  if (!targetCfg.allowFocusMode && shellUi.focusMode) shellUi.focusMode = false;
   const applyDom = () => {
-    if (isIns) {
+    if (v !== 'focus') {
       byId('focus-hero-canvas').classList.remove('is-morphing');
       byId('rest-clock-bar').classList.remove('is-morphing');
     }
-    byId('main-view-focus').hidden = isIns;
-    byId('main-view-insights').hidden = !isIns;
-    setActiveTab('nav-tab-focus', !isIns);
-    setActiveTab('nav-tab-insights', isIns);
+    syncWorkspaceDom(v);
     renderFocusMode();
-    if (isIns) renderInsightsView();
+    if (shellUi.dirtyViews.has(v)) targetCfg.render();
     renderClockTick();
   };
   if (changed) runViewTransition(applyDom, 'view');
@@ -163,23 +207,41 @@ function renderVoiceCopy() {
   byId('groggy-step-3').replaceChildren(s3a, el('strong', null, s3b), s3c);
 }
 
-function renderAll() {
-  renderVoiceCopy();
-  applyDesignCraft();
-  renderHeaderControls();
-  renderFocusMode();
-  renderGoalStrip();
-  renderStageChrome();
-  renderClockTick();
-  renderDurations();
-  renderRestView();
-  renderDomainAndIntent();
-  renderFloorAndStats();
-  renderGuardrails();
-  renderSessionLog();
-  renderLedger();
-  renderGoalManager();
-  renderSettingsModal();
-  renderNotesDrawer();
-  renderInsightsView();
+function renderOpenModals() {
+  if (!byId('goal-manager-modal').hidden) renderGoalManager();
+  if (!byId('settings-modal').hidden) renderSettingsModal();
+  if (!byId('manual-log-modal').hidden) renderManualLogModal();
 }
+
+function invalidateViews(scopes = ['all']) {
+  const list = Array.isArray(scopes) ? scopes : [scopes];
+  const set = new Set(list);
+  const all = set.has('all');
+
+  if (all || set.has('shell')) {
+    renderVoiceCopy();
+    applyDesignCraft();
+    renderHeaderControls();
+    renderFocusMode();
+  }
+
+  for (const [viewKey, cfg] of Object.entries(WORKSPACE_VIEWS)) {
+    if (!all && !set.has(viewKey)) continue;
+    if (shellUi.activeView === viewKey) {
+      cfg.render();
+    } else {
+      shellUi.dirtyViews.add(viewKey);
+    }
+  }
+
+  if (all || set.has('modals')) renderOpenModals();
+  if (all || set.has('notes')) renderNotesDrawer();
+}
+
+function renderAll() {
+  invalidateViews(['all']);
+}
+
+onBlockEvent(() => {
+  invalidateViews(['plan', 'insights']);
+});

@@ -1,0 +1,248 @@
+/* =========================================================================
+ * 5C-2. INSIGHTS VIEW ORCHESTRATOR, RECENT REFLECTIONS & CARDS
+ * ========================================================================= */
+function renderRecentReflections() {
+  const body = byId('ins-reflections-body');
+  const titleEl = byId('ins-reflections-title');
+  titleEl.textContent = `Recent Reflections (${lastRecentReviews.length})`;
+  if (lastRecentReviews.length === 0) {
+    body.replaceChildren(
+      el('div', { className: 'ins-empty' }, 'No 1-line Day Reviews written yet. Add one at the bottom of Today\'s Dayline in Focus or on any day in Plan.')
+    );
+    return;
+  }
+  body.replaceChildren(...lastRecentReviews.map((r) =>
+    el('button', {
+      type: 'button',
+      className: 'ref-row col',
+      dataset: { openPlanDate: r.key },
+      title: `Open ${formatDateNice(r.key, true)} in Plan`
+    },
+      el('div', { className: 'between' },
+        el('span', { className: 'mono txt-xs fw-600' }, formatDateNice(r.key, true)),
+        el('span', { className: 'mono txt-xs ' + (r.floorMet ? 'txt-sage fw-600' : 'muted') },
+          `${r.isRestDay ? 'Rest Day' : (r.floorUnit === 'minutes' ? formatFloorRatio(r.done, r.floor, 'minutes') : `${r.blocks}/${r.floor}b`)}${r.floorUnit === 'minutes' ? '' : ` · ${formatDurationCompact(r.minutes)}`}${r.avgRating !== null ? ` · ${r.avgRating}/5` : ''}`)
+      ),
+      el('span', { className: 'ref-text' }, r.review)
+    )
+  ));
+}
+
+function updateHeatmapSelection(key) {
+  const d = lastHeatmapMap.get(key);
+  if (!d) return;
+  byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
+  byId('btn-ins-open-plan').dataset.openPlanDate = key;
+  const wrap = byId('ins-heatmap-wrap');
+  wrap.querySelectorAll('.heat-selected').forEach((n) => {
+    n.classList.remove('heat-selected');
+    n.setAttribute('aria-pressed', 'false');
+  });
+  const cells = Array.from(wrap.querySelectorAll('[data-heat-key]'));
+  const selIdx = cells.findIndex((n) => n.dataset.heatKey === key);
+  if (selIdx >= 0) {
+    const selCell = cells[selIdx];
+    selCell.classList.add('heat-selected');
+    selCell.setAttribute('aria-pressed', 'true');
+    setRovingFocus(cells, selIdx, false);
+  }
+}
+
+
+function renderRhythmCard(data) {
+  const isWeek = insightsUi.rhythmTab === 'weekday';
+  setActiveTab('ins-rhy-hour', !isWeek, 'aria-pressed');
+  setActiveTab('ins-rhy-week', isWeek, 'aria-pressed');
+  byId('ins-rhy-legend-hour').hidden = isWeek;
+  byId('ins-rhy-legend-week').hidden = !isWeek;
+  byId('ins-rhy-sub').textContent = isWeek
+    ? 'Average daily minutes by weekday — tune your Weekly Rhythm in Settings from real data.'
+    : getVoiceCopy(state.voice).insRhyHourSub;
+  if (isWeek) renderWeekdayRhythmSvg(data);
+  else renderTimeOfDaySvg(data);
+}
+
+
+function renderInsightsView() {
+  if (shellUi.activeView !== 'insights') return;
+  shellUi.dirtyViews.delete('insights');
+  const data = computeInsights(state, insightsUi.range, activeDateKey, insightsUi.heatSpan);
+
+  // Timeframe tabs & caption
+  byId('ins-range-tabs').querySelectorAll('[data-ins-range]').forEach((btn) => setActiveTab(btn, btn.dataset.insRange === insightsUi.range, 'aria-pressed'));
+  const rangeLabel = insightsUi.range === 'all'
+    ? `All recorded history (${formatDateNice(data.startKey, false)} – Today)`
+    : `Last ${data.spanDays} days (${formatDateNice(data.startKey, false)} – Today)`;
+  byId('ins-range-caption').textContent = rangeLabel;
+
+  // 0. 1-Line Period Synthesis
+  const syn = byId('ins-synthesis');
+  syn.textContent = data.synthesis.text;
+  syn.className = 'ins-synthesis' + (data.synthesis.tone === 'sage' ? ' is-sage' : (data.synthesis.tone === 'terra' ? ' is-terra' : ''));
+
+  // 1. Overview Stats + Micro-Visuals
+  byId('ins-stat-time').textContent = formatDurationCompact(data.totalMinutes);
+  byId('ins-stat-time-sub').textContent = data.engagedDays > 0
+    ? `Avg ${formatDurationCompact(data.totalMinutes / data.engagedDays)} / active day`
+    : 'Start your first block in Focus';
+  byId('ins-stat-blocks').textContent = String(data.totalBlocks);
+  const mixParts = [];
+  if (data.sourceMix.timer.count > 0) mixParts.push(`${data.sourceMix.timer.count} timed`);
+  if (data.sourceMix.manual.count > 0) mixParts.push(`${data.sourceMix.manual.count} manual`);
+  const vc = getVoiceCopy(state.voice);
+  if (data.sourceMix.recovery.count > 0) mixParts.push(`${data.sourceMix.recovery.count} ${vc.insKpiRecShort}`);
+  if (data.partialCount > 0) mixParts.push(`${data.partialCount} partial`);
+  byId('ins-stat-blocks-sub').textContent = mixParts.length > 0
+    ? mixParts.join(' · ') + (data.totalRecoveryWins > 0 ? vc.insKpiWinSuffix(data.totalRecoveryWins) : '')
+    : vc.insKpiWinEmpty(data.totalRecoveryWins);
+  byId('ins-stat-floor').textContent = data.floorHitPct !== null ? `${data.floorHitPct}%` : '—';
+  const fDen = data.floorTargetDays ?? data.engagedDays;
+  byId('ins-stat-floor-sub').textContent = `${data.floorMetDays}/${fDen} active ${fDen === 1 ? 'day' : 'days'}`;
+  byId('ins-stat-streak').textContent = `${data.currentStreak}d`;
+  byId('ins-stat-streak-sub').textContent = `Best floor streak: ${data.bestStreak}d`;
+  renderKpiVisuals(data);
+
+  // 1B. Weekly Floor/Minutes Recap + 14-Day Usual Baseline Band + Focus Quality Breakdown
+  renderWeeklyBaseline(data);
+  renderFocusQuality(data);
+
+  // 2A & 2B. Allocation Breakdown (Goal/Track + Focus Domain via shared bar builder)
+  const renderBars = (container, rows, denom, labelFn, toneFn, valFn) => {
+    container.replaceChildren(...rows.map((r) => {
+      const pct = Math.round((r.minutes / denom) * 100);
+      const lbl = labelFn(r);
+      const tone = toneFn(r);
+      const fill = el('div', { className: 'ins-bar-fill' + (tone ? ` ${tone}` : '') });
+      fill.style.width = `${Math.max(pct, r.minutes > 0 ? 3 : 0)}%`;
+      return el('div', { className: 'ins-bar-item col' },
+        el('div', { className: 'between' },
+          el('span', { className: 'ins-bar-label', title: lbl }, lbl),
+          el('span', { className: 'ins-bar-val' }, valFn(r, pct))
+        ),
+        el('div', { className: 'ins-bar-track', 'aria-hidden': 'true' }, fill)
+      );
+    }));
+  };
+
+  const goalBars = byId('ins-goal-bars');
+  const goalCallout = byId('ins-goal-callout');
+  byId('ins-goal-pill').textContent = `${data.goalAlloc.length} ${data.goalAlloc.length === 1 ? 'target' : 'targets'}`;
+  if (data.goalAlloc.length === 0) {
+    goalBars.replaceChildren(el('div', { className: 'ins-empty ins-empty-fill' }, 'No focus blocks logged in this timeframe yet.'));
+    goalCallout.hidden = true;
+  } else {
+    const denom = Math.max(1, data.sessionMinsTotal);
+    renderBars(
+      goalBars, data.goalAlloc, denom,
+      (g) => `${g.name}${g.id === data.activeGoal.id ? ' (Active)' : ''}`,
+      (g) => g.id !== data.activeGoal.id ? 'is-muted' : (g.kind === 'track' ? 'is-track' : ''),
+      (g, pct) => `${formatDurationCompact(g.minutes)} · ${g.blocks > 0 ? `${g.blocks}b` : 'partial'} (${pct}%)`
+    );
+    const activeRow = data.goalAlloc.find((g) => g.id === data.activeGoal.id);
+    const activePct = activeRow ? Math.round((activeRow.minutes / denom) * 100) : 0;
+    if (activePct < 55) {
+      goalCallout.hidden = false;
+      goalCallout.className = 'ins-callout is-terra';
+      goalCallout.textContent = activePct === 0
+        ? vc.insDriftZero(data.activeGoal.name, formatDurationCompact(data.sessionMinsTotal))
+        : vc.insDriftPart(data.activeGoal.name, activePct);
+    } else if (activeRow) {
+      goalCallout.hidden = false;
+      goalCallout.className = data.activeGoal.kind === 'track' ? 'ins-callout is-track' : 'ins-callout is-sage';
+      goalCallout.textContent = `${data.activeGoal.name} accounts for ${activePct}% of your logged focus time.`;
+    } else {
+      goalCallout.hidden = true;
+    }
+  }
+
+  const activeScope = insightsUi.domainScope === 'active';
+  setActiveTab('ins-dom-scope-active', activeScope, 'aria-pressed');
+  setActiveTab('ins-dom-scope-all', !activeScope, 'aria-pressed');
+
+  const domList = activeScope ? data.domainAlloc.filter((d) => d.goalId === data.activeGoal.id) : data.domainAlloc;
+  const domBars = byId('ins-domain-bars');
+  const domCallout = byId('ins-domain-callout');
+  if (domList.length === 0) {
+    const hasOtherDomains = activeScope && data.domainAlloc.length > 0;
+    domBars.replaceChildren(
+      el('div', { className: 'ins-empty ins-empty-fill' },
+        el('div', null, activeScope
+          ? `No blocks logged for ${data.activeGoal.name} in this timeframe yet.`
+          : 'No domain sessions logged in this timeframe yet.'),
+        hasOtherDomains && el('button', {
+          type: 'button',
+          className: 'btn-sage-soft btn-xs ins-empty-cta',
+          dataset: { insSwitchAll: '1' }
+        }, `Show All Goals (${formatDurationCompact(data.sessionMinsTotal)} logged)`)
+      )
+    );
+    domCallout.hidden = true;
+  } else {
+    const denom = Math.max(1, domList.reduce((acc, d) => acc + d.minutes, 0));
+    renderBars(
+      domBars, domList.slice(0, 10), denom,
+      (d) => activeScope ? d.name : `${d.name} · ${d.goalName}`,
+      () => (activeScope && data.activeGoal.kind === 'track') ? 'is-track' : '',
+      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`
+    );
+    const topDom = domList[0];
+    const topPct = Math.round((topDom.minutes / denom) * 100);
+    const domListBlocks = domList.reduce((acc, d) => acc + d.blocks, 0);
+    if (activeScope && getActiveDomains(data.activeGoal).length >= 2 && topPct >= 65 && domListBlocks >= 4) {
+      domCallout.hidden = false;
+      domCallout.className = 'ins-callout is-terra';
+      domCallout.textContent = `${topDom.name} represents ${topPct}% of ${data.activeGoal.name} time — consider rotating other domains.`;
+    } else {
+      domCallout.hidden = true;
+    }
+  }
+
+  // 3. 30/90-Day Consistency Heatmap + Day Inspector
+  byId('ins-heat-title').textContent = `${data.heatSpan}-Day Consistency Heatmap`;
+  setActiveTab('ins-heat-30', data.heatSpan === 30, 'aria-pressed');
+  setActiveTab('ins-heat-90', data.heatSpan === 90, 'aria-pressed');
+  byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
+  renderHeatmapSvg(data);
+
+  // 4A. Focus Rhythm (By Hour | Mon-Sun)
+  renderRhythmCard(data);
+
+  // 4B. Domain Attention / Staleness Radar
+  byId('ins-stale-sub').textContent = vc.insRadarSub(data.activeGoal.name, STALE_THRESHOLD_DAYS);
+  const staleCount = data.staleness.filter((d) => d.isStale).length;
+  const unstartedCount = data.staleness.filter((d) => d.isUnstarted).length;
+  const stalePill = byId('ins-stale-pill');
+  if (staleCount > 0) {
+    stalePill.textContent = vc.insRadarWaiting(staleCount);
+    stalePill.className = 'count-pill count-pill-terra';
+  } else if (unstartedCount > 0) {
+    stalePill.textContent = `${unstartedCount} new`;
+    stalePill.className = 'count-pill';
+  } else {
+    stalePill.textContent = vc.insRadarAllOk;
+    stalePill.className = 'count-pill count-pill-sage';
+  }
+
+  byId('ins-stale-list').replaceChildren(...data.staleness.map((d) => {
+    const recency = d.isUnstarted
+      ? 'Not started yet'
+      : (d.daysAgo === 0 ? 'Focused today' : (d.daysAgo === 1 ? 'Yesterday' : `${d.daysAgo}d ago · ${formatDateNice(d.lastKey, false)}`));
+    return el('div', { className: 'stale-row between' + (d.isStale ? ' is-stale' : '') },
+      el('div', { className: 'min-w-0 flex-1' },
+        el('div', { className: 'row gap-xs' },
+          el('span', { className: 'stale-name', title: d.name }, d.name),
+          d.isUnstarted && el('span', { className: 'tag-pill tag-new' }, 'New')
+        ),
+        el('div', { className: 'stale-meta' }, getRailModules(state).posture ? `${recency} · ${d.defaultPosture === 'standing' ? 'Standing' : 'Seated'}` : recency)
+      ),
+      el('button', {
+        type: 'button',
+        className: d.isStale ? 'btn-terra-soft btn-xs' : 'btn-xs',
+        dataset: { insFocusDomain: d.id }
+      }, 'Focus')
+    );
+  }));
+
+  // 5. Habit-to-Output Correlations
+  renderCorrelations(data);
+}

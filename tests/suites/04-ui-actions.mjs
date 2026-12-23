@@ -1,0 +1,1232 @@
+/**
+ * Ekagra Patta — Behavioral Suite: PWA, Voice/Cues, Right Panel, Settings, Modals, Veil, Transitions & Pass 1B Architecture
+ */
+export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockEl }) {
+  test('15. PWA shortcut launch params parse, clean URL, and apply post-hydration safely', () => {
+    let replacedUrl = null;
+    ctx.history.replaceState = (_s, _t, u) => { replacedUrl = u; };
+    assert.equal(EP.readLaunchParams(''), null);
+    assert.equal(EP.readLaunchParams('?foo=bar'), null);
+    assert.equal(replacedUrl, null);
+    deepEq(EP.readLaunchParams('?view=insights'), { view: 'insights', action: null });
+    assert.equal(replacedUrl, '/');
+    assert.equal(EP.applyLaunchParams({ view: 'insights', action: null }), true);
+    assert.equal(EP.shellUi.activeView, 'insights');
+    assert.equal(EP.applyLaunchParams('?view=focus'), true);
+    assert.equal(EP.shellUi.activeView, 'focus');
+    getMockEl('notes-drawer').hidden = true;
+    assert.equal(EP.applyLaunchParams({ view: null, action: 'notes' }), true);
+    assert.equal(getMockEl('notes-drawer').hidden, false);
+    EP.closeModal('notes-drawer', { skipFlush: true });
+  });
+
+  test('16. initPwa lifecycle & Trusted Types SW policy: no-op without manifest, TrustedScriptURL, install prompt, persist, waiting/activated/redundant updates', async () => {
+    const winListeners = new Map();
+    const swListeners = new Map();
+    const btnHandlers = new Map();
+    const createdPolicies = [];
+    let registeredUrl = null;
+    let persistedCalls = 0;
+    let persistCalls = 0;
+    let reloadCalls = 0;
+    let skipWaitingSent = false;
+    let swUpdateCalls = 0;
+
+    ctx.addEventListener = (type, fn) => winListeners.set(type, fn);
+    ctx.location.reload = () => { reloadCalls += 1; };
+    const installBtn = getMockEl('btn-install-pwa');
+    const updateBtn = getMockEl('btn-pwa-update');
+    installBtn.hidden = true;
+    updateBtn.hidden = true;
+    installBtn.addEventListener = (t, fn) => btnHandlers.set(`install:${t}`, fn);
+    updateBtn.addEventListener = (t, fn) => btnHandlers.set(`update:${t}`, fn);
+
+    // 1) Without <link rel="manifest">, initPwa is a complete no-op
+    ctx.document.querySelector = () => null;
+    EP.initPwa();
+    assert.equal(winListeners.size, 0);
+
+    // 2) Trusted Types policy strictly allowlists './sw.js' and creates a single named policy
+    ctx.trustedTypes = {
+      createPolicy(name, rules) {
+        createdPolicies.push(name);
+        return { createScriptURL: (input) => ({ __trustedScriptURL: rules.createScriptURL(input) }) };
+      }
+    };
+    assert.throws(() => EP.getSwScriptUrl('https://evil.example/sw.js'), /Untrusted/);
+
+    // 3) With manifest + waiting SW + storage.persisted()/persist()
+    const workerListeners = [];
+    const waitingWorker = {
+      state: 'installed',
+      postMessage(msg) { if (msg?.type === 'SKIP_WAITING') skipWaitingSent = true; },
+      addEventListener(t, fn) { if (t === 'statechange') workerListeners.push(fn); }
+    };
+    ctx.document.querySelector = (sel) => (sel === 'link[rel="manifest"]' ? {} : null);
+    ctx.navigator.storage = {
+      persisted: () => { persistedCalls += 1; return Promise.resolve(false); },
+      persist: () => { persistCalls += 1; return Promise.resolve(true); }
+    };
+    ctx.navigator.serviceWorker = {
+      controller: {},
+      addEventListener: (t, fn) => swListeners.set(t, fn),
+      register: (url) => {
+        registeredUrl = url;
+        return Promise.resolve({ waiting: waitingWorker, addEventListener() {}, update: () => { swUpdateCalls += 1; return Promise.resolve(); } });
+      }
+    };
+
+    ctx.navigator.onLine = false;
+    EP.initPwa();
+    await Promise.resolve();
+
+    // Returning online after offline boot immediately triggers swReg.update() while visible
+    ctx.navigator.onLine = true;
+    ctx.document.hidden = false;
+    winListeners.get('online')();
+    assert.equal(swUpdateCalls, 1);
+    // Rapid duplicate online event within cooldown is throttled
+    winListeners.get('online')();
+    assert.equal(swUpdateCalls, 1);
+
+    // SW registered using TrustedScriptURL from ekagrapatta-sw policy
+    deepEq(createdPolicies, [EP.SW_TRUSTED_POLICY_NAME]);
+    deepEq(registeredUrl, { __trustedScriptURL: './sw.js' });
+
+    // Waiting worker surfaces Update Ready
+    assert.equal(updateBtn.hidden, false);
+    assert.equal(updateBtn.disabled, false);
+
+    // beforeinstallprompt reveals Install App; appinstalled hides it & triggers storage.requestPersistence(true)
+    let prevented = false;
+    winListeners.get('beforeinstallprompt')({ preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(installBtn.hidden, false);
+    winListeners.get('appinstalled')();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(installBtn.hidden, true);
+    assert.equal(persistedCalls, 1);
+    assert.equal(persistCalls, 1);
+    assert.equal(EP.storage.isPersisted(), true);
+
+    // Repeated requestPersistence() fast-paths without re-prompting once granted
+    assert.equal(await EP.storage.requestPersistence(), true);
+    assert.equal(persistCalls, 1);
+
+    // Clicking Update Ready sends SKIP_WAITING & controllerchange triggers reload
+    btnHandlers.get('update:click')();
+    assert.equal(skipWaitingSent, true);
+    assert.equal(updateBtn.disabled, true);
+    swListeners.get('controllerchange')();
+    assert.equal(reloadCalls, 1);
+
+    // Multi-tab case: worker already activated by another tab reloads directly without SKIP_WAITING
+    skipWaitingSent = false;
+    waitingWorker.state = 'activated';
+    btnHandlers.get('update:click')();
+    assert.equal(skipWaitingSent, false);
+    assert.equal(reloadCalls, 2);
+
+    // Redundant worker resets & hides Update Ready cleanly
+    waitingWorker.state = 'redundant';
+    workerListeners.forEach((fn) => fn());
+    assert.equal(updateBtn.hidden, true);
+    assert.equal(updateBtn.disabled, false);
+    delete ctx.trustedTypes;
+  });
+
+  test('18. Tab hover title stays clean ("Ekagra Patta") without version suffix', () => {
+    EP.resetTimer({ resetPhase: true });
+    EP.renderClockTick();
+    assert.equal(ctx.document.title, 'Ekagra Patta');
+
+    EP.timer.status = 'running';
+    EP.timer.targetSec = 1500;
+    EP.timer.accumulatedMs = 1000;
+    EP.timer.segmentStartedAt = 0;
+    EP.renderClockTick();
+    assert.equal(ctx.document.title, '24:59 · Focus — Ekagra Patta');
+    EP.resetTimer({ resetPhase: true });
+  });
+
+  test('19. Calm/Direct voice toggle, customizable daily checklist, presets & Guide modal', () => {
+    const s = EP.createDefaultState();
+    assert.equal(s.voice, 'calm');
+    assert.equal(s.frictionRules, null);
+    assert.equal(s.goals[0].id, 'goal_primary');
+    assert.equal(EP.getFrictionRules(s).length, 7);
+    assert.equal(EP.getHighFrictionMin(s), 5);
+    assert.equal(EP.getVoiceCopy('calm').railRecoveryFull, 'Re-center');
+    assert.equal(EP.getVoiceCopy('direct').railRecoveryFull, 'Urge / Slip');
+
+    // Cold-boot hydration into Direct mode updates initial timer.statusMsg automatically via renderAll()
+    EP.timer.statusMsg = EP.getVoiceCopy('calm').timerInit;
+    EP.setState({ ...s, voice: 'direct' });
+    EP.renderAll();
+    assert.equal(EP.timer.statusMsg, EP.getVoiceCopy('direct').timerInit);
+
+    EP.setState(s);
+    EP.setAppVoice('direct');
+    assert.equal(EP.getState().voice, 'direct');
+    assert.equal(EP.getFrictionRules(EP.getState())[0].text.includes('Bed out of play'), true);
+    assert.equal(EP.extractMeta(EP.getState()).voice, 'direct');
+
+    // Custom editable checklist rules sanitize, scale high-friction threshold, and round-trip in sanitizeState + sanitizeDay
+    const custom = EP.sanitizeFrictionRules([
+      { id: 'cue_desk', text: 'Clear desk surface' },
+      { id: 'cue_water', text: 'Fill water bottle' },
+      { id: 'cue_phone', text: 'Phone in another room' },
+      { id: 'cue_phone', text: 'Duplicate ID gets unique ID' },
+      { id: 'empty_ignored', text: '   ' }
+    ]);
+    assert.equal(custom.length, 4);
+    assert.equal(new Set(custom.map((r) => r.id)).size, 4);
+
+    const hydrated = EP.sanitizeState({ voice: 'direct', frictionRules: custom, days: { '2026-12-19': { friction: { cue_desk: true, cue_water: true, cue_phone: true } } } });
+    assert.equal(hydrated.voice, 'direct');
+    assert.equal(hydrated.frictionRules.length, 4);
+    assert.equal(EP.getHighFrictionMin(hydrated), 3); // ceil(4 * 0.7) = 3
+    assert.equal(hydrated.days['2026-12-19'].friction.cue_desk, true);
+
+    // Direct & Calm insCorrCuesEmpty include min/total ratio
+    assert.ok(EP.getVoiceCopy('direct').insCorrCuesEmpty(5, 7).includes('5/7'));
+    assert.ok(EP.getVoiceCopy('calm').insCorrCuesEmpty(5, 7).includes('5/7'));
+    assert.equal(EP.getVoiceCopy('direct').drowsyStep3Parts[1], 'Standing');
+
+    // Importing a strict v2 backup carries explicit voice and rejects legacy v1 payloads
+    EP.setState({ ...hydrated, voice: 'direct' });
+    ctx.confirm = () => true;
+    assert.equal(EP.applyBackupJsonText(JSON.stringify({ version: 1, seq: 5, goals: EP.createDefaultState().goals, days: {}, notes: {} })), false);
+    const v2DirectBackup = JSON.stringify(EP.buildBackupPayload({ ...hydrated, voice: 'direct' }));
+    assert.equal(EP.applyBackupJsonText(v2DirectBackup), true);
+    assert.equal(EP.getState().voice, 'direct');
+
+    // Heatmap day summary respects voice-aware nap label (Nap Taken in Direct, Nap Logged in Calm)
+    const napDaySnap = { key: '2026-12-19', blocks: 1, floor: 4, minutes: 25, floorMet: false, napFree: false, recoveryWins: 0, avgRating: null };
+    EP.setState({ ...hydrated, voice: 'direct' });
+    assert.ok(EP.formatHeatDaySummary(napDaySnap).includes('Nap Taken'));
+    EP.setState({ ...hydrated, voice: 'calm' });
+    assert.ok(EP.formatHeatDaySummary(napDaySnap).includes('Nap Logged'));
+
+    // Presets link to active voice default when matching, store custom when opposite, and prune today's orphan cue_* keys
+    const nowDt = new Date();
+    const todayIso = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
+    EP.setActiveDateKey(todayIso);
+    const withTodayOrphan = EP.sanitizeState({
+      voice: 'direct',
+      frictionRules: custom,
+      days: {
+        '2026-12-19': { friction: { cue_desk: true } },
+        [todayIso]: { friction: { cue_desk: true, bed_out: true } }
+      }
+    });
+    EP.setState(withTodayOrphan);
+    EP.applyFrictionPreset('calm'); // opposite voice -> stored as custom 7-item list; today's cue_desk pruned, past day preserved
+    assert.equal(EP.getState().frictionRules.length, 7);
+    assert.equal(EP.getState().days[todayIso].friction.cue_desk, undefined);
+    assert.equal(EP.getState().days[todayIso].friction.bed_out, true);
+    assert.equal(EP.getState().days['2026-12-19'].friction.cue_desk, true);
+    EP.applyFrictionPreset('direct'); // same as active voice -> links cleanly to voice default (null)
+    assert.equal(EP.getState().frictionRules, null);
+
+    // deleteFrictionRule prunes today's deleted cue ID and enforces minimum 1-item floor
+    EP.setState(EP.sanitizeState({
+      voice: 'calm',
+      frictionRules: [{ id: 'cue_a', text: 'A' }, { id: 'cue_b', text: 'B' }],
+      days: { [todayIso]: { friction: { cue_a: true, cue_b: true } } }
+    }));
+    assert.equal(EP.deleteFrictionRule('cue_a'), true);
+    assert.equal(EP.getState().frictionRules.length, 1);
+    assert.equal(EP.getState().days[todayIso].friction.cue_a, undefined);
+    assert.equal(EP.getState().days[todayIso].friction.cue_b, true);
+    assert.equal(EP.deleteFrictionRule('cue_b'), false); // 1-item floor guard
+    assert.equal(EP.ensureWritable(), true);
+
+    // Read-only guard rejects writes cleanly without mutating state
+    EP.setState(EP.sanitizeState({
+      voice: 'calm',
+      frictionRules: [{ id: 'cue_a', text: 'A' }, { id: 'cue_b', text: 'B' }]
+    }));
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      assert.equal(EP.ensureWritable(), false);
+      EP.setAppVoice('direct');
+      assert.equal(EP.getState().voice, 'calm');
+      assert.equal(EP.deleteFrictionRule('cue_a'), false);
+      assert.equal(EP.getState().frictionRules.length, 2);
+      assert.equal(EP.applyFrictionPreset('direct'), false);
+    } finally {
+      EP.storage.getMode = origGetMode;
+    }
+
+    EP.openSettingsModal('guide');
+    assert.equal(getMockEl('settings-modal').hidden, false);
+    assert.equal(getMockEl('settings-panel-guide').hidden, false);
+    assert.equal(getMockEl('settings-panel-prefs').hidden, true);
+    EP.closeModal('settings-modal');
+  });
+
+  test('22. launchQueue consumer, timer-ping non-hijack, goal/domain caps, readonly Notes/rating & deterministic ledger', async () => {
+    // 1) launchQueue consumer routes same-origin targetURL params without reload
+    let launchConsumer = null;
+    ctx.launchQueue = { setConsumer: (fn) => { launchConsumer = fn; } };
+    ctx.document.querySelector = (sel) => (sel === 'link[rel="manifest"]' ? {} : null);
+    ctx.navigator.serviceWorker = {
+      controller: {},
+      addEventListener() {},
+      register: () => Promise.resolve({ waiting: null, addEventListener() {}, update: () => Promise.resolve() })
+    };
+    EP.shellUi.activeView = 'focus';
+    EP.initPwa();
+    assert.equal(typeof launchConsumer, 'function');
+    launchConsumer({ targetURL: 'https://ekagrapatta.web.app/?view=insights' });
+    assert.equal(EP.shellUi.activeView, 'insights');
+    launchConsumer({ targetURL: 'https://evil.example/?view=focus' });
+    assert.equal(EP.shellUi.activeView, 'insights');
+    EP.shellUi.activeView = 'focus';
+    delete ctx.launchQueue;
+
+    // 2) timer-ping / timer-alive prevents a second tab from hijacking an active timer
+    let activeChannel = ctx.__testBroadcastChannel || null;
+    let respondAlive = true;
+    const origPost = activeChannel?.postMessage;
+    if (activeChannel) {
+      activeChannel.postMessage = (m) => {
+        if (m?.type === 'timer-ping' && respondAlive) {
+          activeChannel.onmessage?.({ data: { type: 'timer-alive', tabId: 'tab_owner', probeId: m.probeId } });
+        }
+      };
+    } else {
+      ctx.BroadcastChannel = function MockProbeChannel(name) {
+        this.name = name;
+        this.onmessage = null;
+        this.postMessage = (m) => {
+          if (m?.type === 'timer-ping' && respondAlive) {
+            this.onmessage?.({ data: { type: 'timer-alive', tabId: 'tab_owner', probeId: m.probeId } });
+          }
+        };
+        activeChannel = this;
+      };
+    }
+    EP.storage.setTimerActiveProvider(() => EP.isTimerRunning());
+    EP.resetTimer({ resetPhase: true });
+    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
+      v: 3, tabId: 'tab_owner', phase: 'focus', mode: 'standard', status: 'running',
+      targetSec: 1500, accumulatedMs: 0, segmentStartedAt: Date.now() - 1000, endsAt: Date.now() + 1499000,
+      startedDateKey: '2026-12-20'
+    }));
+    assert.equal(await EP.restoreLiveTimerIfUnowned(), false);
+    assert.equal(EP.isTimerRunning(), false);
+
+    // When owning tab is gone (timeout), restoreLiveTimerIfUnowned resumes cleanly
+    respondAlive = false;
+    const origSetTimeout = ctx.setTimeout;
+    ctx.setTimeout = (fn) => { fn(); return 1; };
+    try {
+      assert.equal(await EP.restoreLiveTimerIfUnowned(), true);
+      assert.equal(EP.isTimerRunning(), true);
+    } finally {
+      ctx.setTimeout = origSetTimeout;
+      if (activeChannel && origPost) activeChannel.postMessage = origPost;
+      EP.resetTimer({ resetPhase: true });
+    }
+    assert.ok(activeChannel);
+    delete ctx.BroadcastChannel;
+
+    // 3) Goal & Domain schema caps enforced in UI helpers
+    const base = EP.createDefaultState();
+    const g0 = base.goals[0];
+    while (g0.domains.length < EP.MAX_DOMAINS_PER_GOAL) {
+      g0.domains.push({ id: `dom_cap_${g0.domains.length}`, name: `Cap ${g0.domains.length}`, defaultPosture: 'seated', archived: false });
+    }
+    EP.setState(base);
+    EP.gm.selectedGoalId = g0.id;
+    getMockEl('gm-add-domain-input').value = 'Overflow Domain';
+    EP.addDomainToSelectedGoal();
+    assert.equal(EP.getState().goals[0].domains.length, EP.MAX_DOMAINS_PER_GOAL);
+
+    // 4) Read-only mode locks Notes textarea + Stamp + Recovery Sprint + Session Rating
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey('2026-12-20');
+    EP.logFocusBlock('2026-12-20', 25, false, { ts: Date.now() });
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      getMockEl('notes-drawer').hidden = false;
+      EP.renderNotesDrawer(true);
+      assert.equal(getMockEl('notes-textarea').readOnly, true);
+      assert.equal(getMockEl('btn-notes-stamp').disabled, true);
+      getMockEl('notes-textarea').value = 'hello';
+      EP.insertScratchStamp();
+      assert.equal(getMockEl('notes-textarea').value, 'hello');
+      EP.setSessionRating(0, 5);
+      assert.equal(EP.getInscribedFocusBlocks(EP.getState().days['2026-12-20'])[0].rating, null);
+      EP.launchRecoverySprint(10);
+      assert.equal(EP.isTimerRunning(), false);
+    } finally {
+      EP.storage.getMode = origGetMode;
+      getMockEl('notes-drawer').hidden = true;
+    }
+
+    // 5) buildLedgerDays accepts explicit todayIso deterministically
+    const ledger = EP.buildLedgerDays(EP.getState(), '2026-12-20');
+    assert.equal(ledger.length, 7);
+    assert.equal(ledger[0].key, '2026-12-14');
+    assert.equal(ledger[6].key, '2026-12-20');
+    assert.equal(ledger[6].isToday, true);
+  });
+
+  test('23. Unified readonly write gate, intent/review readOnly & declarative voice/toggle bindings', () => {
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey('2026-12-20');
+
+    // 1) storage.mutate() and storage.saveNote() return false and invoke setReadOnlyListener in readonly mode
+    let roNotified = 0;
+    EP.storage.setReadOnlyListener(() => { roNotified += 1; });
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      const mOk = EP.storage.mutate(() => { EP.getState().chime = false; }, { meta: true });
+      assert.equal(mOk, false);
+      assert.equal(EP.getState().chime, true);
+      assert.equal(roNotified, 1);
+
+      const nOk = EP.storage.saveNote('scratch', 'blocked note', {}, true);
+      assert.equal(nOk, false);
+      assert.equal(EP.getState().notes.scratch, undefined);
+
+      // 2) #input-intent and #input-day-review are locked readOnly
+      EP.renderDomainAndIntent();
+      EP.renderSessionLog();
+      assert.equal(getMockEl('input-intent').readOnly, true);
+      assert.equal(getMockEl('input-day-review').readOnly, true);
+    } finally {
+      EP.storage.getMode = origGetMode;
+      EP.storage.setReadOnlyListener(null);
+    }
+    EP.renderDomainAndIntent();
+    EP.renderSessionLog();
+    assert.equal(getMockEl('input-intent').readOnly, false);
+    assert.equal(getMockEl('input-day-review').readOnly, false);
+
+    // 3) Declarative VOICE_DOM_BINDINGS switches Calm <-> Direct across text, title, placeholder & aria-label
+    EP.getState().voice = 'direct';
+    EP.renderVoiceCopy();
+    assert.equal(getMockEl('lbl-recovery-full').textContent, 'Urge / Slip');
+    assert.equal(getMockEl('cues-card-title').textContent, 'Environment & Bed-Rule Guardrails');
+    assert.equal(getMockEl('input-day-review').placeholder, 'What helped or broke focus today? (optional 1-line note)');
+    assert.equal(getMockEl('btn-launch-10m').textContent, 'Launch 10-Min Recovery');
+
+    EP.getState().voice = 'calm';
+    EP.renderVoiceCopy();
+    assert.equal(getMockEl('lbl-recovery-full').textContent, 'Re-center');
+    assert.equal(getMockEl('cues-card-title').textContent, 'Workspace & Environment Cues');
+    assert.equal(getMockEl('btn-launch-10m').textContent, 'Start 10-Min Restart');
+
+    // 4) renderHeaderControls() / syncToggleBtn() synchronizes Theme, Grayscale & Chime states
+    EP.getState().theme = 'dark';
+    EP.getState().grayscale = true;
+    EP.getState().chime = false;
+    EP.renderHeaderControls();
+    assert.equal(getMockEl('btn-theme').classList.contains('is-on'), true);
+    assert.equal(getMockEl('icon-theme-day').hidden, true);
+    assert.equal(getMockEl('icon-theme-night').hidden, false);
+    assert.equal(getMockEl('btn-grayscale').classList.contains('is-on'), true);
+    assert.equal(getMockEl('btn-sound').classList.contains('is-on'), false);
+    assert.equal(getMockEl('icon-sound-on').hidden, true);
+    assert.equal(getMockEl('icon-sound-off').hidden, false);
+    EP.getState().theme = 'light';
+    EP.getState().grayscale = false;
+    EP.getState().chime = true;
+    EP.renderHeaderControls();
+  });
+
+  test('26. Unified collapsible right panel (Calm/Direct auto defaults, persisted toggle, module gating & zero posture duplication)', () => {
+    assert.equal(EP.sanitizeRailState('invalid'), 'auto');
+    assert.equal(EP.sanitizeRailState('open'), 'open');
+    deepEq(EP.sanitizeRailModules({ posture: false, cues: 'bad' }), { posture: false, cues: true, sleep: true });
+
+    const s = EP.createDefaultState();
+    assert.equal(s.railState, 'auto');
+    assert.equal(EP.getRailModules(s), s.railModules); // Fast-path avoids needless allocation
+    deepEq(EP.getRailModules(s), { posture: true, cues: true, sleep: true });
+    assert.equal(EP.isRailExpanded(s), false); // Calm + auto => collapsed
+
+    EP.setState(s);
+    EP.renderAll();
+    assert.equal(getMockEl('workspace-grid').classList.contains('is-rail-collapsed'), true);
+    assert.equal(getMockEl('rail-sec-posture').hidden, true);
+    assert.equal(getMockEl('rail-sec-sleep').hidden, true);
+    assert.equal(getMockEl('rail-sec-cues').hidden, true);
+    assert.equal(getMockEl('wins-card-title').hidden, true);
+    assert.equal(getMockEl('wins-meta').hidden, true); // Compact collapsed bar keeps Recovery CTA inline
+    assert.equal(getMockEl('recovery-wins-val').classList.contains('is-earned'), false);
+    assert.equal(getMockEl('rail-summary').textContent, 'Seated · Upright · 0/7 cues');
+    assert.equal(getMockEl('btn-posture-pill').hidden, false); // Visible when collapsed
+    assert.equal(getMockEl('lbl-posture-seated').textContent, 'Seated · Desk');
+
+    // Switching to Direct with railState='auto' auto-expands & hides duplicate hero posture pill
+    EP.setAppVoice('direct');
+    assert.equal(EP.isRailExpanded(EP.getState()), true);
+    assert.equal(getMockEl('workspace-grid').classList.contains('is-rail-collapsed'), false);
+    assert.equal(getMockEl('rail-sec-posture').hidden, false);
+    assert.equal(getMockEl('rail-sec-sleep').hidden, false);
+    assert.equal(getMockEl('rail-sec-cues').hidden, false);
+    assert.equal(getMockEl('wins-card-title').hidden, false);
+    assert.equal(getMockEl('wins-meta').hidden, false); // Expanded shows Posture -> Urge/Wins -> Sleep -> Envt Guardrails
+    EP.getState().days['2026-12-20'] = EP.sanitizeDay({ recoveryWins: 2 });
+    EP.setActiveDateKey('2026-12-20');
+    EP.renderGuardrails();
+    assert.equal(getMockEl('recovery-wins-val').textContent, '2');
+    assert.equal(getMockEl('recovery-wins-val').classList.contains('is-earned'), true);
+    assert.equal(getMockEl('btn-posture-pill').hidden, true); // Zero duplication while expanded
+    assert.equal(getMockEl('lbl-posture-seated').textContent, 'Seated · Pen & Paper');
+
+    // setPosture() updates unified panel posture buttons via renderGuardrails() alone
+    EP.setPosture('standing');
+    assert.equal(getMockEl('btn-posture-standing').classList.contains('is-active'), true);
+    assert.equal(getMockEl('btn-posture-seated').classList.contains('is-active'), false);
+    EP.setPosture('seated');
+    assert.equal(getMockEl('btn-posture-seated').classList.contains('is-active'), true);
+
+    // Entering Focus Mode reveals hero posture pill again even when panel was open
+    EP.setFocusMode(true);
+    assert.equal(getMockEl('btn-posture-pill').hidden, false);
+    EP.setFocusMode(false);
+    assert.equal(getMockEl('btn-posture-pill').hidden, true);
+
+    // Clicking panel toggle persists explicit collapsed state across reloads (extractMeta + sanitizeState)
+    EP.toggleRailExpanded();
+    assert.equal(EP.getState().railState, 'collapsed');
+    assert.equal(EP.extractMeta(EP.getState()).railState, 'collapsed');
+    const rehydrated = EP.sanitizeState(EP.extractMeta(EP.getState()));
+    assert.equal(rehydrated.railState, 'collapsed');
+    assert.equal(EP.isRailExpanded(rehydrated), false);
+
+    // Module toggles gate UI surfaces cleanly & disabling all 3 collapses panel while keeping Quick Restart bar
+    EP.setRailState('open');
+    EP.setRailModule('posture', false);
+    assert.equal(getMockEl('rail-sec-posture').hidden, true);
+    assert.equal(getMockEl('btn-posture-pill').hidden, true);
+    assert.equal(getMockEl('metric-standing').hidden, true);
+    EP.setRailModule('cues', false);
+    EP.setRailModule('sleep', false);
+    EP.renderGuardrails();
+    assert.equal(EP.hasAnyRailModule(EP.getState()), false);
+    assert.equal(EP.isRailExpanded(EP.getState()), false);
+    assert.equal(getMockEl('btn-rail-toggle').hidden, true);
+    assert.equal(getMockEl('ledger-legend-u').hidden, true);
+
+    // Collapsed all-locked chip follows voice (Calm: ready ✓ vs Direct: locked ✓)
+    assert.equal(EP.getVoiceCopy('calm').railCuesChip(7, 7, true), '7/7 ready ✓');
+    assert.equal(EP.getVoiceCopy('direct').railCuesChip(7, 7, true), '7/7 locked ✓');
+    assert.equal(getMockEl('ins-qual-sub').textContent, 'Optional 1–5 session ratings across domains and hours.');
+
+    // Insights view hides correlation card when all 3 modules are disabled
+    EP.shellUi.activeView = 'insights';
+    EP.renderInsightsView();
+    assert.equal(getMockEl('ins-corr-card').hidden, true);
+    EP.shellUi.activeView = 'focus';
+
+    // Strict v2 backup round-trips railState and railModules losslessly
+    EP.setRailState('collapsed');
+    ctx.confirm = () => true;
+    const v2RailBackup = JSON.stringify(EP.buildBackupPayload(EP.getState()));
+    assert.equal(EP.applyBackupJsonText(v2RailBackup), true);
+    assert.equal(EP.getState().railState, 'collapsed');
+    deepEq(EP.getRailModules(EP.getState()), { posture: false, cues: false, sleep: false });
+
+    // Read-only mode snaps checkbox back without mutating railModules
+    EP.openSettingsModal('prefs');
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      getMockEl('chk-mod-posture').checked = true;
+      EP.setRailModule('posture', true);
+      assert.equal(EP.getRailModules(EP.getState()).posture, false);
+      assert.equal(getMockEl('chk-mod-posture').checked, false);
+    } finally {
+      EP.storage.getMode = origGetMode;
+      EP.closeModal('settings-modal');
+    }
+
+    // Restore defaults
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('33. va30 app-wide hardening & pruning: live remote readonly upgrade, stepper bounds & no-op guards, readonly durations & pruned analytics', async () => {
+    const todayKey = EP.localDateKey();
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.renderAll();
+
+    // 1) Stepper disabled bounds & no-op mutation guards (setDurations, adjustFloor, stepWeekdayFloor)
+    assert.equal(EP.setDurations(1, 1), true);
+    assert.equal(getMockEl('btn-focus-dec').disabled, true);
+    assert.equal(getMockEl('btn-focus-inc').disabled, false);
+    assert.equal(getMockEl('btn-rest-dec').disabled, true);
+    assert.equal(getMockEl('btn-rest-inc').disabled, false);
+    const seqAtMin = EP.getState().seq;
+    assert.equal(EP.setDurations(1, 1), false); // No-op at bound -> no seq increment
+    assert.equal(EP.getState().seq, seqAtMin);
+
+    assert.equal(EP.setDurations(180, 60), true);
+    assert.equal(getMockEl('btn-focus-inc').disabled, true);
+    assert.equal(getMockEl('btn-rest-inc').disabled, true);
+    EP.setDurations(25, 5);
+
+    EP.getState().defaultRhythm.modes.standard = 1;
+    EP.getState().days[todayKey] = EP.sanitizeDay({ floorLocked: { value: 1, unit: 'blocks' }, floorPinned: true });
+    EP.renderFloorAndStats();
+    assert.equal(getMockEl('btn-floor-dec').disabled, true);
+    assert.equal(getMockEl('btn-floor-inc').disabled, false);
+    const seqFloor = EP.getState().seq;
+    assert.equal(EP.adjustFloor(-1), false); // Clamped at 1 -> no-op
+    assert.equal(EP.getState().seq, seqFloor);
+    assert.equal(EP.stepDefaultFloorMode('standard', -1), false); // Clamped at 1 -> no-op
+    assert.equal(EP.getState().seq, seqFloor);
+
+    // 2) Read-only mode locks #input-focus-min, #input-rest-min & #chk-auto-rest
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      EP.renderDurations();
+      assert.equal(getMockEl('input-focus-min').readOnly, true);
+      assert.equal(getMockEl('input-rest-min').readOnly, true);
+      assert.equal(getMockEl('chk-auto-rest').disabled, true);
+    } finally {
+      EP.storage.getMode = origGetMode;
+    }
+    EP.renderDurations();
+    assert.equal(getMockEl('input-focus-min').readOnly, false);
+    assert.equal(getMockEl('input-rest-min').readOnly, false);
+    assert.equal(getMockEl('chk-auto-rest').disabled, false);
+
+    // 3) Pruned computeInsights() & gm fields stay absent
+    const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+    assert.equal('blocksP50' in ins.usualBand, false);
+    assert.equal('deltaPct' in ins.weeklyRecap, false);
+    assert.equal('ratedSum' in ins.weeklyRecap.thisWeek, false);
+    assert.equal('totalRecoverySessions' in ins, false);
+    assert.equal('totalSessions' in ins.focusQuality, false);
+    assert.equal('editKind' in EP.gm, false);
+
+    // 4) Live remote sync transitions open older tab into readonly if IDB schema version upgrades
+    const makeReq = (res) => { const r = { result: res }; queueMicrotask(() => r.onsuccess?.()); return r; };
+    let remoteVer = EP.SCHEMA_VERSION;
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      transaction: () => {
+        const tx = {
+          objectStore: (name) => ({
+            get: () => ({ result: { key: 'settings', version: remoteVer, seq: 99, updatedAt: Date.now() } }),
+            getAll: () => ({ result: [] }),
+            put: () => {},
+            clear: () => {},
+            delete: () => {}
+          })
+        };
+        queueMicrotask(() => tx.oncomplete?.());
+        return tx;
+      },
+      close() {}
+    };
+    ctx.indexedDB = { open: () => makeReq(fakeDb) };
+    try {
+      await EP.storage.hydrate();
+      assert.equal(EP.storage.getMode(), 'idb');
+      remoteVer = EP.SCHEMA_VERSION + 1;
+      assert.equal(await EP.storage.syncFromRemote(), true);
+      assert.equal(EP.storage.getMode(), 'readonly');
+    } finally {
+      delete ctx.indexedDB;
+      await EP.storage.hydrate();
+    }
+
+    EP.resetTimer({ resetPhase: true });
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('36. va33 Design & Atmosphere upgrades (A-E): persisted designCraft toggles, html.fx-* flags, Focus Veil, Rest Decompression, Horizon ticks & Floor Ignition', () => {
+    const todayKey = EP.localDateKey();
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.renderAll();
+
+    // 1) Both configurable toggles (atmosphere & veil) default to true, apply html.fx-* classes, and sanitize cleanly (ignoring legacy depth/motion/decompression)
+    deepEq(EP.getDesignCraft(EP.getState()), { atmosphere: true, veil: true });
+    deepEq(EP.sanitizeDesignCraft({ depth: false, decompression: false, atmosphere: false, veil: 'invalid' }), { atmosphere: false, veil: true });
+    const rootEl = ctx.document.documentElement;
+    for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), true);
+
+    // 2) Focus Veil activates .is-veiled + promotes #focus-intent-pin while running; lifts on pause
+    EP.getState().intentText = 'Draft section 2';
+    EP.dispatchTimer('START');
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+    assert.equal(getMockEl('focus-intent-pin').hidden, false);
+    assert.equal(getMockEl('focus-intent-pin').textContent, 'Draft section 2');
+    assert.equal(getMockEl('progress-fill').classList.contains('is-active-fill'), true);
+    assert.equal(getMockEl('focus-horizon-ticks').dataset.mins, '25');
+
+    // Disabling Veil live removes .is-veiled and hides pin immediately while keeping other 4 flags on
+    assert.equal(EP.setDesignCraft('veil', false), true);
+    assert.equal(rootEl.classList.contains('fx-veil'), false);
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+    assert.equal(getMockEl('focus-intent-pin').hidden, true);
+    assert.equal(EP.extractMeta(EP.getState()).designCraft.veil, false);
+    assert.equal(EP.setDesignCraft('veil', true), true);
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+    EP.pauseTimer();
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+    assert.equal(getMockEl('focus-intent-pin').hidden, true);
+    EP.resetTimer({ resetPhase: true });
+
+    // 3) Unified Session Veil covers Rest too: activates .is-veiled + body.is-session-veiled & auto-collapses Switch drawer on Start
+    EP.takeStandaloneRest();
+    EP.focusUi.restListOpen = true;
+    EP.renderRestView();
+    EP.dispatchTimer('START');
+    assert.equal(EP.focusUi.restListOpen, false);
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+    assert.equal(getMockEl('rest-horizon-ticks').dataset.mins, '5');
+    assert.equal(EP.setDesignCraft('veil', false), true);
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+    assert.equal(EP.setDesignCraft('veil', true), true);
+    EP.resetTimer({ resetPhase: true });
+
+    // 4) Floor Block Ignition arms on full block only (not partial) and clears after one render
+    EP.logFocusBlock(todayKey, 10, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() });
+    assert.equal(EP.focusUi.igniteFloorIdx, null);
+    EP.logFocusBlock(todayKey, 25, false, { isPartial: false, plannedMinutes: 25, ts: Date.now() });
+    assert.equal(EP.focusUi.igniteFloorIdx, 0);
+    EP.renderFloorAndStats();
+    assert.equal(EP.focusUi.igniteFloorIdx, null);
+
+    // 5) Individual toggles switch both flags off independently; read-only blocks mutations
+    assert.equal(EP.setDesignCraft('atmosphere', false), true);
+    assert.equal(EP.setDesignCraft('veil', false), true);
+    for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), false);
+    assert.equal(EP.setDesignCraft('atmosphere', false), false); // no-op guard
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      assert.equal(EP.setDesignCraft('atmosphere', true), false);
+      assert.equal(EP.setDesignCraft('veil', true), false);
+    } finally {
+      EP.storage.getMode = origGetMode;
+    }
+    assert.equal(EP.setDesignCraft('atmosphere', true), true);
+    assert.equal(EP.setDesignCraft('veil', true), true);
+    for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), true);
+
+    EP.resetTimer({ resetPhase: true });
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('37. va34 surgical polish: no duplicate Veil intent, live toggle status sync, START interval collapse & pre-va33 backup pref preservation', () => {
+    const todayKey = EP.localDateKey();
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.renderAll();
+
+    // 1) Under Focus Veil, Block Intent promotes to #focus-intent-pin (.is-intent-pinned) and is NOT duplicated in #status-line
+    EP.getState().intentText = 'Draft section 2';
+    EP.focusUi.intervalsOpen = true;
+    EP.dispatchTimer('START');
+    assert.equal(EP.focusUi.intervalsOpen, false);
+    assert.equal(getMockEl('focus-intent-pin').hidden, false);
+    assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-intent-pinned'), true);
+    assert.equal(getMockEl('status-line').textContent.includes('Draft section 2'), false);
+
+    // Toggling Veil OFF live hides pin and restores intent in #status-line immediately; toggling ON removes duplicate again
+    assert.equal(EP.setDesignCraft('veil', false), true);
+    assert.equal(getMockEl('focus-intent-pin').hidden, true);
+    assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-intent-pinned'), false);
+    assert.equal(getMockEl('status-line').textContent.includes('Draft section 2'), true);
+    assert.equal(EP.setDesignCraft('veil', true), true);
+    assert.equal(getMockEl('focus-intent-pin').hidden, false);
+    assert.equal(getMockEl('status-line').textContent.includes('Draft section 2'), false);
+    EP.resetTimer({ resetPhase: true });
+
+    // 2) Strict v2 backup round-trips designCraft & restRatingPrompt explicitly
+    assert.equal(EP.setDesignCraft('atmosphere', false), true);
+    assert.equal(EP.setDesignCraft('veil', false), true);
+    assert.equal(EP.setRestRatingPrompt(false), true);
+    const origConfirm = ctx.window.confirm;
+    ctx.window.confirm = () => true;
+    try {
+      const v2CraftBackup = JSON.stringify(EP.buildBackupPayload(EP.getState()));
+      assert.equal(EP.applyBackupJsonText(v2CraftBackup), true);
+      deepEq(EP.getDesignCraft(EP.getState()), { atmosphere: false, veil: false });
+      assert.equal(EP.getState().restRatingPrompt, false);
+    } finally {
+      ctx.window.confirm = origConfirm;
+    }
+
+    EP.resetTimer({ resetPhase: true });
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('38. va35 selective native View Transitions (Zen/rail layout, Focus<->Rest phase, Focus<->Insights view) & reduced-motion / modal guards', async () => {
+    const todayKey = EP.localDateKey();
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.renderAll();
+
+    assert.equal(ctx.document.body.classList.contains('modal-open'), false);
+    EP.shellUi.activeView = 'focus';
+    EP.shellUi.focusMode = false;
+
+    const flushMicrotasks = () => Promise.resolve().then(() => {});
+    const vtCalls = [];
+    const origStartVt = ctx.document.startViewTransition;
+    const origMatchMedia = ctx.matchMedia;
+    const rootEl = ctx.document.documentElement;
+    ctx.document.startViewTransition = (cb) => {
+      vtCalls.push(rootEl.dataset.vt || '');
+      cb();
+      return { finished: Promise.resolve() };
+    };
+    try {
+      // 1) Zen toggle uses 'layout' VT
+      EP.setFocusMode(true);
+      await flushMicrotasks();
+      assert.deepEqual(vtCalls.slice(-1), ['layout']);
+      assert.equal(rootEl.dataset.vt, undefined);
+      EP.setFocusMode(false);
+      await flushMicrotasks();
+
+      // 2) Right-panel Hide/Expand uses 'layout' VT
+      EP.toggleRailExpanded();
+      await flushMicrotasks();
+      assert.deepEqual(vtCalls.slice(-1), ['layout']);
+      assert.equal(rootEl.dataset.vt, undefined);
+
+      // 3) Focus <-> Rest phase switch uses 'phase' VT and skips redundant CSS .is-morphing
+      EP.takeStandaloneRest();
+      await flushMicrotasks();
+      assert.deepEqual(vtCalls.slice(-1), ['phase']);
+      assert.equal(getMockEl('rest-clock-bar').classList.contains('is-morphing'), false);
+      EP.returnToFocusView();
+      await flushMicrotasks();
+      assert.deepEqual(vtCalls.slice(-1), ['phase']);
+
+      // 4) Focus <-> Insights tab switch uses 'view' VT
+      EP.setWorkspaceView('insights');
+      await flushMicrotasks();
+      assert.deepEqual(vtCalls.slice(-1), ['view']);
+      EP.setWorkspaceView('focus');
+      await flushMicrotasks();
+      assert.deepEqual(vtCalls.slice(-1), ['view']);
+
+      // 5) Reduced-motion & open modal cleanly bypass native VT while executing updates synchronously
+      const countBefore = vtCalls.length;
+      ctx.matchMedia = () => ({ matches: true });
+      EP.setFocusMode(true);
+      assert.equal(vtCalls.length, countBefore);
+      assert.equal(EP.shellUi.focusMode, true);
+      ctx.matchMedia = origMatchMedia;
+
+      ctx.document.body.classList.add('modal-open');
+      EP.setFocusMode(false);
+      assert.equal(vtCalls.length, countBefore);
+      assert.equal(EP.shellUi.focusMode, false);
+      ctx.document.body.classList.remove('modal-open');
+    } finally {
+      ctx.document.startViewTransition = origStartVt;
+      ctx.matchMedia = origMatchMedia;
+    }
+
+    EP.resetTimer({ resetPhase: true });
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('39. va36 unified Session Veil: app-wide body.is-session-veiled scoping across Focus/Rest, Insights lift & Zen return', () => {
+    const todayKey = EP.localDateKey();
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.renderAll();
+
+    deepEq(EP.DESIGN_CRAFT_KEYS, ['atmosphere', 'veil']);
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+
+    // Starting Focus engages body.is-session-veiled on the Focus workspace
+    EP.dispatchTimer('START');
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
+
+    // Switching to Insights lifts body.is-session-veiled so Insights & topbar stay at 100% brightness
+    EP.setWorkspaceView('insights');
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+
+    // Returning to Focus (or entering Zen from Insights) re-engages body.is-session-veiled immediately
+    EP.setFocusMode(true);
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+    EP.setFocusMode(false);
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
+
+    // Pausing lifts Session Veil across both stage and body
+    EP.pauseTimer();
+    assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
+    assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
+
+    EP.resetTimer({ resetPhase: true });
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('40. va37 streamlined Settings UI: collapsed-by-default accordions, Edit Rituals auto-expand, module-off collapse, read-only cue locks & close reset', () => {
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+
+    // 1) Normal open starts with both Rest Rituals & Daily Checklist collapsed
+    EP.openSettingsModal('prefs');
+    assert.equal(EP.settingsUi.ritualsOpen, false);
+    assert.equal(EP.settingsUi.cuesOpen, false);
+    assert.equal(getMockEl('settings-rituals-body').hidden, true);
+    assert.equal(getMockEl('settings-cues-body').hidden, true);
+    assert.equal(getMockEl('btn-toggle-settings-cues').disabled, false);
+
+    // Expanding cues via toggleSettingsAccordion() renders body and enforces read-only locks on add/preset controls
+    assert.equal(EP.toggleSettingsAccordion('cues'), true);
+    assert.equal(getMockEl('settings-cues-body').hidden, false);
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      EP.renderSettingsModal();
+      assert.equal(getMockEl('btn-cues-add').disabled, true);
+      assert.equal(getMockEl('settings-cue-add-input').readOnly, true);
+      assert.equal(getMockEl('btn-cues-preset-calm').disabled, true);
+      assert.equal(getMockEl('btn-cues-preset-direct').disabled, true);
+    } finally {
+      EP.storage.getMode = origGetMode;
+    }
+
+    // Disabling cues module auto-collapses & locks the cues accordion
+    EP.setRailModule('cues', false);
+    assert.equal(EP.settingsUi.cuesOpen, false);
+    assert.equal(getMockEl('settings-cues-body').hidden, true);
+    assert.equal(getMockEl('btn-toggle-settings-cues').disabled, true);
+    EP.closeModal('settings-modal');
+
+    // 2) Opening via Edit Rituals (#settings-ritual-add-title) auto-expands Rest Rituals; closing resets both
+    EP.openSettingsModal('prefs', '#settings-ritual-add-title');
+    assert.equal(EP.settingsUi.ritualsOpen, true);
+    assert.equal(EP.settingsUi.cuesOpen, false);
+    assert.equal(getMockEl('settings-rituals-body').hidden, false);
+    EP.closeModal('settings-modal');
+    assert.equal(EP.settingsUi.ritualsOpen, false);
+    assert.equal(EP.settingsUi.cuesOpen, false);
+
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('41. va38 app-wide Aa Text Size stepper: sanitizeTextScale, step/reset bounds, pre-paint THEME_HINT_KEY encoding, read-only lock & legacy backup preservation', () => {
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+
+    const rootEl = ctx.document.documentElement;
+    const attrs = new Map();
+    const origSetAttr = rootEl.setAttribute;
+    const origGetAttr = rootEl.getAttribute;
+    const origRemAttr = rootEl.removeAttribute;
+    rootEl.setAttribute = (k, v) => { attrs.set(k, String(v)); };
+    rootEl.getAttribute = (k) => (attrs.has(k) ? attrs.get(k) : null);
+    rootEl.removeAttribute = (k) => { attrs.delete(k); };
+    try {
+      // 1) Sanitization snaps to nearest stop in TEXT_SCALES & defaults to 100
+      deepEq(EP.TEXT_SCALES, [90, 95, 100, 110, 120]);
+      assert.equal(EP.sanitizeTextScale(undefined), 100);
+      assert.equal(EP.sanitizeTextScale(112), 110);
+      assert.equal(EP.sanitizeTextScale(80), 90);
+      assert.equal(EP.sanitizeTextScale(150), 120);
+
+      // 2) Stepper updates state, meta, data-text-scale, Settings buttons, and THEME_HINT_KEY (preserving :gray suffix)
+      EP.openSettingsModal('prefs');
+      assert.equal(getMockEl('btn-text-scale-reset').textContent, '100%');
+      assert.equal(getMockEl('btn-text-scale-reset').disabled, true);
+      assert.equal(EP.stepTextScale(1), true);
+      assert.equal(EP.getState().textScale, 110);
+      assert.equal(EP.extractMeta(EP.getState()).textScale, 110);
+      assert.equal(attrs.get('data-text-scale'), '110');
+      assert.equal(getMockEl('btn-text-scale-reset').textContent, '110%');
+      assert.equal(getMockEl('btn-text-scale-reset').disabled, false);
+      assert.equal(getMockEl('btn-text-scale-reset').classList.contains('is-custom'), true);
+      EP.applyThemeSurface('dark', true, 110);
+      assert.equal(lsStore.get('ekagrapatta.v3.theme'), 'dark:110:gray');
+
+      // Upper bound clamps cleanly
+      assert.equal(EP.stepTextScale(1), true);
+      assert.equal(EP.getState().textScale, 120);
+      assert.equal(getMockEl('btn-text-scale-inc').disabled, true);
+      assert.equal(EP.stepTextScale(1), false);
+
+      // Lower bound clamps cleanly
+      assert.equal(EP.setTextScale(90), true);
+      assert.equal(getMockEl('btn-text-scale-dec').disabled, true);
+      assert.equal(EP.stepTextScale(-1), false);
+
+      // 3) Read-only blocks textScale changes and locks all 3 stepper buttons
+      const origGetMode = EP.storage.getMode;
+      EP.storage.getMode = () => 'readonly';
+      try {
+        assert.equal(EP.setTextScale(100), false);
+        assert.equal(EP.getState().textScale, 90);
+        assert.equal(getMockEl('btn-text-scale-inc').disabled, true);
+        assert.equal(getMockEl('btn-text-scale-reset').disabled, true);
+      } finally {
+        EP.storage.getMode = origGetMode;
+      }
+
+      // 4) Strict v2 backup preserves explicit textScale
+      const origConfirm = ctx.window.confirm;
+      ctx.window.confirm = () => true;
+      try {
+        const v2Scale = JSON.stringify(EP.buildBackupPayload(EP.getState()));
+        assert.equal(EP.applyBackupJsonText(v2Scale), true);
+        assert.equal(EP.getState().textScale, 90);
+      } finally {
+        ctx.window.confirm = origConfirm;
+      }
+
+      // Reset back to 100 removes data-text-scale & restores clean theme hint
+      assert.equal(EP.setTextScale(100), true);
+      assert.equal(attrs.has('data-text-scale'), false);
+      EP.applyThemeSurface('light', false, 100);
+      assert.equal(lsStore.get('ekagrapatta.v3.theme'), 'light');
+      EP.closeModal('settings-modal');
+    } finally {
+      rootEl.setAttribute = origSetAttr;
+      rootEl.getAttribute = origGetAttr;
+      rootEl.removeAttribute = origRemAttr;
+    }
+
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('42. va39 Goal Manager & Manual Log read-only locks + ensureWritable parity on setSelectedGoalKind & toggleDomainPosture', () => {
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+
+    const g0 = EP.getState().goals[0];
+    const d0 = g0.domains[0];
+    EP.gm.selectedGoalId = g0.id;
+    EP.gm.creating = false;
+    getMockEl('goal-manager-modal').hidden = false;
+
+    const origGetMode = EP.storage.getMode;
+    EP.storage.getMode = () => 'readonly';
+    try {
+      EP.renderGoalManager(true);
+      assert.equal(getMockEl('btn-gm-new').disabled, true);
+      assert.equal(getMockEl('btn-gm-save').disabled, true);
+      assert.equal(getMockEl('gm-edit-kind-goal').disabled, true);
+      assert.equal(getMockEl('gm-edit-kind-track').disabled, true);
+      assert.equal(getMockEl('gm-edit-name').readOnly, true);
+      assert.equal(getMockEl('gm-edit-date').disabled, true);
+      assert.equal(getMockEl('gm-add-domain-input').readOnly, true);
+      assert.equal(getMockEl('btn-gm-add-domain').disabled, true);
+
+      assert.equal(EP.setSelectedGoalKind('track'), false);
+      assert.equal(g0.kind, 'goal');
+      assert.equal(EP.toggleDomainPosture(g0.id, d0.id), false);
+      assert.equal(d0.defaultPosture, 'seated');
+
+      EP.renderManualLogModal();
+      assert.equal(getMockEl('ml-minutes').readOnly, true);
+      assert.equal(getMockEl('ml-intent').readOnly, true);
+      assert.equal(getMockEl('ml-time').disabled, true);
+      assert.equal(getMockEl('btn-ml-save').disabled, true);
+      assert.equal(getMockEl('ml-goal-select').disabled, true);
+      assert.equal(getMockEl('ml-posture-seated').disabled, true);
+      EP.renderFloorAndStats();
+      EP.renderGuardrails();
+      assert.equal(getMockEl('btn-floor-inc').disabled, true);
+      assert.equal(getMockEl('btn-toggle-nap').disabled, true);
+      assert.equal(getMockEl('btn-posture-seated').disabled, true);
+      EP.settingsUi.tab = 'prefs';
+      getMockEl('settings-modal').hidden = false;
+      EP.renderSettingsModal();
+      assert.equal(getMockEl('btn-voice-calm').disabled, true);
+      assert.equal(getMockEl('chk-mod-posture').disabled, true);
+    } finally {
+      EP.storage.getMode = origGetMode;
+      getMockEl('goal-manager-modal').hidden = true;
+      getMockEl('settings-modal').hidden = true;
+    }
+
+    // Writable mode unlocks Goal Manager & Manual Log controls cleanly
+    getMockEl('goal-manager-modal').hidden = false;
+    EP.renderGoalManager(true);
+    assert.equal(getMockEl('btn-gm-save').disabled, false);
+    assert.equal(getMockEl('gm-edit-name').readOnly, false);
+    assert.equal(EP.toggleDomainPosture(g0.id, d0.id), true);
+    assert.equal(d0.defaultPosture, 'standing');
+    getMockEl('goal-manager-modal').hidden = true;
+
+    EP.renderManualLogModal();
+    assert.equal(getMockEl('btn-ml-save').disabled, false);
+    assert.equal(getMockEl('ml-minutes').readOnly, false);
+
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('44. va42 Pass 1B Architectural Refinement: lazy invalidateViews, WORKSPACE_VIEWS, unidirectional actions, getDayProjection, buildWorkspaceSnapshot, onBlockEvent & Pass 1A UI nits', () => {
+    const s = EP.createDefaultState();
+    const todayKey = EP.localDateKey();
+    const nowMs = Date.now();
+    s.goals[0].targetDate = todayKey;
+    s.goals[0].phases = [{ id: 'phs_a', name: 'Core Sprint', startDate: todayKey, endDate: EP.dateKeyOffset(todayKey, 7), focusNote: '' }];
+    s.goals[2].status = 'paused';
+    s.goals[2].pauseState = { pausedAt: nowMs - 86400000, resumeDate: todayKey, note: 'Pick up docs' };
+    s.calendar = {
+      evt_m: { id: 'evt_m', title: 'Exam Anchor', kind: 'anchor', allDay: false, startDate: todayKey, endDate: todayKey, startMin: 600, endMin: 720, recurrence: null, goalId: s.goals[0].id, source: 'local', externalUid: null, sourceTag: null, updatedAt: nowMs }
+    };
+    const endAt = nowMs - 60000;
+    s.days[todayKey] = EP.sanitizeDay({
+      review: 'Private day reflection',
+      blocks: [
+        { id: 'blk_ins_1', kind: 'focus', state: 'inscribed', goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, intent: 'Private secret intent', plannedMin: 25, startAt: endAt - 1500000, endAt, actualMin: 25, posture: 'seated', source: 'timer', rating: 5 },
+        { id: 'blk_plan_1', kind: 'focus', state: 'bead', goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, bucket: 'afternoon', plannedMin: 30, intent: 'Afternoon sketch' }
+      ]
+    });
+    s.notes = {
+      scratch: { key: 'scratch', body: 'Private scratch', updatedAt: Date.now() },
+      [`goal:${s.goals[0].id}`]: { key: `goal:${s.goals[0].id}`, goalId: s.goals[0].id, body: 'North Star strategy notes', updatedAt: Date.now() }
+    };
+    EP.setState(s);
+    EP.setActiveDateKey(todayKey);
+
+    // 1) getDayProjection surfaces summary, inscribed/planned blocks, calendar events & horizon cues
+    const proj = EP.getDayProjection(EP.getState(), todayKey);
+    assert.equal(proj.summary.blocks, 1);
+    assert.equal(proj.inscribedBlocks.length, 1);
+    assert.equal(proj.plannedBlocks.length, 1);
+    assert.equal(proj.events.length, 1);
+    assert.equal(proj.cues.some((c) => c.kind === 'target' && c.goalId === s.goals[0].id), true);
+    assert.equal(proj.cues.some((c) => c.kind === 'phase' && c.phaseId === 'phs_a'), true);
+    assert.equal(proj.cues.some((c) => c.kind === 'resume' && c.goalId === s.goals[2].id), true);
+
+    // 2) buildWorkspaceSnapshot strips private text by default and includes it only when opted in
+    const safeSnap = EP.buildWorkspaceSnapshot(EP.getState(), todayKey);
+    assert.equal('review' in safeSnap.today, false);
+    assert.equal('intent' in safeSnap.blocks[0], false);
+    assert.equal('notesCount' in safeSnap, false);
+    const fullSnap = EP.buildWorkspaceSnapshot(EP.getState(), todayKey, { includePrivateText: true });
+    assert.equal(fullSnap.today.review, 'Private day reflection');
+    assert.equal(fullSnap.blocks[0].intent, 'Private secret intent');
+    assert.equal(fullSnap.notesCount, 2);
+
+    // 3) View-scoped lazy invalidation & WORKSPACE_VIEWS switching (skips redundant render when clean)
+    assert.ok(EP.WORKSPACE_VIEWS.focus && EP.WORKSPACE_VIEWS.insights);
+    EP.setWorkspaceView('focus');
+    EP.shellUi.dirtyViews.clear();
+    let insightsRenderCount = 0;
+    const origInsRender = EP.WORKSPACE_VIEWS.insights.render;
+    EP.WORKSPACE_VIEWS.insights.render = () => { insightsRenderCount += 1; origInsRender(); };
+    try {
+      EP.setWorkspaceView('insights'); // clean -> 0 renders
+      assert.equal(insightsRenderCount, 0);
+      EP.setWorkspaceView('focus');
+      EP.invalidateViews(['insights']);
+      assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+      EP.setWorkspaceView('insights'); // dirty -> 1 render + cleared
+      assert.equal(insightsRenderCount, 1);
+      assert.equal(EP.shellUi.dirtyViews.has('insights'), false);
+      EP.invalidateViews(['focus']);
+      assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+      EP.setWorkspaceView('focus');
+      assert.equal(EP.shellUi.dirtyViews.has('focus'), false);
+    } finally {
+      EP.WORKSPACE_VIEWS.insights.render = origInsRender;
+    }
+
+    // 4) Unidirectional named actions (header, focus, guardrails, day review)
+    const prevTheme = EP.getState().theme;
+    assert.equal(EP.toggleTheme(), true);
+    assert.notEqual(EP.getState().theme, prevTheme);
+    assert.equal(EP.toggleGrayscale(), true);
+    assert.equal(EP.getState().grayscale, true);
+    assert.equal(EP.toggleChime(), true);
+    assert.equal(EP.setAutoRest(false), true);
+    assert.equal(EP.getState().autoRest, false);
+    assert.equal(EP.setIntentText('Clean action intent'), true);
+    assert.equal(EP.getState().intentText, 'Clean action intent');
+    assert.equal(EP.toggleFrictionRule('bed_out', true), true);
+    assert.equal(EP.getState().days[todayKey].friction.bed_out, true);
+    assert.equal(EP.toggleNapFree(), true);
+    assert.equal(EP.getState().days[todayKey].napFree, false);
+    assert.equal(EP.saveDayReviewText(todayKey, 'Saved via named action', true), true);
+    assert.equal(EP.getState().days[todayKey].review, 'Saved via named action');
+    assert.equal(EP.saveActiveNoteDraft('Draft via action'), true);
+
+    // 5) Decoupled block lifecycle hook fires on block:inscribed & block:rated + default Insights invalidation works in VM
+    EP.setWorkspaceView('focus');
+    EP.shellUi.dirtyViews.clear();
+    const events = [];
+    const off = EP.onBlockEvent((type, payload) => events.push({ type, payload }));
+    try {
+      EP.logFocusBlock(todayKey, 25, false, { ts: nowMs, plannedMinutes: 25 });
+      assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+      EP.shellUi.dirtyViews.clear();
+      EP.setSessionRating(0, 4, todayKey);
+      assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+    } finally {
+      off();
+    }
+    assert.equal(events.length, 2);
+    assert.equal(events[0].type, 'block:inscribed');
+    assert.equal(events[1].type, 'block:rated');
+    assert.equal(events[1].payload.rating, 4);
+
+    // 6) Pass 1A UI Nits + Companion Track retirement folded:
+    //    (a) Primary Goal remains activatable while Companion Track is active; Companion Track remains retirable once unfocused
+    const track = EP.getState().goals[1];
+    const priGoal = EP.getState().goals[0];
+    assert.equal(EP.activateGoal(track.id, false), true);
+    assert.equal(EP.getState().activeGoalContextId, track.id);
+    EP.gm.selectedGoalId = priGoal.id;
+    getMockEl('goal-manager-modal').hidden = false;
+    EP.renderGoalManager(true);
+    assert.equal(getMockEl('btn-gm-activate').hidden, false);
+    assert.equal(EP.activateGoal(priGoal.id, false), true);
+    EP.gm.selectedGoalId = track.id;
+    EP.renderGoalManager(true);
+    assert.equal(getMockEl('btn-gm-archive').hidden, false);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.archiveSelectedGoal(), true);
+    assert.equal(EP.getState().goals.find((g) => g.id === track.id).status, 'retired');
+    assert.equal(EP.getState().activeTrackIds.includes(track.id), false);
+    assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+    getMockEl('goal-manager-modal').hidden = true;
+    //    (b) Backup confirm message includes calendar event count when calendar is non-empty
+    let confirmText = '';
+    const origConfirm = ctx.window.confirm;
+    ctx.window.confirm = (msg) => { confirmText = String(msg); return false; };
+    try {
+      EP.applyBackupJsonText(JSON.stringify(EP.buildBackupPayload(EP.getState())));
+      assert.ok(confirmText.includes('1 calendar event'));
+    } finally {
+      ctx.window.confirm = origConfirm;
+    }
+
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+}

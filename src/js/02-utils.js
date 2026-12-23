@@ -72,15 +72,53 @@ function formatDurationCompact(totalMin) {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-function parseSessionHour(session) {
-  if (session && Number.isFinite(session.ts) && session.ts > 0) {
-    const h = new Date(session.ts).getHours();
+function formatFloorValue(val, unit = 'blocks') {
+  const n = Math.max(0, Math.round(Number(val) || 0));
+  return unit === 'minutes' ? formatDurationCompact(n) : String(n);
+}
+
+function formatFloorTargetLabel(val, unit = 'blocks') {
+  const n = Math.max(0, Math.round(Number(val) || 0));
+  if (unit === 'minutes') return formatDurationCompact(n);
+  return `${n} ${n === 1 ? 'block' : 'blocks'}`;
+}
+
+function formatFloorRatio(done, floor, unit = 'blocks') {
+  return `${formatFloorValue(done, unit)}/${formatFloorValue(floor, unit)}`;
+}
+
+function formatFloorOffset(offset, unit = 'blocks') {
+  const n = Math.round(Number(offset) || 0);
+  const sign = n > 0 ? '+' : (n < 0 ? '−' : '');
+  const mag = Math.abs(n);
+  return unit === 'minutes' ? `${sign}${formatDurationCompact(mag)}` : `${sign}${mag}`;
+}
+
+function convertFloorValue(val, fromUnit, toUnit, focusMin = 25, minPos = 0) {
+  const n = Math.max(0, Number(val) || 0);
+  if (fromUnit === toUnit) return Math.round(n);
+  const fMin = Math.max(5, Math.round(Number(focusMin) || 25));
+  const mustBePositive = n > 0 || minPos > 0;
+  if (toUnit === 'minutes') {
+    if (!mustBePositive) return 0;
+    const raw = Math.round((n * fMin) / 15) * 15;
+    return Math.min(720, Math.max(15, raw));
+  }
+  if (!mustBePositive) return 0;
+  return Math.min(16, Math.max(1, Math.round(n / fMin)));
+}
+
+function parseBlockHour(block) {
+  if (!block || typeof block !== 'object') return null;
+  const ts = (Number.isFinite(block.startAt) && block.startAt > 0)
+    ? block.startAt
+    : ((Number.isFinite(block.endAt) && block.endAt > 0) ? block.endAt : 0);
+  if (ts > 0) {
+    const h = new Date(ts).getHours();
     if (h >= 0 && h <= 23) return h;
   }
-  const m = /^(\d{1,2}):(\d{2})/.exec(String(session?.time || ''));
-  if (m) {
-    const h = Number(m[1]);
-    if (h >= 0 && h <= 23) return h;
+  if (Number.isInteger(block.plannedStartMin) && block.plannedStartMin >= 0 && block.plannedStartMin <= 1439) {
+    return Math.floor(block.plannedStartMin / 60);
   }
   return null;
 }
@@ -114,6 +152,29 @@ function localDateKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function getLogicalDateKey(d = new Date(), cutoffMin = 0) {
+  const dt = d instanceof Date ? d : new Date(d);
+  const cut = clampInt(cutoffMin, 0, MAX_DAY_CUTOFF_MIN, 0);
+  if (cut <= 0) return localDateKey(dt);
+  const mins = dt.getHours() * 60 + dt.getMinutes();
+  if (mins < cut) {
+    return localDateKey(new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - 1));
+  }
+  return localDateKey(dt);
+}
+
+function toLogicalDayMin(civilMin, cutoffMin = 0) {
+  const clean = clampInt(civilMin, 0, 1439, 0);
+  const cut = clampInt(cutoffMin, 0, MAX_DAY_CUTOFF_MIN, 0);
+  return (cut > 0 && clean < cut) ? (clean + 1440) : clean;
+}
+
+function fromLogicalDayMin(logicalMin) {
+  const n = Math.round(Number(logicalMin));
+  if (!Number.isFinite(n)) return 0;
+  return ((n % 1440) + 1440) % 1440;
+}
+
 function parseIsoDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
   if (!m) return null;
@@ -126,7 +187,7 @@ function parseIsoDate(iso) {
   return (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) ? dt : null;
 }
 
-const daysUntil = (iso) => daysBetweenIso(localDateKey(), iso);
+const daysUntil = (iso, fromIso = localDateKey()) => daysBetweenIso(fromIso, iso);
 
 function formatDateNice(iso, withWeekday) {
   const dt = parseIsoDate(iso);
@@ -158,9 +219,52 @@ function formatTimeFromTs(ts) {
 
 const formatTimeNow = () => formatTimeFromTs(Date.now());
 
-function formatBackupFreshness(ts, nowDateKey = localDateKey()) {
+function formatMinAsClock(totalMin) {
+  const safe = clampInt(totalMin, 0, 1440, 0);
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function formatLogicalClock(totalMin, withNextDay = false) {
+  const safe = clampInt(totalMin, 0, MAX_DAY_END_MIN, 0);
+  if (safe < 1440) return formatMinAsClock(safe);
+  if (safe === 1440 && !withNextDay) return '24:00';
+  return `${formatMinAsClock(safe % 1440)}${withNextDay ? ' (+1)' : ''}`;
+}
+
+function formatDayWindowSpan(startMin, endMin) {
+  const s = clampInt(startMin, 0, 1439, DEFAULT_DAY_WINDOW.dayStartMin);
+  const e = clampInt(endMin, s + 60, MAX_DAY_END_MIN, DEFAULT_DAY_WINDOW.dayEndMin);
+  return `${formatMinAsClock(s)}–${formatLogicalClock(e, e > 1440)}`;
+}
+
+function parseClockToMin(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function timestampToLocalDayMin(ts, dateKey, cutoffMin = 0) {
+  if (!Number.isFinite(ts) || ts <= 0 || !parseIsoDate(dateKey)) return null;
+  const dt = new Date(ts);
+  const tsKey = localDateKey(dt);
+  const cut = clampInt(cutoffMin, 0, MAX_DAY_CUTOFF_MIN, 0);
+  const civilMin = dt.getHours() * 60 + dt.getMinutes() + dt.getSeconds() / 60;
+  if (tsKey < dateKey) return 0;
+  if (tsKey === dateKey) return civilMin;
+  if (cut > 0 && tsKey === dateKeyOffset(dateKey, 1)) {
+    return 1440 + Math.min(cut, civilMin);
+  }
+  return 1440 + cut;
+}
+
+function formatBackupFreshness(ts, nowDateKey = localDateKey(), cutoffMin = 0) {
   if (!Number.isFinite(ts) || ts <= 0) return 'Last JSON backup: Not yet backed up';
-  const iso = localDateKey(new Date(ts));
+  const iso = getLogicalDateKey(new Date(ts), cutoffMin);
   const diff = daysBetweenIso(iso, nowDateKey);
   if (diff === 0) return 'Last JSON backup: Today';
   if (diff === 1) return 'Last JSON backup: Yesterday';

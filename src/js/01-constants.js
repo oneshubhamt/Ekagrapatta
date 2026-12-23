@@ -1,13 +1,14 @@
 /* =========================================================================
- * 1. CONSTANTS & DEFAULTS (Clean v1 Schema — Zero Migration Shims)
+ * 1. CONSTANTS & DEFAULTS (Clean Schema v3 — Floor Rhythm, Seasons & Time-Stream)
  * ========================================================================= */
-const APP_VERSION = 'a40';
-const SCHEMA_VERSION = 1;
+const APP_VERSION = 'a47';
+const SCHEMA_VERSION = 3;
 const IDB_NAME = 'ekagrapatta_db';
-const IDB_VERSION = 1;
+const IDB_VERSION = 3;
 const STORE_META = 'meta';
 const STORE_GOALS = 'goals';
 const STORE_DAYS = 'days';
+const STORE_CALENDAR = 'calendar';
 const STORE_NOTES = 'notes';
 const META_KEY = 'settings';
 const SCRATCH_KEY = 'scratch';
@@ -23,14 +24,55 @@ const WAL_MAX_BYTES = 160000;
 const NOTE_WAL_MAX_BYTES = 250000;
 const NOTE_DEBOUNCE_MS = 400;
 const NOTE_MAX_CHARS = 100000;
+const MAX_NOTES = 5000;
 const LIVE_MAX_STALE_MS = 12 * 3600 * 1000;
 const SW_UPDATE_CHECK_MS = 60 * 60 * 1000;
 const SW_ONLINE_COOLDOWN_MS = 60 * 1000;
 const SW_TRUSTED_POLICY_NAME = 'ekagrapatta-sw';
 const MAX_GOALS = 40;
+const MAX_ACTIVE_TRACKS = 2;
 const MAX_DOMAINS_PER_GOAL = 30;
+const MAX_PHASES_PER_GOAL = 8;
+const MAX_CYCLES_PER_TRACK = 24;
+const MAX_RHYTHM_SEASONS = 48;
+const MAX_BLOCKS_PER_DAY = 120;
+const MAX_CALENDAR_EVENTS = 500;
 const MAX_FRICTION_RULES = 12;
 const MAX_REST_ACTIVITIES = 12;
+const DAY_MODES = ['standard', 'sprint', 'light', 'rest'];
+const DAY_MODE_CYCLE = ['standard', 'light', 'rest', 'sprint'];
+const FLOOR_UNITS = ['blocks', 'minutes'];
+const MODE_CALC_TYPES = ['explicit', 'relative'];
+const DAY_MODE_META = {
+  standard: { key: 'standard', short: 'Std',  label: 'Standard',       glyph: '●'  },
+  light:    { key: 'light',    short: 'Lgt',  label: 'Light / Travel', glyph: '◐'  },
+  sprint:   { key: 'sprint',   short: 'Spr',  label: 'Sprint',         glyph: '●▸' },
+  rest:     { key: 'rest',     short: 'Rest', label: 'Rest Day',       glyph: '○'  }
+};
+const DEFAULT_RHYTHM_WEEK = { '1': 'standard', '2': 'standard', '3': 'standard', '4': 'standard', '5': 'standard', '6': 'standard', '0': 'standard' };
+const DEFAULT_FLOOR_MODES = {
+  blocks:  { rest: 0, light: 2,  standard: 4,   sprint: 6   },
+  minutes: { rest: 0, light: 60, standard: 120, sprint: 180 }
+};
+const DEFAULT_FLOOR_OFFSETS = {
+  blocks:  { light: -2,  sprint: 2  },
+  minutes: { light: -60, sprint: 60 }
+};
+const GOAL_STATUSES = ['planned', 'active', 'paused', 'completed', 'retired'];
+const GOAL_ACCENT_TOKENS = ['sage', 'slate', 'amber', 'plum', 'clay'];
+const BLOCK_STATES = ['bead', 'anchored', 'inscribed'];
+const BLOCK_BUCKETS = ['morning', 'afternoon', 'evening', 'anytime'];
+const BLOCK_SOURCES = ['timer', 'manual', 'recovery', 'partial'];
+const CALENDAR_EVENT_KINDS = ['anchor', 'milestone', 'external', 'blockout'];
+const MAX_DAY_CUTOFF_MIN = 360;
+const MAX_DAY_END_MIN = 1800;
+const DEFAULT_DAY_WINDOW = { dayStartMin: 360, dayEndMin: 1380 };
+const DAY_RHYTHM_PRESETS = [
+  { id: 'early',    label: 'Early',     dayStartMin: 300, dayEndMin: 1260, dayCutoffMin: 0 },
+  { id: 'standard', label: 'Standard',  dayStartMin: 360, dayEndMin: 1380, dayCutoffMin: 0 },
+  { id: 'night',    label: 'Night Owl', dayStartMin: 600, dayEndMin: 1560, dayCutoffMin: 240 },
+  { id: 'full',     label: 'Full 24h',  dayStartMin: 0,   dayEndMin: 1440, dayCutoffMin: 0 }
+];
 const DESIGN_CRAFT_CLASSES = {
   atmosphere: 'fx-atmosphere',
   veil: 'fx-veil'
@@ -148,6 +190,7 @@ const VOICE_COPY = {
     ledgerFlagTitle: (n) => `${n} fresh start(s)`,
     scratchPlaceholder: 'Park stray thoughts, ideas, formulas, or to-dos here — stay lightly in your flow.',
     domainNotePlaceholder: (name) => `Notes, key takeaways, or breadcrumbs for ${name}…`,
+    diaryPlaceholder: (dateLbl) => `Journal thoughts, reflections, or what shifted on ${dateLbl}…`,
     recBadge: 'Every Moment Is a Fresh Start',
     recTitle: 'Re-center & Begin Gently',
     recDesc: 'A detour never erases your day. Release the pressure of perfection and ease back in with one calm, low-friction block:',
@@ -261,6 +304,7 @@ const VOICE_COPY = {
     ledgerFlagTitle: (n) => `${n} recovery win(s)`,
     scratchPlaceholder: 'Park stray thoughts, urges, formulas, or to-dos here — stay in your block.',
     domainNotePlaceholder: (name) => `Notes, mistake log, or breadcrumbs for ${name}…`,
+    diaryPlaceholder: (dateLbl) => `Daily log & honest post-mortem for ${dateLbl}…`,
     recBadge: 'Kill the "Day Is Ruined" Reflex',
     recTitle: 'Reset Right Now',
     recDesc: 'A slip does not erase the day. All-or-nothing thinking turns a 20-minute scroll into a 3-day binge. Break the loop mechanically right now:',
@@ -336,8 +380,9 @@ function getVoiceCopy(voice) {
 
 const STARTER_GOALS = [
   {
-    id: 'goal_primary', kind: 'goal', name: 'Primary Goal',
-    targetDate: '', tentative: 'Main Focus', status: 'active',
+    id: 'goal_primary', kind: 'goal', name: 'Primary Goal', accentToken: 'sage',
+    startDate: '', targetDate: '', tentative: 'Main Focus', status: 'active',
+    pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
       { id: 'dom_pri_core',   name: 'Core Focus',          defaultPosture: 'seated',   archived: false },
       { id: 'dom_pri_prac',   name: 'Deep Practice',       defaultPosture: 'seated',   archived: false },
@@ -346,16 +391,18 @@ const STARTER_GOALS = [
     ]
   },
   {
-    id: 'track_reading', kind: 'track', name: 'Daily Reading',
-    targetDate: '', tentative: 'Ongoing Track', status: 'parked',
+    id: 'track_reading', kind: 'track', name: 'Daily Reading', accentToken: 'slate',
+    startDate: '', targetDate: '', tentative: 'Ongoing Track', status: 'planned',
+    pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
       { id: 'dom_read_books', name: 'Books & Longform',    defaultPosture: 'standing', archived: false },
       { id: 'dom_read_notes', name: 'Notes & Highlights',  defaultPosture: 'seated',   archived: false }
     ]
   },
   {
-    id: 'goal_project', kind: 'goal', name: 'Side Project',
-    targetDate: '', tentative: 'Parked', status: 'parked',
+    id: 'goal_project', kind: 'goal', name: 'Side Project', accentToken: 'amber',
+    startDate: '', targetDate: '', tentative: 'Planned', status: 'planned',
+    pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
       { id: 'dom_proj_build', name: 'Build',               defaultPosture: 'seated',   archived: false },
       { id: 'dom_proj_res',   name: 'Research',            defaultPosture: 'standing', archived: false }

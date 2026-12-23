@@ -1,0 +1,254 @@
+/**
+ * Ekagra Patta — Behavioral Suite: Longitudinal Insights, Weekly Recap, Usual Band, Focus Quality & Rollover
+ */
+export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockEl, makeEl }) {
+  test('4. computeInsights empty state has zero NaN and calm building defaults', () => {
+    const s = EP.createDefaultState();
+    const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    assert.equal(ins.totalMinutes, 0);
+    assert.equal(ins.usualBand.ready, false);
+    assert.equal(ins.usualBand.sampleDays, 0);
+    assert.equal(ins.focusQuality.ratedCount, 0);
+    assert.equal(ins.focusQuality.avgRating, null);
+    assert.equal(ins.weeklyRecap.thisWeek.floorsMet, 0);
+    assert.equal(ins.last14Days.length, 14);
+    assert.ok(ins.synthesis.text.length > 0);
+    // Engaged day with 0 blocks (guardrails checked only) still yields non-empty synthesis
+    s.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
+    const insEngaged = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    assert.equal(insEngaged.engagedDays, 1);
+    assert.ok(insEngaged.synthesis.text.includes('Workspace cues active'));
+    s.voice = 'direct';
+    const insDirect = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    assert.ok(insDirect.synthesis.text.includes('Guardrails active'));
+  });
+
+  test('5. computeInsights Weekly Recap, 14d Usual Band (p25-p75), and Focus Quality', () => {
+    const s = EP.createDefaultState();
+    const g = s.goals[0];
+    const d0 = g.domains[0];
+    const sample = [
+      ['2026-12-06', 60, 2, 4, true, 3, 'seated', 9],
+      ['2026-12-08', 80, 3, 4, false, 2, 'seated', 15],
+      ['2026-12-10', 100, 4, 4, true, 4, 'standing', 9],
+      ['2026-12-12', 120, 4, 4, true, 5, 'standing', 9],
+      ['2026-12-14', 90, 3, 4, true, 4, 'seated', 11],
+      ['2026-12-15', 110, 4, 4, true, 5, 'standing', 9],
+      ['2026-12-16', 120, 4, 4, true, 4, 'standing', 9],
+      ['2026-12-18', 140, 5, 4, true, 5, 'standing', 9],
+      ['2026-12-19', 150, 5, 4, true, 5, 'seated', 11]
+    ];
+    for (const [k, mins, blocks, floor, napFree, rating, posture, hr] of sample) {
+      const endAt = new Date(`${k}T${String(hr).padStart(2, '0')}:15:00`).getTime();
+      const baseMin = Math.floor(mins / blocks);
+      const rem = mins - baseMin * blocks;
+      const dayBlocks = Array.from({ length: blocks }, (_, idx) => {
+        const m = baseMin + (idx === 0 ? rem : 0);
+        return {
+          id: `blk_${k}_${idx}`, kind: 'focus', state: 'inscribed',
+          goalId: g.id, domainId: d0.id, intent: 'Drill', posture,
+          plannedMin: m, startAt: endAt - m * 60000, endAt: endAt + idx * 1000,
+          actualMin: m, overtimeMin: 0, source: 'timer', rating: idx === 0 ? rating : null
+        };
+      });
+      s.days[k] = EP.sanitizeDay({
+        floorLocked: { value: floor, unit: 'blocks' }, napFree, review: `Review ${k}`, blocks: dayBlocks
+      });
+    }
+    const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    assert.equal(ins.weeklyRecap.thisWeek.minutes, 610);
+    assert.equal(ins.weeklyRecap.prevWeek.minutes, 360);
+    assert.equal(ins.weeklyRecap.deltaMinutes, 250);
+    assert.equal(ins.weeklyRecap.thisWeek.floorsMet, 4);
+    assert.equal(ins.weeklyRecap.prevWeek.floorsMet, 2);
+    assert.equal(ins.weeklyRecap.deltaFloors, 2);
+    assert.equal(ins.usualBand.ready, true);
+    assert.equal(ins.usualBand.sampleDays, 9);
+    assert.equal(ins.usualBand.p25, 90);
+    assert.equal(ins.usualBand.p50, 110);
+    assert.equal(ins.usualBand.p75, 120);
+    assert.equal(ins.usualBand.status, 'above');
+    assert.equal(ins.focusQuality.ratedCount, 9);
+    // Raw averages with ratingCount >= 2: 10:00–12:00 (4.5, n=2) > 08:00–10:00 (4.3, n=6).
+    assert.equal(ins.focusQuality.bestHour.span, '10:00–12:00');
+    assert.equal(ins.focusQuality.byPosture.standing.count, 5);
+    assert.equal(ins.focusQuality.byNap.napTaken.count, 1);
+  });
+
+  test('9. Insights: single-target drift, New vs Stale, weekdayProfile, domain quality, synthesis', () => {
+    const s = EP.createDefaultState();
+    const parked = s.goals[2];
+    const pDom = parked.domains[0];
+    const endAt = new Date('2026-12-19T14:30:00').getTime();
+    s.days['2026-12-19'] = EP.sanitizeDay({
+      dayMode: 'standard', napFree: true,
+      review: 'Quick IFoS skim',
+      blocks: [{
+        id: 'blk_drift_1', kind: 'focus', state: 'inscribed',
+        goalId: parked.id, domainId: pDom.id,
+        intent: 'GS skim', plannedMin: 15, startAt: endAt - 15 * 60000, endAt,
+        actualMin: 15, posture: 'standing', source: 'timer', rating: 4
+      }]
+    });
+    const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    assert.equal(ins.avgBlockMin, 15);
+    assert.equal(ins.sourceMix.timer.count, 1);
+    assert.equal(ins.synthesis.tone, 'terra');
+    assert.ok(ins.synthesis.text.includes('parked targets'));
+    assert.equal(ins.staleness.every((d) => d.isUnstarted && !d.isStale), true);
+    assert.equal(ins.recentReviews.length, 1);
+    assert.equal(ins.recentReviews[0].review, 'Quick IFoS skim');
+    assert.equal(ins.focusQuality.byDomain.length, 1);
+    assert.equal(ins.focusQuality.byDomain[0].avgRating, 4);
+    assert.equal(ins.weekdayProfile.length, 7);
+    const sat = ins.weekdayProfile.find((w) => w.key === '6');
+    assert.equal(sat.avgMinutes, 15);
+  });
+
+  test('13. Midnight rollover clears chart pins & roving focus helper', () => {
+    EP.insightsUi.selectedHeatKey = '2026-12-18';
+    EP.insightsUi.pinnedBaseKey = '2026-12-18';
+    EP.insightsUi.pinnedRhythmKey = '4';
+    EP.setActiveDateKey('2020-01-01');
+    EP.checkMidnightRollover();
+    assert.equal(EP.insightsUi.selectedHeatKey, null);
+    assert.equal(EP.insightsUi.pinnedBaseKey, null);
+    assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+
+    const tabs = [makeEl('a'), makeEl('b'), makeEl('c')];
+    const attrs = tabs.map((t) => {
+      const map = {};
+      t.setAttribute = (k, v) => { map[k] = v; };
+      t.focus = () => { map._focused = true; };
+      return map;
+    });
+    EP.setRovingFocus(tabs, 99, true);
+    assert.equal(attrs[0].tabindex, '-1');
+    assert.equal(attrs[1].tabindex, '-1');
+    assert.equal(attrs[2].tabindex, '0');
+    assert.equal(attrs[2]._focused, true);
+  });
+
+  test('27. Module-aware Insights synthesis, Settings disabled states & warning-only #storage-pill lifecycle', async () => {
+    // 1) Synthesis respects railModules.cues (0 blocks) & railModules.sleep (nap-free clause falls through to sharpest focus hour)
+    const s0 = EP.createDefaultState();
+    s0.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
+    s0.railModules = { posture: true, cues: false, sleep: true };
+    const insNoCues = EP.computeInsights(s0, '30d', '2026-12-19', 90);
+    assert.equal(insNoCues.synthesis.text.includes('Workspace cues active'), false);
+    assert.ok(insNoCues.synthesis.text.includes('Quiet rear-view mirror ready'));
+
+    const sReviewOnly = EP.createDefaultState();
+    sReviewOnly.days['2026-12-19'] = EP.sanitizeDay({ review: 'Just reflecting', blocks: [] });
+    const insReviewOnly = EP.computeInsights(sReviewOnly, '30d', '2026-12-19', 90);
+    assert.equal(insReviewOnly.synthesis.text.includes('Workspace cues active'), false);
+
+    const sSleep = EP.createDefaultState();
+    const g = sSleep.goals[0];
+    const d0 = g.domains[0];
+    const mkBlk = (id, endAt, rating) => ({ id, kind: 'focus', state: 'inscribed', goalId: g.id, domainId: d0.id, plannedMin: 25, startAt: endAt - 1500000, endAt, actualMin: 25, posture: 'seated', source: 'timer', rating });
+    const ts17 = new Date(2026, 11, 17, 15, 0).getTime();
+    const ts9 = new Date(2026, 11, 18, 9, 15).getTime();
+    const ts9b = new Date(2026, 11, 19, 9, 30).getTime();
+    sSleep.days['2026-12-17'] = EP.sanitizeDay({ napFree: false, blocks: [mkBlk('b17a', ts17, 2)] });
+    sSleep.days['2026-12-18'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b18a', ts9, 5), mkBlk('b18b', ts9 + 1800000, null), mkBlk('b18c', ts9 + 3600000, null)] });
+    sSleep.days['2026-12-19'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b19a', ts9b, 5), mkBlk('b19b', ts9b + 1800000, null), mkBlk('b19c', ts9b + 3600000, null)] });
+    const insSleepOn = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
+    assert.ok(insSleepOn.synthesis.text.includes('nap-free days average'));
+    sSleep.railModules = { posture: true, cues: true, sleep: false };
+    const insSleepOff = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
+    assert.equal(insSleepOff.synthesis.text.includes('nap-free'), false);
+    assert.ok(insSleepOff.synthesis.text.includes('sharpest focus around'));
+
+    // 2) Settings disables Auto/Open/Collapsed & hides #settings-cues-body when cues/all modules are off
+    const sMod = EP.createDefaultState();
+    sMod.railState = 'open';
+    sMod.railModules = { posture: false, cues: false, sleep: false };
+    EP.setState(sMod);
+    EP.openSettingsModal('prefs');
+    assert.equal(getMockEl('btn-rail-auto').disabled, true);
+    assert.equal(getMockEl('btn-rail-open').disabled, true);
+    assert.equal(getMockEl('btn-rail-collapsed').disabled, true);
+    assert.ok(getMockEl('settings-rail-note').textContent.includes('All optional modules are off'));
+    assert.equal(getMockEl('settings-cues-body').hidden, true);
+    assert.equal(getMockEl('btn-toggle-settings-cues').disabled, true);
+    assert.equal(getMockEl('settings-cues-hidden-note').hidden, false);
+    EP.setRailModule('cues', true);
+    assert.equal(getMockEl('btn-rail-auto').disabled, false);
+    assert.equal(getMockEl('btn-toggle-settings-cues').disabled, false);
+    assert.equal(getMockEl('settings-cues-hidden-note').hidden, true);
+    assert.equal(getMockEl('settings-cues-body').hidden, true); // collapsed by default until expanded
+    EP.settingsUi.cuesOpen = true;
+    EP.renderSettingsModal();
+    assert.equal(getMockEl('settings-cues-body').hidden, false);
+    EP.closeModal('settings-modal');
+
+    // 3) Warning-only #storage-pill runtime lifecycle: fallback (warn=true) -> healthy IDB (warn=false) -> readonly newer DB (warn=true)
+    lsStore.delete('ekagrapatta.v3.journal');
+    lsStore.delete('ekagrapatta.v3.notes.wal');
+    delete ctx.indexedDB;
+    await EP.storage.hydrate();
+    assert.equal(EP.storage.getMode(), 'fallback');
+    assert.equal(getMockEl('storage-pill').hidden, false);
+    assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
+    assert.ok(getMockEl('settings-storage-status').textContent.includes('Emergency Journal Only'));
+
+    const makeMockIdb = (metaRec, goalsRec = []) => {
+      let connRef = null;
+      const api = {
+        open() {
+          const req = {};
+          const conn = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore() { return { createIndex() {} }; },
+            close() {},
+            transaction() {
+              const tx = {};
+              const mkStore = (name) => ({
+                get() { return { result: name === 'meta' ? metaRec : null }; },
+                getAll() { return { result: name === 'goals' ? goalsRec : [] }; },
+                put() {},
+                clear() {}
+              });
+              tx.objectStore = mkStore;
+              setImmediate(() => { if (tx.oncomplete) tx.oncomplete(); });
+              return tx;
+            }
+          };
+          connRef = conn;
+          setImmediate(() => {
+            req.result = conn;
+            if (req.onsuccess) req.onsuccess();
+          });
+          return req;
+        }
+      };
+      return { api, closeConn: () => { if (connRef && connRef.onversionchange) connRef.onversionchange(); } };
+    };
+
+    const healthyBase = EP.createDefaultState();
+    const healthyMock = makeMockIdb(EP.extractMeta(healthyBase), healthyBase.goals);
+    ctx.indexedDB = healthyMock.api;
+    await EP.storage.hydrate();
+    assert.equal(EP.storage.getMode(), 'idb');
+    assert.equal(getMockEl('storage-pill').hidden, true);
+    assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), false);
+    assert.ok(getMockEl('settings-storage-status').textContent.includes('IndexedDB'));
+    healthyMock.closeConn();
+
+    const newerMock = makeMockIdb({ version: EP.SCHEMA_VERSION + 1 }, healthyBase.goals);
+    ctx.indexedDB = newerMock.api;
+    await EP.storage.hydrate();
+    assert.equal(EP.storage.getMode(), 'readonly');
+    assert.equal(getMockEl('storage-pill').hidden, false);
+    assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
+    assert.ok(getMockEl('settings-storage-status').textContent.includes('Read-Only'));
+    newerMock.closeConn();
+
+    // Restore clean environment
+    delete ctx.indexedDB;
+    await EP.storage.hydrate();
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+}

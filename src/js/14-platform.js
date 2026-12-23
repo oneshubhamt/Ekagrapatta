@@ -70,7 +70,7 @@ function readLaunchParams(searchStr = window.location?.search || '') {
   const params = new URLSearchParams(searchStr);
   const rawView = params.get('view');
   const rawAction = params.get('action');
-  const view = (rawView === 'insights' || rawView === 'focus') ? rawView : null;
+  const view = (rawView === 'plan' || rawView === 'insights' || rawView === 'focus') ? rawView : null;
   const action = rawAction === 'notes' ? 'notes' : null;
   if (!view && !action) return null;
   if (window.history?.replaceState && window.location?.protocol !== 'file:') {
@@ -86,8 +86,8 @@ function applyLaunchParams(launch) {
   const parsed = typeof launch === 'string' ? readLaunchParams(launch) : launch;
   if (!parsed || (!parsed.view && !parsed.action)) return false;
   let handled = false;
-  if (parsed.view === 'insights' || parsed.view === 'focus') {
-    if (parsed.view !== viewUi.activeView) setWorkspaceView(parsed.view);
+  if (parsed.view === 'plan' || parsed.view === 'insights' || parsed.view === 'focus') {
+    if (parsed.view !== shellUi.activeView) setWorkspaceView(parsed.view);
     handled = true;
   }
   if (parsed.action === 'notes' && !getOpenModal()) {

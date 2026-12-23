@@ -7,6 +7,7 @@ renderAll();
 initPwa();
 startCalendarGuard();
 storage.hydrate().then(async () => {
+  checkMidnightRollover();
   if (!isTimerRunning() && isTimerIdle() && !isRecoveryMode()) {
     syncIdleTimerFromState(false);
     if (!(await restoreLiveTimerIfUnowned())) syncTimerClock();

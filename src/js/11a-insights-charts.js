@@ -1,5 +1,5 @@
 /* =========================================================================
- * 5C. LONG-TERM INSIGHTS & INLINE SVG CHART RENDERERS
+ * 5C-1. INSIGHTS SVG CHART PRIMITIVES & VISUAL FORMATTERS
  * ========================================================================= */
 function appendYGrid(svg, ticks, yOf, padL, xEnd, fmt) {
   const seen = new Set();
@@ -26,17 +26,30 @@ function formatHeatDaySummary(d) {
   const napText = !showSleep ? '' : ` · ${d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken)}`;
   const recText = d.recoveryWins > 0 ? getVoiceCopy(state.voice).insHeatRec(d.recoveryWins) : '';
   const rateText = d.avgRating !== null ? ` · Focus ${d.avgRating}/5` : '';
-  const floorText = d.floorMet ? 'Floor met' : (d.blocks > 0 ? 'In progress' : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
-  return `${formatDateNice(d.key, true)} · ${d.blocks}/${d.floor} blocks (${formatDurationCompact(d.minutes)}) · ${floorText}${napText}${recText}${rateText}`;
+  if (d.isRestDay) {
+    const bonusBit = d.minutes > 0 ? ` (${formatDurationCompact(d.minutes)})` : '';
+    return `${formatDateNice(d.key, true)} · Rest Day${bonusBit}${napText}${recText}${rateText}`;
+  }
+  const u = d.floorUnit === 'minutes' ? 'minutes' : 'blocks';
+  const doneVal = Number.isFinite(d.done) ? d.done : (u === 'minutes' ? d.minutes : d.blocks);
+  const floorText = d.floorMet ? 'Floor met' : (doneVal > 0 ? 'In progress' : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
+  const progressBit = u === 'minutes'
+    ? `${formatFloorRatio(doneVal, d.floor, 'minutes')} floor`
+    : `${d.blocks}/${d.floor} blocks (${formatDurationCompact(d.minutes)})`;
+  return `${formatDateNice(d.key, true)} · ${progressBit} · ${floorText}${napText}${recText}${rateText}`;
 }
 
 function formatBaselineDaySummary(d) {
-  const st = d.floorMet ? 'Floor met' : (d.blocks > 0 ? getVoiceCopy(state.voice).insBaselineBelow : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
-  return `${formatDateNice(d.key, true)} · ${formatDurationCompact(d.minutes)} · ${d.blocks}/${d.floor} blocks (${st})`;
+  if (d.isRestDay) return `${formatDateNice(d.key, true)} · Rest Day${d.minutes > 0 ? ` (${formatDurationCompact(d.minutes)})` : ''}`;
+  const u = d.floorUnit === 'minutes' ? 'minutes' : 'blocks';
+  const doneVal = Number.isFinite(d.done) ? d.done : (u === 'minutes' ? d.minutes : d.blocks);
+  const st = d.floorMet ? 'Floor met' : (doneVal > 0 ? getVoiceCopy(state.voice).insBaselineBelow : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
+  const targetBit = u === 'minutes' ? `${formatFloorRatio(doneVal, d.floor, 'minutes')} floor` : `${d.blocks}/${d.floor} blocks`;
+  return `${formatDateNice(d.key, true)} · ${formatDurationCompact(d.minutes)} · ${targetBit} (${st})`;
 }
 
 const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} ${getVoiceCopy(state.voice).insRhyReadoutRec} (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
-const formatWeekdayReadout = (w) => `${w.name} · avg ${formatDurationCompact(w.avgMinutes)} (${w.avgBlocks} blk/d) · floor ${w.configuredFloor} · ${w.days}d logged`;
+const formatWeekdayReadout = (w) => `${w.name} · avg ${formatDurationCompact(w.avgMinutes)}/d${w.configuredUnit === 'minutes' ? '' : ` (${w.avgBlocks} blk/d)`} · floor ${formatFloorTargetLabel(w.configuredFloor, w.configuredUnit)} · ${w.days}d logged`;
 
 let lastHeatmapMap = new Map();
 let lastBaselineMap = new Map();
@@ -46,118 +59,6 @@ let lastRecentReviews = [];
 let defaultBaselineReadout = '';
 let defaultRhythmReadout = '';
 
-function renderDayInspector(selectedKey) {
-  const isRef = viewUi.inspTab === 'reflections';
-  setActiveTab('ins-insp-tab-day', !isRef, 'aria-pressed');
-  setActiveTab('ins-insp-tab-ref', isRef, 'aria-pressed');
-
-  const body = byId('ins-inspector-body');
-  const titleEl = byId('ins-inspector-title');
-
-  if (isRef) {
-    titleEl.textContent = `Recent Reflections (${lastRecentReviews.length})`;
-    if (lastRecentReviews.length === 0) {
-      body.replaceChildren(
-        el('div', { className: 'ins-empty' }, 'No 1-line Day Reviews written yet. Add one at the bottom of Today\'s Session Log in Focus.')
-      );
-      return;
-    }
-    body.replaceChildren(...lastRecentReviews.map((r) =>
-      el('button', {
-        type: 'button',
-        className: 'ref-row col',
-        dataset: { inspJumpKey: r.key },
-        title: `Inspect ${formatDateNice(r.key, true)}`
-      },
-        el('div', { className: 'between' },
-          el('span', { className: 'mono txt-xs fw-600' }, formatDateNice(r.key, true)),
-          el('span', { className: 'mono txt-xs ' + (r.floorMet ? 'txt-sage fw-600' : 'muted') },
-            `${r.blocks}/${r.floor}b · ${formatDurationCompact(r.minutes)}${r.avgRating !== null ? ` · ${r.avgRating}/5` : ''}`)
-        ),
-        el('span', { className: 'ref-text' }, r.review)
-      )
-    ));
-    return;
-  }
-
-  const key = (selectedKey && (lastHeatmapMap.has(selectedKey) || Boolean(state.days[selectedKey]))) ? selectedKey : activeDateKey;
-  const rec = state.days[key] || null;
-  const fallbackFloor = getDayFloor(state, key, rec);
-  const fallbackBlocks = rec ? (rec.blocks || 0) : 0;
-  const sessions = Array.isArray(rec?.sessions) ? rec.sessions : [];
-  const d = lastHeatmapMap.get(key) || {
-    key, blocks: fallbackBlocks, floor: fallbackFloor, minutes: rec ? (rec.focusMinutes || 0) : 0,
-    floorMet: Boolean(rec && fallbackFloor > 0 && fallbackBlocks >= fallbackFloor),
-    napFree: rec ? rec.napFree !== false : null,
-    recoveryWins: rec ? (rec.recoveryWins || 0) : 0,
-    avgRating: avgSessionRating(sessions),
-    review: rec ? (rec.review || '') : ''
-  };
-  titleEl.textContent = formatDateNice(d.key, true);
-  const napBadge = (!getRailModules(state).sleep || d.napFree === null) ? null : el('span', { className: 'tag-pill' + (d.napFree ? ' tag-domain' : '') }, d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken);
-
-  const metaRow = el('div', { className: 'row-wrap gap-xs insp-head-meta' },
-    el('span', { className: 'count-pill' + (d.floorMet ? ' count-pill-sage' : '') }, `${d.blocks}/${d.floor} floor`),
-    el('span', { className: 'mono fw-600' }, formatDurationCompact(d.minutes)),
-    d.avgRating !== null && el('span', { className: 'tag-pill tag-domain' }, `Focus ${d.avgRating}/5`),
-    napBadge
-  );
-
-  const parts = [metaRow];
-  if (d.review) {
-    parts.push(el('p', { className: 'insp-review' }, `“${d.review}”`));
-  }
-  if (sessions.length === 0) {
-    parts.push(el('div', { className: 'ins-empty' }, 'No focus sessions recorded on this day.'));
-  } else {
-    parts.push(el('div', { className: 'insp-sess-list col' }, ...sessions.map((s) => {
-      const labels = resolveSessionLabels(s);
-      const dName = labels.domainName;
-      const gName = labels.goalName;
-      const isTrack = labels.liveGoal?.kind === 'track';
-      const title = s.intent || dName;
-      return el('div', { className: 'insp-sess-row between' },
-        el('div', { className: 'min-w-0 flex-1' },
-          el('div', { className: 'log-task', title }, title),
-          el('div', { className: 'row-wrap gap-xs txt-xs muted' },
-            s.time && el('span', { className: 'mono' }, s.time),
-            s.time && el('span', null, '·'),
-            el('span', { className: (isTrack ? 'txt-track' : 'txt-sage') + ' fw-600' }, gName),
-            s.intent && el('span', null, `· ${dName}`),
-            s.isManual && el('span', { className: 'tag-pill tag-manual' }, 'Manual'),
-            s.isPartial && el('span', { className: 'tag-pill tag-partial' }, 'Partial'),
-            s.isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.voice).recPill)
-          )
-        ),
-        el('div', { className: 'row gap-xs' },
-          isValidRating(s.rating) && el('span', { className: 'tag-pill tag-domain' }, `${s.rating}/5`),
-          el('span', { className: 'mono fw-600' }, `${s.minutes}m`)
-        )
-      );
-    })));
-  }
-  body.replaceChildren(...parts);
-}
-
-function updateHeatmapSelection(key) {
-  const d = lastHeatmapMap.get(key);
-  if (!d) return;
-  byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
-  const wrap = byId('ins-heatmap-wrap');
-  wrap.querySelectorAll('.heat-selected').forEach((n) => {
-    n.classList.remove('heat-selected');
-    n.setAttribute('aria-pressed', 'false');
-  });
-  const cells = Array.from(wrap.querySelectorAll('[data-heat-key]'));
-  const selIdx = cells.findIndex((n) => n.dataset.heatKey === key);
-  if (selIdx >= 0) {
-    const selCell = cells[selIdx];
-    selCell.classList.add('heat-selected');
-    selCell.setAttribute('aria-pressed', 'true');
-    setRovingFocus(cells, selIdx, false);
-  }
-  renderDayInspector(key);
-}
 
 function renderHeatmapSvg(data) {
   const wrap = byId('ins-heatmap-wrap');
@@ -167,8 +68,8 @@ function renderHeatmapSvg(data) {
   const hadSvg = wrap.childElementCount > 0;
   lastHeatmapMap = new Map(days.map((d) => [d.key, d]));
   lastRecentReviews = data.recentReviews;
-  if (viewUi.selectedHeatKey && !lastHeatmapMap.has(viewUi.selectedHeatKey)) {
-    viewUi.selectedHeatKey = null;
+  if (insightsUi.selectedHeatKey && !lastHeatmapMap.has(insightsUi.selectedHeatKey)) {
+    insightsUi.selectedHeatKey = null;
   }
 
   const cell = 14;
@@ -200,8 +101,8 @@ function renderHeatmapSvg(data) {
     }, lbl));
   }
 
-  const focusHeatKey = (viewUi.selectedHeatKey && lastHeatmapMap.has(viewUi.selectedHeatKey))
-    ? viewUi.selectedHeatKey
+  const focusHeatKey = (insightsUi.selectedHeatKey && lastHeatmapMap.has(insightsUi.selectedHeatKey))
+    ? insightsUi.selectedHeatKey
     : days[days.length - 1].key;
 
   // Month labels: only mark a month as labeled once rendered (prevents dropping adjacent months like Oct)
@@ -218,7 +119,7 @@ function renderHeatmapSvg(data) {
       lastLabelCol = col;
     }
 
-    const isSelected = viewUi.selectedHeatKey === d.key;
+    const isSelected = insightsUi.selectedHeatKey === d.key;
     const summary = formatHeatDaySummary(d);
     const cls = `heat-cell heat-l${d.level}${d.isToday ? ' heat-today' : ''}${isSelected ? ' heat-selected' : ''}`;
     const rect = svgEl('rect', {
@@ -240,9 +141,10 @@ function renderHeatmapSvg(data) {
 
   wrap.replaceChildren(svg);
   wrap.scrollLeft = hadSvg ? prevScroll : wrap.scrollWidth;
-  const picked = (viewUi.selectedHeatKey && lastHeatmapMap.get(viewUi.selectedHeatKey)) || days[days.length - 1];
+  const picked = (insightsUi.selectedHeatKey && lastHeatmapMap.get(insightsUi.selectedHeatKey)) || days[days.length - 1];
   readout.textContent = formatHeatDaySummary(picked);
-  renderDayInspector(picked.key);
+  byId('btn-ins-open-plan').dataset.openPlanDate = picked.key;
+  renderRecentReflections();
 }
 
 function renderKpiVisuals(data) {
@@ -283,7 +185,7 @@ function renderKpiVisuals(data) {
   byId('ins-kpi-dots').replaceChildren(...sparkDays.map((d) =>
     el('span', {
       className: 'kpi-dot' + (d.floorMet ? ' is-met' : ((d.blocks > 0 || d.minutes > 0) ? ' is-partial' : '')),
-      title: `${formatDateNice(d.key, true)}: ${d.blocks}/${d.floor} blocks${d.blocks === 0 && d.minutes > 0 ? ` (${formatDurationCompact(d.minutes)} partial)` : ''}`
+      title: d.isRestDay ? `${formatDateNice(d.key, true)}: Rest Day` : `${formatDateNice(d.key, true)}: ${formatFloorRatio(d.done, d.floor, d.floorUnit)} ${d.floorUnit === 'minutes' ? 'floor' : 'blocks'}${d.blocks === 0 && d.minutes > 0 && d.floorUnit !== 'minutes' ? ` (${formatDurationCompact(d.minutes)} partial)` : ''}`
     })
   ));
 }
@@ -293,7 +195,10 @@ function renderTimeOfDaySvg(data) {
   const peakPill = byId('ins-peak-pill');
   const callout = byId('ins-tod-callout');
   const readout = byId('ins-tod-readout');
-  const buckets = data.hourBuckets;
+  const startBucket = Math.floor(sanitizeDayCutoff(state.dayCutoffMin) / 120) % 12;
+  const buckets = startBucket > 0
+    ? [...data.hourBuckets.slice(startBucket), ...data.hourBuckets.slice(0, startBucket)]
+    : data.hourBuckets;
   lastHourMap = new Map(buckets.map((b) => [String(b.idx), b]));
   const maxTotal = buckets.reduce((m, b) => Math.max(m, b.focus + b.recovery), 0);
 
@@ -372,7 +277,7 @@ function renderTimeOfDaySvg(data) {
   readout.hidden = false;
   const defBucket = peakFocus || peakRecovery;
   defaultRhythmReadout = formatHourBucketReadout(defBucket);
-  const pinnedH = viewUi.pinnedRhythmKey ? lastHourMap.get(viewUi.pinnedRhythmKey) : null;
+  const pinnedH = insightsUi.pinnedRhythmKey ? lastHourMap.get(insightsUi.pinnedRhythmKey) : null;
   readout.textContent = pinnedH ? formatHourBucketReadout(pinnedH) : defaultRhythmReadout;
   const todBars = Array.from(svg.querySelectorAll('[data-tod-idx]'));
   const activeTodKey = pinnedH ? String(pinnedH.idx) : String(defBucket.idx);
@@ -440,7 +345,7 @@ function renderWeekdayRhythmSvg(data) {
       const h = Math.max(3, (w.avgMinutes / yMax) * plotH);
       const y = Math.max(padT, padT + plotH - h);
       const cls = (w.avgMinutes >= overallAvg ? 'svg-bar-focus' : 'svg-bar-partial') + ' svg-hit';
-      const wdLbl = `${w.name}: avg ${formatDurationCompact(w.avgMinutes)}/d · ${w.avgBlocks} blk/d (floor ${w.configuredFloor})`;
+      const wdLbl = `${w.name}: avg ${formatDurationCompact(w.avgMinutes)}/d${w.configuredUnit === 'minutes' ? '' : ` · ${w.avgBlocks} blk/d`} (floor ${formatFloorTargetLabel(w.configuredFloor, w.configuredUnit)})`;
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: y.toFixed(1), width: barW, height: Math.min(plotH, h).toFixed(1),
         rx: 3, role: 'button', tabindex: '-1', 'aria-label': wdLbl,
@@ -449,7 +354,7 @@ function renderWeekdayRhythmSvg(data) {
     }
     if (w.isCustomFloor) {
       svg.append(svgEl('circle', { cx: (x + barW / 2).toFixed(1), cy: (padT + 4).toFixed(1), r: 3.2, class: 'svg-tpl-dot' },
-        svgEl('title', null, `Custom ${w.name} floor template: ${w.configuredFloor} blocks`)));
+        svgEl('title', null, `${w.name} schedule: ${DAY_MODE_META[w.scheduledMode || 'standard'].label} (${formatFloorTargetLabel(w.configuredFloor, w.configuredUnit)})`)));
     }
     appendXLabel(svg, x + barW / 2, height, w.name);
   });
@@ -458,7 +363,7 @@ function renderWeekdayRhythmSvg(data) {
   peakPill.textContent = bestWd ? `Best ${bestWd.name}` : 'No data';
   readout.hidden = false;
   defaultRhythmReadout = formatWeekdayReadout(bestWd);
-  const pinnedW = viewUi.pinnedRhythmKey ? lastWeekdayMap.get(viewUi.pinnedRhythmKey) : null;
+  const pinnedW = insightsUi.pinnedRhythmKey ? lastWeekdayMap.get(insightsUi.pinnedRhythmKey) : null;
   readout.textContent = pinnedW ? formatWeekdayReadout(pinnedW) : defaultRhythmReadout;
   const wdBars = Array.from(svg.querySelectorAll('[data-wd-key]'));
   const activeWdKey = pinnedW ? pinnedW.key : bestWd.key;
@@ -468,25 +373,13 @@ function renderWeekdayRhythmSvg(data) {
   callout.hidden = !bestWd;
   if (bestWd && dipWd && bestWd.key !== dipWd.key && activeWds.length >= 2) {
     callout.className = 'ins-callout is-sage';
-    callout.textContent = `Strongest on ${bestWd.name} (${formatDurationCompact(bestWd.avgMinutes)}/d) and lightest on ${dipWd.name} (${formatDurationCompact(dipWd.avgMinutes)}/d) — adjust By Day floor templates in Focus if needed.`;
+    callout.textContent = `Strongest on ${bestWd.name} (${formatDurationCompact(bestWd.avgMinutes)}/d) and lightest on ${dipWd.name} (${formatDurationCompact(dipWd.avgMinutes)}/d) — tune your Weekly Rhythm in Settings if needed.`;
   } else if (bestWd) {
     callout.className = 'ins-callout';
-    callout.textContent = `${bestWd.name} averages ${formatDurationCompact(bestWd.avgMinutes)} (${bestWd.avgBlocks} blk/d). Log more weekdays to see your full Mon–Sun curve.`;
+    callout.textContent = `${bestWd.name} averages ${formatDurationCompact(bestWd.avgMinutes)}/d${bestWd.configuredUnit === 'minutes' ? '' : ` (${bestWd.avgBlocks} blk/d)`}. Log more weekdays to see your full Mon–Sun curve.`;
   }
 }
 
-function renderRhythmCard(data) {
-  const isWeek = viewUi.rhythmTab === 'weekday';
-  setActiveTab('ins-rhy-hour', !isWeek, 'aria-pressed');
-  setActiveTab('ins-rhy-week', isWeek, 'aria-pressed');
-  byId('ins-rhy-legend-hour').hidden = isWeek;
-  byId('ins-rhy-legend-week').hidden = !isWeek;
-  byId('ins-rhy-sub').textContent = isWeek
-    ? 'Average daily minutes by weekday — tune your By Day floor templates from real data.'
-    : getVoiceCopy(state.voice).insRhyHourSub;
-  if (isWeek) renderWeekdayRhythmSvg(data);
-  else renderTimeOfDaySvg(data);
-}
 
 function formatSignedDelta(mins) {
   if (mins === 0) return 'Same as prior 7d';
@@ -498,12 +391,16 @@ function renderWeeklyBaseline(data) {
   const { thisWeek, prevWeek, deltaMinutes, deltaFloors } = weeklyRecap;
   lastBaselineMap = new Map(last14Days.map((d) => [d.key, d]));
 
+  const wkTarget = Math.max(0, 7 - (thisWeek.restDays || 0));
+  const wkStrong = wkTarget > 0 && thisWeek.floorsMet >= Math.min(5, wkTarget);
   const pill = byId('ins-week-pill');
   const deltaShort = prevWeek.minutes > 0
     ? ` · ${deltaMinutes >= 0 ? '+' : '−'}${formatDurationCompact(Math.abs(deltaMinutes))}`
     : '';
-  pill.textContent = `${thisWeek.floorsMet}/7 floors${deltaShort}`;
-  pill.className = 'count-pill' + (thisWeek.floorsMet >= 5 ? ' count-pill-sage' : '');
+  pill.textContent = wkTarget === 0
+    ? `Rest week${deltaShort}`
+    : `${thisWeek.floorsMet}/${wkTarget} floors${deltaShort}`;
+  pill.className = 'count-pill' + (wkStrong ? ' count-pill-sage' : '');
 
   const floorSub = prevWeek.activeDays > 0
     ? (deltaFloors === 0 ? 'Even vs prior 7d' : `${deltaFloors > 0 ? '+' : ''}${deltaFloors} vs prior 7d`)
@@ -522,9 +419,9 @@ function renderWeeklyBaseline(data) {
       el('span', { className: 'corr-box-v' }, formatDurationCompact(thisWeek.minutes)),
       el('span', { className: 'corr-box-s' }, prevWeek.minutes > 0 ? formatSignedDelta(deltaMinutes) : (thisWeek.blocks === 0 && thisWeek.minutes > 0 ? 'Partial focus' : `${thisWeek.blocks} ${thisWeek.blocks === 1 ? 'block' : 'blocks'}`))
     ),
-    el('div', { className: 'recap-box col' + (thisWeek.floorsMet >= 5 ? ' is-sage' : '') },
+    el('div', { className: 'recap-box col' + (wkStrong ? ' is-sage' : '') },
       el('span', { className: 'corr-box-k' }, '7d Floors'),
-      el('span', { className: 'corr-box-v' }, `${thisWeek.floorsMet}/7`),
+      el('span', { className: 'corr-box-v' }, wkTarget === 0 ? 'Rest' : `${thisWeek.floorsMet}/${wkTarget}`),
       el('span', { className: 'corr-box-s' }, floorSub)
     ),
     el('div', { className: 'recap-box col' },
@@ -610,7 +507,7 @@ function renderWeeklyBaseline(data) {
   wrap.replaceChildren(svg);
   readout.hidden = false;
   defaultBaselineReadout = formatBaselineDaySummary(last14Days[last14Days.length - 1]);
-  const pinnedB = viewUi.pinnedBaseKey ? lastBaselineMap.get(viewUi.pinnedBaseKey) : null;
+  const pinnedB = insightsUi.pinnedBaseKey ? lastBaselineMap.get(insightsUi.pinnedBaseKey) : null;
   readout.textContent = pinnedB ? formatBaselineDaySummary(pinnedB) : defaultBaselineReadout;
   const baseBars = Array.from(svg.querySelectorAll('[data-base-key]'));
   const baseIdx = pinnedB ? baseBars.findIndex((n) => n.dataset.baseKey === pinnedB.key) : baseBars.length - 1;
@@ -652,8 +549,8 @@ function renderFocusQuality(data) {
       el('div', { className: 'ins-empty ins-empty-fill' },
         el('div', { className: 'ins-empty-title' }, 'No session quality ratings yet'),
         el('div', { className: 'ins-empty-sub' }, getRailModules(state).posture
-          ? "Rate any block 1–5 in Active Rest or Today's Session Log to unlock posture, domain, and best-hour focus quality patterns."
-          : "Rate any block 1–5 in Active Rest or Today's Session Log to unlock domain and best-hour focus quality patterns."),
+          ? "Rate any block 1–5 in Active Rest or Today's Dayline to unlock posture, domain, and best-hour focus quality patterns."
+          : "Rate any block 1–5 in Active Rest or Today's Dayline to unlock domain and best-hour focus quality patterns."),
         el('div', { className: 'qual-ghost col', 'aria-hidden': 'true' },
           ...ghostLabels.map((lbl, i) => {
             const bar = el('div', { className: 'qual-ghost-bar' });
@@ -774,33 +671,56 @@ function buildCorrCard(title, left, right, note, extra = null) {
 function renderCorrelations(data) {
   byId('ins-corr-pill').textContent = `${data.engagedDays} active ${data.engagedDays === 1 ? 'day' : 'days'}`;
   const { napFree, napTaken, highFric, lowFric } = data.correlations;
-  const fmtAvg = (st) => st.days > 0 ? (st.blocks / st.days).toFixed(1) : '—';
-  const fmtUnit = (st) => st.days > 0 ? 'blk/d' : '';
-  const fmtSub = (st, emptyLbl) => st.days > 0 ? `${formatDurationCompact(st.minutes / st.days)}/d · ${st.days}d` : emptyLbl;
+  const isMinUnit = sanitizeFloorUnit(state.floorUnit) === 'minutes';
+  const fmtAvg = (st) => st.days > 0
+    ? (isMinUnit ? formatDurationCompact(st.minutes / st.days) : (st.blocks / st.days).toFixed(1))
+    : '—';
+  const fmtUnit = (st) => st.days > 0 ? (isMinUnit ? '/d' : 'blk/d') : '';
+  const fmtSub = (st, emptyLbl) => st.days > 0
+    ? (isMinUnit ? `${(st.blocks / st.days).toFixed(1)} blk/d · ${st.days}d` : `${formatDurationCompact(st.minutes / st.days)}/d · ${st.days}d`)
+    : emptyLbl;
 
   const vc = getVoiceCopy(state.voice);
   const ruleTotal = getFrictionRules(state).length;
   const highMin = getHighFrictionMin(state);
   let napNote = vc.insCorrNapEmpty;
   if (napFree.days > 0 && napTaken.days > 0) {
-    const diff = (napFree.blocks / napFree.days) - (napTaken.blocks / napTaken.days);
-    napNote = diff >= 0.2
-      ? `Nap-free days average +${diff.toFixed(1)} more blocks/day than nap days.`
-      : (diff <= -0.2
-          ? vc.insCorrNapHigher(Math.abs(diff).toFixed(1))
-          : 'Output is similar across nap-free and nap days so far.');
+    if (isMinUnit) {
+      const diffMin = Math.round((napFree.minutes / napFree.days) - (napTaken.minutes / napTaken.days));
+      napNote = diffMin >= 10
+        ? `Nap-free days average +${formatDurationCompact(diffMin)}/day more focus than nap days.`
+        : (diffMin <= -10
+            ? `Nap days averaged +${formatDurationCompact(Math.abs(diffMin))}/day more focus in this window.`
+            : 'Output is similar across nap-free and nap days so far.');
+    } else {
+      const diff = (napFree.blocks / napFree.days) - (napTaken.blocks / napTaken.days);
+      napNote = diff >= 0.2
+        ? `Nap-free days average +${diff.toFixed(1)} more blocks/day than nap days.`
+        : (diff <= -0.2
+            ? vc.insCorrNapHigher(Math.abs(diff).toFixed(1))
+            : 'Output is similar across nap-free and nap days so far.');
+    }
   } else if (napFree.days > 0) {
     napNote = `100% nap-free across ${napFree.days} active ${napFree.days === 1 ? 'day' : 'days'} in this window.`;
   }
 
   let fricNote = vc.insCorrCuesEmpty(highMin, ruleTotal);
   if (highFric.days > 0 && lowFric.days > 0) {
-    const diff = (highFric.blocks / highFric.days) - (lowFric.blocks / lowFric.days);
-    fricNote = diff >= 0.2
-      ? vc.insCorrCuesPos(highMin, ruleTotal, diff.toFixed(1))
-      : (diff <= -0.2
-          ? vc.insCorrCuesNeg(Math.abs(diff).toFixed(1))
-          : vc.insCorrCuesEven);
+    if (isMinUnit) {
+      const diffMin = Math.round((highFric.minutes / highFric.days) - (lowFric.minutes / lowFric.days));
+      fricNote = diffMin >= 10
+        ? `Days with ≥${highMin}/${ruleTotal} workspace cues average +${formatDurationCompact(diffMin)}/day more focus.`
+        : (diffMin <= -10
+            ? `Lower-cue days averaged +${formatDurationCompact(Math.abs(diffMin))}/day more focus in this window.`
+            : vc.insCorrCuesEven);
+    } else {
+      const diff = (highFric.blocks / highFric.days) - (lowFric.blocks / lowFric.days);
+      fricNote = diff >= 0.2
+        ? vc.insCorrCuesPos(highMin, ruleTotal, diff.toFixed(1))
+        : (diff <= -0.2
+            ? vc.insCorrCuesNeg(Math.abs(diff).toFixed(1))
+            : vc.insCorrCuesEven);
+    }
   } else if (highFric.days > 0) {
     fricNote = vc.insCorrCuesAll(highFric.days, highMin, ruleTotal);
   }
@@ -846,184 +766,3 @@ function renderCorrelations(data) {
   grid.replaceChildren(...cards);
 }
 
-function renderInsightsView() {
-  if (viewUi.activeView !== 'insights') return;
-  const data = computeInsights(state, viewUi.range, activeDateKey, viewUi.heatSpan);
-
-  // Timeframe tabs & caption
-  byId('ins-range-tabs').querySelectorAll('[data-ins-range]').forEach((btn) => setActiveTab(btn, btn.dataset.insRange === viewUi.range, 'aria-pressed'));
-  const rangeLabel = viewUi.range === 'all'
-    ? `All recorded history (${formatDateNice(data.startKey, false)} – Today)`
-    : `Last ${data.spanDays} days (${formatDateNice(data.startKey, false)} – Today)`;
-  byId('ins-range-caption').textContent = rangeLabel;
-
-  // 0. 1-Line Period Synthesis
-  const syn = byId('ins-synthesis');
-  syn.textContent = data.synthesis.text;
-  syn.className = 'ins-synthesis' + (data.synthesis.tone === 'sage' ? ' is-sage' : (data.synthesis.tone === 'terra' ? ' is-terra' : ''));
-
-  // 1. Overview Stats + Micro-Visuals
-  byId('ins-stat-time').textContent = formatDurationCompact(data.totalMinutes);
-  byId('ins-stat-time-sub').textContent = data.engagedDays > 0
-    ? `Avg ${formatDurationCompact(data.totalMinutes / data.engagedDays)} / active day`
-    : 'Start your first block in Focus';
-  byId('ins-stat-blocks').textContent = String(data.totalBlocks);
-  const mixParts = [];
-  if (data.sourceMix.timer.count > 0) mixParts.push(`${data.sourceMix.timer.count} timed`);
-  if (data.sourceMix.manual.count > 0) mixParts.push(`${data.sourceMix.manual.count} manual`);
-  const vc = getVoiceCopy(state.voice);
-  if (data.sourceMix.recovery.count > 0) mixParts.push(`${data.sourceMix.recovery.count} ${vc.insKpiRecShort}`);
-  if (data.partialCount > 0) mixParts.push(`${data.partialCount} partial`);
-  byId('ins-stat-blocks-sub').textContent = mixParts.length > 0
-    ? mixParts.join(' · ') + (data.totalRecoveryWins > 0 ? vc.insKpiWinSuffix(data.totalRecoveryWins) : '')
-    : vc.insKpiWinEmpty(data.totalRecoveryWins);
-  byId('ins-stat-floor').textContent = data.floorHitPct !== null ? `${data.floorHitPct}%` : '—';
-  byId('ins-stat-floor-sub').textContent = `${data.floorMetDays}/${data.engagedDays} active ${data.engagedDays === 1 ? 'day' : 'days'}`;
-  byId('ins-stat-streak').textContent = `${data.currentStreak}d`;
-  byId('ins-stat-streak-sub').textContent = `Best floor streak: ${data.bestStreak}d`;
-  renderKpiVisuals(data);
-
-  // 1B. Weekly Floor/Minutes Recap + 14-Day Usual Baseline Band + Focus Quality Breakdown
-  renderWeeklyBaseline(data);
-  renderFocusQuality(data);
-
-  // 2A & 2B. Allocation Breakdown (Goal/Track + Focus Domain via shared bar builder)
-  const renderBars = (container, rows, denom, labelFn, toneFn, valFn) => {
-    container.replaceChildren(...rows.map((r) => {
-      const pct = Math.round((r.minutes / denom) * 100);
-      const lbl = labelFn(r);
-      const tone = toneFn(r);
-      const fill = el('div', { className: 'ins-bar-fill' + (tone ? ` ${tone}` : '') });
-      fill.style.width = `${Math.max(pct, r.minutes > 0 ? 3 : 0)}%`;
-      return el('div', { className: 'ins-bar-item col' },
-        el('div', { className: 'between' },
-          el('span', { className: 'ins-bar-label', title: lbl }, lbl),
-          el('span', { className: 'ins-bar-val' }, valFn(r, pct))
-        ),
-        el('div', { className: 'ins-bar-track', 'aria-hidden': 'true' }, fill)
-      );
-    }));
-  };
-
-  const goalBars = byId('ins-goal-bars');
-  const goalCallout = byId('ins-goal-callout');
-  byId('ins-goal-pill').textContent = `${data.goalAlloc.length} ${data.goalAlloc.length === 1 ? 'target' : 'targets'}`;
-  if (data.goalAlloc.length === 0) {
-    goalBars.replaceChildren(el('div', { className: 'ins-empty ins-empty-fill' }, 'No focus blocks logged in this timeframe yet.'));
-    goalCallout.hidden = true;
-  } else {
-    const denom = Math.max(1, data.sessionMinsTotal);
-    renderBars(
-      goalBars, data.goalAlloc, denom,
-      (g) => `${g.name}${g.id === data.activeGoal.id ? ' (Active)' : ''}`,
-      (g) => g.id !== data.activeGoal.id ? 'is-muted' : (g.kind === 'track' ? 'is-track' : ''),
-      (g, pct) => `${formatDurationCompact(g.minutes)} · ${g.blocks > 0 ? `${g.blocks}b` : 'partial'} (${pct}%)`
-    );
-    const activeRow = data.goalAlloc.find((g) => g.id === data.activeGoal.id);
-    const activePct = activeRow ? Math.round((activeRow.minutes / denom) * 100) : 0;
-    if (activePct < 55) {
-      goalCallout.hidden = false;
-      goalCallout.className = 'ins-callout is-terra';
-      goalCallout.textContent = activePct === 0
-        ? vc.insDriftZero(data.activeGoal.name, formatDurationCompact(data.sessionMinsTotal))
-        : vc.insDriftPart(data.activeGoal.name, activePct);
-    } else if (activeRow) {
-      goalCallout.hidden = false;
-      goalCallout.className = data.activeGoal.kind === 'track' ? 'ins-callout is-track' : 'ins-callout is-sage';
-      goalCallout.textContent = `${data.activeGoal.name} accounts for ${activePct}% of your logged focus time.`;
-    } else {
-      goalCallout.hidden = true;
-    }
-  }
-
-  const activeScope = viewUi.domainScope === 'active';
-  setActiveTab('ins-dom-scope-active', activeScope, 'aria-pressed');
-  setActiveTab('ins-dom-scope-all', !activeScope, 'aria-pressed');
-
-  const domList = activeScope ? data.domainAlloc.filter((d) => d.goalId === data.activeGoal.id) : data.domainAlloc;
-  const domBars = byId('ins-domain-bars');
-  const domCallout = byId('ins-domain-callout');
-  if (domList.length === 0) {
-    const hasOtherDomains = activeScope && data.domainAlloc.length > 0;
-    domBars.replaceChildren(
-      el('div', { className: 'ins-empty ins-empty-fill' },
-        el('div', null, activeScope
-          ? `No blocks logged for ${data.activeGoal.name} in this timeframe yet.`
-          : 'No domain sessions logged in this timeframe yet.'),
-        hasOtherDomains && el('button', {
-          type: 'button',
-          className: 'btn-sage-soft btn-xs ins-empty-cta',
-          dataset: { insSwitchAll: '1' }
-        }, `Show All Goals (${formatDurationCompact(data.sessionMinsTotal)} logged)`)
-      )
-    );
-    domCallout.hidden = true;
-  } else {
-    const denom = Math.max(1, domList.reduce((acc, d) => acc + d.minutes, 0));
-    renderBars(
-      domBars, domList.slice(0, 10), denom,
-      (d) => activeScope ? d.name : `${d.name} · ${d.goalName}`,
-      () => (activeScope && data.activeGoal.kind === 'track') ? 'is-track' : '',
-      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`
-    );
-    const topDom = domList[0];
-    const topPct = Math.round((topDom.minutes / denom) * 100);
-    const domListBlocks = domList.reduce((acc, d) => acc + d.blocks, 0);
-    if (activeScope && getActiveDomains(data.activeGoal).length >= 2 && topPct >= 65 && domListBlocks >= 4) {
-      domCallout.hidden = false;
-      domCallout.className = 'ins-callout is-terra';
-      domCallout.textContent = `${topDom.name} represents ${topPct}% of ${data.activeGoal.name} time — consider rotating other domains.`;
-    } else {
-      domCallout.hidden = true;
-    }
-  }
-
-  // 3. 30/90-Day Consistency Heatmap + Day Inspector
-  byId('ins-heat-title').textContent = `${data.heatSpan}-Day Consistency Heatmap`;
-  setActiveTab('ins-heat-30', data.heatSpan === 30, 'aria-pressed');
-  setActiveTab('ins-heat-90', data.heatSpan === 90, 'aria-pressed');
-  byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
-  renderHeatmapSvg(data);
-
-  // 4A. Focus Rhythm (By Hour | Mon-Sun)
-  renderRhythmCard(data);
-
-  // 4B. Domain Attention / Staleness Radar
-  byId('ins-stale-sub').textContent = vc.insRadarSub(data.activeGoal.name, STALE_THRESHOLD_DAYS);
-  const staleCount = data.staleness.filter((d) => d.isStale).length;
-  const unstartedCount = data.staleness.filter((d) => d.isUnstarted).length;
-  const stalePill = byId('ins-stale-pill');
-  if (staleCount > 0) {
-    stalePill.textContent = vc.insRadarWaiting(staleCount);
-    stalePill.className = 'count-pill count-pill-terra';
-  } else if (unstartedCount > 0) {
-    stalePill.textContent = `${unstartedCount} new`;
-    stalePill.className = 'count-pill';
-  } else {
-    stalePill.textContent = vc.insRadarAllOk;
-    stalePill.className = 'count-pill count-pill-sage';
-  }
-
-  byId('ins-stale-list').replaceChildren(...data.staleness.map((d) => {
-    const recency = d.isUnstarted
-      ? 'Not started yet'
-      : (d.daysAgo === 0 ? 'Focused today' : (d.daysAgo === 1 ? 'Yesterday' : `${d.daysAgo}d ago · ${formatDateNice(d.lastKey, false)}`));
-    return el('div', { className: 'stale-row between' + (d.isStale ? ' is-stale' : '') },
-      el('div', { className: 'min-w-0 flex-1' },
-        el('div', { className: 'row gap-xs' },
-          el('span', { className: 'stale-name', title: d.name }, d.name),
-          d.isUnstarted && el('span', { className: 'tag-pill tag-new' }, 'New')
-        ),
-        el('div', { className: 'stale-meta' }, getRailModules(state).posture ? `${recency} · ${d.defaultPosture === 'standing' ? 'Standing' : 'Seated'}` : recency)
-      ),
-      el('button', {
-        type: 'button',
-        className: d.isStale ? 'btn-terra-soft btn-xs' : 'btn-xs',
-        dataset: { insFocusDomain: d.id }
-      }, 'Focus')
-    );
-  }));
-
-  // 5. Habit-to-Output Correlations
-  renderCorrelations(data);
-}

@@ -13,6 +13,7 @@ const timer = {
   doneArmTimerId: null,
   startedDateKey: null,
   lastLoggedDayKey: null,
+  activeBlockId: null,
   intervalId: null,
   overrideFocusMin: null,
   selectedRestIdx: 0,
@@ -30,7 +31,7 @@ const isRecoveryMode = () => timer.mode === 'recovery';
 const stopInterval = () => { if (timer.intervalId !== null) { clearInterval(timer.intervalId); timer.intervalId = null; } };
 const hasElapsedSnapshot = (p) => Number.isFinite(p?.segmentStartedAt) && p.segmentStartedAt > 0
   && Number.isFinite(p?.accumulatedMs) && p.accumulatedMs >= 0;
-const getRestRatingDayKey = () => (timer.lastLoggedDayKey && state.days[timer.lastLoggedDayKey]?.sessions?.length > 0)
+const getRestRatingDayKey = () => (timer.lastLoggedDayKey && getInscribedFocusBlocks(state.days[timer.lastLoggedDayKey]).length > 0)
   ? timer.lastLoggedDayKey
   : activeDateKey;
 
@@ -49,6 +50,69 @@ function getTimerElapsedMs(now = Date.now()) {
 const getTimerElapsedSec = (now = Date.now()) => getTimerElapsedMs(now) / 1000;
 const getTimerRemainingSec = (now = Date.now()) => timer.targetSec - getTimerElapsedSec(now);
 
+function setTimerActiveBlock(blockId) {
+  timer.activeBlockId = (typeof blockId === 'string' && blockId) ? blockId : null;
+  if (isTimerRunning()) writeLiveTimer();
+}
+
+function stageTimerForBlock(blockId, plannedMin) {
+  if (!isTimerIdle() || isRecoveryMode()) return false;
+  timer.activeBlockId = (typeof blockId === 'string' && blockId) ? blockId : null;
+  timer.overrideFocusMin = clampInt(plannedMin, 1, 180, state.focusMin);
+  timer.phase = 'focus';
+  syncTimerClock();
+  return true;
+}
+
+function clearStagedPlannedBlock(goalId = null, domainId = null) {
+  if (!isTimerIdle() || isRecoveryMode()) return false;
+  if (!timer.activeBlockId && timer.overrideFocusMin === null) return false;
+  if (goalId && timer.activeBlockId) {
+    const blk = (state.days[activeDateKey]?.blocks || []).find((b) => b.id === timer.activeBlockId && b.state === 'anchored');
+    if (blk && blk.goalId === goalId && (!domainId || blk.domainId === domainId)) return false;
+  }
+  timer.activeBlockId = null;
+  timer.overrideFocusMin = null;
+  syncTimerClock();
+  return true;
+}
+
+function isBlockLiveActive(blockId) {
+  return Boolean(blockId && timer.activeBlockId === blockId && !isTimerIdle());
+}
+
+function getLiveFocusTimelineSegment(dateKey, now = Date.now()) {
+  if (timer.phase !== 'focus' || isTimerIdle()) return null;
+  const attrKey = parseIsoDate(timer.startedDateKey) ? timer.startedDateKey : activeDateKey;
+  if (attrKey !== dateKey) return null;
+  if (!parseIsoDate(dateKey)) return null;
+  const elapsedMs = getTimerElapsedMs(now);
+  const startTs = Math.max(0, now - elapsedMs);
+  const cut = sanitizeDayCutoff(state.dayCutoffMin);
+  const maxEnd = 1440 + cut;
+  const rawStart = timestampToLocalDayMin(startTs, dateKey, cut);
+  const rawEnd = timestampToLocalDayMin(now, dateKey, cut);
+  if (rawStart === null || rawEnd === null) return null;
+  const startMin = Math.max(0, Math.min(maxEnd - 2, rawStart));
+  const endMin = Math.max(startMin + 1, Math.min(maxEnd, rawEnd));
+  const goal = getActiveGoal();
+  const dom = getActiveDomain();
+  return {
+    blockId: timer.activeBlockId || null,
+    startMin,
+    endMin,
+    elapsedMin: Math.max(1, Math.round(elapsedMs / 60000)),
+    goalId: goal.id,
+    domainId: dom.id,
+    accentToken: sanitizeAccentToken(goal.accentToken, goal.kind),
+    intent: state.intentText.trim().slice(0, 100),
+    posture: state.posture,
+    isRecovery: isRecoveryMode(),
+    isOvertime: isTimerOvertime(),
+    isPaused: timer.status === 'paused'
+  };
+}
+
 function writeLiveTimer() {
   if (!isTimerRunning()) return;
   const g = getActiveGoal();
@@ -59,11 +123,11 @@ function writeLiveTimer() {
   lsSet(LIVE_KEY, JSON.stringify({
     v: SCHEMA_VERSION, tabId: storage.getTabId(),
     phase: timer.phase, mode: timer.mode, status: timer.status,
-    targetSec: timer.targetSec, totalSec: timer.targetSec,
+    targetSec: timer.targetSec,
     accumulatedMs: timer.accumulatedMs, segmentStartedAt: timer.segmentStartedAt,
     endsAt, overtimeChimed: timer.overtimeChimed,
-    activeBlockMinutes: getTargetMinutes(), isRecoverySprint: timer.mode === 'recovery',
     overrideFocusMin: timer.overrideFocusMin, startedDateKey: timer.startedDateKey || getActiveDateKey(),
+    activeBlockId: timer.activeBlockId || null,
     goalId: g.id, domainId: d.id, posture: state.posture,
     intent: state.intentText.trim().slice(0, 100)
   }));
@@ -74,10 +138,9 @@ function readLiveTimer() {
     const raw = lsGet(LIVE_KEY);
     const p = raw ? JSON.parse(raw) : null;
     if (!p || p.v !== SCHEMA_VERSION || (p.phase !== 'focus' && p.phase !== 'rest')) return null;
-    const targetSec = Number(p.targetSec ?? p.totalSec);
+    const targetSec = Number(p.targetSec);
     if (!Number.isFinite(targetSec) || targetSec <= 0) return null;
-    const hasLegacyEndsAt = Number.isFinite(p.endsAt) && p.endsAt > 0;
-    return (hasElapsedSnapshot(p) || hasLegacyEndsAt) ? p : null;
+    return hasElapsedSnapshot(p) ? p : null;
   } catch (_err) { return null; }
 }
 
@@ -191,7 +254,10 @@ function syncActiveFocusContext(updateStatusEl = false) {
     if (updateStatusEl) byId('status-line').textContent = timer.statusMsg;
   }
   if (updateStatusEl && timer.phase === 'focus') syncIntentPin();
-  if (isTimerRunning()) writeLiveTimer();
+  if (isTimerRunning()) {
+    writeLiveTimer();
+    renderDaylinePulse(true);
+  }
 }
 
 function enterPhaseIdle(nextPhase, opts = {}) {
@@ -201,6 +267,7 @@ function enterPhaseIdle(nextPhase, opts = {}) {
   timer.phase = nextPhase;
   timer.status = 'idle';
   timer.startedDateKey = null;
+  timer.activeBlockId = null;
 
   if (nextPhase !== 'focus' || !opts.keepRecovery) {
     timer.mode = 'standard';
@@ -222,11 +289,11 @@ function enterPhaseIdle(nextPhase, opts = {}) {
     dispatchTimer('START', { statusMsg: opts.statusMsg, fullRender: true, vtType: phaseChanged ? 'phase' : '' });
   } else if (phaseChanged) {
     runViewTransition((usedVt) => {
-      viewUi.skipMorphOnce = usedVt;
-      renderAll();
+      focusUi.skipMorphOnce = usedVt;
+      invalidateViews(['focus', 'plan', 'insights']);
     }, 'phase');
   } else {
-    renderAll();
+    invalidateViews(['focus', 'plan', 'insights']);
   }
 }
 
@@ -235,7 +302,7 @@ function logFocusBlock(dateKey, mins, isRecovery, snapOverride) {
   const cleanMins = clampInt(mins, 1, 240, state.focusMin);
   const goal = (snapOverride?.goalId && findGoalById(snapOverride.goalId)) || getActiveGoal();
   const domain = (snapOverride?.domainId && findDomainById(goal.id, snapOverride.domainId))
-    || (goal.id === state.activeGoalId ? getActiveDomain() : null)
+    || (goal.id === state.activeGoalContextId ? getActiveDomain() : null)
     || getActiveDomains(goal)[0]
     || goal.domains[0]
     || getActiveDomain();
@@ -243,46 +310,81 @@ function logFocusBlock(dateKey, mins, isRecovery, snapOverride) {
   const posture = snapOverride?.posture === 'standing'
     ? 'standing'
     : (snapOverride?.posture === 'seated' ? 'seated' : state.posture);
-  const ts = (typeof snapOverride?.ts === 'number' && Number.isFinite(snapOverride.ts) && snapOverride.ts > 0)
+  const endAt = (typeof snapOverride?.ts === 'number' && Number.isFinite(snapOverride.ts) && snapOverride.ts > 0)
     ? Math.min(Date.now(), Math.round(snapOverride.ts))
     : Date.now();
+  const startAt = (typeof snapOverride?.startAt === 'number' && Number.isFinite(snapOverride.startAt) && snapOverride.startAt > 0 && snapOverride.startAt <= endAt)
+    ? Math.round(snapOverride.startAt)
+    : Math.max(0, endAt - cleanMins * 60000);
 
   const rawRating = snapOverride?.rating;
   const rating = isValidRating(rawRating) ? rawRating : null;
   const isPartial = Boolean(snapOverride?.isPartial);
-  const plannedMinutes = (snapOverride?.plannedMinutes !== null && snapOverride?.plannedMinutes !== undefined)
-    ? clampInt(snapOverride.plannedMinutes, 1, 180, null)
-    : null;
+  const plannedMin = (snapOverride?.plannedMinutes !== null && snapOverride?.plannedMinutes !== undefined)
+    ? clampInt(snapOverride.plannedMinutes, 1, 240, cleanMins)
+    : cleanMins;
+  const overtimeMin = clampInt(snapOverride?.overtimeMin, 0, 240, Math.max(0, cleanMins - plannedMin));
+  const source = isPartial
+    ? 'partial'
+    : (isRecovery ? 'recovery' : (snapOverride?.isManual ? 'manual' : 'timer'));
+  const targetBlockId = (typeof snapOverride?.blockId === 'string' && snapOverride.blockId) ? snapOverride.blockId : null;
 
-  const session = {
-    ts,
-    time: formatTimeFromTs(ts),
-    goalId: goal.id,
-    goalName: goal.name,
-    domainId: domain.id,
-    domainName: domain.name,
-    intent,
-    minutes: cleanMins,
-    posture,
-    isRecovery: Boolean(isRecovery),
-    isManual: Boolean(snapOverride?.isManual),
-    isPartial,
-    plannedMinutes,
-    rating
-  };
+  let inscribedBlock = null;
   const ok = storage.mutate(() => {
     const day = ensureDay(state, key);
-    if (!isPartial) {
-      day.blocks = Math.min(100, day.blocks + 1);
-      if (session.posture === 'standing') day.standingBlocks = Math.min(100, day.standingBlocks + 1);
+    if (!day.floorLocked) {
+      const r = resolveDayRhythm(state, key, day);
+      day.floorLocked = { value: r.floor, unit: r.unit };
     }
-    day.focusMinutes = Math.min(1440, day.focusMinutes + cleanMins);
-    day.sessions.unshift(session);
-    if (session.isManual || snapOverride?.ts != null) day.sessions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    if (day.sessions.length > 100) day.sessions.length = 100;
+    const existing = targetBlockId
+      ? day.blocks.find((b) => b.id === targetBlockId && b.state !== 'inscribed' && b.goalId === goal.id)
+      : null;
+    if (existing) {
+      existing.state = 'inscribed';
+      existing.goalId = goal.id;
+      existing.domainId = domain.id;
+      existing.intent = intent;
+      existing.posture = posture;
+      existing.plannedMin = existing.plannedMin || plannedMin;
+      existing.startAt = startAt;
+      existing.endAt = endAt;
+      existing.actualMin = cleanMins;
+      existing.overtimeMin = overtimeMin;
+      existing.source = source;
+      existing.rating = rating;
+      inscribedBlock = existing;
+    } else {
+      inscribedBlock = {
+        id: makeId('blk'),
+        kind: 'focus',
+        state: 'inscribed',
+        goalId: goal.id,
+        domainId: domain.id,
+        intent,
+        posture,
+        bucket: null,
+        plannedStartMin: null,
+        plannedMin,
+        startAt,
+        endAt,
+        actualMin: cleanMins,
+        overtimeMin,
+        source,
+        rating,
+        ref: sanitizeBlockRef(snapOverride?.ref)
+      };
+      day.blocks.unshift(inscribedBlock);
+    }
+    if (day.blocks.length > MAX_BLOCKS_PER_DAY) day.blocks.length = MAX_BLOCKS_PER_DAY;
   }, { meta: true, dayKey: key, immediate: true });
-  if (ok && !isPartial && key === activeDateKey) {
-    viewUi.igniteFloorIdx = Math.max(0, (state.days[key]?.blocks || 1) - 1);
+  if (ok) {
+    if (key === activeDateKey) {
+      const r = resolveDayRhythm(state, key, state.days[key]);
+      if (r.unit === 'minutes' || !isPartial) {
+        focusUi.igniteFloorIdx = Math.max(0, getDaySummary(state.days[key]).blocks - 1);
+      }
+    }
+    if (inscribedBlock) emitBlockLifecycle('block:inscribed', { dateKey: key, block: inscribedBlock, isPartial });
   }
   return ok ? cleanMins : 0;
 }
@@ -314,27 +416,28 @@ const TIMER_TRANSITIONS = {
     storage.broadcastTimerStart(timer.phase);
     void acquireWakeLock();
     if (getDesignCraft(state).veil) {
-      if (viewUi.intervalsOpen) {
-        viewUi.intervalsOpen = false;
+      if (focusUi.intervalsOpen) {
+        focusUi.intervalsOpen = false;
         if (!payload.fullRender) renderDurations();
       }
-      if (timer.phase === 'rest' && viewUi.restListOpen) {
-        viewUi.restListOpen = false;
+      if (timer.phase === 'rest' && focusUi.restListOpen) {
+        focusUi.restListOpen = false;
         if (!payload.fullRender) renderRestView();
       }
     }
     if (payload.fullRender) {
       if (payload.vtType) {
         runViewTransition((usedVt) => {
-          viewUi.skipMorphOnce = usedVt;
-          renderAll();
+          focusUi.skipMorphOnce = usedVt;
+          invalidateViews(['focus', 'plan', 'insights']);
         }, payload.vtType);
       } else {
-        renderAll();
+        invalidateViews(['focus', 'plan', 'insights']);
       }
     } else {
       renderStageChrome();
       renderClockTick();
+      renderDaylinePulse(true);
     }
     return true;
   },
@@ -348,6 +451,7 @@ const TIMER_TRANSITIONS = {
     stopActiveClock(Boolean(payload.keepLiveTimer));
     renderStageChrome();
     renderClockTick();
+    renderDaylinePulse(true);
     if (remoteSyncPending) void maybeApplyRemoteSync();
     return true;
   },
@@ -356,6 +460,7 @@ const TIMER_TRANSITIONS = {
     stopActiveClock(false);
     timer.status = 'idle';
     timer.startedDateKey = null;
+    timer.activeBlockId = null;
     timer.mode = 'standard';
     timer.overrideFocusMin = null;
     if (payload.resetPhase) {
@@ -368,6 +473,7 @@ const TIMER_TRANSITIONS = {
     timer.statusMsg = payload.statusMsg || 'Timer reset.';
     renderStageChrome();
     renderClockTick();
+    renderDaylinePulse(true);
     if (remoteSyncPending) void maybeApplyRemoteSync();
     return true;
   },
@@ -420,10 +526,14 @@ const TIMER_TRANSITIONS = {
       const finishTs = autoEnd
         ? Math.min(now, Math.round(now - Math.max(0, elapsedSec - timer.targetSec) * 1000))
         : now;
+      const overtimeMin = autoEnd ? 0 : Math.max(0, Math.round((elapsedSec - timer.targetSec) / 60));
       const logged = logFocusBlock(attributionKey, logMins, isRecoveryMode(), {
         ts: finishTs,
+        startAt: Math.max(0, finishTs - Math.round((autoEnd ? timer.targetSec : elapsedSec) * 1000)),
         isPartial: autoEnd ? false : evalRes.isPartial,
-        plannedMinutes: evalRes.plannedMinutes
+        plannedMinutes: evalRes.plannedMinutes,
+        overtimeMin,
+        blockId: timer.activeBlockId
       });
       if (!logged) {
         if (isTimerRunning()) {
@@ -536,29 +646,28 @@ function restoreLiveTimer() {
   const live = readLiveTimer();
   if (!live) return false;
   const now = Date.now();
-  const targetSec = Math.max(TIMER_MIN_LOG_SEC, Number(live.targetSec ?? live.totalSec) || phaseMinutes(live.phase) * 60);
+  const targetSec = Math.max(TIMER_MIN_LOG_SEC, Number(live.targetSec) || phaseMinutes(live.phase) * 60);
   const targetMs = targetSec * 1000;
-  const elapsedMs = hasElapsedSnapshot(live)
-    ? live.accumulatedMs + Math.max(0, now - live.segmentStartedAt)
-    : Math.max(0, targetMs - (live.endsAt - now));
+  const elapsedMs = live.accumulatedMs + Math.max(0, now - live.segmentStartedAt);
   const overtimeMs = elapsedMs - targetMs;
 
   if (overtimeMs > LIVE_MAX_STALE_MS) { clearLiveTimer(); return false; }
 
-  const plannedMins = clampInt(live.activeBlockMinutes, 1, 180, Math.round(targetSec / 60));
-  const isRec = Boolean(live.mode === 'recovery' || live.isRecoverySprint);
+  const plannedMins = clampInt(Math.round(targetSec / 60), 1, 180, state.focusMin);
+  const isRec = live.mode === 'recovery';
   const recoverCapMs = Math.max(targetSec * 2, OVERTIME_RECOVER_MIN_SEC) * 1000;
 
   if (overtimeMs < 0 || ((state.timerEndBehavior === 'overtime' || live.status === 'overtime') && overtimeMs <= recoverCapMs)) {
     timer.phase = live.phase;
     timer.mode = isRec ? 'recovery' : 'standard';
     timer.startedDateKey = parseIsoDate(live.startedDateKey) ? live.startedDateKey : getActiveDateKey();
+    timer.activeBlockId = (typeof live.activeBlockId === 'string' && live.activeBlockId) ? live.activeBlockId : null;
     timer.targetSec = targetSec;
     timer.accumulatedMs = Math.max(0, elapsedMs);
     timer.segmentStartedAt = 0;
     timer.overtimeChimed = overtimeMs >= 0 || Boolean(live.overtimeChimed);
     timer.overrideFocusMin = (typeof live.overrideFocusMin === 'number' && Number.isFinite(live.overrideFocusMin))
-      ? clampInt(live.overrideFocusMin, 1, 60, 10)
+      ? clampInt(live.overrideFocusMin, 1, 180, isRec ? 10 : state.focusMin)
       : null;
     timer.status = 'paused';
     dispatchTimer('START');
@@ -568,10 +677,12 @@ function restoreLiveTimer() {
     return true;
   }
 
-  const fallbackTs = Number.isFinite(live.endsAt) && live.endsAt > 0 ? Math.min(now, live.endsAt) : now;
+  const finishTs = Number.isFinite(live.endsAt) && live.endsAt > 0
+    ? Math.min(now, live.endsAt)
+    : Math.min(now, live.segmentStartedAt + Math.max(0, targetMs - live.accumulatedMs));
   if (live.phase === 'focus') {
     const attrKey = parseIsoDate(live.startedDateKey) ? live.startedDateKey : getActiveDateKey();
-    const mins = logFocusBlock(attrKey, plannedMins, isRec, { ...live, ts: fallbackTs, plannedMinutes: plannedMins });
+    const mins = logFocusBlock(attrKey, plannedMins, isRec, { ...live, ts: finishTs, plannedMinutes: plannedMins, blockId: live.activeBlockId || null });
     if (!mins) return false;
     clearLiveTimer();
     timer.lastLoggedDayKey = attrKey;
@@ -608,6 +719,14 @@ function setDurations(focusMin, restMin) {
   const nextF = clampInt(focusMin, 1, 180, state.focusMin);
   const nextR = clampInt(restMin, 1, 60, state.restMin);
   if (nextF === state.focusMin && nextR === state.restMin) {
+    if (idle && timer.overrideFocusMin !== null) {
+      timer.overrideFocusMin = null;
+      syncTimerClock();
+      renderDurations();
+      renderStageChrome();
+      renderClockTick();
+      return true;
+    }
     renderDurations();
     return false;
   }
@@ -617,6 +736,7 @@ function setDurations(focusMin, restMin) {
   }
 
   if (idle) {
+    timer.overrideFocusMin = null;
     syncTimerClock();
     if (
       timer.phase === 'rest'
@@ -640,7 +760,10 @@ function setTimerEndBehavior(nextBehavior) {
   renderDurations();
 }
 
-const stepFocus = (dir) => setDurations(state.focusMin + dir * getFocusStep(state.focusMin, dir), state.restMin);
+const stepFocus = (dir) => {
+  const base = (isTimerIdle() && !isRecoveryMode() && timer.overrideFocusMin !== null) ? timer.overrideFocusMin : state.focusMin;
+  return setDurations(base + dir * getFocusStep(base, dir), state.restMin);
+};
 const stepRest = (dir) => setDurations(state.focusMin, state.restMin + dir);
 
 function launchRecoverySprint(minutes) {
