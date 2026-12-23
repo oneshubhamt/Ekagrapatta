@@ -107,14 +107,15 @@ function renderInsightsView() {
   renderFocusQuality(data);
 
   // 2A & 2B. Allocation Breakdown (Goal/Track + Focus Domain via shared bar builder)
-  const renderBars = (container, rows, denom, labelFn, toneFn, valFn) => {
+  const renderBars = (container, rows, denom, labelFn, toneFn, valFn, accentFn = null) => {
     container.replaceChildren(...rows.map((r) => {
       const pct = Math.round((r.minutes / denom) * 100);
       const lbl = labelFn(r);
       const tone = toneFn(r);
+      const acc = accentFn ? accentFn(r) : null;
       const fill = el('div', { className: 'ins-bar-fill' + (tone ? ` ${tone}` : '') });
       fill.style.width = `${Math.max(pct, r.minutes > 0 ? 3 : 0)}%`;
-      return el('div', { className: 'ins-bar-item col' },
+      return el('div', { className: 'ins-bar-item col', dataset: acc ? { accent: acc } : null },
         el('div', { className: 'between' },
           el('span', { className: 'ins-bar-label', title: lbl }, lbl),
           el('span', { className: 'ins-bar-val' }, valFn(r, pct))
@@ -132,24 +133,30 @@ function renderInsightsView() {
     goalCallout.hidden = true;
   } else {
     const denom = Math.max(1, data.sessionMinsTotal);
+    const activeFocusIds = getActiveFocusGoalIds(state);
     renderBars(
       goalBars, data.goalAlloc, denom,
-      (g) => `${g.name}${g.id === data.activeGoal.id ? ' (Active)' : ''}`,
-      (g) => g.id !== data.activeGoal.id ? 'is-muted' : (g.kind === 'track' ? 'is-track' : ''),
-      (g, pct) => `${formatDurationCompact(g.minutes)} · ${g.blocks > 0 ? `${g.blocks}b` : 'partial'} (${pct}%)`
+      (g) => g.id === data.activeGoal.id
+        ? `${g.name} (Active)`
+        : (activeFocusIds.has(g.id) ? `${g.name} (${g.kind === 'track' ? 'Companion' : 'Primary'})` : g.name),
+      (g) => !activeFocusIds.has(g.id) ? 'is-muted' : 'is-accent',
+      (g, pct) => `${formatDurationCompact(g.minutes)} · ${g.blocks > 0 ? `${g.blocks}b` : 'partial'} (${pct}%)`,
+      (g) => activeFocusIds.has(g.id) ? (g.accentToken || (g.kind === 'track' ? 'slate' : 'sage')) : null
     );
-    const activeRow = data.goalAlloc.find((g) => g.id === data.activeGoal.id);
-    const activePct = activeRow ? Math.round((activeRow.minutes / denom) * 100) : 0;
+    const activeFocusMins = data.goalAlloc.reduce((acc, g) => acc + (activeFocusIds.has(g.id) ? g.minutes : 0), 0);
+    const activePct = Math.round((activeFocusMins / denom) * 100);
+    const hasMultipleActive = activeFocusIds.size > 1;
+    const focusLabel = hasMultipleActive ? 'Active goal + companions' : data.activeGoal.name;
     if (activePct < 55) {
       goalCallout.hidden = false;
       goalCallout.className = 'ins-callout is-terra';
       goalCallout.textContent = activePct === 0
-        ? vc.insDriftZero(data.activeGoal.name, formatDurationCompact(data.sessionMinsTotal))
-        : vc.insDriftPart(data.activeGoal.name, activePct);
-    } else if (activeRow) {
+        ? vc.insDriftZero(focusLabel, formatDurationCompact(data.sessionMinsTotal))
+        : vc.insDriftPart(focusLabel, activePct);
+    } else if (activeFocusMins > 0) {
       goalCallout.hidden = false;
-      goalCallout.className = data.activeGoal.kind === 'track' ? 'ins-callout is-track' : 'ins-callout is-sage';
-      goalCallout.textContent = `${data.activeGoal.name} accounts for ${activePct}% of your logged focus time.`;
+      goalCallout.className = (!hasMultipleActive && data.activeGoal.kind === 'track') ? 'ins-callout is-track' : 'ins-callout is-sage';
+      goalCallout.textContent = `${focusLabel} ${hasMultipleActive ? 'account' : 'accounts'} for ${activePct}% of your logged focus time.`;
     } else {
       goalCallout.hidden = true;
     }
@@ -179,11 +186,17 @@ function renderInsightsView() {
     domCallout.hidden = true;
   } else {
     const denom = Math.max(1, domList.reduce((acc, d) => acc + d.minutes, 0));
+    const activeAccent = sanitizeAccentToken(data.activeGoal.accentToken, data.activeGoal.kind);
     renderBars(
       domBars, domList.slice(0, 10), denom,
       (d) => activeScope ? d.name : `${d.name} · ${d.goalName}`,
-      () => (activeScope && data.activeGoal.kind === 'track') ? 'is-track' : '',
-      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`
+      () => 'is-accent',
+      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`,
+      (d) => {
+        if (activeScope) return activeAccent;
+        const g = d.goalId ? findGoalById(d.goalId, state) : null;
+        return g ? sanitizeAccentToken(g.accentToken, g.kind) : 'sage';
+      }
     );
     const topDom = domList[0];
     const topPct = Math.round((topDom.minutes / denom) * 100);
@@ -242,6 +255,9 @@ function renderInsightsView() {
       }, 'Focus')
     );
   }));
+
+  // 4B. Planned vs. Actual Rhythm Calibration
+  renderPlannedActualCard(data);
 
   // 5. Habit-to-Output Correlations
   renderCorrelations(data);

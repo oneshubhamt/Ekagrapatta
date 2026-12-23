@@ -76,6 +76,21 @@
   font-size: 0.71875rem; color: var(--muted); line-height: 1.4;
 }
 .gm-reflection-input { min-height: 68px; resize: vertical; }
+.gm-accent-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.gm-accent-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--muted);
+  font-size: 0.6875rem; font-weight: 500;
+}
+.gm-accent-btn.is-active { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
+.gm-accent-swatch { width: 8px; height: 8px; border-radius: 999px; background: var(--acc); display: inline-block; flex-shrink: 0; }
+.gm-pause-banner {
+  padding: 9px 11px; border-radius: var(--r-md);
+  background: var(--paper); border: 1px dotted var(--line-strong); border-left: 3px solid var(--acc-line);
+  gap: 6px;
+}
+.gm-pause-banner-note { margin: 0; font-size: 0.75rem; color: var(--ink); line-height: 1.42; overflow-wrap: anywhere; }
 .rail-mod-list { padding-top: 6px; border-top: 1px solid var(--line); }
 .rail-mod-opt { display: flex; align-items: flex-start; gap: 10px; margin: 0 -8px; padding: 5px 8px; border-radius: var(--r-md); font-size: 0.78125rem; line-height: 1.38; cursor: pointer; transition: background-color 140ms ease; }
 .opt-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }

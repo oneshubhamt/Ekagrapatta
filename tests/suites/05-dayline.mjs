@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: Interactive Dayline (Focus View)
  */
-export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
+export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMockEl }) {
   function resetDaylineFixture() {
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
@@ -117,6 +117,40 @@ export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
       assert.equal(EP.timer.overrideFocusMin, null);
     }
 
+    // Resizing, editing intent, nudging, or deleting a staged planned block keeps Focus synced without mutating default focusMin
+    assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
+    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.stepFocus(-1), true);
+    assert.equal(EP.timer.overrideFocusMin, 85);
+    assert.equal(EP.getState().focusMin, 25); // default focusMin untouched!
+    assert.equal(EP.resizePlannedBlock(created.id, 60), true);
+    assert.equal(EP.timer.overrideFocusMin, 60);
+    assert.equal(EP.timer.targetSec, 3600);
+    assert.equal(EP.openDaylineComposer(null, created.id), true);
+    getMockEl('dl-start-time').value = '09:00';
+    getMockEl('dl-duration-min').value = '90';
+    getMockEl('dl-intent-input').value = 'Core algebra revised';
+    assert.equal(EP.saveDaylineSketch(), true);
+    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.getState().intentText, 'Core algebra revised');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setDurations(30, 5), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.setDurations(25, 5), true);
+    const tempStage = {
+      id: 'blk_temp_stage_del', kind: 'focus', state: 'anchored',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      intent: 'Temp 75m', posture: 'seated', bucket: null, plannedStartMin: 780, plannedMin: 75,
+      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+    };
+    EP.getState().days[todayKey].blocks.push(tempStage);
+    assert.equal(EP.loadPlannedBlockIntoFocus(tempStage.id), true);
+    assert.equal(EP.timer.overrideFocusMin, 75);
+    assert.equal(EP.removePlannedBlock(tempStage.id), true);
+    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.timer.targetSec, EP.getState().focusMin * 60);
+
     // Reload recovery preserves >60m staged overrideFocusMin (90m) without clamping to 60m
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
     assert.equal(EP.dispatchTimer('START'), true);
@@ -224,9 +258,7 @@ export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
     getMockEl('dl-intent-input').value = 'To dissolve';
     assert.equal(EP.saveDaylineSketch(), true);
     const toRemove = EP.getState().days[todayKey].blocks.find((b) => b.state === 'anchored');
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       EP.renderSessionLog();
       assert.equal(getMockEl('btn-dayline-plan').disabled, true);
       assert.equal(getMockEl('btn-open-manual-log').disabled, true);
@@ -236,9 +268,7 @@ export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
       assert.equal(EP.resizePlannedBlock(toRemove.id, 45), false);
       assert.equal(EP.removePlannedBlock(toRemove.id), false);
       assert.equal(EP.loadPlannedBlockIntoFocus(toRemove.id), false);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
 
     // Remove planned sketch clears activeBlockId if bound
     EP.setTimerActiveBlock(toRemove.id);
@@ -326,18 +356,14 @@ export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
       assert.equal(EP.getState().dayWindow.dayStartMin, 60);
 
       // Read-only guard rejects mutations & disables selects
-      const origGetMode = EP.storage.getMode;
-      EP.storage.getMode = () => 'readonly';
-      try {
+      withReadOnly(() => {
         EP.renderSettingsModal();
         assert.equal(getMockEl('settings-day-start').disabled, true);
         assert.equal(getMockEl('settings-day-end').disabled, true);
         assert.equal(getMockEl('settings-day-cutoff').disabled, true);
         assert.equal(EP.setDayRhythm({ dayStartMin: 300 }), false);
         assert.equal(EP.applyDayRhythmPreset('full'), false);
-      } finally {
-        EP.storage.getMode = origGetMode;
-      }
+      });
     } finally {
       EP.closeModal('settings-modal');
     }
@@ -471,6 +497,159 @@ export function registerSuite({ test, assert, EP, lsStore, getMockEl }) {
     }
 
     EP.setWorkspaceView('focus');
+    resetDaylineFixture();
+    EP.renderAll();
+  });
+
+  test('50a. Pass B1 Two-Tier Unscheduled Beads: Focus/Plan CRUD, bucket sorting, Pin to time & Start-to-Now auto-pickup', () => {
+    const { s, todayKey } = resetDaylineFixture();
+    // Create unscheduled bead via Focus Dayline composer
+    assert.equal(EP.openDaylineComposer(null, null, 'bead'), true);
+    assert.equal(EP.focusUi.daylineDraftKind, 'bead');
+    assert.equal(EP.setDaylineComposerKind('anchored'), true);
+    assert.equal(EP.setDaylineComposerKind('bead'), true);
+    getMockEl('dl-bucket-select').value = 'anytime';
+    getMockEl('dl-duration-min').value = '35';
+    getMockEl('dl-intent-input').value = 'Read chapter 4';
+    assert.equal(EP.saveDaylineSketch(), true);
+
+    const beads = EP.getUnscheduledBeads(EP.getState().days[todayKey]);
+    assert.equal(beads.length, 1);
+    const bead = beads[0];
+    assert.equal(bead.state, 'bead');
+    assert.equal(bead.bucket, 'anytime');
+    assert.equal(bead.plannedStartMin, null);
+    assert.equal(bead.plannedMin, 35);
+    assert.equal(bead.intent, 'Read chapter 4');
+    assert.equal(EP.getDayProjection(EP.getState(), todayKey).unscheduledBlocks.length, 1);
+
+    // Current bucket resolution respects dayCutoffMin
+    assert.equal(EP.getCurrentDayBucket(new Date(2026, 11, 22, 9, 0, 0).getTime(), 0), 'morning');
+    assert.equal(EP.getCurrentDayBucket(new Date(2026, 11, 22, 14, 0, 0).getTime(), 0), 'afternoon');
+    assert.equal(EP.getCurrentDayBucket(new Date(2026, 11, 22, 20, 0, 0).getTime(), 0), 'evening');
+    assert.equal(EP.getCurrentDayBucket(new Date(2026, 11, 23, 1, 30, 0).getTime(), 240), 'evening');
+
+    // Start Focus from idle with blank intent auto-claims matching bead -> live Now -> reload survives -> inscribes in place
+    assert.equal(EP.findAutoStartBead(EP.getState(), todayKey)?.id, bead.id);
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.timer.activeBlockId, bead.id);
+    assert.equal(EP.timer.overrideFocusMin, 35);
+    assert.equal(EP.getState().intentText, 'Read chapter 4');
+    assert.equal(EP.isBlockLiveActive(bead.id), true);
+
+    const liveRaw = lsStore.get('ekagrapatta.v3.live');
+    assert.ok(liveRaw && JSON.parse(liveRaw).activeBlockId === bead.id);
+    EP.resetTimer({ resetPhase: true });
+    lsStore.set('ekagrapatta.v3.live', liveRaw);
+    assert.equal(EP.restoreLiveTimer(), true);
+    assert.equal(EP.timer.activeBlockId, bead.id);
+
+    // Inscribe the claimed bead in place (state bead -> inscribed, stale bucket cleared)
+    EP.logFocusBlock(todayKey, 35, false, { blockId: bead.id });
+    assert.equal(bead.state, 'inscribed');
+    assert.equal(bead.bucket, null);
+    assert.equal(bead.actualMin, 35);
+    assert.equal(EP.getUnscheduledBeads(EP.getState().days[todayKey]).length, 0);
+    EP.resetTimer({ resetPhase: true });
+
+    // Create unscheduled bead in Plan editor & Pin to time (bead -> anchored)
+    const futureKey = EP.dateKeyOffset(todayKey, 2);
+    EP.openPlanForDate(futureKey, 'day');
+    assert.equal(EP.openPlanSketchEditor(null, futureKey), true);
+    assert.equal(EP.setPlanSketchKind('bead'), true);
+    getMockEl('plan-sk-bucket-select').value = 'morning';
+    getMockEl('plan-sk-duration').value = '45';
+    getMockEl('plan-sk-intent').value = 'Draft outline';
+    assert.equal(EP.savePlanSketch(), true);
+    const planBead = EP.getUnscheduledBeads(EP.getState().days[futureKey])[0];
+    assert.ok(planBead && planBead.bucket === 'morning');
+    assert.equal(EP.pinUnscheduledBlock(futureKey, planBead.id), true);
+    assert.equal(planBead.state, 'anchored');
+    assert.equal(planBead.bucket, null);
+    assert.equal(planBead.plannedStartMin, 540);
+    assert.equal(EP.removePlanDateBlock(futureKey, planBead.id), true);
+
+    EP.setWorkspaceView('focus');
+    resetDaylineFixture();
+    EP.renderAll();
+  });
+
+  test('50b. Pass B1 Energy Tide 4px gutter tiers, rating/duration micro-texture & Rest breathing spacers', () => {
+    const { s, todayKey } = resetDaylineFixture();
+    assert.equal(EP.getEnergyTideClass(0), '');
+    assert.equal(EP.getEnergyTideClass(0.15), 'dl-tide-1');
+    assert.equal(EP.getEnergyTideClass(0.35), 'dl-tide-2');
+    assert.equal(EP.getEnergyTideClass(0.6), 'dl-tide-3');
+    assert.equal(EP.getEnergyTideClass(0.95), 'dl-tide-4');
+
+    // Elapsed-day shading path tracks Now flush on horizontal Ribbon & vertical Studio (empty before track start)
+    assert.equal(EP.buildDaylineElapsedPath(false, 18, 27, 644, 42, 18), '');
+    const hElapsed = EP.buildDaylineElapsedPath(false, 18, 27, 644, 42, 340);
+    assert.ok(hElapsed.startsWith('M 24.0 27.5 H 340.0 V 68.5'));
+    const hFull = EP.buildDaylineElapsedPath(false, 18, 27, 644, 42, 662);
+    assert.ok(hFull.includes('Q 661.5 27.5'));
+    assert.equal(EP.buildDaylineElapsedPath(true, 52, 14, 356, 600, 14), '');
+    const vElapsed = EP.buildDaylineElapsedPath(true, 52, 14, 356, 600, 314);
+    assert.ok(vElapsed.includes('V 314.0 H 52.5'));
+
+    // Plan live pulse tracks Today in Day/Week/Month and safely skips when an inline editor is open
+    EP.openPlanForDate(todayKey, 'day');
+    assert.equal(EP.isPlanShowingTodayDayline(), true);
+    EP.renderDaylinePulse(true);
+    EP.openPlanForDate(EP.dateKeyOffset(todayKey, -10), 'day');
+    assert.equal(EP.isPlanShowingTodayDayline(), false);
+    EP.setWorkspaceView('focus');
+
+    const baseMs = EP.parseIsoDate(todayKey).getTime();
+    // Log a 50m rated-5 focus block + a 10m screen-free rest block
+    EP.logFocusBlock(todayKey, 50, false, { ts: baseMs + 10 * 3600000, rating: 5, intent: 'Deep synthesis' });
+    const restLogged = EP.logRestBlock(todayKey, 10, {
+      startAt: baseMs + 10 * 3600000,
+      ts: baseMs + 10 * 3600000 + 10 * 60000,
+      plannedMinutes: 5,
+      intent: 'Walk & stretch'
+    });
+    assert.equal(restLogged, 10);
+
+    // Rest blocks never bleed into Focus counts/minutes or floor progress
+    const proj = EP.getDayProjection(EP.getState(), todayKey);
+    assert.equal(proj.summary.blocks, 1);
+    assert.equal(proj.summary.focusMinutes, 50);
+    assert.equal(proj.restBlocks.length, 1);
+    assert.equal(proj.restBlocks[0].kind, 'rest');
+    assert.equal(proj.restBlocks[0].actualMin, 10);
+
+    // Finishing an active Rest timer (>= 1m) automatically records a screen-free Rest spacer
+    EP.takeStandaloneRest();
+    EP.dispatchTimer('START');
+    EP.timer.accumulatedMs = 4 * 60 * 1000;
+    EP.timer.segmentStartedAt = Date.now();
+    assert.equal(EP.finishCurrentPhase(), true);
+    assert.equal(EP.getInscribedRestBlocks(EP.getState().days[todayKey]).length, 2);
+    assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).blocks, 1);
+
+    // Ribbon & Studio render cleanly with Energy Tide + Rest spacers + rating/duration classes
+    for (const density of ['ribbon', 'studio', 'inspector']) {
+      assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: todayKey, density }));
+    }
+
+    // Reload recovery of a finished Rest timer records a screen-free Rest spacer cleanly
+    const restDoneNow = Date.now();
+    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
+      v: 3, phase: 'rest', mode: 'standard', status: 'running',
+      targetSec: 300, accumulatedMs: 0, segmentStartedAt: restDoneNow - 90 * 60000,
+      endsAt: restDoneNow - 85 * 60000, overtimeChimed: false, startedDateKey: todayKey
+    }));
+    assert.equal(EP.restoreLiveTimer(), true);
+    assert.equal(EP.getInscribedRestBlocks(EP.getState().days[todayKey]).length, 3);
+
+    // Plan Day Panel renders rest spacers and supports clean removal
+    EP.openPlanForDate(todayKey, 'day');
+    const firstRestId = proj.restBlocks[0].id;
+    assert.equal(EP.removeRestBlock(todayKey, firstRestId), true);
+    assert.equal(EP.getInscribedRestBlocks(EP.getState().days[todayKey]).length, 2);
+    EP.setWorkspaceView('focus');
+
     resetDaylineFixture();
     EP.renderAll();
   });

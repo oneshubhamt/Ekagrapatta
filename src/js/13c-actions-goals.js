@@ -1,14 +1,69 @@
 /* =========================================================================
  * 6C. GOAL / TRACK & DOMAIN LIFECYCLE ACTIONS
  * ========================================================================= */
-function openGoalManager(focusAddDomain = false) {
+function openGoalManager(focusAddDomain = false, initialGoalId = null) {
+  gm.viewMode = 'manage';
   gm.creating = false;
-  gm.selectedGoalId = getActiveGoal().id;
+  gm.selectedGoalId = (initialGoalId && findGoalById(initialGoalId)) ? initialGoalId : getActiveGoal().id;
   gm.renamingDomainId = null;
   gm.confirmDeleteId = null;
   resetGmSubpanels();
   byId('gm-add-domain-input').value = '';
   openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name', renderGoalManager);
+}
+
+function setGoalManagerView(nextMode) {
+  const clean = nextMode === 'archive' ? 'archive' : 'manage';
+  if (gm.viewMode === clean) return false;
+  gm.viewMode = clean;
+  if (clean === 'archive') {
+    gm.creating = false;
+    gm.renamingDomainId = null;
+    resetGmSubpanels();
+  }
+  renderGoalManager(true);
+  return true;
+}
+
+function setSelectedGoalAccent(token) {
+  if (!ensureWritable()) return false;
+  if (!GOAL_ACCENT_TOKENS.includes(token)) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.accentToken === token) return false;
+  const goalId = g.id;
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (tgt) { tgt.accentToken = token; tgt.updatedAt = Date.now(); }
+  }, { meta: false, goalId, immediate: true })) return false;
+  renderGoalManager(false);
+  renderGoalStrip();
+  renderStageChrome();
+  renderSessionLog();
+  invalidateViews(['plan', 'insights']);
+  return true;
+}
+
+function openGoalLastDomainNote(goalId) {
+  const g = findGoalById(goalId);
+  if (!g) return false;
+  const lastDom = findLastTouchedDomainForGoal(state, g);
+  if (!lastDom) {
+    showToast('No domain note available for this item.');
+    return false;
+  }
+  if (!byId('goal-manager-modal').hidden) closeModal('goal-manager-modal');
+  openNotesDrawer('domain', null, lastDom.id);
+  return true;
+}
+
+function resumeGoalFromPlan(goalId) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(goalId);
+  if (!g || isGoalTerminal(g)) return false;
+  if (!activateGoal(g.id, true)) return false;
+  setWorkspaceView('focus');
+  showToast(`Resumed "${g.name}".`);
+  return true;
 }
 
 function syncActiveDomainPosture(goal) {
@@ -129,14 +184,30 @@ function createGoalFromModal() {
   return true;
 }
 
+function confirmKindSwitchLoss(goal, nextKind) {
+  if (!goal || goal.kind === nextKind) return true;
+  if (typeof window.confirm !== 'function') return true;
+  if (goal.kind === 'goal' && nextKind === 'track' && (goal.phases?.length || 0) > 0) {
+    const n = goal.phases.length;
+    return window.confirm(`Switch "${goal.name}" to a Track?\n\nThis clears its ${n} Goal ${n === 1 ? 'phase' : 'phases'}. Your logged focus sessions stay intact.`);
+  }
+  if (goal.kind === 'track' && nextKind === 'goal' && (goal.cycles?.length || 0) > 0) {
+    const n = goal.cycles.length;
+    return window.confirm(`Switch "${goal.name}" to a Goal?\n\nThis clears its ${n} Track ${n === 1 ? 'cycle' : 'cycles'} (including any archived cycle snapshots). Your logged focus sessions stay intact.`);
+  }
+  return true;
+}
+
 function setSelectedGoalKind(kind) {
   if (!ensureWritable()) return false;
   const g = findGoalById(gm.selectedGoalId);
   if (!g) return false;
+  if (g.kind === kind) return false;
   if (isGoalTerminal(g)) {
     showToast('Restore this item before changing between Goal and Track.');
     return false;
   }
+  if (!confirmKindSwitchLoss(g, kind)) return false;
   const goalId = g.id;
   const changedIds = [goalId];
   if (!storage.mutate(() => {
@@ -144,6 +215,7 @@ function setSelectedGoalKind(kind) {
     if (!tgt) return;
     const now = Date.now();
     const prevStatus = new Map(state.goals.map((item) => [item.id, `${item.kind}:${item.status}`]));
+    const prevContextId = state.activeGoalContextId;
     tgt.kind = kind;
     tgt.updatedAt = now;
     const norm = sanitizeGoals(state.goals, state.primaryGoalId, state.activeTrackIds, state.activeGoalContextId);
@@ -151,6 +223,10 @@ function setSelectedGoalKind(kind) {
     state.primaryGoalId = norm.primaryGoalId;
     state.activeTrackIds = norm.activeTrackIds;
     state.activeGoalContextId = norm.activeGoalContextId;
+    if (state.activeGoalContextId !== prevContextId) {
+      const nextCtxGoal = findGoalById(state.activeGoalContextId);
+      if (nextCtxGoal) syncActiveDomainPosture(nextCtxGoal);
+    }
     for (const item of state.goals) {
       if (prevStatus.get(item.id) !== `${item.kind}:${item.status}`) {
         item.updatedAt = now;
@@ -158,10 +234,16 @@ function setSelectedGoalKind(kind) {
       }
     }
   }, { meta: true, goalIds: changedIds, immediate: true })) return false;
+  const clearedStage = clearStagedPlannedBlock(state.activeGoalContextId, state.activeDomainId);
+  syncActiveFocusContext();
   resetGmSubpanels();
   renderGoalManager(false);
   renderGoalStrip();
+  if (clearedStage) renderClockTick();
   renderStageChrome();
+  renderDomainAndIntent();
+  renderGuardrails();
+  renderNotesDrawer();
   renderSessionLog();
   invalidateViews(['plan', 'insights']);
   return true;
@@ -256,6 +338,40 @@ function restoreSelectedGoal() {
   return true;
 }
 
+function toggleCompanionTrack(goalId) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(goalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g) || g.id === state.activeGoalContextId) return false;
+  const dirtyGoalIds = [g.id];
+  const wasActive = g.status === 'active';
+  let evictedName = '';
+  const ok = storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (!tgt || tgt.kind !== 'track' || isGoalTerminal(tgt)) return;
+    const now = Date.now();
+    if (wasActive) {
+      tgt.status = 'paused';
+      tgt.updatedAt = now;
+      state.activeTrackIds = (state.activeTrackIds || []).filter((id) => id !== goalId);
+    } else {
+      const prevActiveIds = new Set(state.activeTrackIds || []);
+      applyGoalActivationInState(tgt, now, dirtyGoalIds);
+      for (const oldId of prevActiveIds) {
+        if (!state.activeTrackIds.includes(oldId)) evictedName = findGoalById(oldId)?.name || '';
+      }
+    }
+  }, { meta: true, goalIds: dirtyGoalIds, immediate: true });
+  if (!ok) return false;
+  renderGoalManager(false);
+  renderGoalStrip();
+  invalidateViews(['plan', 'insights']);
+  if (wasActive) showToast(`Removed "${g.name}" from active companions (Paused).`);
+  else showToast(evictedName
+    ? `Added "${g.name}" as Companion Track (paused "${evictedName}" — max ${MAX_ACTIVE_TRACKS}).`
+    : `Added "${g.name}" as Companion Track.`);
+  return true;
+}
+
 function toggleGoalPausePanel() {
   if (!ensureWritable()) return false;
   const g = findGoalById(gm.selectedGoalId);
@@ -264,6 +380,9 @@ function toggleGoalPausePanel() {
   gm.completeOpen = false;
   gm.phaseFormOpen = false;
   gm.editingPhaseId = null;
+  gm.cycleFormOpen = false;
+  gm.editingCycleId = null;
+  gm.closingCycleId = null;
   if (gm.pauseOpen) {
     byId('gm-pause-resume-date').value = g.pauseState?.resumeDate || '';
     byId('gm-pause-note').value = g.pauseState?.note || '';
@@ -291,7 +410,9 @@ function applyGoalActivationInState(target, now, dirtyGoalIds) {
     }
     state.primaryGoalId = target.id;
   } else {
-    const nextTracks = [target.id, ...(state.activeTrackIds || []).filter((id) => id !== target.id && findGoalById(id)?.status === 'active')];
+    const peers = (state.activeTrackIds || []).filter((id) => id !== target.id && findGoalById(id)?.status === 'active');
+    peers.sort((a, b) => (a === state.activeGoalContextId ? -1 : (b === state.activeGoalContextId ? 1 : 0)));
+    const nextTracks = [target.id, ...peers];
     while (nextTracks.length > MAX_ACTIVE_TRACKS) {
       const evictedId = nextTracks.pop();
       const evicted = findGoalById(evictedId);
@@ -403,6 +524,9 @@ function toggleGoalCompletePanel() {
   gm.pauseOpen = false;
   gm.phaseFormOpen = false;
   gm.editingPhaseId = null;
+  gm.cycleFormOpen = false;
+  gm.editingCycleId = null;
+  gm.closingCycleId = null;
   if (gm.completeOpen) byId('gm-complete-reflection').value = '';
   renderGoalManager(false);
   if (gm.completeOpen) byId('gm-complete-reflection')?.focus();
@@ -550,6 +674,183 @@ function saveGoalPhase() {
   renderGoalStrip();
   invalidateViews(['plan']);
   showToast(editId ? `Updated phase "${name}".` : `Added phase "${name}".`);
+  return true;
+}
+
+function openTrackCycleEditor(cycleId = null) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
+  const cycles = Array.isArray(g.cycles) ? g.cycles : [];
+  if (!cycleId && cycles.length >= MAX_CYCLES_PER_TRACK) {
+    showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`);
+    return false;
+  }
+  resetGmSubpanels();
+  gm.cycleFormOpen = true;
+  if (cycleId) {
+    const existing = cycles.find((cy) => cy.id === cycleId && cy.status === 'active');
+    if (!existing) {
+      gm.cycleFormOpen = false;
+      showToast('Closed cycles keep a frozen snapshot and cannot be edited.');
+      return false;
+    }
+    gm.editingCycleId = existing.id;
+    byId('gm-cycle-name').value = existing.name;
+    byId('gm-cycle-start').value = existing.startDate || '';
+    byId('gm-cycle-end').value = existing.endDate || '';
+    byId('gm-cycle-target-days').value = String(existing.weeklyTargetDays || 4);
+    byId('gm-cycle-target-blocks').value = String(existing.weeklyTargetBlocks || 12);
+  } else {
+    gm.editingCycleId = null;
+    byId('gm-cycle-name').value = '';
+    byId('gm-cycle-start').value = activeDateKey;
+    byId('gm-cycle-end').value = '';
+    byId('gm-cycle-target-days').value = '4';
+    byId('gm-cycle-target-blocks').value = '12';
+  }
+  renderGoalManager(false);
+  byId('gm-cycle-name')?.focus();
+  return true;
+}
+
+function closeTrackCycleEditor() {
+  gm.cycleFormOpen = false;
+  gm.editingCycleId = null;
+  renderGoalManager(false);
+}
+
+function saveTrackCycle() {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
+  const name = byId('gm-cycle-name').value.trim().slice(0, 48);
+  if (!name) {
+    showToast('Enter a cycle name.');
+    byId('gm-cycle-name').focus();
+    return false;
+  }
+  const rawStart = byId('gm-cycle-start').value;
+  const startDate = parseIsoDate(rawStart) ? String(rawStart) : '';
+  const rawEnd = byId('gm-cycle-end').value;
+  const validEnd = parseIsoDate(rawEnd) ? String(rawEnd) : '';
+  const endDate = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
+  const weeklyTargetDays = clampInt(byId('gm-cycle-target-days').value, 1, 7, 4);
+  const weeklyTargetBlocks = clampInt(byId('gm-cycle-target-blocks').value, 1, 112, 12);
+  const editId = gm.editingCycleId;
+  const goalId = g.id;
+  if (!editId && (g.cycles?.length || 0) >= MAX_CYCLES_PER_TRACK) {
+    showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`);
+    return false;
+  }
+  let saved = false;
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (!tgt || tgt.kind !== 'track') return;
+    tgt.cycles ||= [];
+    if (editId) {
+      const existing = tgt.cycles.find((cy) => cy.id === editId && cy.status === 'active');
+      if (existing) {
+        existing.name = name;
+        existing.startDate = startDate;
+        existing.endDate = endDate;
+        existing.weeklyTargetDays = weeklyTargetDays;
+        existing.weeklyTargetBlocks = weeklyTargetBlocks;
+        saved = true;
+      }
+    } else if (tgt.cycles.length < MAX_CYCLES_PER_TRACK) {
+      tgt.cycles.push({ id: makeId('cyc'), name, startDate, endDate, weeklyTargetDays, weeklyTargetBlocks, status: 'active', pattaSnapshot: null });
+      saved = true;
+    }
+    if (saved) {
+      const dated = tgt.cycles.filter((c) => Boolean(c.startDate)).sort((a, b) => a.startDate.localeCompare(b.startDate));
+      const undated = tgt.cycles.filter((c) => !c.startDate);
+      tgt.cycles = [...dated, ...undated];
+      tgt.updatedAt = Date.now();
+    }
+  }, { meta: false, goalId, immediate: true }) || !saved) return false;
+  gm.cycleFormOpen = false;
+  gm.editingCycleId = null;
+  renderGoalManager(false);
+  renderGoalStrip();
+  invalidateViews(['plan']);
+  showToast(editId ? `Updated cycle "${name}".` : `Added cycle "${name}".`);
+  return true;
+}
+
+function openCloseTrackCyclePanel(cycleId) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
+  const cy = (g.cycles || []).find((item) => item.id === cycleId && item.status === 'active');
+  if (!cy) return false;
+  resetGmSubpanels();
+  gm.closingCycleId = cy.id;
+  byId('gm-cycle-close-reflection').value = '';
+  renderGoalManager(false);
+  byId('gm-cycle-close-reflection')?.focus();
+  return true;
+}
+
+function closeTrackCycle(cycleId, reflectionOverride = null) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
+  const cy = (g.cycles || []).find((item) => item.id === cycleId && item.status === 'active');
+  if (!cy) return false;
+  const reflection = String(reflectionOverride !== null ? reflectionOverride : byId('gm-cycle-close-reflection').value).trim().slice(0, 500);
+  const stats = computeCycleStats(state, g, cy, activeDateKey);
+  const goalId = g.id;
+  let closedName = '';
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    const tgtCy = tgt?.cycles?.find((item) => item.id === cycleId && item.status === 'active');
+    if (!tgtCy) return;
+    const now = Date.now();
+    tgtCy.status = 'closed';
+    if (!tgtCy.endDate) {
+      tgtCy.endDate = (tgtCy.startDate && activeDateKey < tgtCy.startDate) ? tgtCy.startDate : activeDateKey;
+    }
+    tgtCy.pattaSnapshot = {
+      closedAt: now,
+      totalMinutes: stats.totalMinutes,
+      totalBlocks: stats.totalBlocks,
+      activeDays: stats.activeDays,
+      peakHour: stats.peakHour,
+      topDomains: stats.topDomains.map((d) => ({ ...d })),
+      reflection
+    };
+    tgt.updatedAt = now;
+    closedName = tgtCy.name;
+  }, { meta: false, goalId, immediate: true }) || !closedName) return false;
+  gm.closingCycleId = null;
+  renderGoalManager(false);
+  renderGoalStrip();
+  invalidateViews(['plan']);
+  showToast(`Closed cycle "${closedName}" — snapshot archived.`);
+  return true;
+}
+
+function deleteTrackCycle(cycleId) {
+  if (!ensureWritable()) return false;
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
+  const goalId = g.id;
+  let removedName = '';
+  if (!storage.mutate(() => {
+    const tgt = findGoalById(goalId);
+    if (!tgt || !Array.isArray(tgt.cycles)) return;
+    const pos = tgt.cycles.findIndex((c) => c.id === cycleId);
+    if (pos < 0) return;
+    removedName = tgt.cycles.splice(pos, 1)[0].name;
+    tgt.updatedAt = Date.now();
+  }, { meta: false, goalId, immediate: true }) || !removedName) return false;
+  if (gm.editingCycleId === cycleId) { gm.cycleFormOpen = false; gm.editingCycleId = null; }
+  if (gm.closingCycleId === cycleId) gm.closingCycleId = null;
+  renderGoalManager(false);
+  renderGoalStrip();
+  invalidateViews(['plan']);
+  showToast(`Removed cycle "${removedName}".`);
   return true;
 }
 
@@ -709,6 +1010,7 @@ function activateGoal(goalId, scrollIntoView = false) {
   renderGuardrails();
   renderRestView();
   renderNotesDrawer();
+  if (focusUi.daylineComposerOpen) renderDaylineComposer();
   invalidateViews(['plan', 'insights']);
   return true;
 }

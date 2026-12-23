@@ -1,21 +1,32 @@
 /* =========================================================================
  * 5A. MODAL RENDERERS (GOAL MANAGER, SETTINGS/GUIDE & MANUAL LOG)
  * ========================================================================= */
-function buildCompletionPlate(goal, liveStats) {
-  const snap = (goal.kind === 'goal' && goal.pattaSnapshot) ? goal.pattaSnapshot : null;
-  const totalMinutes = snap ? snap.totalMinutes : liveStats.totalMinutes;
-  const totalBlocks = snap ? snap.totalBlocks : liveStats.totalBlocks;
-  const activeDays = snap ? snap.activeDays : liveStats.activeDays;
-  const peakHour = snap ? snap.peakHour : liveStats.peakHour;
-  const topDomains = snap ? snap.topDomains : liveStats.topDomains;
-  const reflection = snap ? snap.reflection : '';
-  const closedAt = snap?.closedAt || goal.closedAt || null;
+function buildCompletionPlate(goal, liveStats, opts = {}) {
+  const snap = opts.snapOverride !== undefined
+    ? opts.snapOverride
+    : ((goal && goal.kind === 'goal' && goal.pattaSnapshot) ? goal.pattaSnapshot : null);
+  const src = snap || liveStats || { totalMinutes: 0, totalBlocks: 0, activeDays: 0, peakHour: null, topDomains: [] };
+  const totalMinutes = src.totalMinutes || 0;
+  const totalBlocks = src.totalBlocks || 0;
+  const activeDays = src.activeDays || 0;
+  const peakHour = src.peakHour ?? null;
+  const topDomains = Array.isArray(src.topDomains) ? src.topDomains : [];
+  const reflection = snap?.reflection || '';
+  const closedAt = snap?.closedAt || goal?.closedAt || null;
   const closedStr = closedAt ? formatDateNice(localDateKey(new Date(closedAt)), false) : '';
+  const titleText = opts.title || 'Completed Summary';
+  const subtitleText = opts.subtitle || '';
 
   return el('div', { className: 'gm-plate-inner col' },
     el('div', { className: 'gm-plate-head' },
-      el('h3', { className: 'gm-plate-title' }, 'Completed Summary'),
-      closedStr && el('span', { className: 'muted txt-xs mono' }, `Closed ${closedStr}`)
+      el('div', { className: 'min-w-0 flex-1' },
+        el('h3', { className: 'gm-plate-title' }, titleText),
+        subtitleText && el('span', { className: 'muted txt-xs' }, subtitleText)
+      ),
+      el('div', { className: 'row gap-xs' },
+        closedStr && el('span', { className: 'muted txt-xs mono' }, `Closed ${closedStr}`),
+        opts.actionBtn || null
+      )
     ),
     el('div', { className: 'gm-plate-stats' },
       el('div', { className: 'gm-plate-stat col gap-xs' },
@@ -128,9 +139,110 @@ function renderGoalPhasesSection(goal, readOnly) {
   }
 }
 
+function renderGoalCyclesSection(track, readOnly) {
+  const sec = byId('gm-cycles-section');
+  const isTrack = track.kind === 'track';
+  sec.hidden = !isTrack;
+  if (!isTrack) return;
+
+  const cycles = Array.isArray(track.cycles) ? track.cycles : [];
+  const atCap = cycles.length >= MAX_CYCLES_PER_TRACK;
+  const locked = readOnly || isGoalTerminal(track);
+  byId('gm-cycle-count').textContent = `${cycles.length}/${MAX_CYCLES_PER_TRACK}`;
+  const addBtn = byId('btn-gm-cycle-add');
+  addBtn.disabled = locked || atCap;
+  addBtn.setAttribute('aria-expanded', String(gm.cycleFormOpen && !locked));
+  addBtn.title = isGoalTerminal(track)
+    ? 'Restore Track to edit cycles'
+    : (atCap ? `Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached` : 'Add a weekly cadence cycle');
+
+  const listEl = byId('gm-cycles-list');
+  if (cycles.length === 0) {
+    listEl.replaceChildren(el('p', { className: 'muted txt-xs m-0' }, 'No cycles yet. Add a cycle (e.g., Q1 2027 · 4 days/wk) to track steady cadence and freeze periodic summaries without retiring this Track.'));
+  } else {
+    listEl.replaceChildren(...cycles.map((cy) => {
+      const isClosed = cy.status === 'closed';
+      const dateSpan = cy.startDate && cy.endDate
+        ? `${cy.startDate} → ${cy.endDate}`
+        : (cy.startDate ? `From ${cy.startDate}` : (cy.endDate ? `Until ${cy.endDate}` : 'Open dates'));
+      const stats = !isClosed ? computeCycleStats(state, track, cy, activeDateKey) : null;
+      return el('div', { className: 'gm-cycle-row col' + (isClosed ? ' is-closed' : ' is-active') },
+        el('div', { className: 'between align-start gap-xs' },
+          el('div', { className: 'min-w-0 flex-1' },
+            el('div', { className: 'row-wrap gap-xs' },
+              el('span', { className: 'gm-domain-name' }, cy.name),
+              el('span', { className: 'tag-pill' + (isClosed ? '' : ' tag-domain') }, isClosed ? 'Closed' : 'Active'),
+              el('span', { className: 'gm-cycle-meta mono' }, dateSpan)
+            ),
+            el('span', { className: 'gm-cycle-meta mono' }, isClosed
+              ? `Target ${cy.weeklyTargetDays}d/wk · ${cy.weeklyTargetBlocks} blk/wk`
+              : `This week ${stats.weekDays}/${cy.weeklyTargetDays}d · ${stats.weekBlocks}/${cy.weeklyTargetBlocks} blk · Total ${formatDurationCompact(stats.totalMinutes)}`)
+          ),
+          el('div', { className: 'row gap-xs' },
+            !isClosed && el('button', { type: 'button', className: 'btn-sage-soft btn-xs', disabled: locked, dataset: { gmCloseCycle: cy.id } }, 'Close'),
+            !isClosed && el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmEditCycle: cy.id } }, 'Edit'),
+            el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmDeleteCycle: cy.id }, 'aria-label': `Remove cycle ${cy.name}` }, 'Remove')
+          )
+        ),
+        isClosed && cy.pattaSnapshot && el('div', { className: 'gm-plate' }, buildCompletionPlate(track, null, { snapOverride: cy.pattaSnapshot, title: `${cy.name} Snapshot` }))
+      );
+    }));
+  }
+
+  const form = byId('gm-cycle-form');
+  form.hidden = !gm.cycleFormOpen || isGoalTerminal(track);
+  if (!form.hidden) {
+    const isEdit = Boolean(gm.editingCycleId);
+    byId('gm-cycle-form-title').textContent = isEdit ? 'Edit Track Cycle' : 'Add Track Cycle';
+    byId('btn-gm-cycle-save').textContent = isEdit ? 'Save Cycle' : 'Add Cycle';
+    byId('btn-gm-cycle-save').disabled = readOnly;
+    byId('gm-cycle-name').readOnly = readOnly;
+    byId('gm-cycle-start').disabled = readOnly;
+    byId('gm-cycle-end').disabled = readOnly;
+    byId('gm-cycle-target-days').readOnly = readOnly;
+    byId('gm-cycle-target-blocks').readOnly = readOnly;
+  }
+
+  const closePanel = byId('gm-cycle-close-panel');
+  const closingCy = gm.closingCycleId ? cycles.find((cy) => cy.id === gm.closingCycleId && cy.status === 'active') : null;
+  closePanel.hidden = !closingCy || isGoalTerminal(track);
+  if (!closePanel.hidden) {
+    const st = computeCycleStats(state, track, closingCy, activeDateKey);
+    byId('gm-cycle-close-title').textContent = `Close "${closingCy.name}"`;
+    byId('gm-cycle-close-preview').textContent = `${formatDurationCompact(st.totalMinutes)} focused · ${st.totalBlocks} ${st.totalBlocks === 1 ? 'block' : 'blocks'} · ${st.activeDays} active ${st.activeDays === 1 ? 'day' : 'days'}`;
+    byId('gm-cycle-close-reflection').readOnly = readOnly;
+    byId('btn-gm-cycle-close-confirm').disabled = readOnly;
+  }
+}
+
 function renderGoalManager(syncInputs = true) {
   const modal = byId('goal-manager-modal');
   if (modal.hidden) return;
+
+  const isArchive = gm.viewMode === 'archive';
+  const plates = getCompletedArchivePlates(state);
+  setActiveTab('btn-gm-view-manage', !isArchive);
+  setActiveTab('btn-gm-view-archive', isArchive);
+  byId('gm-archive-count').textContent = `${plates.length} ${plates.length === 1 ? 'plate' : 'plates'}`;
+  byId('gm-rail-bar').hidden = isArchive;
+  byId('gm-manage-body').hidden = isArchive;
+  byId('gm-archive-body').hidden = !isArchive;
+  if (isArchive) {
+    const gallery = byId('gm-archive-gallery');
+    if (plates.length === 0) {
+      gallery.replaceChildren(el('div', { className: 'gm-archive-empty' }, 'No archived plates yet. Complete a Goal or close a Track Cycle to freeze a permanent summary card here.'));
+    } else {
+      gallery.replaceChildren(...plates.map((pl) => el('div', { className: 'gm-plate', dataset: { accent: pl.accentToken } },
+        buildCompletionPlate(null, null, {
+          snapOverride: pl.snapshot,
+          title: pl.title,
+          subtitle: pl.subtitle,
+          actionBtn: el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { gmOpenPlateGoal: pl.goalId } }, pl.kind === 'goal' ? 'Inspect' : 'Open Track')
+        })
+      )));
+    }
+    return;
+  }
 
   const ordered = orderedGoalsList();
   if (!findGoalById(gm.selectedGoalId)) gm.selectedGoalId = getActiveGoal().id;
@@ -214,9 +326,24 @@ function renderGoalManager(syncInputs = true) {
   const stats = computeGoalCompletionStats(state, g);
   const hasHistory = stats.referencedBlocks > 0;
 
+  byId('gm-accent-picker').querySelectorAll('[data-gm-accent]').forEach((btn) => {
+    const isSel = btn.dataset.gmAccent === accentTok;
+    btn.classList.toggle('is-active', isSel);
+    btn.setAttribute('aria-pressed', String(isSel));
+    btn.disabled = readOnly;
+  });
+
   byId('btn-gm-save').disabled = readOnly;
   byId('btn-gm-activate').hidden = isContext || g.status === 'completed';
   byId('btn-gm-activate').disabled = readOnly;
+
+  const compBtn = byId('btn-gm-companion');
+  const showCompBtn = g.kind === 'track' && !isArc && !isContext;
+  compBtn.hidden = !showCompBtn;
+  if (showCompBtn) {
+    compBtn.disabled = readOnly;
+    compBtn.textContent = g.status === 'active' ? 'Remove Companion' : 'Add Companion';
+  }
 
   const pauseBtn = byId('btn-gm-pause');
   pauseBtn.hidden = isArc || (!canLeaveFocus && g.status !== 'paused');
@@ -253,6 +380,23 @@ function renderGoalManager(syncInputs = true) {
     guardNote.textContent = `History protected: ${stats.referencedBlocks} ${stats.referencedBlocks === 1 ? 'block references' : 'blocks reference'} "${g.name}". Keep it ${statusMeta.label} so past Daylines and exports stay intact.`;
   }
 
+  // Warm Pause Breadcrumb summary (when paused with breadcrumb or resume date)
+  const pauseSum = byId('gm-pause-summary');
+  const showPauseSum = g.status === 'paused' && !gm.pauseOpen && Boolean(g.pauseState?.note || g.pauseState?.resumeDate);
+  pauseSum.hidden = !showPauseSum;
+  if (showPauseSum) {
+    byId('gm-pause-summary-title').textContent = g.pauseState?.resumeDate
+      ? `Paused · Resume ${formatDateNice(g.pauseState.resumeDate, false)}`
+      : 'Where I Left Off';
+    const sumNote = byId('gm-pause-summary-note');
+    sumNote.hidden = !g.pauseState?.note;
+    if (g.pauseState?.note) sumNote.textContent = g.pauseState.note;
+    const lastDom = findLastTouchedDomainForGoal(state, g);
+    const noteBtn = byId('btn-gm-open-last-note');
+    noteBtn.hidden = !lastDom;
+    if (lastDom) noteBtn.textContent = `Open ${lastDom.name} Note`;
+  }
+
   // Inline Pause panel
   const pausePanel = byId('gm-pause-panel');
   const showPause = gm.pauseOpen && !isArc;
@@ -285,8 +429,9 @@ function renderGoalManager(syncInputs = true) {
     plateEl.replaceChildren(buildCompletionPlate(g, stats));
   }
 
-  // Goal Phases section
+  // Goal Phases & Track Cycles sections
   renderGoalPhasesSection(g, readOnly);
+  renderGoalCyclesSection(g, readOnly);
 
   // Focus Domains
   const activeDomains = g.domains.filter((d) => !d.archived);

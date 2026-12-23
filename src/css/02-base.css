@@ -53,7 +53,8 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .focus-hero.is-morphing + .rest-ritual-tray,
   .floor-block.is-igniting::after,
   .floor-bar-fill.is-igniting,
-  .dl-now-dot.is-live { animation: none !important; }
+  .dl-now-dot.is-live,
+  .dl-blk-live { animation: none !important; transition: none !important; }
 }
 
 /* Composable layout, spacing & typography primitives */

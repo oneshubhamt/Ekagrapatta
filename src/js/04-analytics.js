@@ -262,8 +262,9 @@ function buildPeriodSynthesis(s, ctx) {
   const mods = getRailModules(s);
   const synthParts = [];
   let synthTone = 'neutral';
-  const activeGoalRow = goalAlloc.find((g) => g.id === activeGoal.id);
-  const activeGoalPct = sessionMinsTotal > 0 ? Math.round(((activeGoalRow?.minutes || 0) / sessionMinsTotal) * 100) : null;
+  const activeFocusIds = getActiveFocusGoalIds(s);
+  const activeFocusMins = goalAlloc.reduce((acc, g) => acc + (activeFocusIds.has(g.id) ? g.minutes : 0), 0);
+  const activeGoalPct = sessionMinsTotal > 0 ? Math.round((activeFocusMins / sessionMinsTotal) * 100) : null;
 
   if (totalMinutes === 0 && totalBlocks === 0) {
     synthParts.push(mods.cues && cuesActiveDays > 0
@@ -277,7 +278,7 @@ function buildPeriodSynthesis(s, ctx) {
       synthTone = 'terra';
       synthParts.push(activeGoalPct === 0
         ? `All ${formatDurationCompact(sessionMinsTotal)} logged went to parked targets while ${activeGoal.name} is active`
-        : `${activeGoal.name} holds ${activeGoalPct}% of logged time`);
+        : `${activeFocusIds.size > 1 ? 'Active goal + companions hold' : `${activeGoal.name} holds`} ${activeGoalPct}% of logged time`);
     } else if (wkTarget === 0) {
       synthTone = 'sage';
       synthParts.push(`Intentional rest week (${formatDurationCompact(totalMinutes)} bonus focus logged)`);
@@ -343,6 +344,17 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   let floorTargetDays = 0;
   let engagedDays = 0;
   let cuesActiveDays = 0;
+  let paInscribedCount = 0;
+  let paPlannedMinutes = 0;
+  let paActualMinutes = 0;
+  let paOvertimeCount = 0;
+  let paOvertimeMinutes = 0;
+  let paSketchedDone = 0;
+  let paSketchedPendingPast = 0;
+  let paStartShiftSum = 0;
+  let paStartShiftCount = 0;
+  let restBlocksCount = 0;
+  let restMinutesTotal = 0;
 
   const goalMap = new Map();
   const domainMap = new Map();
@@ -444,9 +456,47 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       }
     }
 
+    const cut = sanitizeDayCutoff(s?.dayCutoffMin);
+    if (k < todayIso && Array.isArray(rec.blocks)) {
+      for (const ub of rec.blocks) {
+        if (ub && ub.kind === 'focus' && ub.state === 'anchored') {
+          paSketchedPendingPast += 1;
+        }
+      }
+    }
+    for (const rBlk of getInscribedRestBlocks(rec)) {
+      restBlocksCount += 1;
+      restMinutesTotal += Math.max(0, Number(rBlk.actualMin) || 0);
+    }
+
     const dayBlocksList = getInscribedFocusBlocks(rec);
     for (const blk of dayBlocksList) {
       const mins = Math.max(0, Number(blk.actualMin) || 0);
+      const pMin = Math.max(0, Number(blk.plannedMin) || 0);
+      if (pMin > 0) {
+        paInscribedCount += 1;
+        paPlannedMinutes += pMin;
+        paActualMinutes += mins;
+      }
+      const otMin = Math.max(0, Number(blk.overtimeMin) || 0);
+      if (otMin > 0) {
+        paOvertimeCount += 1;
+        paOvertimeMinutes += otMin;
+      }
+      if (Number.isInteger(blk.plannedStartMin)) {
+        paSketchedDone += 1;
+        const startTs = (Number.isFinite(blk.startAt) && blk.startAt > 0)
+          ? blk.startAt
+          : ((Number.isFinite(blk.endAt) && blk.endAt > 0) ? blk.endAt - mins * 60000 : null);
+        if (startTs !== null) {
+          const actStart = timestampToLocalDayMin(startTs, k, cut);
+          const planStart = toLogicalDayMin(blk.plannedStartMin, cut);
+          if (actStart !== null) {
+            paStartShiftSum += (actStart - planStart);
+            paStartShiftCount += 1;
+          }
+        }
+      }
       const labels = resolveBlockLabels(blk, s, goalById, domainByKey);
       const gKey = blk.goalId || `name:${labels.goalName}`;
       const dKey = blk.domainId || `${gKey}::${labels.domainName}`;
@@ -455,7 +505,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       const isManual = blk.source === 'manual';
 
       if (!goalMap.has(gKey)) {
-        goalMap.set(gKey, { id: gKey, name: labels.goalName, kind: labels.goalKind, status: labels.goalStatus, minutes: 0, blocks: 0 });
+        goalMap.set(gKey, { id: gKey, name: labels.goalName, kind: labels.goalKind, status: labels.goalStatus, accentToken: labels.accentToken, minutes: 0, blocks: 0 });
       }
       const gAgg = goalMap.get(gKey);
       gAgg.minutes += mins;
@@ -646,6 +696,23 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     weekdayProfile,
     recentReviews,
     focusQuality,
+    plannedActual: {
+      inscribedCount: paInscribedCount,
+      plannedMinutes: paPlannedMinutes,
+      actualMinutes: paActualMinutes,
+      varianceMinutes: paActualMinutes - paPlannedMinutes,
+      completionRatioPct: paPlannedMinutes > 0 ? Math.round((paActualMinutes / paPlannedMinutes) * 100) : null,
+      overtimeCount: paOvertimeCount,
+      overtimeMinutes: paOvertimeMinutes,
+      sketchedDone: paSketchedDone,
+      sketchedPendingPast: paSketchedPendingPast,
+      sketchedAdherencePct: (paSketchedDone + paSketchedPendingPast) > 0
+        ? Math.round((paSketchedDone / (paSketchedDone + paSketchedPendingPast)) * 100)
+        : null,
+      avgStartShiftMin: paStartShiftCount > 0 ? Math.round(paStartShiftSum / paStartShiftCount) : null,
+      restBlocksCount,
+      restMinutesTotal
+    },
     energyTide: computeEnergyTide(s, todayIso),
     workspaceSnapshot: buildWorkspaceSnapshot(s, todayIso, { includePrivateText: false }),
     staleness,

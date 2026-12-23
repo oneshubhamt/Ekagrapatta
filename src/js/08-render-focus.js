@@ -177,9 +177,11 @@ function renderStageChrome() {
   stagePill.classList.toggle('is-rest-overtime', !isFocus && pastTarget);
   stagePill.classList.toggle('is-paused', isPaused);
   stagePill.classList.toggle('is-recovery', isFocus && rec && !pastTarget);
+  const goalAccent = sanitizeAccentToken(goal.accentToken, goal.kind);
   const stageDot = byId('stage-phase-dot');
   stageDot.classList.toggle('is-warn', (isFocus && rec) || (!isFocus && pastTarget));
-  stageDot.classList.toggle('is-track', isFocus && !rec && goal.kind === 'track' && !pastTarget);
+  if (isFocus && !rec && !pastTarget) stageDot.setAttribute('data-accent', goalAccent);
+  else stageDot.removeAttribute('data-accent');
   const baseStageLbl = isFocus ? (rec ? getVoiceCopy(state.voice).recPill : 'Focus') : 'Rest';
   byId('stage-phase-text').textContent = overtime
     ? `${baseStageLbl} · Overtime`
@@ -199,7 +201,8 @@ function renderStageChrome() {
   hero.classList.toggle('is-recovery', isFocus && rec);
   const phaseDot = byId('phase-dot');
   phaseDot.classList.toggle('is-warn', rec);
-  phaseDot.classList.toggle('is-track', !rec && goal.kind === 'track');
+  if (!rec) phaseDot.setAttribute('data-accent', goalAccent);
+  else phaseDot.removeAttribute('data-accent');
 
   const vc = getVoiceCopy(state.voice);
   const days = goal.targetDate ? daysUntil(goal.targetDate, activeDateKey) : null;
@@ -458,12 +461,14 @@ function formatGoalCountdown(g) {
 
 function renderGoalStrip(scrollActiveIntoView = false) {
   const activeGoal = getActiveGoal();
-  byId('goal-strip-heading').textContent = `${activeGoal.kind === 'track' ? 'Active Track' : 'Active Goal'} · One Primary Focus at a Time`;
+  const activeCompanions = getActiveCompanionTracks(state);
+  byId('goal-strip-heading').textContent = activeCompanions.length > 0
+    ? `1 North Star + ${activeCompanions.length} Companion ${activeCompanions.length === 1 ? 'Track' : 'Tracks'} · Tap to switch`
+    : `${activeGoal.kind === 'track' ? 'Active Track' : 'Active Goal'} · One Primary Focus at a Time`;
 
-  const visible = [
-    activeGoal,
-    ...state.goals.filter((g) => !isGoalTerminal(g) && g.id !== activeGoal.id)
-  ];
+  const otherActive = state.goals.filter((g) => g.status === 'active' && g.id !== activeGoal.id);
+  const otherOpen = state.goals.filter((g) => !isGoalTerminal(g) && g.status !== 'active' && g.id !== activeGoal.id);
+  const visible = [activeGoal, ...otherActive, ...otherOpen];
 
   const readOnly = storage.getMode() === 'readonly';
   const grid = byId('goal-cards-grid');
@@ -472,11 +477,16 @@ function renderGoalStrip(scrollActiveIntoView = false) {
 
   grid.replaceChildren(...visible.map((g) => {
     const active = g.id === activeGoal.id;
+    const isCompanion = !active && g.status === 'active' && g.kind === 'track';
     const dateBit = g.targetDate ? formatDateNice(g.targetDate, false) : '';
     const curPhase = g.kind === 'goal' ? getCurrentGoalPhase(g, activeDateKey) : null;
+    const activeCycle = g.kind === 'track' ? getActiveTrackCycle(g) : null;
     const subParts = [];
     if (curPhase) subParts.push(`Phase ${curPhase.index + 1}/${curPhase.total} · ${curPhase.phase.name}`);
-    else if (dateBit) subParts.push(dateBit);
+    else if (activeCycle) {
+      const cyStats = computeCycleStats(state, g, activeCycle, activeDateKey);
+      subParts.push(`${activeCycle.name} · ${cyStats.weekDays}/${activeCycle.weeklyTargetDays}d wk`);
+    } else if (dateBit) subParts.push(dateBit);
     if (g.tentative) subParts.push(g.tentative);
     if (g.status === 'paused' && g.pauseState?.resumeDate) subParts.push(`Resume ${formatDateNice(g.pauseState.resumeDate, false)}`);
     subParts.push(active ? 'Active Focus' : (g.status === 'active' ? (g.kind === 'goal' ? 'Primary Goal' : 'Companion') : (g.status === 'paused' ? 'Paused' : 'Planned')));
@@ -485,7 +495,7 @@ function renderGoalStrip(scrollActiveIntoView = false) {
     const kindWord = isTrack ? 'Track' : 'Goal';
     const btn = el('button', {
       type: 'button',
-      className: 'goal-card col' + (active ? ' is-active' : ''),
+      className: 'goal-card col' + (active ? ' is-active' : (isCompanion ? ' is-companion' : '')),
       disabled: readOnly && !active,
       dataset: { goalId: g.id, accent: sanitizeAccentToken(g.accentToken, g.kind) },
       'aria-pressed': String(active),
@@ -713,7 +723,7 @@ function renderSessionLog() {
   const day = proj.day;
   const sum = proj.summary;
   const inscribed = proj.inscribedBlocks;
-  const plannedCount = proj.plannedBlocks.filter((b) => b.state === 'anchored').length;
+  const plannedCount = proj.plannedBlocks.length;
   const dateSub = formatDateNice(activeDateKey, true);
   byId('today-date-label').textContent = plannedCount > 0 ? `${dateSub} · ${plannedCount} planned` : dateSub;
   byId('today-mins-pill').textContent = `${sum.focusMinutes} min focused`;

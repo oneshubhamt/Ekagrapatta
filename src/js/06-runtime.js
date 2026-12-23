@@ -9,6 +9,7 @@ let lastFocusedModalTrigger = null;
 
 // Ephemeral UI state for Goal/Track & Domain Manager modal
 const gm = {
+  viewMode: 'manage', // 'manage' | 'archive'
   creating: false,
   selectedGoalId: '',
   newKind: 'goal',
@@ -18,7 +19,10 @@ const gm = {
   pauseOpen: false,
   completeOpen: false,
   phaseFormOpen: false,
-  editingPhaseId: null
+  editingPhaseId: null,
+  cycleFormOpen: false,
+  editingCycleId: null,
+  closingCycleId: null
 };
 
 // Ephemeral UI state for Slide-Over Notes Drawer (Scratchpad | Domain | Daily Diary)
@@ -52,7 +56,9 @@ const focusUi = {
   daylineComposerOpen: false,
   daylineEditId: null,
   daylineDraftStartMin: null,
-  daylineDraftMin: null
+  daylineDraftMin: null,
+  daylineDraftKind: 'anchored',
+  daylineDraftBucket: 'anytime'
 };
 
 // Ephemeral UI state for Long-Term Insights Workspace
@@ -69,14 +75,20 @@ const insightsUi = {
 // Ephemeral UI state for Plan (Native Calendar) Workspace
 const planUi = {
   mode: 'month',
+  horizonMonths: 6,
+  stampMode: null,
+  toolsOpen: false,
   cursorDateKey: null,
   selectedDateKey: null,
   selectedBlockId: null,
   eventFormOpen: false,
   editingEventId: null,
+  evtRecWeekdays: [],
   sketchFormOpen: false,
   editingBlockId: null,
   sketchDraftStartMin: null,
+  sketchDraftKind: 'anchored',
+  sketchDraftBucket: 'anytime',
   studioPadBeforeMin: 0,
   studioPadAfterMin: 0
 };
@@ -138,6 +150,9 @@ function resetGmSubpanels() {
   gm.completeOpen = false;
   gm.phaseFormOpen = false;
   gm.editingPhaseId = null;
+  gm.cycleFormOpen = false;
+  gm.editingCycleId = null;
+  gm.closingCycleId = null;
 }
 
 function resetEphemeralUiForMidnight() {
@@ -153,6 +168,8 @@ function resetEphemeralUiForMidnight() {
   focusUi.daylineEditId = null;
   focusUi.daylineDraftStartMin = null;
   focusUi.daylineDraftMin = null;
+  focusUi.daylineDraftKind = 'anchored';
+  focusUi.daylineDraftBucket = 'anytime';
   planUi.cursorDateKey = null;
   planUi.selectedDateKey = null;
   planUi.selectedBlockId = null;
@@ -161,6 +178,8 @@ function resetEphemeralUiForMidnight() {
   planUi.sketchFormOpen = false;
   planUi.editingBlockId = null;
   planUi.sketchDraftStartMin = null;
+  planUi.sketchDraftKind = 'anchored';
+  planUi.sketchDraftBucket = 'anytime';
   planUi.studioPadBeforeMin = 0;
   planUi.studioPadAfterMin = 0;
 }
@@ -178,6 +197,11 @@ function resetEphemeralUiForBackup() {
   focusUi.igniteFloorIdx = null;
   focusUi.daylineMode = 'stream';
   planUi.mode = 'month';
+  planUi.horizonMonths = 6;
+  planUi.stampMode = null;
+  planUi.toolsOpen = false;
+  planUi.evtRecWeekdays = [];
+  gm.viewMode = 'manage';
   gm.creating = false;
   gm.renamingDomainId = null;
   gm.confirmDeleteId = null;

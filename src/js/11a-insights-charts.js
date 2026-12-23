@@ -211,11 +211,11 @@ function renderTimeOfDaySvg(data) {
   }
 
   const width = 460;
-  const height = 166;
+  const height = 172;
   const padL = 26;
   const padR = 8;
   const padT = 14;
-  const padB = 24;
+  const padB = 30;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
   const slotW = plotW / buckets.length;
@@ -269,6 +269,20 @@ function renderTimeOfDaySvg(data) {
         class: 'svg-bar-recovery svg-hit', 'data-tod-idx': String(b.idx)
       }, svgEl('title', null, recLbl)));
     }
+    const tideHours = data.energyTide?.hours;
+    if (Array.isArray(tideHours)) {
+      const h0 = tideHours[b.idx * 2];
+      const h1 = tideHours[b.idx * 2 + 1];
+      const maxInt = Math.max(h0?.intensity || 0, h1?.intensity || 0);
+      const tideCls = getEnergyTideClass(maxInt);
+      if (tideCls) {
+        const tideMins = (h0?.minutes || 0) + (h1?.minutes || 0);
+        svg.append(svgEl('rect', {
+          x: x.toFixed(1), y: (padT + plotH + 4).toFixed(1), width: barW, height: 4, rx: 2,
+          class: `dl-tide-bar ${tideCls}`
+        }, svgEl('title', null, `All-time tide ${b.span}: ${formatDurationCompact(tideMins)}`)));
+      }
+    }
     if (i % 2 === 0) appendXLabel(svg, x + barW / 2, height, b.label);
   });
 
@@ -286,6 +300,10 @@ function renderTimeOfDaySvg(data) {
 
   const notes = [];
   if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'session' : 'sessions'}).`);
+  if (data.energyTide?.peakHour !== null && data.energyTide?.peakHour !== undefined) {
+    const pkHr = String(data.energyTide.peakHour).padStart(2, '0');
+    notes.push(`All-time Energy Tide peaks around ${pkHr}:00.`);
+  }
   if (peakRecovery) notes.push(getVoiceCopy(state.voice).insRhyCalloutRec(peakRecovery.span, peakRecovery.recovery));
   callout.hidden = notes.length === 0;
   callout.className = 'ins-callout' + (peakRecovery ? '' : ' is-sage');
@@ -306,7 +324,7 @@ function renderWeekdayRhythmSvg(data) {
     peakPill.textContent = 'No data';
     callout.hidden = true;
     readout.hidden = true;
-    wrap.replaceChildren(el('div', { className: 'ins-empty ins-empty-fill' }, 'Log blocks across a few weekdays to compare Mon–Sun energy and tune your By Day floor templates.'));
+    wrap.replaceChildren(el('div', { className: 'ins-empty ins-empty-fill' }, 'Log blocks across a few weekdays to compare Mon–Sun energy and tune your Weekly Rhythm in Settings.'));
     return;
   }
 
@@ -666,6 +684,100 @@ function buildCorrCard(title, left, right, note, extra = null) {
     extra,
     el('p', { className: 'corr-note' }, note)
   );
+}
+
+function renderPlannedActualCard(data) {
+  const pa = data.plannedActual;
+  const pill = byId('ins-pa-pill');
+  const grid = byId('ins-pa-grid');
+  const barWrap = byId('ins-pa-bar-wrap');
+  const callout = byId('ins-pa-callout');
+
+  if (!pa || (pa.inscribedCount === 0 && pa.sketchedPendingPast === 0 && pa.restBlocksCount === 0)) {
+    pill.textContent = 'No data';
+    pill.className = 'count-pill';
+    grid.replaceChildren();
+    barWrap.replaceChildren(el('div', { className: 'ins-empty' }, 'Complete focus blocks or sketch planned slots on the Dayline to see Planned vs. Actual duration & cadence calibration.'));
+    callout.hidden = true;
+    return;
+  }
+
+  const ratioPct = pa.completionRatioPct;
+  const varMin = pa.varianceMinutes;
+  const varLabel = varMin === 0 ? 'On target' : `${varMin > 0 ? '+' : '−'}${formatDurationCompact(Math.abs(varMin))}`;
+  pill.textContent = ratioPct !== null ? `${ratioPct}% of planned` : `${pa.restBlocksCount} rest`;
+  pill.className = 'count-pill' + (ratioPct !== null && ratioPct >= 85 && ratioPct <= 115 ? ' count-pill-sage' : '');
+
+  const adherenceVal = pa.sketchedAdherencePct !== null ? `${pa.sketchedAdherencePct}%` : '—';
+  const adherenceSub = (pa.sketchedDone + pa.sketchedPendingPast) > 0
+    ? `${pa.sketchedDone}/${pa.sketchedDone + pa.sketchedPendingPast} sketches completed${pa.avgStartShiftMin !== null ? ` · ${pa.avgStartShiftMin >= 0 ? '+' : '−'}${Math.abs(pa.avgStartShiftMin)}m start` : ''}`
+    : 'Sketch blocks on Dayline or Plan';
+
+  const otOrRestVal = pa.overtimeCount > 0
+    ? `+${formatDurationCompact(pa.overtimeMinutes)}`
+    : (pa.restBlocksCount > 0 ? formatDurationCompact(pa.restMinutesTotal) : '0m');
+  const otOrRestK = pa.overtimeCount > 0 ? 'Overtime Extension' : 'Screen-Free Rest';
+  const otOrRestSub = pa.overtimeCount > 0
+    ? `${pa.overtimeCount} ${pa.overtimeCount === 1 ? 'block' : 'blocks'} ran past target${pa.restBlocksCount > 0 ? ` · ${formatDurationCompact(pa.restMinutesTotal)} rest` : ''}`
+    : (pa.restBlocksCount > 0 ? `${pa.restBlocksCount} recorded ${pa.restBlocksCount === 1 ? 'break' : 'breaks'}` : 'No overtime extensions');
+
+  grid.replaceChildren(
+    el('div', { className: 'recap-box col' + (ratioPct !== null && ratioPct >= 85 && ratioPct <= 115 ? ' is-sage' : '') },
+      el('span', { className: 'corr-box-k' }, 'Actual vs. Planned'),
+      el('span', { className: 'corr-box-v' }, pa.plannedMinutes > 0 ? `${formatDurationCompact(pa.actualMinutes)} / ${formatDurationCompact(pa.plannedMinutes)}` : '—'),
+      el('span', { className: 'corr-box-s mono' }, pa.plannedMinutes > 0 ? `${varLabel} across ${pa.inscribedCount} ${pa.inscribedCount === 1 ? 'block' : 'blocks'}` : 'No timed target yet')
+    ),
+    el('div', { className: 'recap-box col' + (pa.sketchedAdherencePct !== null && pa.sketchedAdherencePct >= 70 ? ' is-sage' : '') },
+      el('span', { className: 'corr-box-k' }, 'Dayline Follow-Through'),
+      el('span', { className: 'corr-box-v' }, adherenceVal),
+      el('span', { className: 'corr-box-s' }, adherenceSub)
+    ),
+    el('div', { className: 'recap-box col' },
+      el('span', { className: 'corr-box-k' }, otOrRestK),
+      el('span', { className: 'corr-box-v' }, otOrRestVal),
+      el('span', { className: 'corr-box-s' }, otOrRestSub)
+    )
+  );
+
+  if (pa.plannedMinutes > 0) {
+    const maxRef = Math.max(pa.plannedMinutes, pa.actualMinutes, 1);
+    const pW = Math.max(8, (pa.plannedMinutes / maxRef) * 380);
+    const aW = Math.max(4, (pa.actualMinutes / maxRef) * 380);
+    const actualCls = 'pa-actual-bar' + (ratioPct > 115 ? ' is-over' : (ratioPct < 80 ? ' is-under' : ''));
+    barWrap.replaceChildren(
+      svgEl('svg', {
+        class: 'pa-svg', viewBox: '0 0 380 22', preserveAspectRatio: 'none', role: 'img',
+        'aria-label': `Planned ${pa.plannedMinutes} minutes versus actual ${pa.actualMinutes} minutes (${ratioPct}%)`
+      },
+        svgEl('rect', { x: 0, y: 2, width: 380, height: 8, rx: 4, class: 'pa-track' }),
+        svgEl('rect', { x: 0, y: 2, width: pW.toFixed(1), height: 8, rx: 4, class: 'pa-planned-bar' },
+          svgEl('title', null, `Planned: ${formatDurationCompact(pa.plannedMinutes)}`)),
+        svgEl('rect', { x: 0, y: 12, width: 380, height: 8, rx: 4, class: 'pa-track' }),
+        svgEl('rect', { x: 0, y: 12, width: aW.toFixed(1), height: 8, rx: 4, class: actualCls },
+          svgEl('title', null, `Actual: ${formatDurationCompact(pa.actualMinutes)} (${ratioPct}%)`))
+      )
+    );
+  } else {
+    barWrap.replaceChildren();
+  }
+
+  let note = '';
+  let tone = '';
+  if (ratioPct !== null && ratioPct > 115 && pa.inscribedCount >= 2) {
+    note = `Sessions average ${ratioPct}% of planned length (+${formatDurationCompact(varMin)}) — consider nudging your default Focus duration slightly upward.`;
+    tone = ' is-sage';
+  } else if (ratioPct !== null && ratioPct < 80 && pa.inscribedCount >= 2) {
+    note = `Completed blocks average ${ratioPct}% of planned length — shorter 15–25m focus targets often feel steadier to finish cleanly.`;
+  } else if (pa.sketchedAdherencePct !== null && pa.sketchedAdherencePct >= 75) {
+    note = `Strong Dayline follow-through (${pa.sketchedAdherencePct}% of sketched blocks completed${pa.avgStartShiftMin !== null ? `, avg ${pa.avgStartShiftMin >= 0 ? '+' : '−'}${Math.abs(pa.avgStartShiftMin)}m from planned start` : ''}).`;
+    tone = ' is-sage';
+  } else if (ratioPct !== null) {
+    note = `Planned and actual durations stay closely calibrated (${ratioPct}% across ${pa.inscribedCount} ${pa.inscribedCount === 1 ? 'block' : 'blocks'}).`;
+    tone = ' is-sage';
+  }
+  callout.hidden = !note;
+  callout.className = `ins-callout${tone}`;
+  callout.textContent = note;
 }
 
 function renderCorrelations(data) {

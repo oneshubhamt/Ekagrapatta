@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va47 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * Ekagra Patta va54 — Zero-Dependency Behavioral Test Harness (Node 18+)
  * ----------------------------------------------------------------------
- * Loads the compiled dist/epva47.html app script inside an isolated vm context
+ * Loads the compiled dist/epva54.html app script inside an isolated vm context
  * with minimal DOM/localStorage mocks and executes 7 domain test suites:
  *   - 01-schema-storage : Schema v3 sanitization, IDB delta-patch, 2-stage boot, CSV/JSON backups
  *   - 02-timer          : Elapsed-anchored Timer FSM, partial blocks, Overtime/Auto-finish, Rest Rituals
@@ -27,11 +27,11 @@ import { registerSuite as registerSuite6 } from './suites/06-lifecycle.mjs';
 import { registerSuite as registerSuite7 } from './suites/07-plan.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva47.html');
+const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva54.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva47.html');
+assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva54.html');
 const appScript = scriptMatches[1][1];
 
 const bootMarker = 'wireEvents();';
@@ -39,27 +39,93 @@ const bootIdx = appScript.lastIndexOf(bootMarker);
 assert.ok(bootIdx > 0, 'Could not locate bootstrap section in app script');
 const coreCode = appScript.slice(0, bootIdx) + `
   globalThis.__EKAGRA__ = {
-    APP_VERSION, SCHEMA_VERSION, STORAGE_LOCK_NAME, DAY_RHYTHM_PRESETS, FLOOR_UNITS, MODE_CALC_TYPES, MAX_RHYTHM_SEASONS, SYNC_CHANNEL_NAME, SW_TRUSTED_POLICY_NAME, MAX_DOMAINS_PER_GOAL, MAX_REST_ACTIVITIES, MAX_BLOCKS_PER_DAY, DESIGN_CRAFT_KEYS, TEXT_SCALES,
-    NOTE_MAX_CHARS, NOTE_WAL_MAX_BYTES, parseIsoDate, localDateKey, getLogicalDateKey, toLogicalDayMin, fromLogicalDayMin, formatLogicalClock, formatDayWindowSpan, formatFloorValue, formatFloorTargetLabel, formatFloorRatio, formatFloorOffset, convertFloorValue, dateKeyOffset, clampInt, daysUntil, formatBackupFreshness, formatSignedClock, createDefaultState, sanitizeState,
-    sanitizeDay, sanitizeDayCutoff, sanitizeDayWindow, sanitizeFloorUnit, sanitizeModeCalc, sanitizeRhythmWeek, sanitizeRhythmProfile, sanitizeRhythmSeasons, sanitizeFloorLocked, sanitizeBlock, sanitizeGoals, isValidNoteKey, sanitizeNotes, getDaySummary, findRhythmSeasonForDate, computeScheduledModeFloor, resolveDayRhythm, getDayFloorProgress, isDayFloorMet, getInscribedFocusBlocks, computeEnergyTide, buildBackupPayload,
-    extractDay, sanitizeFrictionRules, getFrictionRules, getHighFrictionMin, sanitizeRestActivities, getRestActivities, getVoiceCopy, sanitizeTimerEndBehavior, sanitizeRailState, sanitizeRailModules,
-    getRailModules, hasAnyRailModule, isRailExpanded, sanitizeDesignCraft, getDesignCraft, sanitizeTextScale, buildLedgerDays, computeInsights, extractMeta,
-    formatCsvCell, buildCsvExport, hasEkagraBackupSignature, applyThemeSurface, setWorkspaceView, storage, logFocusBlock, adjustFloor, resetTodayFloorPin,
-    checkMidnightRollover, notesUi, shellUi, focusUi, insightsUi, planUi, setRovingFocus, WORKSPACE_VIEWS, invalidateViews, diaryNoteKey, getDayProjection, buildWorkspaceSnapshot,
-    onBlockEvent, toggleTheme, toggleGrayscale, toggleChime, setAutoRest, setIntentText, toggleFrictionRule, toggleNapFree, saveDayReviewText, setNotesTab, setDiaryDate, shiftDiaryDate, openDiaryForDate, saveActiveNoteDraft,
-    archiveSelectedGoal, formatMinAsClock, parseClockToMin, timestampToLocalDayMin, getBlockDayInterval, getCrossMidnightSpillover, getCalendarEventDaySpan, getDaylineEventSpans, computeEffectiveDayWindow, isPlannedSketchPassed, isBlockLiveActive, setTimerActiveBlock, getDefaultSketchStartMin, renderDaylineSvg, setDaylineMode, openDaylineComposer,
-    saveDaylineSketch, movePlannedBlock, resizePlannedBlock, nudgePlannedBlock, shiftPassedSketchForward, removePlannedBlock, loadPlannedBlockIntoFocus, getGoalStatusMeta, getCurrentGoalPhase, getGoalPhaseHorizonMarkers,
-    pauseSelectedGoal, setSelectedGoalPlanned, completeSelectedGoal, openGoalPhaseEditor, saveGoalPhase, deleteGoalPhase, createGoalFromModal, deleteSelectedGoal, restoreSelectedGoal, getMonthGridDates,
-    getWeekDates, formatPlanPeriodTitle, renderPlanView, setPlanMode, selectPlanDate, openPlanForDate, shiftPlanPeriod, jumpPlanToday, setDateDayMode, openCalendarEventEditor,
-    saveCalendarEvent, deleteCalendarEvent, openPlanSketchEditor, savePlanSketch, movePlanDateBlock, resizePlanDateBlock, removePlanDateBlock, expandPlanStudioWindow, timer, dispatchTimer, evaluateFocusFinish, handleFocusDoneClick, handleSessionDeleteClick,
-    isTimerRunning, isTimerOvertime, getTargetMinutes, pauseTimer, setDurations, stepFocus, stepRest, getFocusStep, getRestCueText, syncActiveFocusContext,
-    selectRestActivity, shuffleRestActivity, setRestActivityDone, setSelectedGoalKind, getRestRatingDayKey, selectDomain, activateGoal, formatBaselineDaySummary, saveDomainRename, resetTimer,
-    finishCurrentPhase, takeStandaloneRest, tickTimer, setTimerEndBehavior, returnToFocusView, restoreLiveTimer, restoreLiveTimerIfUnowned, readLiveTimer, launchRecoverySprint, setSessionRating,
-    addDomainToSelectedGoal, insertScratchStamp, renderDomainAndIntent, renderSessionLog, renderNotesDrawer, renderVoiceCopy, renderHeaderControls, renderClockTick, renderInsightsView, renderRestView,
-    renderAll, formatHeatDaySummary, readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, setAppVoice, applyFrictionPreset, deleteFrictionRule, ensureWritable,
-    closeModal, openSettingsModal, setFloorUnit, setFloorModeCalc, stepDefaultFloorMode, cycleDefaultWeekdayMode, resetDefaultWeekRhythm, openRhythmSeasonForm, cloneCurrentRhythmIntoSeasonForm, closeRhythmSeasonForm, setSeasonDraftUnit, setSeasonDraftModeCalc, stepSeasonDraftMode, setSeasonDraftCustomWeek, cycleSeasonDraftWeekday, saveRhythmSeason, deleteRhythmSeason, setDayRhythm, applyDayRhythmPreset, setRestRatingPrompt, setDesignCraft, setTextScale, stepTextScale, mutateRestActivities, deleteRestActivity, resetRestActivitiesToDefault, renderStageChrome,
-    renderDurations, renderFloorAndStats, renderGuardrails, applyBackupJsonText, recordBackupTimestamp, setRailState, toggleRailExpanded, setRailModule, setPosture, setFocusMode,
-    gm, settingsUi, openManualLogModal, saveManualLog, renderSettingsModal, renderGoalManager, renderManualLogModal, toggleDomainPosture, toggleSettingsAccordion,
+    // 01-constants
+    APP_VERSION, SCHEMA_VERSION, STORAGE_LOCK_NAME, SYNC_CHANNEL_NAME, SW_TRUSTED_POLICY_NAME,
+    DAY_RHYTHM_PRESETS, FLOOR_UNITS, MODE_CALC_TYPES, MAX_RHYTHM_SEASONS, MAX_DOMAINS_PER_GOAL,
+    MAX_REST_ACTIVITIES, MAX_BLOCKS_PER_DAY, DESIGN_CRAFT_KEYS, TEXT_SCALES, NOTE_MAX_CHARS,
+    NOTE_WAL_MAX_BYTES, getVoiceCopy,
+    // 02-utils
+    parseIsoDate, localDateKey, getLogicalDateKey, toLogicalDayMin, fromLogicalDayMin,
+    formatLogicalClock, formatDayWindowSpan, formatFloorValue, formatFloorTargetLabel,
+    formatFloorRatio, formatFloorOffset, convertFloorValue, dateKeyOffset, clampInt, daysUntil,
+    formatBackupFreshness, formatSignedClock, formatMinAsClock, parseClockToMin,
+    timestampToLocalDayMin, formatCsvCell,
+    // 03-schema
+    createDefaultState, createEmptyDay, sanitizeState, sanitizeDay, sanitizeDayCutoff,
+    sanitizeDayWindow, sanitizeFloorUnit, sanitizeModeCalc, sanitizeRhythmWeek,
+    sanitizeRhythmProfile, sanitizeRhythmSeasons, sanitizeFloorLocked, sanitizeBlock,
+    sanitizeGoals, isValidNoteKey, sanitizeNotes, sanitizeFrictionRules, getFrictionRules,
+    getHighFrictionMin, sanitizeRestActivities, getRestActivities, sanitizeTimerEndBehavior,
+    sanitizeRailState, sanitizeRailModules, getRailModules, hasAnyRailModule, isRailExpanded,
+    sanitizeDesignCraft, getDesignCraft, sanitizeTextScale,
+    // 03b-selectors
+    getDaySummary, findRhythmSeasonForDate, computeScheduledModeFloor, resolveDayRhythm,
+    getDayFloorProgress, isDayFloorMet, getInscribedFocusBlocks, getInscribedRestBlocks,
+    getUnscheduledBeads, getCurrentDayBucket, computeEnergyTide, diaryNoteKey, getDayProjection,
+    buildWorkspaceSnapshot, getBlockDayInterval, getCrossMidnightSpillover,
+    getCalendarEventDaySpan, getDaylineEventSpans, computeEffectiveDayWindow, getGoalStatusMeta,
+    getActiveCompanionTracks, getActiveFocusGoalIds, getActiveTrackCycle, computeCycleStats,
+    findLastTouchedDomainForGoal, getCompletedArchivePlates, getWarmPauseCuesForDate,
+    getCurrentGoalPhase, getGoalPhaseHorizonMarkers,
+    // 04-analytics & 04b-calendar
+    buildLedgerDays, computeInsights, isLeapYear, daysInCivilMonth, addCivilMonthsClamped,
+    getCivilWeekday, expandCalendarEventInRange, expandCalendarRange, packOverlapLanes,
+    computeOpenPockets, foldIcsLine, parseIcsText, buildIcsExport, getImportedIcsFeeds,
+    detectHorizonDeadlineOverlaps,
+    // 05-storage & 06-runtime
+    storage, extractMeta, extractDay, buildBackupPayload, hasEkagraBackupSignature,
+    checkMidnightRollover, notesUi, shellUi, focusUi, insightsUi, planUi, gm, settingsUi,
+    onBlockEvent,
+    // 07-timer
+    timer, dispatchTimer, evaluateFocusFinish, handleFocusDoneClick, isTimerRunning,
+    isTimerOvertime, getTargetMinutes, pauseTimer, setDurations, stepFocus, stepRest,
+    getFocusStep, getRestCueText, syncActiveFocusContext, selectRestActivity, shuffleRestActivity,
+    setRestActivityDone, getRestRatingDayKey, resetTimer, finishCurrentPhase, takeStandaloneRest,
+    tickTimer, setTimerEndBehavior, returnToFocusView, restoreLiveTimer,
+    restoreLiveTimerIfUnowned, readLiveTimer, setTimerActiveBlock, isBlockLiveActive,
+    findAutoStartBead, logFocusBlock, logRestBlock,
+    // 08..12 renderers & shell
+    renderStageChrome, renderDurations, renderFloorAndStats, renderGuardrails,
+    renderDomainAndIntent, renderSessionLog, renderRestView, getDefaultSketchStartMin,
+    isPlannedSketchPassed, buildDaylineElapsedPath, isPlanShowingTodayDayline,
+    renderDaylinePulse, getEnergyTideClass, renderDaylineSvg, renderSettingsModal,
+    renderGoalManager, renderManualLogModal, renderNotesDrawer, formatBaselineDaySummary,
+    formatHeatDaySummary, renderInsightsView, getHorizonSpanRange, getMonthGridDates,
+    getWeekDates, formatPlanPeriodTitle, renderPlanView, applyThemeSurface, setWorkspaceView,
+    WORKSPACE_VIEWS, invalidateViews, renderVoiceCopy, renderHeaderControls, renderClockTick,
+    renderAll,
+    // 13a..13d actions
+    ensureWritable, closeModal, setNotesTab, setDiaryDate, shiftDiaryDate, openDiaryForDate,
+    saveActiveNoteDraft, insertScratchStamp, toggleTheme, toggleGrayscale, toggleChime,
+    setAutoRest, setIntentText, toggleFrictionRule, toggleNapFree, saveDayReviewText,
+    setFocusMode, setSessionRating, openManualLogModal, saveManualLog, selectDomain, setPosture,
+    handleSessionDeleteClick, adjustFloor, resetTodayFloorPin, launchRecoverySprint,
+    openSettingsModal, setAppVoice, applyFrictionPreset, deleteFrictionRule, setFloorUnit,
+    setFloorModeCalc, stepDefaultFloorMode, cycleDefaultWeekdayMode, resetDefaultWeekRhythm,
+    openRhythmSeasonForm, cloneCurrentRhythmIntoSeasonForm, closeRhythmSeasonForm,
+    setSeasonDraftUnit, setSeasonDraftModeCalc, stepSeasonDraftMode, setSeasonDraftCustomWeek,
+    cycleSeasonDraftWeekday, saveRhythmSeason, deleteRhythmSeason, setDayRhythm,
+    applyDayRhythmPreset, setRestRatingPrompt, setDesignCraft, setTextScale, stepTextScale,
+    mutateRestActivities, deleteRestActivity, resetRestActivitiesToDefault, toggleSettingsAccordion,
+    buildCsvExport, applyBackupJsonText, recordBackupTimestamp, setRailState, toggleRailExpanded,
+    setRailModule, setGoalManagerView, setSelectedGoalAccent, toggleCompanionTrack,
+    openGoalLastDomainNote, resumeGoalFromPlan, setSelectedGoalKind, archiveSelectedGoal,
+    restoreSelectedGoal, pauseSelectedGoal, setSelectedGoalPlanned, completeSelectedGoal,
+    openGoalPhaseEditor, saveGoalPhase, deleteGoalPhase, openTrackCycleEditor, saveTrackCycle,
+    openCloseTrackCyclePanel, closeTrackCycle, deleteTrackCycle, createGoalFromModal,
+    deleteSelectedGoal, addDomainToSelectedGoal, saveDomainRename, toggleDomainPosture,
+    activateGoal, setDaylineMode, openDaylineComposer, setDaylineComposerKind, setPlanSketchKind,
+    saveDaylineSketch, movePlannedBlock, resizePlannedBlock, nudgePlannedBlock,
+    shiftPassedSketchForward, removePlannedBlock, pinUnscheduledBlock, removeRestBlock,
+    loadPlannedBlockIntoFocus, setPlanMode, setPlanHorizonMonths, togglePlanTools, setPlanStampMode,
+    fillOpenPocketWithBlocks, importIcsText, removeIcsFeed, exportPlanIcs, selectPlanDate,
+    openPlanForDate, shiftPlanPeriod, jumpPlanToday, setDateDayMode, openCalendarEventEditor,
+    saveCalendarEvent, skipCalendarEventOccurrence, deleteCalendarEvent, openPlanSketchEditor,
+    savePlanSketch, movePlanDateBlock, resizePlanDateBlock, removePlanDateBlock,
+    expandPlanStudioWindow,
+    // 14-platform & 15a/15b events
+    readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, setRovingFocus,
+    // Harness state accessors
     getState: () => state,
     setState: (s) => { state = s; },
     setActiveDateKey: (k) => { activeDateKey = k; }
@@ -81,9 +147,12 @@ const makeEl = (id = '') => ({
     },
     contains(c) { return this._set.has(c); }
   },
-  setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+  _attrs: {},
+  setAttribute(k, v) { this._attrs[k] = String(v); },
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; },
+  removeAttribute(k) { delete this._attrs[k]; },
   addEventListener() {}, removeEventListener() {},
-  append() {}, replaceChildren() {}, focus() {}, blur() {}, click() {}, remove() {}, setSelectionRange() {}, scrollIntoView() {},
+  append() {}, appendChild() {}, replaceChildren() {}, focus() {}, blur() {}, click() {}, remove() {}, setSelectionRange() {}, scrollIntoView() {},
   querySelector() { return null; }, querySelectorAll() { return []; }, contains() { return false; }
 });
 
@@ -151,8 +220,17 @@ function test(name, fn) {
 
 // Normalize VM-realm plain objects into host realm so assert/strict deepEqual passes.
 const deepEq = (actual, expected) => assert.deepEqual(structuredClone(actual), expected);
+function withReadOnly(fn) {
+  const origGetMode = EP.storage.getMode;
+  EP.storage.getMode = () => 'readonly';
+  try {
+    return fn();
+  } finally {
+    EP.storage.getMode = origGetMode;
+  }
+}
 
-const harness = { test, assert, deepEq, EP, ctx, lsStore, getMockEl, makeEl };
+const harness = { test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl, makeEl };
 registerSuite1(harness);
 registerSuite2(harness);
 registerSuite3(harness);

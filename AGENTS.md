@@ -33,7 +33,7 @@ Stay strictly inside your assigned lane; agree on shared contracts (`SCHEMA_VERS
 | --- | --- |
 | **Build, PWA & docs** | `build.py`, `firebase.json`, `.firebaserc`, `src/pwa/**`, `.editorconfig`, `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`, `README.md`, `docs/**` |
 | **HTML & styles** | `src/index.template.html`, `src/css/**` |
-| **Core, selectors & analytics** | `src/js/01-constants.js`–`03b-selectors.js`, `src/js/04-analytics.js` |
+| **Core, selectors, analytics & calendar engine** | `src/js/01-constants.js`–`03b-selectors.js`, `src/js/04-analytics.js`, `src/js/04b-calendar.js` |
 | **Storage, runtime & timer** | `src/js/05-storage.js`–`07-timer.js` |
 | **Renderers** | `src/js/08-render-focus.js`, `src/js/08a-dayline.js`–`10-render-notes.js`, `src/js/11a-insights-charts.js`, `src/js/11b-render-insights.js`, `src/js/11c-render-plan.js`, `src/js/12-render-shell.js` |
 | **Actions, platform & events** | `src/js/13a-actions-focus.js`, `src/js/13b-actions-manage.js`, `src/js/13c-actions-goals.js`, `src/js/13d-actions-plan.js`, `src/js/14-platform.js`, `src/js/15a-events-core.js`, `src/js/15b-events-temporal.js`, `src/js/16-bootstrap.js` |
@@ -52,7 +52,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module tree and [docs/D
 - **Runtime invariants:** Zero external URLs (only `http://www.w3.org/2000/svg`), zero inline `on*=` or `style=` attributes, zero `.innerHTML` / `eval()` / `document.write()`, and exactly one `localStorage.setItem(` call (inside `lsSet`). The compiled bundle in `dist/` must never depend on `tests/` or `docs/`.
 - **Branches:** Do all work on `working`; never commit, force-push, or merge to `main` without explicit owner approval.
 - **Ask first** before deleting/moving tracked files beyond scope, rewriting git history, changing `SCHEMA_VERSION` (`3`) or the `ekagrapatta_db` / `ekagrapatta.v3.*` storage layout, breaking backup compatibility, or adding npm/bundler/external dependencies.
-- **Privacy & honesty:** Never commit secrets, personal exports (`.json`, `.csv`, `.md`), `__pycache__/`, or `dist/`. Report only what was actually changed and run; state plainly if any check was skipped or failed.
+- **Privacy & honesty:** Never commit secrets, personal exports (`.json`, `.csv`, `.md`, `.ics`), `__pycache__/`, or `dist/`. Report only what was actually changed and run; state plainly if any check was skipped or failed.
 
 ## Validation
 

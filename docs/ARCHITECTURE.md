@@ -49,17 +49,18 @@ src/
 │   ├── 07-insights.css      # View switcher, KPIs, heatmaps, charts, quality, correlations
 │   ├── 07b-temporal.css     # Shared Dayline SVG/ribbon/Studio, Stream|List, Focus Veil filament, [data-accent] styles
 │   └── 08-responsive.css    # Coarse-pointer targets, iOS 16px guard, 959px/680px/420px breakpoints
-└── js/                       # Ordered vanilla JS modules (24 files)
+└── js/                       # Ordered vanilla JS modules (25 files)
     ├── 01-constants.js       # APP_VERSION, SCHEMA_VERSION, schema caps, storage keys, presets, defaults, voice copy
     ├── 02-utils.js           # DOM/SVG helpers (el, svgEl, byId), lsGet/lsSet/lsDel, date/format/download helpers
     ├── 03-schema.js          # Schema v3 default state & sanitization (goals, days/blocks, calendar, notes)
     ├── 03b-selectors.js      # Pure v3 selectors, lookups, getDayProjection() & privacy-safe buildWorkspaceSnapshot()
     ├── 04-analytics.js       # buildLedgerDays, computePercentile, computeInsights (recap, band, rhythm, quality, drift)
+    ├── 04b-calendar.js       # Pure standalone calendar engine: civil math, RRULE/EXDATE expansion, overlap lanes, open pockets & RFC 5545 .ics
     ├── 05-storage.js         # IndexedDB v3 (5 stores, delta-patch, 2-stage boot) + Web Locks + WAL + surgical BroadcastChannel
     ├── 06-runtime.js         # Runtime state, partitioned UI stores (shellUi, focusUi, insightsUi, planUi, gm, notesUi, settingsUi, mlUi), onBlockEvent() hooks
     ├── 07-timer.js           # Elapsed-anchored Timer FSM (TIMER_TRANSITIONS), 10%/80% partial blocks, activeBlockId & reload restore
     ├── 08-render-focus.js    # Clock ticks/colon pulse, unified stage chrome, Zen mode, Rest Ritual drawer, Goal Strip, floor/panel/log
-    ├── 08a-dayline.js        # Reusable pure-SVG Dayline engine (Ribbon/Studio/Inspector), Stream|List & sketch UI
+    ├── 08a-dayline.js        # Reusable pure-SVG Dayline engine (Ribbon/Studio/Inspector), 4px Energy Tide gutter, Rest spacers, Unscheduled strip & Stream|List
     ├── 09-render-modals.js   # Goal/Track & Domain Manager, Settings & Guide (incl. Rest Rituals & Cues), and Manual Quick-Log renderers
     ├── 10-render-notes.js    # Notes & Daily Diary drawer target resolution, read-only guard, status, search (incl. goal:* & diary:*), textarea sync
     ├── 11a-insights-charts.js# Pure SVG chart primitives & formatters (Heatmap, KPIs, Rhythm, Baseline, Focus Quality, Correlations)
@@ -68,7 +69,7 @@ src/
     ├── 12-render-shell.js    # Theme surface, registered WORKSPACE_VIEWS shell, lazy invalidateViews(scopes), dual-voice sync, renderAll()
     ├── 13a-actions-focus.js  # Shell modals, Notes/Diary, Focus/Guardrails, Today-only floor & manual log actions
     ├── 13b-actions-manage.js # Settings prefs, Floor Rhythm/Seasons, Dayline Hours, Rest Rituals/Cues CRUD, CSV & v3 JSON backups
-    ├── 13c-actions-goals.js  # Goal/Track & Domain 5-state lifecycle, Phases CRUD & completion plate actions
+    ├── 13c-actions-goals.js  # Goal/Track & Domain 5-state lifecycle, Companion Tracks, Accent picker, Phases/Cycles CRUD & Archive/Warm-Pause actions
     ├── 13d-actions-plan.js   # Dayline sketching, drag/resize timing & Plan/Calendar event CRUD actions
     ├── 14-platform.js        # Browser platform services: Screen Wake Lock, Web Audio chime, launch params, Trusted Types SW & PWA
     ├── 15a-events-core.js    # Unidirectional core event wiring (Header, Timer, Notes, Goals, Guardrails, Settings, Global lifecycle)
@@ -85,13 +86,13 @@ tests/
 ## 3. UI surfaces & modal contracts
 
 Top-level views inside `<main>`:
-- **`#main-view-plan`:** Native Calendar workspace (`Month | Week | Day` Studio), 7-column ink-and-paper Month Grid with Goal/Track accents and horizon markers, vertical hourly Day Studio reusing `renderDaylineSvg()`, local Calendar Events CRUD, Rest/Light Day Rhythm markers, and past-day Dayline + Day Review inspection.
+- **`#main-view-plan`:** Native Calendar workspace (`Month | Week | Day | Horizon` 3m/6m/12m continuum), 7-column ink-and-paper Month Grid with 1-tap Day Mode stamping & Goal/Track accents, vertical hourly Day Studio reusing `renderDaylineSvg()` with overlap lanes & Open-Pocket filling, pure-SVG Horizon strip (Workspace Rhythm Seasons, Goal/Track arcs, Phases, Deadline Overlaps & Warm Pause cues), local recurring Calendar Events CRUD (`Skip Day` `EXDATE`), RFC 5545 `.ics` import/export, and past-day Dayline + Day Review inspection.
 - **`#main-view-focus`:** Goal/Track focus strip (`#goal-strip-section`), unified Focus / Active Rest session stage (`#session-stage`, invariant top bar with `Take Rest` / `← Focus`, interval tuner, and `Zen`, quiet Rest Ritual card with collapsible `Switch` drawer, and Floor Dock), collapsible right panel (`#readiness-panel` ordered Posture Mode → `Re-center` / `Urge / Slip` & Recovery Wins → Daytime Energy / Sleep Guard → Environment Checklist), and Today's interactive Dayline (`#today-dayline-card`, unified `Stream | List`).
-- **`#main-view-insights`:** Period synthesis (`#ins-synthesis`), KPI cards with pure-SVG micro-visuals, 30/90-day Heatmap + Recent Reflections (with 1-tap `Inspect in Plan →` handoff), 14-day Baseline (`p25`–`p75`), Focus Rhythm (`By Hour` | `Mon–Sun`), Focus Quality Breakdown, Habit Correlations, and Domain Staleness Radar.
+- **`#main-view-insights`:** Period synthesis (`#ins-synthesis`, Companion Tracks exempt from drift), KPI cards with pure-SVG micro-visuals, Goal/Track allocation with `[data-accent]` bars, 30/90-day Heatmap + Recent Reflections (with 1-tap `Inspect in Plan →` handoff), 14-day Baseline (`p25`–`p75`), Focus Rhythm (`By Hour` with shared all-time `computeEnergyTide()` strip | `Mon–Sun`), **Planned vs. Actual Rhythm** (`#ins-plan-actual-card`), Focus Quality Breakdown, Habit Correlations, and Domain Staleness Radar.
 
 Modal / drawer dialogs (`MODAL_IDS` in `src/js/13a-actions-focus.js` — checked for exact symmetry against `role="dialog"` elements by `tests/qa_full.py`):
 - `#notes-drawer` (Scratchpad, Domain Note & Date-Keyed Daily Diary slide-over)
-- `#goal-manager-modal` (Goals/Tracks & Domains CRUD)
+- `#goal-manager-modal` (5-state Goal/Track lifecycle, 1 North Star + Companion Tracks, Accent picker, Goal Phases, Track Cycles, Warm Pause breadcrumbs, Completed Archive gallery & Domains CRUD)
 - `#manual-log-modal` (Manual focus block logging with rating)
 - `#paste-backup-modal` (Paste JSON backup restore)
 - `#recovery-modal` (Non-destructive 10m/15m gentle re-center / urge-slip recovery sprint)

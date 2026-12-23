@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: PWA, Voice/Cues, Right Panel, Settings, Modals, Veil, Transitions & Pass 1B Architecture
  */
-export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockEl }) {
+export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
   test('15. PWA shortcut launch params parse, clean URL, and apply post-hydration safely', () => {
     let replacedUrl = null;
     ctx.history.replaceState = (_s, _t, u) => { replacedUrl = u; };
@@ -247,18 +247,14 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
       voice: 'calm',
       frictionRules: [{ id: 'cue_a', text: 'A' }, { id: 'cue_b', text: 'B' }]
     }));
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       assert.equal(EP.ensureWritable(), false);
       EP.setAppVoice('direct');
       assert.equal(EP.getState().voice, 'calm');
       assert.equal(EP.deleteFrictionRule('cue_a'), false);
       assert.equal(EP.getState().frictionRules.length, 2);
       assert.equal(EP.applyFrictionPreset('direct'), false);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
 
     EP.openSettingsModal('guide');
     assert.equal(getMockEl('settings-modal').hidden, false);
@@ -350,22 +346,21 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey('2026-12-20');
     EP.logFocusBlock('2026-12-20', 25, false, { ts: Date.now() });
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
     try {
-      getMockEl('notes-drawer').hidden = false;
-      EP.renderNotesDrawer(true);
-      assert.equal(getMockEl('notes-textarea').readOnly, true);
-      assert.equal(getMockEl('btn-notes-stamp').disabled, true);
-      getMockEl('notes-textarea').value = 'hello';
-      EP.insertScratchStamp();
-      assert.equal(getMockEl('notes-textarea').value, 'hello');
-      EP.setSessionRating(0, 5);
-      assert.equal(EP.getInscribedFocusBlocks(EP.getState().days['2026-12-20'])[0].rating, null);
-      EP.launchRecoverySprint(10);
-      assert.equal(EP.isTimerRunning(), false);
+      withReadOnly(() => {
+        getMockEl('notes-drawer').hidden = false;
+        EP.renderNotesDrawer(true);
+        assert.equal(getMockEl('notes-textarea').readOnly, true);
+        assert.equal(getMockEl('btn-notes-stamp').disabled, true);
+        getMockEl('notes-textarea').value = 'hello';
+        EP.insertScratchStamp();
+        assert.equal(getMockEl('notes-textarea').value, 'hello');
+        EP.setSessionRating(0, 5);
+        assert.equal(EP.getInscribedFocusBlocks(EP.getState().days['2026-12-20'])[0].rating, null);
+        EP.launchRecoverySprint(10);
+        assert.equal(EP.isTimerRunning(), false);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       getMockEl('notes-drawer').hidden = true;
     }
 
@@ -384,25 +379,24 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     // 1) storage.mutate() and storage.saveNote() return false and invoke setReadOnlyListener in readonly mode
     let roNotified = 0;
     EP.storage.setReadOnlyListener(() => { roNotified += 1; });
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
     try {
-      const mOk = EP.storage.mutate(() => { EP.getState().chime = false; }, { meta: true });
-      assert.equal(mOk, false);
-      assert.equal(EP.getState().chime, true);
-      assert.equal(roNotified, 1);
+      withReadOnly(() => {
+        const mOk = EP.storage.mutate(() => { EP.getState().chime = false; }, { meta: true });
+        assert.equal(mOk, false);
+        assert.equal(EP.getState().chime, true);
+        assert.equal(roNotified, 1);
 
-      const nOk = EP.storage.saveNote('scratch', 'blocked note', {}, true);
-      assert.equal(nOk, false);
-      assert.equal(EP.getState().notes.scratch, undefined);
+        const nOk = EP.storage.saveNote('scratch', 'blocked note', {}, true);
+        assert.equal(nOk, false);
+        assert.equal(EP.getState().notes.scratch, undefined);
 
-      // 2) #input-intent and #input-day-review are locked readOnly
-      EP.renderDomainAndIntent();
-      EP.renderSessionLog();
-      assert.equal(getMockEl('input-intent').readOnly, true);
-      assert.equal(getMockEl('input-day-review').readOnly, true);
+        // 2) #input-intent and #input-day-review are locked readOnly
+        EP.renderDomainAndIntent();
+        EP.renderSessionLog();
+        assert.equal(getMockEl('input-intent').readOnly, true);
+        assert.equal(getMockEl('input-day-review').readOnly, true);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       EP.storage.setReadOnlyListener(null);
     }
     EP.renderDomainAndIntent();
@@ -539,15 +533,14 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
 
     // Read-only mode snaps checkbox back without mutating railModules
     EP.openSettingsModal('prefs');
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
     try {
-      getMockEl('chk-mod-posture').checked = true;
-      EP.setRailModule('posture', true);
-      assert.equal(EP.getRailModules(EP.getState()).posture, false);
-      assert.equal(getMockEl('chk-mod-posture').checked, false);
+      withReadOnly(() => {
+        getMockEl('chk-mod-posture').checked = true;
+        EP.setRailModule('posture', true);
+        assert.equal(EP.getRailModules(EP.getState()).posture, false);
+        assert.equal(getMockEl('chk-mod-posture').checked, false);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       EP.closeModal('settings-modal');
     }
 
@@ -556,7 +549,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('33. va30 app-wide hardening & pruning: live remote readonly upgrade, stepper bounds & no-op guards, readonly durations & pruned analytics', async () => {
+  test('33. App-wide hardening: live remote readonly upgrade, stepper bounds & no-op guards, readonly durations & pruned analytics', async () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -590,16 +583,12 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(EP.getState().seq, seqFloor);
 
     // 2) Read-only mode locks #input-focus-min, #input-rest-min & #chk-auto-rest
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       EP.renderDurations();
       assert.equal(getMockEl('input-focus-min').readOnly, true);
       assert.equal(getMockEl('input-rest-min').readOnly, true);
       assert.equal(getMockEl('chk-auto-rest').disabled, true);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
     EP.renderDurations();
     assert.equal(getMockEl('input-focus-min').readOnly, false);
     assert.equal(getMockEl('input-rest-min').readOnly, false);
@@ -651,7 +640,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('36. va33 Design & Atmosphere upgrades (A-E): persisted designCraft toggles, html.fx-* flags, Focus Veil, Rest Decompression, Horizon ticks & Floor Ignition', () => {
+  test('36. Design & Atmosphere: persisted designCraft toggles, html.fx-* flags, Focus Veil, Rest Decompression, Horizon ticks & Floor Ignition', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -714,14 +703,10 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(EP.setDesignCraft('veil', false), true);
     for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), false);
     assert.equal(EP.setDesignCraft('atmosphere', false), false); // no-op guard
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       assert.equal(EP.setDesignCraft('atmosphere', true), false);
       assert.equal(EP.setDesignCraft('veil', true), false);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
     assert.equal(EP.setDesignCraft('atmosphere', true), true);
     assert.equal(EP.setDesignCraft('veil', true), true);
     for (const k of EP.DESIGN_CRAFT_KEYS) assert.equal(rootEl.classList.contains(`fx-${k}`), true);
@@ -731,7 +716,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('37. va34 surgical polish: no duplicate Veil intent, live toggle status sync, START interval collapse & pre-va33 backup pref preservation', () => {
+  test('37. Session Veil polish: no duplicate intent, live toggle status sync, START interval collapse & backup pref preservation', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -777,7 +762,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('38. va35 selective native View Transitions (Zen/rail layout, Focus<->Rest phase, Focus<->Insights view) & reduced-motion / modal guards', async () => {
+  test('38. Selective native View Transitions (Zen/rail layout, Focus<->Rest phase, Focus<->Insights view) & reduced-motion / modal guards', async () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -853,7 +838,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('39. va36 unified Session Veil: app-wide body.is-session-veiled scoping across Focus/Rest, Insights lift & Zen return', () => {
+  test('39. Unified Session Veil: app-wide body.is-session-veiled scoping across Focus/Rest, Insights lift & Zen return', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -888,7 +873,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('40. va37 streamlined Settings UI: collapsed-by-default accordions, Edit Rituals auto-expand, module-off collapse, read-only cue locks & close reset', () => {
+  test('40. Streamlined Settings UI: collapsed-by-default accordions, Edit Rituals auto-expand, module-off collapse, read-only cue locks & close reset', () => {
     EP.setState(EP.createDefaultState());
     EP.renderAll();
 
@@ -903,17 +888,13 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     // Expanding cues via toggleSettingsAccordion() renders body and enforces read-only locks on add/preset controls
     assert.equal(EP.toggleSettingsAccordion('cues'), true);
     assert.equal(getMockEl('settings-cues-body').hidden, false);
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       EP.renderSettingsModal();
       assert.equal(getMockEl('btn-cues-add').disabled, true);
       assert.equal(getMockEl('settings-cue-add-input').readOnly, true);
       assert.equal(getMockEl('btn-cues-preset-calm').disabled, true);
       assert.equal(getMockEl('btn-cues-preset-direct').disabled, true);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
 
     // Disabling cues module auto-collapses & locks the cues accordion
     EP.setRailModule('cues', false);
@@ -935,7 +916,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('41. va38 app-wide Aa Text Size stepper: sanitizeTextScale, step/reset bounds, pre-paint THEME_HINT_KEY encoding, read-only lock & legacy backup preservation', () => {
+  test('41. App-wide Aa Text Size stepper: sanitizeTextScale, step/reset bounds, pre-paint THEME_HINT_KEY encoding, read-only lock & backup preservation', () => {
     EP.setState(EP.createDefaultState());
     EP.renderAll();
 
@@ -981,16 +962,12 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
       assert.equal(EP.stepTextScale(-1), false);
 
       // 3) Read-only blocks textScale changes and locks all 3 stepper buttons
-      const origGetMode = EP.storage.getMode;
-      EP.storage.getMode = () => 'readonly';
-      try {
+      withReadOnly(() => {
         assert.equal(EP.setTextScale(100), false);
         assert.equal(EP.getState().textScale, 90);
         assert.equal(getMockEl('btn-text-scale-inc').disabled, true);
         assert.equal(getMockEl('btn-text-scale-reset').disabled, true);
-      } finally {
-        EP.storage.getMode = origGetMode;
-      }
+      });
 
       // 4) Strict v2 backup preserves explicit textScale
       const origConfirm = ctx.window.confirm;
@@ -1019,7 +996,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('42. va39 Goal Manager & Manual Log read-only locks + ensureWritable parity on setSelectedGoalKind & toggleDomainPosture', () => {
+  test('42. Goal Manager & Manual Log read-only locks + ensureWritable parity on setSelectedGoalKind & toggleDomainPosture', () => {
     EP.setState(EP.createDefaultState());
     EP.renderAll();
 
@@ -1029,43 +1006,42 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.gm.creating = false;
     getMockEl('goal-manager-modal').hidden = false;
 
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
     try {
-      EP.renderGoalManager(true);
-      assert.equal(getMockEl('btn-gm-new').disabled, true);
-      assert.equal(getMockEl('btn-gm-save').disabled, true);
-      assert.equal(getMockEl('gm-edit-kind-goal').disabled, true);
-      assert.equal(getMockEl('gm-edit-kind-track').disabled, true);
-      assert.equal(getMockEl('gm-edit-name').readOnly, true);
-      assert.equal(getMockEl('gm-edit-date').disabled, true);
-      assert.equal(getMockEl('gm-add-domain-input').readOnly, true);
-      assert.equal(getMockEl('btn-gm-add-domain').disabled, true);
+      withReadOnly(() => {
+        EP.renderGoalManager(true);
+        assert.equal(getMockEl('btn-gm-new').disabled, true);
+        assert.equal(getMockEl('btn-gm-save').disabled, true);
+        assert.equal(getMockEl('gm-edit-kind-goal').disabled, true);
+        assert.equal(getMockEl('gm-edit-kind-track').disabled, true);
+        assert.equal(getMockEl('gm-edit-name').readOnly, true);
+        assert.equal(getMockEl('gm-edit-date').disabled, true);
+        assert.equal(getMockEl('gm-add-domain-input').readOnly, true);
+        assert.equal(getMockEl('btn-gm-add-domain').disabled, true);
 
-      assert.equal(EP.setSelectedGoalKind('track'), false);
-      assert.equal(g0.kind, 'goal');
-      assert.equal(EP.toggleDomainPosture(g0.id, d0.id), false);
-      assert.equal(d0.defaultPosture, 'seated');
+        assert.equal(EP.setSelectedGoalKind('track'), false);
+        assert.equal(g0.kind, 'goal');
+        assert.equal(EP.toggleDomainPosture(g0.id, d0.id), false);
+        assert.equal(d0.defaultPosture, 'seated');
 
-      EP.renderManualLogModal();
-      assert.equal(getMockEl('ml-minutes').readOnly, true);
-      assert.equal(getMockEl('ml-intent').readOnly, true);
-      assert.equal(getMockEl('ml-time').disabled, true);
-      assert.equal(getMockEl('btn-ml-save').disabled, true);
-      assert.equal(getMockEl('ml-goal-select').disabled, true);
-      assert.equal(getMockEl('ml-posture-seated').disabled, true);
-      EP.renderFloorAndStats();
-      EP.renderGuardrails();
-      assert.equal(getMockEl('btn-floor-inc').disabled, true);
-      assert.equal(getMockEl('btn-toggle-nap').disabled, true);
-      assert.equal(getMockEl('btn-posture-seated').disabled, true);
-      EP.settingsUi.tab = 'prefs';
-      getMockEl('settings-modal').hidden = false;
-      EP.renderSettingsModal();
-      assert.equal(getMockEl('btn-voice-calm').disabled, true);
-      assert.equal(getMockEl('chk-mod-posture').disabled, true);
+        EP.renderManualLogModal();
+        assert.equal(getMockEl('ml-minutes').readOnly, true);
+        assert.equal(getMockEl('ml-intent').readOnly, true);
+        assert.equal(getMockEl('ml-time').disabled, true);
+        assert.equal(getMockEl('btn-ml-save').disabled, true);
+        assert.equal(getMockEl('ml-goal-select').disabled, true);
+        assert.equal(getMockEl('ml-posture-seated').disabled, true);
+        EP.renderFloorAndStats();
+        EP.renderGuardrails();
+        assert.equal(getMockEl('btn-floor-inc').disabled, true);
+        assert.equal(getMockEl('btn-toggle-nap').disabled, true);
+        assert.equal(getMockEl('btn-posture-seated').disabled, true);
+        EP.settingsUi.tab = 'prefs';
+        getMockEl('settings-modal').hidden = false;
+        EP.renderSettingsModal();
+        assert.equal(getMockEl('btn-voice-calm').disabled, true);
+        assert.equal(getMockEl('chk-mod-posture').disabled, true);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       getMockEl('goal-manager-modal').hidden = true;
       getMockEl('settings-modal').hidden = true;
     }
@@ -1087,7 +1063,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('44. va42 Pass 1B Architectural Refinement: lazy invalidateViews, WORKSPACE_VIEWS, unidirectional actions, getDayProjection, buildWorkspaceSnapshot, onBlockEvent & Pass 1A UI nits', () => {
+  test('44. Multi-view shell architecture: lazy invalidateViews, WORKSPACE_VIEWS, unidirectional actions, getDayProjection, buildWorkspaceSnapshot & onBlockEvent', () => {
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
     const nowMs = Date.now();

@@ -60,10 +60,10 @@ function saveActiveNoteDraft(rawBody) {
   return ok;
 }
 
-function openNotesDrawer(tab, dateKey = null) {
+function openNotesDrawer(tab, dateKey = null, pinnedDomainId = null) {
   if (tab === 'scratch' || tab === 'domain' || tab === 'diary') notesUi.tab = tab;
   if (parseIsoDate(dateKey)) notesUi.diaryDateKey = dateKey === activeDateKey ? null : dateKey;
-  notesUi.pinnedDomainId = null;
+  notesUi.pinnedDomainId = (notesUi.tab === 'domain' && pinnedDomainId) ? pinnedDomainId : null;
   if (!byId('notes-drawer').hidden) {
     renderNotesDrawer(true);
     byId('notes-textarea')?.focus();
@@ -500,6 +500,7 @@ function selectDomain(domainId) {
   renderGuardrails();
   renderRestView();
   renderNotesDrawer();
+  if (focusUi.daylineComposerOpen) renderDaylineComposer();
   return true;
 }
 
@@ -555,6 +556,7 @@ function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
   }, { meta: true, dayKey: key, immediate: true });
 
   if (planUi.selectedBlockId === targetId) planUi.selectedBlockId = null;
+  if (focusUi.daylineSelectedId === targetId) focusUi.daylineSelectedId = null;
   renderDayViews();
   if (removed) {
     showToast(key === todayKey

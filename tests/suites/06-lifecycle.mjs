@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: Goal & Track Lifecycle, Phases, Completion Plate & Soft-Terminal Guard
  */
-export function registerSuite({ test, assert, EP, ctx, getMockEl }) {
+export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }) {
   function seedLifecycleFixture() {
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
@@ -167,25 +167,24 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl }) {
     EP.gm.selectedGoalId = g0.id;
     getMockEl('goal-manager-modal').hidden = false;
 
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
     try {
-      EP.gm.pauseOpen = true;
-      EP.gm.completeOpen = true;
-      EP.gm.phaseFormOpen = true;
-      EP.renderGoalManager(false);
-      assert.equal(getMockEl('gm-edit-start-date').disabled, true);
-      assert.equal(getMockEl('btn-gm-pause').disabled, true);
-      assert.equal(getMockEl('btn-gm-plan').disabled, true);
-      assert.equal(getMockEl('btn-gm-complete').disabled, true);
-      assert.equal(getMockEl('btn-gm-phase-add').disabled, true);
-      assert.equal(getMockEl('btn-gm-phase-save').disabled, true);
-      assert.equal(getMockEl('gm-complete-reflection').readOnly, true);
-      assert.equal(EP.pauseSelectedGoal(resumeIso, 'nope'), false);
-      assert.equal(EP.completeSelectedGoal('nope'), false);
-      assert.equal(EP.saveGoalPhase(), false);
+      withReadOnly(() => {
+        EP.gm.pauseOpen = true;
+        EP.gm.completeOpen = true;
+        EP.gm.phaseFormOpen = true;
+        EP.renderGoalManager(false);
+        assert.equal(getMockEl('gm-edit-start-date').disabled, true);
+        assert.equal(getMockEl('btn-gm-pause').disabled, true);
+        assert.equal(getMockEl('btn-gm-plan').disabled, true);
+        assert.equal(getMockEl('btn-gm-complete').disabled, true);
+        assert.equal(getMockEl('btn-gm-phase-add').disabled, true);
+        assert.equal(getMockEl('btn-gm-phase-save').disabled, true);
+        assert.equal(getMockEl('gm-complete-reflection').readOnly, true);
+        assert.equal(EP.pauseSelectedGoal(resumeIso, 'nope'), false);
+        assert.equal(EP.completeSelectedGoal('nope'), false);
+        assert.equal(EP.saveGoalPhase(), false);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       getMockEl('goal-manager-modal').hidden = true;
     }
 
@@ -210,6 +209,188 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl }) {
     EP.renderGoalManager(true);
     assert.equal(getMockEl('gm-phases-section').hidden, true);
     getMockEl('goal-manager-modal').hidden = true;
+
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('51a. Pass B2 Companion Tracks (max 2, context-safe eviction), Hairline Accent picker & Drift exemption', () => {
+    const s = EP.createDefaultState();
+    const todayKey = EP.localDateKey();
+    const g0 = s.goals[0]; // North Star Goal
+    const t1 = s.goals[1]; // Daily Reading (track)
+    const t2 = {
+      id: 'track_fitness', kind: 'track', name: 'Mobility Practice', accentToken: 'plum',
+      startDate: '', targetDate: '', tentative: 'Ongoing', status: 'planned',
+      pauseState: null, closedAt: null, updatedAt: 0, phases: [], cycles: [], pattaSnapshot: null,
+      domains: [{ id: 'dom_mob_1', name: 'Stretch', defaultPosture: 'standing', archived: false }]
+    };
+    const t3 = {
+      id: 'track_music', kind: 'track', name: 'Instrument', accentToken: 'clay',
+      startDate: '', targetDate: '', tentative: 'Ongoing', status: 'planned',
+      pauseState: null, closedAt: null, updatedAt: 0, phases: [], cycles: [], pattaSnapshot: null,
+      domains: [{ id: 'dom_mus_1', name: 'Scales', defaultPosture: 'seated', archived: false }]
+    };
+    s.goals.push(t2, t3);
+    EP.setState(s);
+    EP.setActiveDateKey(todayKey);
+
+    // Promote t1 & t2 as Companion Tracks alongside North Star g0
+    assert.equal(EP.toggleCompanionTrack(t1.id), true);
+    assert.equal(EP.toggleCompanionTrack(t2.id), true);
+    assert.equal(EP.getActiveCompanionTracks(EP.getState()).length, 2);
+    assert.equal(g0.status, 'active');
+
+    // Adding a 3rd Companion Track pauses oldest non-context companion (keeps max 2)
+    assert.equal(EP.toggleCompanionTrack(t3.id), true);
+    const activeComps = EP.getActiveCompanionTracks(EP.getState());
+    assert.equal(activeComps.length, 2);
+    assert.equal(activeComps.some((t) => t.id === t3.id), true);
+    assert.equal(t1.status, 'paused');
+
+    // Context-safe eviction: when focused on t2, promoting t1 evicts t3 rather than t2
+    assert.equal(EP.activateGoal(t2.id, false), true);
+    assert.equal(EP.getState().activeGoalContextId, t2.id);
+    assert.equal(EP.toggleCompanionTrack(t1.id), true);
+    assert.equal(t2.status, 'active');
+    assert.equal(EP.getState().activeGoalContextId, t2.id);
+    assert.equal(t3.status, 'paused');
+
+    // Hairline accent change persists on selected Goal/Track & propagates to Focus Stage dots
+    EP.gm.selectedGoalId = t1.id;
+    assert.equal(EP.setSelectedGoalAccent('amber'), true);
+    assert.equal(t1.accentToken, 'amber');
+    assert.equal(EP.setSelectedGoalAccent('amber'), false); // no-op when unchanged
+    assert.equal(EP.activateGoal(t1.id, false), true);
+    assert.equal(getMockEl('stage-phase-dot').getAttribute('data-accent'), 'amber');
+    assert.equal(getMockEl('phase-dot').getAttribute('data-accent'), 'amber');
+
+    // Logging time against an active Companion Track does NOT trigger Strategy Drift warning
+    const endAt = EP.parseIsoDate(todayKey).getTime() + 11 * 3600000;
+    EP.getState().days[todayKey] = EP.sanitizeDay({
+      blocks: [{
+        id: 'blk_comp_1', kind: 'focus', state: 'inscribed',
+        goalId: t1.id, domainId: t1.domains[0].id, intent: 'Book chapter',
+        plannedMin: 30, startAt: endAt - 30 * 60000, endAt, actualMin: 30, posture: 'standing', source: 'timer', rating: 5
+      }]
+    });
+    EP.activateGoal(g0.id, false);
+    const activeIds = EP.getActiveFocusGoalIds(EP.getState());
+    assert.equal(activeIds.has(g0.id), true);
+    assert.equal(activeIds.has(t1.id), true);
+    const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+    assert.notEqual(ins.synthesis.tone, 'terra');
+    assert.ok(!ins.synthesis.text.includes('parked targets'));
+    // Goal Allocation card also exempts active Companion Tracks from terracotta Strategy Drift callout
+    EP.setWorkspaceView('insights');
+    EP.renderInsightsView();
+    assert.equal(getMockEl('ins-goal-callout').className, 'ins-callout is-sage');
+    assert.ok(getMockEl('ins-goal-callout').textContent.includes('100%'));
+    EP.setWorkspaceView('focus');
+
+    // Removing a Companion Track pauses it without affecting Primary Goal
+    assert.equal(EP.toggleCompanionTrack(t1.id), true);
+    assert.equal(t1.status, 'paused');
+    assert.equal(g0.status, 'active');
+
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('51b. Pass B2 Track Cycles CRUD/Closure, Warm Pause Handoffs & Completed Archive Gallery', () => {
+    const { todayKey, g0, g1 } = seedLifecycleFixture();
+    // Add focus block on Track g1 so cycle stats & last touched domain are non-empty
+    const endAt = EP.parseIsoDate(todayKey).getTime() + 14 * 3600000;
+    EP.getState().days[todayKey].blocks.push({
+      id: 'blk_cy_1', kind: 'focus', state: 'inscribed',
+      goalId: g1.id, domainId: g1.domains[1].id, intent: 'Take notes',
+      plannedMin: 30, startAt: endAt - 30 * 60000, endAt, actualMin: 30, posture: 'seated', source: 'timer', rating: 4
+    });
+
+    getMockEl('goal-manager-modal').hidden = false;
+    try {
+      EP.gm.selectedGoalId = g1.id;
+      assert.equal(EP.openTrackCycleEditor(null), true);
+      getMockEl('gm-cycle-name').value = 'Q1 2027 Cadence';
+      getMockEl('gm-cycle-start').value = EP.dateKeyOffset(todayKey, -3);
+      getMockEl('gm-cycle-end').value = EP.dateKeyOffset(todayKey, 30);
+      getMockEl('gm-cycle-target-days').value = '4';
+      getMockEl('gm-cycle-target-blocks').value = '12';
+      EP.shellUi.dirtyViews.clear();
+      assert.equal(EP.saveTrackCycle(), true);
+      assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+      assert.equal(g1.cycles.length, 1);
+      const cy = g1.cycles[0];
+      assert.equal(EP.getActiveTrackCycle(g1)?.id, cy.id);
+      const cyStats = EP.computeCycleStats(EP.getState(), g1, cy, todayKey);
+      assert.equal(cyStats.totalMinutes, 30);
+      assert.equal(cyStats.totalBlocks, 1);
+      assert.equal(cyStats.weekDays, 1);
+
+      // Edit active cycle
+      assert.equal(EP.openTrackCycleEditor(cy.id), true);
+      getMockEl('gm-cycle-target-days').value = '5';
+      assert.equal(EP.saveTrackCycle(), true);
+      assert.equal(cy.weeklyTargetDays, 5);
+
+      // Close cycle freezes snapshot while keeping Track intact & populates Completed Archive gallery
+      assert.equal(EP.openCloseTrackCyclePanel(cy.id), true);
+      assert.equal(EP.closeTrackCycle(cy.id, 'Steady reading rhythm.'), true);
+      assert.equal(cy.status, 'closed');
+      assert.ok(cy.pattaSnapshot);
+      assert.equal(cy.pattaSnapshot.totalMinutes, 30);
+      assert.equal(cy.pattaSnapshot.reflection, 'Steady reading rhythm.');
+      assert.equal(EP.openTrackCycleEditor(cy.id), false); // closed snapshot locked
+
+      // Complete Goal g0 so gallery has both a Completed Goal plate & a Closed Track Cycle plate
+      EP.gm.selectedGoalId = g0.id;
+      assert.equal(EP.completeSelectedGoal('Goal wrapped cleanly.'), true);
+      const plates = EP.getCompletedArchivePlates(EP.getState());
+      assert.equal(plates.length, 2);
+      assert.equal(EP.setGoalManagerView('archive'), true);
+      assert.equal(getMockEl('gm-rail-bar').hidden, true);
+      assert.equal(getMockEl('gm-archive-body').hidden, false);
+      assert.equal(getMockEl('gm-manage-body').hidden, true);
+      assert.equal(getMockEl('gm-archive-count').textContent, '2 plates');
+      assert.equal(EP.setGoalManagerView('manage'), true);
+      assert.equal(getMockEl('gm-rail-bar').hidden, false);
+
+      // Switching Track -> Goal confirms before wiping Track cycles (decline preserves cycles)
+      EP.gm.selectedGoalId = g1.id;
+      const origKindConfirm = ctx.window.confirm;
+      ctx.window.confirm = () => false;
+      try {
+        assert.equal(EP.setSelectedGoalKind('goal'), false);
+        assert.equal(g1.kind, 'track');
+        assert.equal(g1.cycles.length, 1);
+      } finally {
+        ctx.window.confirm = origKindConfirm;
+      }
+
+      // Delete closed cycle cleanly
+      EP.gm.selectedGoalId = g1.id;
+      assert.equal(EP.deleteTrackCycle(cy.id), true);
+      assert.equal(g1.cycles.length, 0);
+
+      // Warm Pause breadcrumb -> Calendar cue -> Open Last Domain Note -> Resume Focus
+      const resumeDay = EP.dateKeyOffset(todayKey, 1);
+      assert.equal(EP.pauseSelectedGoal(resumeDay, 'Paused at page 120'), true);
+      const cues = EP.getWarmPauseCuesForDate(EP.getState(), resumeDay, todayKey);
+      assert.equal(cues.length, 1);
+      assert.equal(cues[0].note, 'Paused at page 120');
+      assert.equal(EP.findLastTouchedDomainForGoal(EP.getState(), g1)?.id, g1.domains[1].id);
+      EP.openPlanForDate(resumeDay, 'day');
+      assert.equal(EP.openGoalLastDomainNote(g1.id), true);
+      assert.equal(EP.notesUi.tab, 'domain');
+      assert.equal(EP.notesUi.pinnedDomainId, g1.domains[1].id);
+      EP.closeModal('notes-drawer');
+      assert.equal(EP.resumeGoalFromPlan(g1.id), true);
+      assert.equal(g1.status, 'active');
+      assert.equal(EP.shellUi.activeView, 'focus');
+    } finally {
+      getMockEl('goal-manager-modal').hidden = true;
+      getMockEl('notes-drawer').hidden = true;
+    }
 
     EP.setState(EP.createDefaultState());
     EP.renderAll();

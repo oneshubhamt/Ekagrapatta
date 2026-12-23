@@ -126,6 +126,22 @@ function wireGoalManagerEvents() {
   onClick('btn-manage-goals', () => openGoalManager(false));
   onClick('btn-stage-edit-domains', () => openGoalManager(true));
   onClick('btn-close-goals', () => closeModal('goal-manager-modal'));
+  onClick('btn-gm-view-manage', () => setGoalManagerView('manage'));
+  onClick('btn-gm-view-archive', () => setGoalManagerView('archive'));
+  onClick('gm-archive-gallery', (ev) => {
+    const btn = ev.target.closest('[data-gm-open-plate-goal]');
+    if (!btn) return;
+    gm.viewMode = 'manage';
+    gm.selectedGoalId = btn.dataset.gmOpenPlateGoal;
+    resetGmSubpanels();
+    renderGoalManager(true);
+  });
+  onClick('gm-accent-picker', (ev) => {
+    const btn = ev.target.closest('[data-gm-accent]');
+    if (btn) setSelectedGoalAccent(btn.dataset.gmAccent);
+  });
+  onClick('btn-gm-companion', () => toggleCompanionTrack(gm.selectedGoalId));
+  onClick('btn-gm-open-last-note', () => openGoalLastDomainNote(gm.selectedGoalId));
 
   onClick('gm-goal-list', (ev) => {
     const tab = ev.target.closest('[data-gm-goal-id]');
@@ -219,6 +235,33 @@ function wireGoalManagerEvents() {
     if (editBtn) { openGoalPhaseEditor(editBtn.dataset.gmEditPhase); return; }
     const delBtn = ev.target.closest('[data-gm-delete-phase]');
     if (delBtn) deleteGoalPhase(delBtn.dataset.gmDeletePhase);
+  });
+
+  onClick('btn-gm-cycle-add', () => {
+    if (gm.cycleFormOpen && !gm.editingCycleId) closeTrackCycleEditor();
+    else openTrackCycleEditor(null);
+  });
+  onClick('btn-gm-cycle-cancel', closeTrackCycleEditor);
+  onClick('btn-gm-cycle-save', saveTrackCycle);
+  ['gm-cycle-name', 'gm-cycle-target-days', 'gm-cycle-target-blocks'].forEach((id) => {
+    byId(id).addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); saveTrackCycle(); }
+    });
+  });
+  byId('gm-cycle-start').addEventListener('change', () => {
+    const st = byId('gm-cycle-start').value;
+    const en = byId('gm-cycle-end');
+    if (st && en.value && en.value < st) en.value = st;
+  });
+  onClick('btn-gm-cycle-close-cancel', () => { gm.closingCycleId = null; renderGoalManager(false); });
+  onClick('btn-gm-cycle-close-confirm', () => { if (gm.closingCycleId) closeTrackCycle(gm.closingCycleId); });
+  onClick('gm-cycles-list', (ev) => {
+    const closeBtn = ev.target.closest('[data-gm-close-cycle]');
+    if (closeBtn) { openCloseTrackCyclePanel(closeBtn.dataset.gmCloseCycle); return; }
+    const editBtn = ev.target.closest('[data-gm-edit-cycle]');
+    if (editBtn) { openTrackCycleEditor(editBtn.dataset.gmEditCycle); return; }
+    const delBtn = ev.target.closest('[data-gm-delete-cycle]');
+    if (delBtn) deleteTrackCycle(delBtn.dataset.gmDeleteCycle);
   });
 
   onClick('btn-gm-add-posture', () => {
@@ -739,10 +782,12 @@ function wireGlobalLifecycleEvents() {
         gm.renamingDomainId = null;
         renderGoalManager(false);
         focusDomainRenameBtn(domId);
-      } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && (gm.creating || gm.pauseOpen || gm.completeOpen || gm.phaseFormOpen)) {
+      } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && (gm.creating || gm.pauseOpen || gm.completeOpen || gm.phaseFormOpen || gm.cycleFormOpen || gm.closingCycleId)) {
         gm.creating = false;
         resetGmSubpanels();
         renderGoalManager(false);
+      } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.viewMode === 'archive') {
+        setGoalManagerView('manage');
       } else if (openModalEl && openModalEl.id === 'settings-modal' && settingsUi.tab !== 'guide' && (settingsUi.editingRestId || settingsUi.editingRuleId || settingsUi.seasonFormOpen)) {
         if (settingsUi.seasonFormOpen) closeRhythmSeasonForm();
         else if (settingsUi.editingRestId) cancelSettingsRowEdit('editingRestId', settingsUi.editingRestId, 'settings-rituals-list', 'data-ritual-edit');
@@ -750,6 +795,8 @@ function wireGlobalLifecycleEvents() {
       } else if (openModalEl) closeModal(openModalEl.id);
       else if (shellUi.activeView === 'plan' && planUi.eventFormOpen) closeCalendarEventEditor();
       else if (shellUi.activeView === 'plan' && planUi.sketchFormOpen) closePlanSketchEditor();
+      else if (shellUi.activeView === 'plan' && planUi.stampMode) { planUi.stampMode = null; renderPlanView(); }
+      else if (shellUi.activeView === 'plan' && planUi.toolsOpen) { togglePlanTools(false); }
       else if (shellUi.activeView === 'plan' && planUi.selectedBlockId) { planUi.selectedBlockId = null; renderPlanView(); }
       else if (shellUi.activeView === 'plan' || shellUi.activeView === 'insights') setWorkspaceView('focus');
       else if (focusUi.intervalsOpen) { focusUi.intervalsOpen = false; renderDurations(); }

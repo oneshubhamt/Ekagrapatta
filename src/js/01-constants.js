@@ -1,7 +1,7 @@
 /* =========================================================================
  * 1. CONSTANTS & DEFAULTS (Clean Schema v3 — Floor Rhythm, Seasons & Time-Stream)
  * ========================================================================= */
-const APP_VERSION = 'a47';
+const APP_VERSION = 'a54';
 const SCHEMA_VERSION = 3;
 const IDB_NAME = 'ekagrapatta_db';
 const IDB_VERSION = 3;
@@ -62,6 +62,12 @@ const GOAL_STATUSES = ['planned', 'active', 'paused', 'completed', 'retired'];
 const GOAL_ACCENT_TOKENS = ['sage', 'slate', 'amber', 'plum', 'clay'];
 const BLOCK_STATES = ['bead', 'anchored', 'inscribed'];
 const BLOCK_BUCKETS = ['morning', 'afternoon', 'evening', 'anytime'];
+const BLOCK_BUCKET_META = {
+  morning:   { key: 'morning',   label: 'Morning',   defaultStartMin: 540 },
+  afternoon: { key: 'afternoon', label: 'Afternoon', defaultStartMin: 840 },
+  evening:   { key: 'evening',   label: 'Evening',   defaultStartMin: 1140 },
+  anytime:   { key: 'anytime',   label: 'Anytime',   defaultStartMin: null }
+};
 const BLOCK_SOURCES = ['timer', 'manual', 'recovery', 'partial'];
 const CALENDAR_EVENT_KINDS = ['anchor', 'milestone', 'external', 'blockout'];
 const MAX_DAY_CUTOFF_MIN = 360;

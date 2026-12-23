@@ -82,11 +82,11 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     const endAt = new Date('2026-12-19T14:30:00').getTime();
     s.days['2026-12-19'] = EP.sanitizeDay({
       dayMode: 'standard', napFree: true,
-      review: 'Quick IFoS skim',
+      review: 'Quick chapter skim',
       blocks: [{
         id: 'blk_drift_1', kind: 'focus', state: 'inscribed',
         goalId: parked.id, domainId: pDom.id,
-        intent: 'GS skim', plannedMin: 15, startAt: endAt - 15 * 60000, endAt,
+        intent: 'Reading skim', plannedMin: 15, startAt: endAt - 15 * 60000, endAt,
         actualMin: 15, posture: 'standing', source: 'timer', rating: 4
       }]
     });
@@ -97,7 +97,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.ok(ins.synthesis.text.includes('parked targets'));
     assert.equal(ins.staleness.every((d) => d.isUnstarted && !d.isStale), true);
     assert.equal(ins.recentReviews.length, 1);
-    assert.equal(ins.recentReviews[0].review, 'Quick IFoS skim');
+    assert.equal(ins.recentReviews[0].review, 'Quick chapter skim');
     assert.equal(ins.focusQuality.byDomain.length, 1);
     assert.equal(ins.focusQuality.byDomain[0].avgRating, 4);
     assert.equal(ins.weekdayProfile.length, 7);
@@ -248,6 +248,88 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     // Restore clean environment
     delete ctx.indexedDB;
     await EP.storage.hydrate();
+    EP.setState(EP.createDefaultState());
+    EP.renderAll();
+  });
+
+  test('53a. Pass B4 Insights Synergy: Planned-vs-Actual calibration, Energy Tide integration & multi-track accent attribution', () => {
+    const s = EP.createDefaultState();
+    const todayKey = EP.localDateKey();
+    const yestKey = EP.dateKeyOffset(todayKey, -1);
+    const g0 = s.goals[0];
+    const t1 = s.goals[1];
+    t1.status = 'active';
+    s.activeTrackIds = [t1.id];
+
+    const yestBase = EP.parseIsoDate(yestKey).getTime();
+    s.days[yestKey] = EP.sanitizeDay({
+      blocks: [
+        {
+          id: 'blk_pa_1', kind: 'focus', state: 'inscribed',
+          goalId: g0.id, domainId: g0.domains[0].id, intent: 'Draft proof',
+          posture: 'seated', bucket: null, plannedStartMin: 540, plannedMin: 25,
+          startAt: yestBase + 545 * 60000, endAt: yestBase + 575 * 60000,
+          actualMin: 30, overtimeMin: 5, source: 'timer', rating: 5
+        },
+        {
+          id: 'blk_pa_left', kind: 'focus', state: 'anchored',
+          goalId: g0.id, domainId: g0.domains[0].id, intent: 'Unstarted slot',
+          posture: 'seated', bucket: null, plannedStartMin: 900, plannedMin: 25
+        },
+        {
+          id: 'blk_pa_bead_past', kind: 'focus', state: 'bead',
+          goalId: g0.id, domainId: g0.domains[0].id, intent: 'Guilt-free floating bead',
+          posture: 'seated', bucket: 'afternoon', plannedStartMin: null, plannedMin: 25
+        },
+        {
+          id: 'blk_pa_rest', kind: 'rest', state: 'inscribed',
+          intent: 'Walk', plannedMin: 5,
+          startAt: yestBase + 575 * 60000, endAt: yestBase + 580 * 60000,
+          actualMin: 5, source: 'timer'
+        }
+      ]
+    });
+
+    const todayBase = EP.parseIsoDate(todayKey).getTime();
+    s.days[todayKey] = EP.sanitizeDay({
+      blocks: [
+        {
+          id: 'blk_pa_2', kind: 'focus', state: 'inscribed',
+          goalId: t1.id, domainId: t1.domains[0].id, intent: 'Book chapter',
+          posture: 'standing', bucket: null, plannedStartMin: null, plannedMin: 25,
+          startAt: todayBase + 600 * 60000, endAt: todayBase + 625 * 60000,
+          actualMin: 25, overtimeMin: 0, source: 'timer', rating: 4
+        }
+      ]
+    });
+
+    EP.setState(s);
+    EP.setActiveDateKey(todayKey);
+    const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+    assert.equal(ins.plannedActual.inscribedCount, 2);
+    assert.equal(ins.plannedActual.plannedMinutes, 50);
+    assert.equal(ins.plannedActual.actualMinutes, 55);
+    assert.equal(ins.plannedActual.varianceMinutes, 5);
+    assert.equal(ins.plannedActual.completionRatioPct, 110);
+    assert.equal(ins.plannedActual.overtimeCount, 1);
+    assert.equal(ins.plannedActual.overtimeMinutes, 5);
+    assert.equal(ins.plannedActual.sketchedDone, 1);
+    assert.equal(ins.plannedActual.sketchedPendingPast, 1);
+    assert.equal(ins.plannedActual.sketchedAdherencePct, 50);
+    assert.equal(ins.plannedActual.avgStartShiftMin, 5);
+    assert.equal(ins.plannedActual.restBlocksCount, 1);
+    assert.equal(ins.plannedActual.restMinutesTotal, 5);
+    assert.equal(ins.energyTide.peakHour, 9);
+    assert.equal(ins.goalAlloc.find((g) => g.id === t1.id)?.accentToken, 'slate');
+
+    EP.setWorkspaceView('insights');
+    EP.renderInsightsView();
+    assert.equal(getMockEl('ins-pa-pill').textContent, '110% of planned');
+    assert.equal(getMockEl('ins-pa-callout').hidden, false);
+    assert.ok(getMockEl('ins-tod-callout').textContent.includes('Energy Tide peaks around 09:00'));
+    assert.equal(getMockEl('ins-goal-callout').className, 'ins-callout is-sage');
+
+    EP.setWorkspaceView('focus');
     EP.setState(EP.createDefaultState());
     EP.renderAll();
   });

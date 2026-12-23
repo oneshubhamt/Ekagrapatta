@@ -2,8 +2,23 @@
  * 5A-2. REUSABLE INTERACTIVE DAYLINE ENGINE (PURE SVG, ZERO INLINE STYLE)
  * ========================================================================= */
 let lastDaylinePulseKey = '';
+let lastPlanPulseKey = '';
 let daylineDragActive = false;
 let daylineHatchSeq = 0;
+const DL_TIDE_CLASSES = ['', 'dl-tide-1', 'dl-tide-2', 'dl-tide-3', 'dl-tide-4'];
+const DL_RATE_CLASSES = ['', 'dl-rate-1', 'dl-rate-2', 'dl-rate-3', 'dl-rate-4', 'dl-rate-5'];
+
+function getEnergyTideClass(intensity) {
+  if (!Number.isFinite(intensity) || intensity <= 0) return '';
+  if (intensity > 0.75) return DL_TIDE_CLASSES[4];
+  if (intensity > 0.45) return DL_TIDE_CLASSES[3];
+  if (intensity > 0.2) return DL_TIDE_CLASSES[2];
+  return DL_TIDE_CLASSES[1];
+}
+
+function getBucketLabel(bucket) {
+  return BLOCK_BUCKET_META[bucket]?.label || 'Anytime';
+}
 
 function getNowLocalMin(nowMs = Date.now(), cutoffMin = 0) {
   const dt = new Date(nowMs);
@@ -47,6 +62,36 @@ function truncateSvgLabel(text, maxPx) {
   if (!clean || maxPx < 28) return '';
   const maxChars = Math.max(3, Math.floor(maxPx / 6.6));
   return clean.length > maxChars ? `${clean.slice(0, maxChars - 1)}…` : clean;
+}
+
+function buildDaylineElapsedPath(vertical, trackX, trackY, trackW, trackH, nowPos) {
+  const x0 = trackX + 0.5;
+  const y0 = trackY + 0.5;
+  const f = (n) => n.toFixed(1);
+  if (vertical) {
+    const w = trackW - 1;
+    const maxH = trackH - 1;
+    const h = Math.min(maxH, nowPos - y0);
+    if (h <= 0.5) return '';
+    const rt = Math.min(5.5, h, w / 2);
+    const rb = h >= maxH - 0.5 ? rt : 0;
+    const x1 = x0 + w;
+    const y1 = y0 + h;
+    return rb > 0
+      ? `M ${f(x0 + rt)} ${f(y0)} H ${f(x1 - rt)} Q ${f(x1)} ${f(y0)} ${f(x1)} ${f(y0 + rt)} V ${f(y1 - rb)} Q ${f(x1)} ${f(y1)} ${f(x1 - rb)} ${f(y1)} H ${f(x0 + rb)} Q ${f(x0)} ${f(y1)} ${f(x0)} ${f(y1 - rb)} V ${f(y0 + rt)} Q ${f(x0)} ${f(y0)} ${f(x0 + rt)} ${f(y0)} Z`
+      : `M ${f(x0 + rt)} ${f(y0)} H ${f(x1 - rt)} Q ${f(x1)} ${f(y0)} ${f(x1)} ${f(y0 + rt)} V ${f(y1)} H ${f(x0)} V ${f(y0 + rt)} Q ${f(x0)} ${f(y0)} ${f(x0 + rt)} ${f(y0)} Z`;
+  }
+  const h = trackH - 1;
+  const maxW = trackW - 1;
+  const w = Math.min(maxW, nowPos - x0);
+  if (w <= 0.5) return '';
+  const rl = Math.min(5.5, w, h / 2);
+  const rr = w >= maxW - 0.5 ? rl : 0;
+  const x1 = x0 + w;
+  const y1 = y0 + h;
+  return rr > 0
+    ? `M ${f(x0 + rl)} ${f(y0)} H ${f(x1 - rr)} Q ${f(x1)} ${f(y0)} ${f(x1)} ${f(y0 + rr)} V ${f(y1 - rr)} Q ${f(x1)} ${f(y1)} ${f(x1 - rr)} ${f(y1)} H ${f(x0 + rl)} Q ${f(x0)} ${f(y1)} ${f(x0)} ${f(y1 - rl)} V ${f(y0 + rl)} Q ${f(x0)} ${f(y0)} ${f(x0 + rl)} ${f(y0)} Z`
+    : `M ${f(x0 + rl)} ${f(y0)} H ${f(x1)} V ${f(y1)} H ${f(x0 + rl)} Q ${f(x0)} ${f(y1)} ${f(x0)} ${f(y1 - rl)} V ${f(y0 + rl)} Q ${f(x0)} ${f(y0)} ${f(x0 + rl)} ${f(y0)} Z`;
 }
 
 function appendDaylineHatchDef(svg, hatchId) {
@@ -169,12 +214,12 @@ function renderDaylineSvg(opts = {}) {
     width = 800;
     spanClass = ' dl-svg-span-20';
   }
-  const height = vertical ? Math.max(420, Math.round((spanMin / 60) * 38)) : (density === 'inspector' ? 68 : 82);
-  const padStart = vertical ? 44 : 18;
+  const height = vertical ? Math.max(420, Math.round((spanMin / 60) * 38)) : (density === 'inspector' ? 72 : 86);
+  const padStart = vertical ? 54 : 18;
   const padEnd = vertical ? 14 : 18;
-  const trackX = vertical ? 48 : padStart;
-  const trackY = vertical ? 14 : 24;
-  const trackW = vertical ? (width - 60) : (width - padStart - padEnd);
+  const trackX = vertical ? 56 : padStart;
+  const trackY = vertical ? 14 : 30;
+  const trackW = vertical ? (width - 68) : (width - padStart - padEnd);
   const trackH = vertical ? (height - 28) : (density === 'inspector' ? 32 : 42);
   const toPos = (min) => {
     const ratio = Math.max(0, Math.min(1, (min - win.startMin) / spanMin));
@@ -206,7 +251,12 @@ function renderDaylineSvg(opts = {}) {
   const hatchId = `dl-hatch-${++daylineHatchSeq}`;
   const eventSpans = getDaylineEventSpans(s, dateKey, proj);
   if (eventSpans.length > 0) appendDaylineHatchDef(svg, hatchId);
+  const tide = opts.energyTide !== undefined ? opts.energyTide : computeEnergyTide(s, todayKey);
   svg.append(svgEl('rect', { x: trackX, y: trackY, width: trackW, height: trackH, rx: 6, class: 'dl-track-bg' }));
+  if (showNow) {
+    const elapsedD = buildDaylineElapsedPath(vertical, trackX, trackY, trackW, trackH, toPos(nowMin));
+    if (elapsedD) svg.append(svgEl('path', { d: elapsedD, class: 'dl-elapsed-bg', 'aria-hidden': 'true' }));
+  }
 
   const lblStep = vertical ? 1 : 2;
   for (let hr = firstHr; hr <= lastHr; hr += 1) {
@@ -233,12 +283,26 @@ function renderDaylineSvg(opts = {}) {
       }));
       if (major) {
         svg.append(svgEl('text', {
-          x: pos.toFixed(1), y: 16,
+          x: pos.toFixed(1), y: 13,
           'text-anchor': hr === firstHr ? 'start' : (hr === lastHr ? 'end' : 'middle'),
           class: 'dl-hour-lbl'
         }, hrLbl));
       }
       if (isMidnightSeam && lastHr > 25) svg.append(svgEl('text', { x: (pos + 3).toFixed(1), y: (trackY + 11).toFixed(1), class: 'dl-midnight-tag' }, '+1d'));
+    }
+    if (hr < lastHr) {
+      const nextPos = toPos((hr + 1) * 60);
+      const tideSlot = tide?.hours?.[hr % 24];
+      const tideCls = tideSlot && tideSlot.minutes > 0 ? getEnergyTideClass(tideSlot.intensity) : '';
+      if (tideCls) {
+        const segLen = Math.max(3, nextPos - pos - 2);
+        const tideTip = `${String(hr % 24).padStart(2, '0')}:00 rhythm · ${tideSlot.minutes}m focused${tideSlot.avgRating !== null ? ` · avg ${tideSlot.avgRating}/5` : ''}`;
+        svg.append(svgEl('rect', vertical
+          ? { x: (trackX - 13).toFixed(1), y: (pos + 1).toFixed(1), width: '4', height: segLen.toFixed(1), rx: '2', class: `dl-tide-bar ${tideCls}` }
+          : { x: (pos + 1).toFixed(1), y: '17', width: segLen.toFixed(1), height: '4', rx: '2', class: `dl-tide-bar ${tideCls}` },
+          svgEl('title', null, tideTip)
+        ));
+      }
     }
     if (interactive && hr < lastHr) {
       const nextPos = toPos((hr + 1) * 60);
@@ -254,13 +318,62 @@ function renderDaylineSvg(opts = {}) {
     }
   }
 
-  for (const span of eventSpans) {
+  const laneBox = (lane, laneCount, pad) => {
+    const crossStart = (vertical ? trackX : trackY) + pad;
+    const crossTotal = (vertical ? trackW : trackH) - pad * 2;
+    const gap = laneCount > 1 ? 2 : 0;
+    const size = Math.max(8, (crossTotal - gap * (laneCount - 1)) / laneCount);
+    return { offset: crossStart + lane * (size + gap), size };
+  };
+
+  for (const placed of packOverlapLanes(eventSpans, (sp) => sp.startMin, (sp) => sp.endMin)) {
+    const span = placed.item;
     const b = clampSpan(toPos(span.startMin), (span.endMin - span.startMin) * pxPerMin, 6);
+    const lb = laneBox(placed.lane, placed.laneCount, 2);
     svg.append(svgEl('rect', {
-      x: (vertical ? trackX + 2 : b.pos).toFixed(1), y: (vertical ? b.pos : trackY + 2).toFixed(1),
-      width: (vertical ? trackW - 4 : b.len).toFixed(1), height: (vertical ? b.len : trackH - 4).toFixed(1),
+      x: (vertical ? lb.offset : b.pos).toFixed(1), y: (vertical ? b.pos : lb.offset).toFixed(1),
+      width: (vertical ? lb.size : b.len).toFixed(1), height: (vertical ? b.len : lb.size).toFixed(1),
       rx: 3, fill: `url(#${hatchId})`, class: 'dl-terrain-rect'
     }, svgEl('title', null, `${span.evt.title} (${formatLogicalClock(span.startMin, span.startMin >= 1440)}–${formatLogicalClock(span.endMin, span.endMin > 1440)})`)));
+  }
+
+  if (interactive && dateKey >= todayKey) {
+    const pockets = computeOpenPockets(dateKey, proj.day, eventSpans, win, {
+      cutoffMin: cut,
+      focusMin: state.focusMin,
+      restMin: state.restMin,
+      liveSeg,
+      spillover,
+      minStartMin: showNow ? Math.ceil(nowMin / 5) * 5 : win.startMin
+    });
+    for (const pk of pockets) {
+      const b = clampSpan(toPos(pk.startMin), (pk.endMin - pk.startMin) * pxPerMin, vertical ? 18 : 14);
+      const px = vertical ? trackX + 4 : b.pos;
+      const py = vertical ? b.pos : trackY + 4;
+      const pw = vertical ? trackW - 8 : b.len;
+      const ph = vertical ? b.len : trackH - 8;
+      const tip = `${pk.label} (${formatLogicalClock(pk.startMin, pk.startMin >= 1440)}–${formatLogicalClock(pk.endMin, pk.endMin > 1440)}) — click to fill`;
+      svg.append(svgEl('rect', { x: px.toFixed(1), y: py.toFixed(1), width: Math.max(8, pw).toFixed(1), height: Math.max(8, ph).toFixed(1), rx: '4', class: 'dl-pocket-outline' }));
+      const chipText = `+ ${Math.min(6, pk.fitsCount)}×${pk.focusMin}m`;
+      const chipW = Math.min(vertical ? (pw - 8) : pw, Math.max(46, chipText.length * 6.4 + 10));
+      const chipH = 16;
+      if ((vertical && ph >= 22 && pw >= 54) || (!vertical && pw >= 50 && ph >= 22)) {
+        const cx = vertical ? (px + pw - chipW - 3) : (px + pw - chipW - 2);
+        const cy = vertical ? (py + 3) : (py + ph - chipH - 2);
+        svg.append(svgEl('g', {
+          class: 'dl-pocket-group',
+          role: 'button',
+          tabindex: '0',
+          'data-dl-pocket-start': String(pk.startMin),
+          'data-dl-pocket-end': String(pk.endMin),
+          'aria-label': tip
+        },
+          svgEl('title', null, tip),
+          svgEl('rect', { x: cx.toFixed(1), y: cy.toFixed(1), width: chipW.toFixed(1), height: String(chipH), rx: '8', class: 'dl-pocket-hit' }),
+          svgEl('text', { x: (cx + chipW / 2).toFixed(1), y: (cy + 11.5).toFixed(1), 'text-anchor': 'middle', class: 'dl-pocket-lbl' }, chipText)
+        ));
+      }
+    }
   }
 
   if (spillover) {
@@ -277,18 +390,23 @@ function renderDaylineSvg(opts = {}) {
     }));
   }
 
+  const plannedRenderItems = [];
   for (const blk of sortPlannedBlocks(proj.plannedBlocks, cut)) {
     if (blk.state !== 'anchored' || !Number.isInteger(blk.plannedStartMin)) continue;
     if (liveSeg && liveSeg.blockId === blk.id) continue;
     const iv = getBlockDayInterval(blk, dateKey, cut);
-    if (!iv) continue;
+    if (iv) plannedRenderItems.push({ blk, iv });
+  }
+  for (const placed of packOverlapLanes(plannedRenderItems, (x) => x.iv.startMin, (x) => x.iv.endMin)) {
+    const { blk, iv } = placed.item;
     const labels = resolveBlockLabels(blk, s);
     const passed = isPlannedSketchPassed(blk, dateKey, todayKey, nowMin, cut);
     const headline = blk.intent || labels.domainName;
     const b = clampSpan(toPos(iv.startMin), (iv.endMin - iv.startMin) * pxPerMin, vertical ? 18 : 12);
+    const lb = laneBox(placed.lane, placed.laneCount, vertical ? 4 : 5);
     svg.append(buildDaylineSvgBlock({
-      vertical, x: vertical ? trackX + 4 : b.pos, y: vertical ? b.pos : trackY + 5,
-      w: vertical ? trackW - 8 : b.len, h: vertical ? b.len : trackH - 10,
+      vertical, x: vertical ? lb.offset : b.pos, y: vertical ? b.pos : lb.offset,
+      w: vertical ? lb.size : b.len, h: vertical ? b.len : lb.size,
       className: 'dl-blk-planned' + (passed ? ' dl-blk-passed' : '') + (selectedId === blk.id ? ' is-selected' : ''),
       accentToken: labels.accentToken,
       ariaLabel: `Planned ${blk.plannedMin}m at ${formatPlannedStartLabel(blk.plannedStartMin, cut)}: ${labels.goalName} · ${headline}${passed ? ' (earlier)' : ''}`,
@@ -296,20 +414,58 @@ function renderDaylineSvg(opts = {}) {
     }));
   }
 
+  for (const rBlk of (proj.restBlocks || [])) {
+    const iv = getBlockDayInterval(rBlk, dateKey, cut);
+    if (!iv) continue;
+    const b = clampSpan(toPos(iv.startMin), (iv.endMin - iv.startMin) * pxPerMin, vertical ? 12 : 8);
+    const rx = vertical ? trackX + 6 : b.pos;
+    const ry = vertical ? b.pos : trackY + 6;
+    const rw = vertical ? trackW - 12 : b.len;
+    const rh = vertical ? b.len : trackH - 12;
+    const midX = rx + rw / 2;
+    const midY = ry + rh / 2;
+    const restTitle = rBlk.intent || 'Screen-free rest';
+    const restLabel = `Rest ${rBlk.actualMin}m at ${formatTimeFromTs(rBlk.startAt || rBlk.endAt)}: ${restTitle}`;
+    const restG = svgEl('g', {
+      class: 'dl-rest-spacer' + (selectedId === rBlk.id ? ' is-selected' : ''),
+      role: interactive ? 'button' : null,
+      tabindex: interactive ? '0' : null,
+      'data-dl-block-id': interactive ? rBlk.id : null,
+      'aria-label': interactive ? restLabel : null
+    },
+      svgEl('title', null, restLabel),
+      svgEl('rect', { x: rx.toFixed(1), y: ry.toFixed(1), width: Math.max(4, rw).toFixed(1), height: Math.max(4, rh).toFixed(1), rx: '3', class: 'dl-rest-band' }),
+      vertical
+        ? svgEl('line', { x1: midX.toFixed(1), y1: (ry + 3).toFixed(1), x2: midX.toFixed(1), y2: (ry + Math.max(6, rh) - 3).toFixed(1), class: 'dl-rest-bridge' })
+        : svgEl('line', { x1: (rx + 3).toFixed(1), y1: midY.toFixed(1), x2: (rx + Math.max(6, rw) - 3).toFixed(1), y2: midY.toFixed(1), class: 'dl-rest-bridge' }),
+      svgEl('circle', { cx: (vertical ? midX : rx + 3).toFixed(1), cy: (vertical ? ry + 3 : midY).toFixed(1), r: '2', class: 'dl-rest-cap' }),
+      svgEl('circle', { cx: (vertical ? midX : rx + Math.max(6, rw) - 3).toFixed(1), cy: (vertical ? ry + Math.max(6, rh) - 3 : midY).toFixed(1), r: '2', class: 'dl-rest-cap' })
+    );
+    svg.append(restG);
+  }
+
+  const inscribedRenderItems = [];
   for (const blk of proj.inscribedBlocks) {
     const iv = getBlockDayInterval(blk, dateKey, cut);
-    if (!iv) continue;
+    if (iv) inscribedRenderItems.push({ blk, iv });
+  }
+  for (const placed of packOverlapLanes(inscribedRenderItems, (x) => x.iv.startMin, (x) => x.iv.endMin)) {
+    const { blk, iv } = placed.item;
     const labels = resolveBlockLabels(blk, s);
     const headline = blk.intent || labels.domainName;
     const b = clampSpan(toPos(iv.startMin), (iv.endMin - iv.startMin) * pxPerMin, vertical ? 18 : 8);
+    const lb = laneBox(placed.lane, placed.laneCount, 4);
     const ratingBit = isValidRating(blk.rating) ? ` · ${blk.rating}/5` : '';
+    const rateCls = isValidRating(blk.rating) ? ` ${DL_RATE_CLASSES[blk.rating]}` : '';
+    const durCls = blk.actualMin >= 45 ? ' dl-dur-long' : (blk.actualMin < 20 ? ' dl-dur-short' : '');
     svg.append(buildDaylineSvgBlock({
-      vertical, x: vertical ? trackX + 4 : b.pos, y: vertical ? b.pos : trackY + 4,
-      w: vertical ? trackW - 8 : b.len, h: vertical ? b.len : trackH - 8,
-      className: 'dl-blk-inscribed' + (isValidRating(blk.rating) && blk.rating >= 4 ? ' is-high-rated' : '') + (selectedId === blk.id ? ' is-selected' : ''),
+      vertical, x: vertical ? lb.offset : b.pos, y: vertical ? b.pos : lb.offset,
+      w: vertical ? lb.size : b.len, h: vertical ? b.len : lb.size,
+      className: 'dl-blk-inscribed' + rateCls + durCls + (isValidRating(blk.rating) && blk.rating >= 4 ? ' is-high-rated' : '') + (selectedId === blk.id ? ' is-selected' : ''),
       accentToken: labels.accentToken,
       ariaLabel: `Completed ${blk.actualMin}m at ${formatTimeFromTs(blk.startAt || blk.endAt)}: ${labels.goalName} · ${headline}${ratingBit}`,
-      blockId: blk.id, interactive, resizable: false, posture: blk.posture, labelText: headline
+      blockId: blk.id, interactive, resizable: false, posture: blk.posture, labelText: headline,
+      edgeWeight: blk.actualMin >= 45 ? 4 : 3
     }));
   }
 
@@ -331,19 +487,50 @@ function renderDaylineSvg(opts = {}) {
     const nowPos = toPos(nowMin);
     const dotLive = Boolean(liveSeg && !liveSeg.isPaused);
     const dotAttrs = {
-      r: 3.5,
+      r: 3,
       'data-accent': dotLive ? (liveSeg.accentToken || 'sage') : null,
       class: `dl-now-dot${dotLive ? ' is-live' : ''}${dotLive && liveSeg.isRecovery ? ' is-recovery' : ''}`
     };
     if (vertical) {
-      svg.append(svgEl('line', { x1: trackX - 3, y1: nowPos.toFixed(1), x2: trackX + trackW + 3, y2: nowPos.toFixed(1), class: 'dl-now-line' }));
-      svg.append(svgEl('circle', { cx: trackX - 3, cy: nowPos.toFixed(1), ...dotAttrs }));
+      svg.append(svgEl('line', { x1: trackX - 4, y1: nowPos.toFixed(1), x2: trackX + trackW + 3, y2: nowPos.toFixed(1), class: 'dl-now-line' }));
+      svg.append(svgEl('circle', { cx: trackX - 4, cy: nowPos.toFixed(1), ...dotAttrs }));
     } else {
-      svg.append(svgEl('line', { x1: nowPos.toFixed(1), y1: trackY - 3, x2: nowPos.toFixed(1), y2: trackY + trackH + 3, class: 'dl-now-line' }));
-      svg.append(svgEl('circle', { cx: nowPos.toFixed(1), cy: trackY - 3, ...dotAttrs }));
+      svg.append(svgEl('line', { x1: nowPos.toFixed(1), y1: trackY - 4, x2: nowPos.toFixed(1), y2: trackY + trackH + 3, class: 'dl-now-line' }));
+      svg.append(svgEl('circle', { cx: nowPos.toFixed(1), cy: trackY - 4, ...dotAttrs }));
     }
   }
   return svg;
+}
+
+function buildDaylineUnscheduledStrip(unscheduledBlocks, selectedId = null, readOnly = false) {
+  const items = (unscheduledBlocks || []).filter((b) => b && b.state === 'bead' && !isBlockLiveActive(b.id));
+  if (items.length === 0) return null;
+  const groups = [];
+  for (const bucketKey of BLOCK_BUCKETS) {
+    const bucketItems = items.filter((b) => (b.bucket || 'anytime') === bucketKey);
+    if (bucketItems.length === 0) continue;
+    groups.push(el('div', { className: 'dl-unsched-group' },
+      el('span', { className: 'dl-unsched-lbl' }, getBucketLabel(bucketKey)),
+      ...bucketItems.map((blk) => {
+        const labels = resolveBlockLabels(blk);
+        const headline = blk.intent || labels.domainName;
+        const isSel = selectedId === blk.id;
+        return el('button', {
+          type: 'button',
+          className: 'dl-bead-pill' + (isSel ? ' is-selected' : ''),
+          disabled: readOnly && !isSel,
+          dataset: { accent: labels.accentToken, dlBeadId: blk.id },
+          'aria-pressed': String(isSel),
+          title: `Unscheduled (${getBucketLabel(bucketKey)}) · ${blk.plannedMin}m · ${labels.goalName} — tap to inspect, double-tap to load`
+        },
+          el('span', { className: 'dl-bead-ring', 'aria-hidden': 'true' }, '○'),
+          el('span', { className: 'dl-bead-name' }, headline),
+          el('span', { className: 'dl-bead-dur mono' }, `${blk.plannedMin}m`)
+        );
+      })
+    ));
+  }
+  return groups.length > 0 ? groups : null;
 }
 
 function buildDaylinePassedStrip(passedBlocks, readOnly = false) {
@@ -395,24 +582,44 @@ function buildDaylineSelectionBar(proj, dateKey, todayKey, nowMin, readOnly = fa
       )
     );
   }
-  const planBlk = proj.plannedBlocks.find((b) => b.id === selId && b.state === 'anchored' && !isBlockLiveActive(b.id));
+  const restBlk = (proj.restBlocks || []).find((b) => b.id === selId);
+  if (restBlk) {
+    const restTitle = restBlk.intent || 'Screen-free rest';
+    return el('div', { dataset: { accent: 'sage' }, className: 'col gap-xs' },
+      el('div', { className: 'dl-action-head' },
+        el('div', { className: 'min-w-0 flex-1' },
+          el('p', { className: 'dl-action-title', title: restTitle }, restTitle),
+          el('span', { className: 'dl-action-meta mono' }, `Screen-free rest · ${formatTimeFromTs(restBlk.startAt || restBlk.endAt)} · ${restBlk.actualMin}m`)
+        ),
+        el('button', { type: 'button', className: 'btn-link', dataset: { dlSelClose: '1' }, 'aria-label': 'Close rest details' }, 'Done')
+      ),
+      el('div', { className: 'dl-action-btns' },
+        el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelRestId: restBlk.id } }, 'Remove Rest')
+      )
+    );
+  }
+  const planBlk = proj.plannedBlocks.find((b) => b.id === selId && (b.state === 'anchored' || b.state === 'bead') && !isBlockLiveActive(b.id));
   if (!planBlk) return null;
   const labels = resolveBlockLabels(planBlk);
   const headline = planBlk.intent || labels.domainName;
-  const passed = isPlannedSketchPassed(planBlk, dateKey, todayKey, nowMin);
+  const isBead = planBlk.state === 'bead';
+  const passed = !isBead && isPlannedSketchPassed(planBlk, dateKey, todayKey, nowMin);
   return el('div', { dataset: { accent: labels.accentToken }, className: 'col gap-xs' },
     el('div', { className: 'dl-action-head' },
       el('div', { className: 'min-w-0 flex-1' },
         el('p', { className: 'dl-action-title', title: headline }, headline),
-        el('span', { className: 'dl-action-meta mono' }, `Planned ${formatPlannedStartLabel(planBlk.plannedStartMin)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}${passed ? ' · earlier' : ''}`)
+        el('span', { className: 'dl-action-meta mono' }, isBead
+          ? `Unscheduled · ${getBucketLabel(planBlk.bucket)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}`
+          : `Planned ${formatPlannedStartLabel(planBlk.plannedStartMin)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}${passed ? ' · earlier' : ''}`)
       ),
       el('button', { type: 'button', className: 'btn-link', dataset: { dlSelClose: '1' }, 'aria-label': 'Close planned block details' }, 'Done')
     ),
     el('div', { className: 'dl-action-btns' },
       el('button', { type: 'button', className: 'btn-sage dl-action-btn', disabled: readOnly, dataset: { dlLoadId: planBlk.id }, title: 'Load this planned block into the Focus stage' }, 'Load in Focus'),
+      isBead && el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlPinId: planBlk.id }, title: 'Pin this unscheduled item onto the timeline' }, 'Pin to time'),
       passed && el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlShiftId: planBlk.id }, title: 'Move forward to the next 5-minute mark' }, 'Shift forward'),
-      el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '-15' }, title: 'Shift 15 minutes earlier' }, '−15m'),
-      el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '15' }, title: 'Shift 15 minutes later' }, '+15m'),
+      !isBead && el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '-15' }, title: 'Shift 15 minutes earlier' }, '−15m'),
+      !isBead && el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '15' }, title: 'Shift 15 minutes later' }, '+15m'),
       el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlEditPlanId: planBlk.id } }, 'Edit'),
       el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelPlanId: planBlk.id } }, 'Remove')
     )
@@ -430,9 +637,25 @@ function renderDaylineComposer() {
 
   const isEdit = Boolean(focusUi.daylineEditId);
   const readOnly = storage.getMode() === 'readonly';
-  byId('dl-composer-title').textContent = isEdit ? 'Edit Planned Block' : 'Sketch Planned Block';
-  byId('btn-dl-composer-save').textContent = isEdit ? 'Save Changes' : 'Add Planned Block';
+  const isBead = focusUi.daylineDraftKind === 'bead';
+  byId('dl-composer-title').textContent = isEdit ? 'Edit Planned Block' : (isBead ? 'Add Unscheduled Item' : 'Sketch Planned Block');
+  byId('btn-dl-composer-save').textContent = isEdit ? 'Save Changes' : (isBead ? 'Add Unscheduled' : 'Add Planned Block');
   byId('btn-dl-composer-save').disabled = readOnly;
+
+  const btnAnc = byId('btn-dl-kind-pinned');
+  const btnBead = byId('btn-dl-kind-bead');
+  btnAnc.classList.toggle('is-active', !isBead);
+  btnAnc.setAttribute('aria-pressed', String(!isBead));
+  btnAnc.disabled = readOnly;
+  btnBead.classList.toggle('is-active', isBead);
+  btnBead.setAttribute('aria-pressed', String(isBead));
+  btnBead.disabled = readOnly;
+
+  byId('dl-start-field').hidden = isBead;
+  byId('dl-bucket-field').hidden = !isBead;
+  const bucketSel = byId('dl-bucket-select');
+  bucketSel.disabled = readOnly;
+  bucketSel.value = BLOCK_BUCKETS.includes(focusUi.daylineDraftBucket) ? focusUi.daylineDraftBucket : 'anytime';
 
   const startIn = byId('dl-start-time');
   const durIn = byId('dl-duration-min');
@@ -487,6 +710,11 @@ function renderTodayDayline(projOverride = null) {
   }
   byId('dayline-window-note').textContent = `${formatDayWindowSpan(ctx.win.startMin, ctx.win.endMin)} · ${readOnly ? 'read-only' : 'tap hour to plan'}`;
 
+  const unschedEl = byId('dayline-unscheduled-strip');
+  const unschedContent = buildDaylineUnscheduledStrip(proj.unscheduledBlocks, focusUi.daylineSelectedId, readOnly);
+  unschedEl.hidden = !unschedContent;
+  if (unschedContent) unschedEl.replaceChildren(...unschedContent);
+
   const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b) => isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
   const passedEl = byId('dayline-passed-strip');
   const passedContent = buildDaylinePassedStrip(passed, readOnly);
@@ -499,30 +727,87 @@ function renderTodayDayline(projOverride = null) {
   selBar.hidden = !selNode;
   if (selNode) {
     const selBlk = proj.inscribedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
-      || proj.plannedBlocks.find((b) => b.id === focusUi.daylineSelectedId);
-    selBar.setAttribute('data-accent', selBlk ? resolveBlockLabels(selBlk).accentToken : 'sage');
+      || proj.plannedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
+      || (proj.restBlocks || []).find((b) => b.id === focusUi.daylineSelectedId);
+    selBar.setAttribute('data-accent', selBlk && selBlk.kind === 'focus' ? resolveBlockLabels(selBlk).accentToken : 'sage');
     selBar.replaceChildren(selNode);
   }
   renderDaylineComposer();
-  lastDaylinePulseKey = `${activeDateKey}|${Math.floor(ctx.nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.activeDomainId}|${state.intentText}`;
+  lastDaylinePulseKey = buildDaylinePulseKey(ctx.nowMs);
+}
+
+function buildDaylinePulseKey(nowMs = Date.now()) {
+  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.activeDomainId}|${state.intentText}`;
+}
+
+function isPlanShowingTodayDayline() {
+  if (planUi.mode === 'horizon') return false;
+  if (planUi.mode === 'week') return getWeekDates(getPlanCursorKey()).includes(activeDateKey);
+  return getPlanSelectedKey() === activeDateKey;
 }
 
 function renderDaylinePulse(force = false) {
-  if (daylineDragActive || shellUi.activeView !== 'focus' || focusUi.daylineMode !== 'stream') return;
-  if (!force) {
-    const card = byId('today-dayline-card');
-    if (card && document.activeElement && card.contains?.(document.activeElement)) return;
-  }
+  if (daylineDragActive) return;
   const nowMs = Date.now();
-  const nextKey = `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.activeDomainId}|${state.intentText}`;
-  if (!force && nextKey === lastDaylinePulseKey) return;
-  renderTodayDayline();
+  const nextKey = buildDaylinePulseKey(nowMs);
+  if (shellUi.activeView === 'focus') {
+    if (focusUi.daylineMode !== 'stream') return;
+    if (!force) {
+      const card = byId('today-dayline-card');
+      if (card && document.activeElement && card.contains?.(document.activeElement)) return;
+    }
+    if (!force && nextKey === lastDaylinePulseKey) return;
+    renderTodayDayline();
+    return;
+  }
+  if (shellUi.activeView === 'plan') {
+    if (!isPlanShowingTodayDayline() || planUi.eventFormOpen || planUi.sketchFormOpen) return;
+    if (!force) {
+      const planView = byId('main-view-plan');
+      if (planView && document.activeElement && planView.contains?.(document.activeElement)) return;
+      if (nextKey === lastPlanPulseKey) return;
+    }
+    renderPlanView();
+  }
 }
 
 function buildListPlannedRows(plannedBlocks, todayKey, nowMin, readOnly = false) {
+  const beads = getUnscheduledBeads({ blocks: plannedBlocks });
   const sorted = sortPlannedBlocks(plannedBlocks).filter((b) => b.state === 'anchored');
-  if (sorted.length === 0) return [];
-  const rows = [el('span', { className: 'dl-list-section-lbl' }, `Planned (${sorted.length})`)];
+  const rows = [];
+  if (beads.length > 0) {
+    rows.push(el('span', { className: 'dl-list-section-lbl' }, `Unscheduled (${beads.length})`));
+    for (const blk of beads) {
+      const labels = resolveBlockLabels(blk);
+      const headline = blk.intent || labels.domainName;
+      const isLive = isBlockLiveActive(blk.id);
+      rows.push(el('div', {
+        className: 'dl-list-planned-row is-unscheduled between-wrap gap-xs',
+        dataset: { accent: labels.accentToken }
+      },
+        el('div', { className: 'log-left min-w-0 flex-1' },
+          el('div', { className: 'row gap-xs' },
+            el('span', { className: 'dl-bead-ring', 'aria-hidden': 'true' }, '○'),
+            el('p', { className: 'log-task', title: headline }, headline)
+          ),
+          el('div', { className: 'log-meta row-wrap' },
+            el('span', null, getBucketLabel(blk.bucket)),
+            el('span', { className: 'mono' }, `${blk.plannedMin}m`),
+            el('span', null, labels.goalName)
+          )
+        ),
+        isLive
+          ? el('span', { className: 'tag-pill tag-domain' }, 'Active in Focus')
+          : el('div', { className: 'row gap-xs' },
+              el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlLoadId: blk.id } }, 'Load'),
+              el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlPinId: blk.id } }, 'Pin'),
+              el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelPlanId: blk.id }, 'aria-label': `Remove unscheduled ${headline} item` }, 'Remove')
+            )
+      ));
+    }
+  }
+  if (sorted.length === 0) return rows;
+  rows.push(el('span', { className: 'dl-list-section-lbl' }, `Planned (${sorted.length})`));
   for (const blk of sorted) {
     const labels = resolveBlockLabels(blk);
     const headline = blk.intent || labels.domainName;

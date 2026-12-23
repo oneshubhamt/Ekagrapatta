@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va47 — Zero-Dependency Modular Single-File & PWA Builder
+Ekagra Patta va54 — Zero-Dependency Modular Single-File & PWA Builder
 --------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
 lexicographical order into:
-  1. dist/epva47.html  — 100% offline portable single-file HTML bundle
+  1. dist/epva54.html  — 100% offline portable single-file HTML bundle
   2. dist/pwa/        — Firebase-ready Progressive Web App bundle (index.html,
                         manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build dist/epva47.html + dist/pwa/
+  python3 build.py                   # Build dist/epva54.html + dist/pwa/
   python3 build.py --check           # Build + run full CLEER static & PWA QA suite
   python3 build.py --out path.html   # Custom single-file output path
   python3 build.py --no-pwa          # Build only the single-file HTML bundle
@@ -38,7 +38,7 @@ TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
 PWA_SRC_DIR = SRC_DIR / "pwa"
-DEFAULT_OUT = ROOT / "dist" / "epva47.html"
+DEFAULT_OUT = ROOT / "dist" / "epva54.html"
 DEFAULT_PWA_DIR = ROOT / "dist" / "pwa"
 
 STANDALONE_HEAD = (
@@ -473,6 +473,9 @@ def scan_js_full(
                 i += 2
                 continue
             if ch == "\n":
+                if check_delims and state in ("sq", "dq", "regex", "regex_class"):
+                    errors.append(f"Unterminated JS {state} literal before newline at line {line}")
+                    state = "code"
                 line += 1
                 put_lit("\n", "\n" if state in ("sq", "dq", "tpl") else "")
                 i += 1
@@ -870,8 +873,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va47 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva47.html)")
+    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va54 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva54.html)")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--no-pwa", action="store_true", help="Skip building the dist/pwa/ Firebase PWA bundle")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static & PWA QA verification after build")

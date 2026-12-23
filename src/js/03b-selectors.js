@@ -8,6 +8,34 @@ function getInscribedFocusBlocks(dayRec) {
     .sort((a, b) => ((b.endAt || b.startAt || 0) - (a.endAt || a.startAt || 0)));
 }
 
+function getInscribedRestBlocks(dayRec) {
+  if (!dayRec || !Array.isArray(dayRec.blocks) || dayRec.blocks.length === 0) return [];
+  return dayRec.blocks
+    .filter((b) => b && b.kind === 'rest' && b.state === 'inscribed')
+    .sort((a, b) => ((a.startAt || a.endAt || 0) - (b.startAt || b.endAt || 0)));
+}
+
+function getUnscheduledBeads(dayRec) {
+  if (!dayRec || !Array.isArray(dayRec.blocks) || dayRec.blocks.length === 0) return [];
+  const order = (b) => {
+    const idx = BLOCK_BUCKETS.indexOf(b.bucket);
+    return idx >= 0 ? idx : 3;
+  };
+  return dayRec.blocks
+    .filter((b) => b && b.kind === 'focus' && b.state === 'bead')
+    .sort((a, b) => (order(a) - order(b)) || String(a.id).localeCompare(String(b.id)));
+}
+
+function getCurrentDayBucket(nowMs = Date.now(), cutoffMin = 0) {
+  const dt = new Date(nowMs);
+  const civilMin = dt.getHours() * 60 + dt.getMinutes();
+  const cut = sanitizeDayCutoff(cutoffMin);
+  if (cut > 0 && civilMin < cut) return 'evening';
+  if (civilMin < 720) return 'morning';
+  if (civilMin < 1020) return 'afternoon';
+  return 'evening';
+}
+
 function getDaySummary(dayRec) {
   let blocks = 0;
   let focusMinutes = 0;
@@ -188,6 +216,18 @@ const getActiveGoal = (s = state) => s.goals.find((g) => g.id === s.activeGoalCo
   || s.goals.find((g) => g.id === s.primaryGoalId)
   || s.goals.find((g) => g.status === 'active')
   || s.goals[0];
+const getActiveCompanionTracks = (s = state) => (Array.isArray(s?.activeTrackIds) ? s.activeTrackIds : [])
+  .map((id) => s.goals.find((g) => g.id === id))
+  .filter((g) => g && g.kind === 'track' && g.status === 'active');
+
+function getActiveFocusGoalIds(s = state) {
+  const ids = new Set();
+  const active = getActiveGoal(s);
+  if (active?.id) ids.add(active.id);
+  if (s?.primaryGoalId && findGoalById(s.primaryGoalId, s)?.status === 'active') ids.add(s.primaryGoalId);
+  for (const tr of getActiveCompanionTracks(s)) ids.add(tr.id);
+  return ids;
+}
 const orderedGoalsList = (s = state) => [
   ...s.goals.filter((g) => g.status === 'active'),
   ...s.goals.filter((g) => g.status === 'planned' || g.status === 'paused'),
@@ -246,10 +286,8 @@ const ensureDay = (s, k) => (s.days[k] ||= createEmptyDay());
 function indexCalendarEventsByDate(s, startIso, endIso) {
   const map = new Map();
   if (!parseIsoDate(startIso) || !parseIsoDate(endIso) || endIso < startIso) return map;
-  for (const evt of Object.values(s?.calendar || {})) {
-    if (!evt || typeof evt.startDate !== 'string') continue;
+  for (const evt of expandCalendarRange(s?.calendar, startIso, endIso)) {
     const evtEnd = evt.endDate || evt.startDate;
-    if (evtEnd < startIso || evt.startDate > endIso) continue;
     let cur = evt.startDate < startIso ? startIso : evt.startDate;
     const lim = evtEnd > endIso ? endIso : evtEnd;
     for (let guard = 0; cur <= lim && guard < 400; guard += 1) {
@@ -268,14 +306,14 @@ function getDayProjection(s, dateKey, precomputed = null) {
   const rhythm = resolveDayRhythm(s, dateKey, day);
   const prog = getDayFloorProgress(summary, rhythm);
   const inscribedBlocks = getInscribedFocusBlocks(day);
+  const restBlocks = getInscribedRestBlocks(day);
+  const unscheduledBlocks = getUnscheduledBeads(day);
   const plannedBlocks = Array.isArray(day.blocks)
     ? day.blocks.filter((b) => b && b.kind === 'focus' && (b.state === 'bead' || b.state === 'anchored'))
     : [];
   const events = Array.isArray(precomputed?.events)
     ? precomputed.events
-    : Object.values(s?.calendar || {}).filter(
-        (evt) => evt && typeof evt.startDate === 'string' && evt.startDate <= dateKey && (evt.endDate || evt.startDate) >= dateKey
-      );
+    : expandCalendarRange(s?.calendar, dateKey, dateKey);
   const cues = Array.isArray(precomputed?.cues)
     ? precomputed.cues
     : getGoalPhaseHorizonMarkers(s, dateKey, dateKey);
@@ -291,6 +329,8 @@ function getDayProjection(s, dateKey, precomputed = null) {
     isZeroRest: rhythm.isZeroRest,
     summary,
     inscribedBlocks,
+    restBlocks,
+    unscheduledBlocks,
     plannedBlocks,
     events,
     cues
@@ -358,7 +398,7 @@ function buildWorkspaceSnapshot(s, dateKey = localDateKey(), opts = {}) {
 }
 
 function getBlockDayInterval(blk, dateKey, cutoffMin = 0) {
-  if (!blk || blk.kind !== 'focus' || !parseIsoDate(dateKey)) return null;
+  if (!blk || (blk.kind !== 'focus' && blk.kind !== 'rest') || !parseIsoDate(dateKey)) return null;
   const cut = sanitizeDayCutoff(cutoffMin);
   const maxEnd = 1440 + cut;
   if (blk.state === 'inscribed') {
@@ -416,9 +456,7 @@ function getDaylineEventSpans(s, dateKey, proj = null) {
   const spans = [];
   const todayEvts = Array.isArray(proj?.events)
     ? proj.events
-    : Object.values(s?.calendar || {}).filter(
-        (evt) => evt && typeof evt.startDate === 'string' && evt.startDate <= dateKey && (evt.endDate || evt.startDate) >= dateKey
-      );
+    : expandCalendarRange(s?.calendar, dateKey, dateKey);
   for (const evt of todayEvts) {
     const span = getCalendarEventDaySpan(evt, dateKey);
     if (!span) continue;
@@ -427,7 +465,7 @@ function getDaylineEventSpans(s, dateKey, proj = null) {
   }
   if (cut > 0 && parseIsoDate(dateKey)) {
     const nextKey = dateKeyOffset(dateKey, 1);
-    for (const evt of Object.values(s?.calendar || {})) {
+    for (const evt of expandCalendarRange(s?.calendar, nextKey, nextKey)) {
       const nextSpan = getCalendarEventDaySpan(evt, nextKey);
       if (!nextSpan || nextSpan.startMin >= cut) continue;
       const clippedEnd = Math.min(cut, nextSpan.endMin);
@@ -451,6 +489,10 @@ function computeEffectiveDayWindow(s, dateKey, proj, liveSeg = null, spillover =
     if (b > endMin) endMin = Math.min(maxEnd, Math.ceil(b / 60) * 60);
   };
   for (const blk of (proj?.inscribedBlocks || [])) {
+    const iv = getBlockDayInterval(blk, dateKey, cut);
+    if (iv) includeRange(iv.startMin, iv.endMin);
+  }
+  for (const blk of (proj?.restBlocks || [])) {
     const iv = getBlockDayInterval(blk, dateKey, cut);
     if (iv) includeRange(iv.startMin, iv.endMin);
   }
@@ -534,6 +576,162 @@ function computeGoalCompletionStats(s, goal) {
   };
 }
 
+function getActiveTrackCycle(track) {
+  if (!track || track.kind !== 'track' || !Array.isArray(track.cycles) || track.cycles.length === 0) return null;
+  return track.cycles.find((cy) => cy && cy.status === 'active') || null;
+}
+
+function computeCycleStats(s, track, cycle, todayIso = activeDateKey) {
+  if (!track || !track.id || !cycle) {
+    return { totalMinutes: 0, totalBlocks: 0, activeDays: 0, peakHour: null, topDomains: [], weekDays: 0, weekBlocks: 0 };
+  }
+  const startBound = parseIsoDate(cycle.startDate) ? cycle.startDate : '';
+  const endBound = parseIsoDate(cycle.endDate) ? cycle.endDate : '';
+  const dt = parseIsoDate(todayIso) || new Date();
+  const dowMon = (dt.getDay() + 6) % 7;
+  const wkStart = localDateKey(new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - dowMon));
+  const wkEnd = dateKeyOffset(wkStart, 6);
+
+  const domNames = new Map((track.domains || []).map((d) => [d.id, d.name]));
+  const domMins = new Map();
+  const hourMins = new Array(24).fill(0);
+  const activeDayKeys = new Set();
+  const weekDayKeys = new Set();
+  let totalMinutes = 0;
+  let totalBlocks = 0;
+  let weekBlocks = 0;
+
+  for (const [dateKey, day] of Object.entries(s?.days || {})) {
+    if (!parseIsoDate(dateKey) || !day || !Array.isArray(day.blocks)) continue;
+    const inCycle = (!startBound || dateKey >= startBound) && (!endBound || dateKey <= endBound);
+    const inWeek = dateKey >= wkStart && dateKey <= wkEnd && (!startBound || dateKey >= startBound) && (!endBound || dateKey <= endBound);
+    if (!inCycle && !inWeek) continue;
+    for (const blk of day.blocks) {
+      if (!blk || blk.goalId !== track.id || blk.kind !== 'focus' || blk.state !== 'inscribed') continue;
+      const mins = Math.max(0, Number(blk.actualMin) || 0);
+      if (inCycle) {
+        totalMinutes += mins;
+        if (blk.source !== 'partial') totalBlocks += 1;
+        activeDayKeys.add(dateKey);
+        const hr = parseBlockHour(blk);
+        if (hr !== null) hourMins[hr] += mins;
+        if (blk.domainId) domMins.set(blk.domainId, (domMins.get(blk.domainId) || 0) + mins);
+      }
+      if (inWeek) {
+        weekDayKeys.add(dateKey);
+        if (blk.source !== 'partial') weekBlocks += 1;
+      }
+    }
+  }
+  let peakHour = null;
+  for (let h = 0; h < 24; h += 1) {
+    if (hourMins[h] > 0 && (peakHour === null || hourMins[h] > hourMins[peakHour])) peakHour = h;
+  }
+  const topDomains = Array.from(domMins.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([id, minutes]) => ({ id, name: domNames.get(id) || 'Core Focus', minutes }));
+
+  return {
+    totalMinutes,
+    totalBlocks,
+    activeDays: activeDayKeys.size,
+    peakHour,
+    topDomains,
+    weekDays: weekDayKeys.size,
+    weekBlocks
+  };
+}
+
+function findLastTouchedDomainForGoal(s, goal) {
+  if (!goal || !Array.isArray(goal.domains) || goal.domains.length === 0) return null;
+  const domIds = new Set(goal.domains.map((d) => d.id));
+  const sortedDates = Object.keys(s?.days || {}).filter((k) => parseIsoDate(k)).sort().reverse();
+  for (const dk of sortedDates) {
+    const blocks = getInscribedFocusBlocks(s.days[dk]);
+    for (const blk of blocks) {
+      if (blk.goalId === goal.id && blk.domainId && domIds.has(blk.domainId)) {
+        return goal.domains.find((d) => d.id === blk.domainId) || null;
+      }
+    }
+  }
+  const withNote = goal.domains.find((d) => !d.archived && Boolean(s?.notes?.[domainNoteKey(d.id)]?.body?.trim()))
+    || goal.domains.find((d) => Boolean(s?.notes?.[domainNoteKey(d.id)]?.body?.trim()));
+  if (withNote) return withNote;
+  return getActiveDomains(goal)[0] || goal.domains[0] || null;
+}
+
+function getCompletedArchivePlates(s = state) {
+  const plates = [];
+  for (const g of (s?.goals || [])) {
+    const accentToken = sanitizeAccentToken(g.accentToken, g.kind);
+    if (g.kind === 'goal' && g.status === 'completed') {
+      const snap = g.pattaSnapshot || computeGoalCompletionStats(s, g);
+      plates.push({
+        id: `plate_goal_${g.id}`,
+        kind: 'goal',
+        goalId: g.id,
+        title: g.name,
+        subtitle: 'Completed Goal',
+        accentToken,
+        closedAt: snap.closedAt || g.closedAt || g.updatedAt || 0,
+        snapshot: {
+          closedAt: snap.closedAt || g.closedAt || 0,
+          totalMinutes: snap.totalMinutes || 0,
+          totalBlocks: snap.totalBlocks || 0,
+          activeDays: snap.activeDays || 0,
+          peakHour: snap.peakHour ?? null,
+          topDomains: Array.isArray(snap.topDomains) ? snap.topDomains : [],
+          reflection: snap.reflection || ''
+        }
+      });
+    }
+    if (g.kind === 'track' && Array.isArray(g.cycles)) {
+      for (const cy of g.cycles) {
+        if (!cy || cy.status !== 'closed' || !cy.pattaSnapshot) continue;
+        plates.push({
+          id: `plate_cycle_${g.id}_${cy.id}`,
+          kind: 'cycle',
+          goalId: g.id,
+          cycleId: cy.id,
+          title: `${g.name} · ${cy.name}`,
+          subtitle: `Closed Track Cycle (${cy.weeklyTargetDays}d/wk · ${cy.weeklyTargetBlocks} blk/wk)`,
+          accentToken,
+          closedAt: cy.pattaSnapshot.closedAt || g.updatedAt || 0,
+          snapshot: cy.pattaSnapshot
+        });
+      }
+    }
+  }
+  plates.sort((a, b) => (b.closedAt - a.closedAt) || a.title.localeCompare(b.title));
+  return plates;
+}
+
+function getWarmPauseCuesForDate(s, dateKey, todayIso = activeDateKey) {
+  if (!parseIsoDate(dateKey)) return [];
+  const cues = [];
+  for (const g of (s?.goals || [])) {
+    if (!g || g.status !== 'paused' || !g.pauseState?.resumeDate) continue;
+    const rd = g.pauseState.resumeDate;
+    const matchesExact = rd === dateKey;
+    const matchesDueToday = dateKey === todayIso && rd < todayIso;
+    if (!matchesExact && !matchesDueToday) continue;
+    const lastDom = findLastTouchedDomainForGoal(s, g);
+    cues.push({
+      goalId: g.id,
+      goalName: g.name,
+      kind: g.kind,
+      accentToken: sanitizeAccentToken(g.accentToken, g.kind),
+      resumeDate: rd,
+      isOverdueDue: matchesDueToday,
+      note: g.pauseState.note || '',
+      lastDomainId: lastDom?.id || '',
+      lastDomainName: lastDom?.name || ''
+    });
+  }
+  return cues;
+}
+
 function getCurrentGoalPhase(goal, dateKey = localDateKey()) {
   if (!goal || goal.kind !== 'goal' || !Array.isArray(goal.phases) || goal.phases.length === 0) return null;
   for (let i = 0; i < goal.phases.length; i += 1) {
@@ -558,7 +756,7 @@ function getGoalPhaseHorizonMarkers(s, startIso, endIso) {
       markers.push({ dateKey: g.targetDate, kind: 'target', goalId: g.id, goalName: g.name, accentToken, label: g.name });
     }
     if (g.status === 'paused' && g.pauseState?.resumeDate && g.pauseState.resumeDate >= startIso && g.pauseState.resumeDate <= endIso) {
-      markers.push({ dateKey: g.pauseState.resumeDate, kind: 'resume', goalId: g.id, goalName: g.name, accentToken, label: g.name });
+      markers.push({ dateKey: g.pauseState.resumeDate, kind: 'resume', goalId: g.id, goalName: g.name, accentToken, label: g.name, pauseNote: g.pauseState.note || '' });
     }
     if (g.kind === 'goal' && Array.isArray(g.phases)) {
       for (const p of g.phases) {

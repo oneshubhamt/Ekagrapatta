@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: Timer FSM, Partial Blocks, Overtime/Auto-Finish, Rest Rituals & Live Reload
  */
-export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockEl }) {
+export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
   test('3. logFocusBlock logs selected active domain, respects weekday schedule & auto-locks floor', () => {
     const s = EP.createDefaultState();
     s.defaultRhythm.week['6'] = 'sprint'; // Saturday = sprint (6 blocks)
@@ -256,7 +256,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('29. va26 Timer CLEER pass: 6 edge-case fixes, 4 partial-only Insights surfaces & focusUi.intervalsOpen', () => {
+  test('29. Timer edge-case guards, partial-only Insights surfaces & focusUi.intervalsOpen', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -303,16 +303,12 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.ok(getMockEl('btn-focus-done').className.includes('btn-start'));
 
     // 5) Read-only mode blocks FINISH cleanly (no false "Block logged", no transition to Rest)
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       assert.equal(EP.finishCurrentPhase(), false);
       assert.equal(EP.timer.phase, 'focus');
       assert.ok(EP.timer.statusMsg.includes('read-only'));
       assert.equal(EP.getState().days[todayKey], undefined);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
 
     // Now commit the 28m overtime block normally and verify paused Rest overtime Done styling
     EP.getState().autoRest = false;
@@ -350,7 +346,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('30. va27 Timer polish & hardening: autoStart statusMsg, partial no-autoRest, readonly reload safety, overtime reload, cross-midnight rest rating, voice sync & partial analytics', () => {
+  test('30. Timer hardening: autoStart statusMsg, partial no-autoRest, readonly reload safety, overtime reload, cross-midnight rest rating & partial analytics', () => {
     const todayKey = EP.localDateKey();
     const yesterdayKey = EP.dateKeyOffset(todayKey, -1);
     EP.setState(EP.createDefaultState());
@@ -378,7 +374,6 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.resetTimer({ resetPhase: true });
 
     // 3) Read-only restoreLiveTimer() preserves LIVE_KEY when logFocusBlock() fails
-    const origGetMode = EP.storage.getMode;
     EP.setTimerEndBehavior('auto');
     const now = Date.now();
     const expiredSnap = JSON.stringify({
@@ -387,15 +382,15 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
       endsAt: now - 5 * 60 * 1000, overtimeChimed: false, startedDateKey: todayKey
     });
     lsStore.set('ekagrapatta.v3.live', expiredSnap);
-    EP.storage.getMode = () => 'readonly';
     try {
-      assert.equal(EP.restoreLiveTimer(), false);
-      assert.ok(lsStore.has('ekagrapatta.v3.live')); // Not wiped on readonly failure!
-      // Also verify setDurations() rejects in readonly without mutating focusMin
-      EP.setDurations(45, 10);
-      assert.equal(EP.getState().focusMin, 25);
+      withReadOnly(() => {
+        assert.equal(EP.restoreLiveTimer(), false);
+        assert.ok(lsStore.has('ekagrapatta.v3.live')); // Not wiped on readonly failure!
+        // Also verify setDurations() rejects in readonly without mutating focusMin
+        EP.setDurations(45, 10);
+        assert.equal(EP.getState().focusMin, 25);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       lsStore.delete('ekagrapatta.v3.live');
     }
 
@@ -486,7 +481,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('31. va28 CLEER pass: #rest-status-line cue/overtime voice sync, silent readonly rest rotation, readonly actions, stepFocus & saveDomainRename sync', () => {
+  test('31. Rest cue/overtime voice sync, silent readonly rest rotation, readonly actions, stepFocus & saveDomainRename sync', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -541,28 +536,27 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     // 4) Read-only mode: Take Rest & selectRestActivity stay silent (0 readonly toasts), takeaway input locked, actions return false
     let roHits = 0;
     EP.storage.setReadOnlyListener(() => { roHits += 1; });
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
     try {
-      assert.equal(EP.takeStandaloneRest(), true);
-      EP.selectRestActivity(3);
-      assert.equal(EP.timer.selectedRestIdx, 3);
-      assert.equal(roHits, 0); // Silent in-memory rotation, no spurious readonly error toast
-      EP.renderRestView();
-      EP.renderStageChrome();
-      assert.equal(getMockEl('btn-rest-nudge-minus').disabled, true);
-      assert.equal(getMockEl('btn-rest-nudge-plus').disabled, true);
-      EP.returnToFocusView();
+      withReadOnly(() => {
+        assert.equal(EP.takeStandaloneRest(), true);
+        EP.selectRestActivity(3);
+        assert.equal(EP.timer.selectedRestIdx, 3);
+        assert.equal(roHits, 0); // Silent in-memory rotation, no spurious readonly error toast
+        EP.renderRestView();
+        EP.renderStageChrome();
+        assert.equal(getMockEl('btn-rest-nudge-minus').disabled, true);
+        assert.equal(getMockEl('btn-rest-nudge-plus').disabled, true);
+        EP.returnToFocusView();
 
-      const otherGoal = EP.getState().goals[1];
-      const otherDom = EP.getState().goals[0].domains[1];
-      assert.equal(EP.activateGoal(otherGoal.id, false), false);
-      assert.equal(EP.selectDomain(otherDom.id), false);
-      assert.equal(EP.setPosture('standing'), false);
-      assert.equal(EP.adjustFloor(1), false);
-      assert.equal(EP.cycleDefaultWeekdayMode('1'), false);
+        const otherGoal = EP.getState().goals[1];
+        const otherDom = EP.getState().goals[0].domains[1];
+        assert.equal(EP.activateGoal(otherGoal.id, false), false);
+        assert.equal(EP.selectDomain(otherDom.id), false);
+        assert.equal(EP.setPosture('standing'), false);
+        assert.equal(EP.adjustFloor(1), false);
+        assert.equal(EP.cycleDefaultWeekdayMode('1'), false);
+      });
     } finally {
-      EP.storage.getMode = origGetMode;
       EP.storage.setReadOnlyListener(null);
     }
     EP.renderRestView();
@@ -581,7 +575,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('32. va29 polish & deep audit fixes: Recovery overtime hero pulse, shuffleRestActivity, setSelectedGoalKind Insights sync & stepWeekdayFloor return', () => {
+  test('32. Recovery overtime hero pulse, shuffleRestActivity, setSelectedGoalKind Insights sync & weekday mode cycle return', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -622,7 +616,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('34. va31 unified stage UX: Zen naming, rest -1m/+1m nudges, voice cue sync, colon pulse state & configurable restRatingPrompt', () => {
+  test('34. Unified stage UX: Zen naming, rest -1m/+1m nudges, voice cue sync, colon pulse state & configurable restRatingPrompt', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -685,7 +679,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('35. va32 Option B Rest Ritual quiet card + Switch drawer & configurable Rest Rituals CRUD', () => {
+  test('35. Rest Ritual quiet card + Switch drawer & configurable Rest Rituals CRUD', () => {
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
@@ -755,15 +749,11 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(getMockEl('btn-toggle-rest-list').disabled, false);
 
     // 5) Read-only mode blocks mutations cleanly
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'x', title: 'Blocked', desc: '' }]), false);
       assert.equal(EP.deleteRestActivity('pace'), false);
       assert.equal(EP.resetRestActivitiesToDefault(), false);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
 
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());

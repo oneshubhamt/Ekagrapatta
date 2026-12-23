@@ -1,9 +1,9 @@
 /**
- * Ekagra Patta — Behavioral Suite: Schema v2, Storage Engine, Backups, CSV & Notes Caps
+ * Ekagra Patta — Behavioral Suite: Schema v3, Storage Engine, Backups, CSV & Notes Caps
  */
-export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockEl }) {
-  test("1. Version lock: APP_VERSION='a47', SCHEMA_VERSION=3", () => {
-    assert.equal(EP.APP_VERSION, 'a47');
+export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
+  test("1. Version lock: APP_VERSION='a54', SCHEMA_VERSION=3", () => {
+    assert.equal(EP.APP_VERSION, 'a54');
     assert.equal(EP.SCHEMA_VERSION, 3);
   });
 
@@ -307,14 +307,10 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.setState(EP.createDefaultState());
     assert.equal(EP.recordBackupTimestamp(todayTs), true);
     assert.equal(EP.getState().lastBackupAt, todayTs);
-    const origGetMode = EP.storage.getMode;
-    EP.storage.getMode = () => 'readonly';
-    try {
+    withReadOnly(() => {
       assert.equal(EP.recordBackupTimestamp(oldTs), false);
       assert.equal(EP.getState().lastBackupAt, todayTs);
-    } finally {
-      EP.storage.getMode = origGetMode;
-    }
+    });
   });
 
   test('24. Minimal top Notes status (checkmark, hidden empty, near-cap badge) & 100k/250KB caps', () => {
@@ -358,7 +354,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     }
   });
 
-  test('43a. Schema v2 Day Modes, unified blocks[] + ref, Energy Tide, North Star + <=2 Tracks & activeBlockId', () => {
+  test('43a. Schema v3 Day Modes, unified blocks[] + ref, Energy Tide, North Star + <=2 Tracks & activeBlockId', () => {
     // 1) Pure Day Mode floor math & Energy Tide memoization
     const s = EP.createDefaultState();
     s.days['2026-12-19'] = EP.sanitizeDay({ dayMode: 'sprint', blocks: [] });
@@ -449,7 +445,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.renderAll();
   });
 
-  test('43b. IDB v2 5-store delta-patch, 2-stage deferred notes hydration, WAL bypass, remote sync & crash recovery', async () => {
+  test('43b. IDB v3 5-store delta-patch, 2-stage deferred notes hydration, WAL bypass, remote sync & crash recovery', async () => {
     const s = EP.createDefaultState();
     const now = Date.now();
     const g0 = s.goals[0];
@@ -655,16 +651,15 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
 
       // Read-only guard blocks all 5 Season draft mutators
       assert.equal(EP.openRhythmSeasonForm(null), true);
-      const origMode = EP.storage.getMode;
-      EP.storage.getMode = () => 'readonly';
       try {
-        assert.equal(EP.setSeasonDraftUnit('minutes'), false);
-        assert.equal(EP.setSeasonDraftModeCalc('relative'), false);
-        assert.equal(EP.stepSeasonDraftMode('standard', 1), false);
-        assert.equal(EP.setSeasonDraftCustomWeek(true), false);
-        assert.equal(EP.cycleSeasonDraftWeekday('0'), false);
+        withReadOnly(() => {
+          assert.equal(EP.setSeasonDraftUnit('minutes'), false);
+          assert.equal(EP.setSeasonDraftModeCalc('relative'), false);
+          assert.equal(EP.stepSeasonDraftMode('standard', 1), false);
+          assert.equal(EP.setSeasonDraftCustomWeek(true), false);
+          assert.equal(EP.cycleSeasonDraftWeekday('0'), false);
+        });
       } finally {
-        EP.storage.getMode = origMode;
         EP.closeRhythmSeasonForm();
       }
     } finally {
@@ -691,7 +686,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     EP.openSettingsModal('prefs');
     try {
       assert.equal(EP.openRhythmSeasonForm(null), true);
-      getMockEl('season-name-input').value = 'Prelims Sprint';
+      getMockEl('season-name-input').value = 'Exam Sprint';
       getMockEl('season-start-input').value = '2027-04-01';
       getMockEl('season-end-input').value = '2027-04-30';
       getMockEl('season-note-input').value = 'High-output stretch';
@@ -727,7 +722,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
 
     // 3) Verify Season date resolution: April 10 (Sat) = 6 blocks; April 11 (Sun) = Rest Day (0); May 5 = Minutes unit
     const apr10 = EP.resolveDayRhythm(EP.getState(), '2027-04-10');
-    assert.equal(apr10.season.name, 'Prelims Sprint');
+    assert.equal(apr10.season.name, 'Exam Sprint');
     assert.equal(apr10.floor, 6);
     assert.equal(apr10.unit, 'blocks');
     assert.equal(EP.findRhythmSeasonForDate(EP.getState(), '2027-04-10').id, EP.getState().seasons[0].id);
