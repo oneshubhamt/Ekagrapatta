@@ -2,8 +2,8 @@
  * Ekagra Patta — Behavioral Suite: Schema v5, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
-  test("1. Version lock: APP_VERSION='a108', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a108');
+  test("1. Version lock: APP_VERSION='a109', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a109');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 5);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -1793,6 +1793,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.handleSessionDeleteClick(0, rowKey, todayKey);
     assert.equal(EP.getState().days[todayKey], undefined);
     assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).recoveryWins, 0);
+
+    // 4) CSV export matches computeInsights() by ignoring orphaned friction rule IDs
+    const orphKey = EP.dateKeyOffset(todayKey, -3);
+    EP.getState().days[orphKey] = EP.sanitizeDay({ friction: { deleted_rule_id: true }, napFree: true, blocks: [] });
+    const csvOrph = EP.buildCsvExport(EP.getState());
+    assert.equal(csvOrph.csv.includes(orphKey), false);
 
     EP.setState(EP.createDefaultState());
     EP.renderAll();

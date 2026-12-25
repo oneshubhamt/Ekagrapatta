@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: Live wireEvents() Flows (15a/15b) & Rendered DOM Tree Verification
  */
-export function registerSuite({ test, assert, deepEq, EP, ctx, getMockEl, makeEl }) {
+export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, getMockEl, makeEl }) {
   test('55a. Core wireEvents() (15a-events-core.js): header prefs, Data modal, backdrop/Esc close, keyboard shortcuts & input guard', () => {
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(EP.localDateKey());
@@ -1866,6 +1866,27 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, getMockEl, makeEl
     assert.equal(EP.timer.overrideFocusMin, null);
     assert.equal(EP.timer.activeBlockId, null);
     EP.setDurations(25, 5);
+
+    // 24) va109: Typing multi-digit focus duration does not detach staged block mid-keystroke; Recovery modal locks controls in read-only mode
+    assert.equal(EP.stageTimerForBlock('blk_p3_drawer_vs_hero', 45), true);
+    const fInp = getMockEl('input-focus-min');
+    fInp.value = '3';
+    fInp.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(EP.timer.activeBlockId, 'blk_p3_drawer_vs_hero');
+    assert.equal(EP.getState().config.focusMin, 25);
+    fInp.value = '30';
+    fInp.dispatchEvent({ type: 'change', bubbles: true });
+    assert.equal(EP.getState().config.focusMin, 30);
+    assert.equal(EP.timer.activeBlockId, null);
+    EP.setDurations(25, 5);
+
+    withReadOnly(() => {
+      getMockEl('btn-open-recovery').click();
+      assert.equal(getMockEl('input-recovery-intent').readOnly, true);
+      assert.equal(getMockEl('btn-launch-10m').disabled, true);
+      assert.equal(getMockEl('btn-launch-15m').disabled, true);
+      EP.closeModal('recovery-modal');
+    });
 
     EP.setWorkspaceView('focus');
   });

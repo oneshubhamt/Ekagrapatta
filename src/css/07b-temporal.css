@@ -391,7 +391,7 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
 .plan-canvas-main { min-width: 0; }
 @media (min-width: 960px) {
   .plan-month-card,
-  .plan-week-ledger { min-height: var(--plan-canvas-h); }
+  .plan-week-ledger { min-height: min(var(--plan-canvas-h), calc(100dvh - 84px)); }
   .plan-month-frame { flex: 1; display: flex; flex-direction: column; }
   .plan-month-grid { flex: 1; grid-auto-rows: minmax(3.9rem, 1fr); }
   .plan-cell { min-height: 0; }
@@ -570,7 +570,8 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
   transition: background-color var(--dur-fast) var(--ease-craft), border-color var(--dur-fast) var(--ease-craft);
 }
 .plan-stream-row.is-planned { border-style: dashed; border-left-style: solid; background: var(--surface); }
-.plan-stream-row.is-passed { opacity: 0.72; border-style: dotted; border-left-style: solid; }
+.plan-stream-row.is-passed { border-style: dotted; border-left-style: solid; background: var(--paper); }
+.plan-stream-row.is-passed .plan-item-title { color: var(--muted); }
 .plan-stream-row.is-rest { border-left-color: var(--line-strong); background: var(--sage-wash); }
 .plan-stream-row.is-clickable { cursor: pointer; }
 .plan-stream-row.is-clickable:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -586,7 +587,7 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .plan-item-sub { font-size: 0.6875rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-stream-end { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+.plan-stream-end { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; margin-left: auto; }
 .plan-stream-dur { font-size: 0.71875rem; font-weight: 600; color: var(--ink); padding-right: 2px; }
 .plan-rate-row { padding-top: 6px; border-top: 1px dashed var(--line); }
 
@@ -669,11 +670,11 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
 .hz-month-hit { fill: transparent; cursor: pointer; transition: fill var(--dur-fast) var(--ease-craft); }
 .hz-month-hit:hover { fill: var(--hover-tint); }
 .hz-active-band {
-  fill: var(--sage-soft); fill-opacity: 0.78; stroke: var(--sage-line); stroke-width: 1; pointer-events: none;
+  fill: var(--sage-soft); fill-opacity: 0.78; stroke: var(--sage-ink); stroke-width: 1; pointer-events: none;
   transition: x var(--dur-med) var(--ease-craft), width var(--dur-med) var(--ease-craft);
 }
 .hz-active-cap {
-  fill: var(--sage); pointer-events: none;
+  fill: var(--sage-ink); pointer-events: none;
   transition: x var(--dur-med) var(--ease-craft), width var(--dur-med) var(--ease-craft);
 }
 .hz-col-line { stroke: var(--line); stroke-width: 1; pointer-events: none; }

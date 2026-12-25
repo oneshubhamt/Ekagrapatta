@@ -787,8 +787,14 @@ function createStorageEngine(scope = storageScope) {
         });
         if (!patch.clock) return false;
         if (typeof patch.clock.version === 'number' && patch.clock.version > SCHEMA_VERSION) {
-          const fullSnap = await transport.readIdbCore(opened);
-          const roNotes = await transport.readNotesIdb(opened).catch(() => ({}));
+          const fullSnap = await transport.runWithDbRetry((conn) => {
+            opened = conn;
+            return transport.readIdbCore(conn);
+          }, opened);
+          const roNotes = await transport.runWithDbRetry((conn) => {
+            opened = conn;
+            return transport.readNotesIdb(conn);
+          }, opened).catch(() => ({}));
           enterReadOnlyFromSnapshot(opened, fullSnap, roNotes);
           return true;
         }

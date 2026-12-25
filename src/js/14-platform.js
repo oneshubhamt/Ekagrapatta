@@ -328,7 +328,7 @@ function applyNavSnapshot(snap, opts = {}) {
     if (shellUi.activeView !== nextView) {
       const opened = willOpenPlanEditor ? openRestoredPlanEditor() : false;
       const focusRestoredEditor = opened ? () => {
-        byId(snap.planEditor === 'event' ? 'plan-event-editor' : 'plan-sketch-editor')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        byId(snap.planEditor === 'event' ? 'plan-event-editor' : 'plan-sketch-editor')?.scrollIntoView?.({ behavior: 'auto', block: 'nearest' });
         byId(snap.planEditor === 'event' ? 'plan-evt-title' : 'plan-sk-intent')?.focus();
       } : null;
       setWorkspaceView(nextView, focusRestoredEditor);

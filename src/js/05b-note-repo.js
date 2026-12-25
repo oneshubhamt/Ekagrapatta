@@ -217,13 +217,42 @@ function createNoteRepo(ctx) {
         }
         pendingPreIndexDeletes.clear();
       }
-      for (const k of new Set([...notePending, ...noteInFlight])) {
-        if (noteCache.get(k)?.body?.trim()) noteKeysIndex.add(k);
-        else noteKeysIndex.delete(k);
+      const droppedOverCap = [];
+      const pendingKeys = Array.from(new Set([...notePending, ...noteInFlight]));
+      let liveCount = noteKeysIndex.size;
+      // Reserve slots for edits/deletes of keys that already exist on disk before admitting brand-new keys.
+      for (const k of pendingKeys) {
+        if (!diskKeySet.has(k)) continue;
+        if (noteCache.get(k)?.body?.trim()) {
+          if (!noteKeysIndex.has(k)) liveCount += 1;
+          noteKeysIndex.add(k);
+        } else if (noteKeysIndex.delete(k)) {
+          liveCount = Math.max(0, liveCount - 1);
+        }
+      }
+      for (const k of pendingKeys) {
+        if (diskKeySet.has(k)) continue;
+        if (noteCache.get(k)?.body?.trim()) {
+          if (!noteKeysIndex.has(k) && liveCount >= MAX_NOTES && notePending.has(k) && !noteInFlight.has(k)) {
+            notePending.delete(k);
+            noteCache.delete(k);
+            loadedNoteKeys.delete(k);
+            droppedOverCap.push(k);
+          } else {
+            if (!noteKeysIndex.has(k)) liveCount += 1;
+            noteKeysIndex.add(k);
+          }
+        } else if (noteKeysIndex.delete(k)) {
+          liveCount = Math.max(0, liveCount - 1);
+        }
       }
       noteIndexHydrated = true;
       if (absentPreIndexDeletes.length > 0 && onNoteCommitted) {
         onNoteCommitted(absentPreIndexDeletes, true);
+      }
+      if (droppedOverCap.length > 0) {
+        if (emitNotice) emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
+        if (onNoteCommitted) onNoteCommitted(droppedOverCap, false);
       }
 
       if (notePending.size > 0) await flushNotesNowUnlocked();
@@ -268,7 +297,7 @@ function createNoteRepo(ctx) {
       }
     }
 
-    if (hasContent && !hasNoteKey(key) && noteKeysIndex.size >= MAX_NOTES) {
+    if (hasContent && !hasNoteKey(key) && (noteIndexHydrated || curMode !== 'idb') && noteKeysIndex.size >= MAX_NOTES) {
       if (emitNotice) emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
       return false;
     }

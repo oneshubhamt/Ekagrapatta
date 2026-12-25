@@ -704,6 +704,7 @@ function buildCsvExport(s) {
     'day_minutes', 'nap_free', 'recovery_wins', 'day_headline'
   ]];
   const dayKeys = Object.keys(s.days).filter((k) => isValidIsoDate(k)).sort();
+  const validRuleIds = new Set(getFrictionRules(s).map((r) => r.id));
   for (const k of dayKeys) {
     const d = s.days[k];
     if (!d) continue;
@@ -721,7 +722,7 @@ function buildCsvExport(s) {
     const blocks = getInscribedFocusBlocks(d)
       .sort((a, b) => ((a.startAt || a.endAt || 0) - (b.startAt || b.endAt || 0)));
     if (blocks.length === 0) {
-      if (isDayEngaged(d)) rows.push([k, '', '', '', '', '', '', '', '', '', ...base]);
+      if (isDayEngaged(d, validRuleIds)) rows.push([k, '', '', '', '', '', '', '', '', '', ...base]);
     } else {
       for (const blk of blocks) {
         const labels = resolveBlockLabels(blk, s);
@@ -764,6 +765,7 @@ function recordBackupTimestamp(ts = Date.now()) {
   return true;
 }
 
+// Production callers must pass allNotes from await noteRepo.exportAll() (notesMap === null only reads LRU cache).
 function buildBackupPayload(s = state, snapTs = Date.now(), notesMap = null) {
   const src = s;
   const days = {};

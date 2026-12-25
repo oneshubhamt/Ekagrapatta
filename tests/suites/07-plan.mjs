@@ -1062,6 +1062,23 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       EP.storage.ensureAllDaysHydrated = origEnsureAll7;
     }
 
+    // va109: YEARLY COUNT=200 derives exact 200th year without 100-year truncation, and IANA TZID converts cleanly
+    const yearlyIcs = EP.parseIcsText([
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:yr200', 'SUMMARY:Annual Review',
+      'DTSTART;VALUE=DATE:20260315', 'DTEND;VALUE=DATE:20260316',
+      'RRULE:FREQ=YEARLY;COUNT=200', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:tz1', 'SUMMARY:TZ Meeting',
+      'DTSTART;TZID=UTC:20260315T090000', 'DTEND;TZID=UTC:20260315T100000', 'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n'), 'va109.ics');
+    const yrEvt = yearlyIcs.events.find((e) => e.externalUid === 'yr200');
+    const tzEvt = yearlyIcs.events.find((e) => e.externalUid === 'tz1');
+    assert.equal(yrEvt.recurrence.until, '2225-03-15');
+    const utcDt = new Date(Date.UTC(2026, 2, 15, 9, 0, 0));
+    assert.equal(tzEvt.startDate, EP.localDateKey(utcDt));
+    assert.equal(tzEvt.startMin, utcDt.getHours() * 60 + utcDt.getMinutes());
+
     resetPlanToFocus();
   });
 }

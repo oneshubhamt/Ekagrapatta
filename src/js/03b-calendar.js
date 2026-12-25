@@ -318,6 +318,30 @@ function parseIcsProperty(line) {
   return { name, params, value };
 }
 
+function convertIcsTzidToLocal(y, mo, d, hh, mm, ss, tzid) {
+  const cleanTz = String(tzid || '').replace(/^"|"$/g, '').trim();
+  if (!cleanTz) return null;
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: cleanTz, hour12: false,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    const wallUtc = Date.UTC(y, mo - 1, d, hh, mm, ss);
+    const offsetAt = (ms) => {
+      const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+      const ph = Number(parts.hour) === 24 ? 0 : Number(parts.hour);
+      return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), ph, Number(parts.minute), Number(parts.second)) - ms;
+    };
+    const off1 = offsetAt(wallUtc);
+    const off2 = offsetAt(wallUtc - off1);
+    const dt = new Date(wallUtc - off2);
+    return { allDay: false, date: localDateKey(dt), min: dt.getHours() * 60 + dt.getMinutes() };
+  } catch (_err) {
+    return null;
+  }
+}
+
 function parseIcsDateVal(rawValue, params = {}) {
   const val = String(rawValue || '').trim();
   const dateOnly = params.VALUE === 'DATE' || /^\d{8}$/.test(val);
@@ -339,6 +363,10 @@ function parseIcsDateVal(rawValue, params = {}) {
     const dt = new Date(Date.UTC(y, mo - 1, d, hh, mm, ss));
     return { allDay: false, date: localDateKey(dt), min: dt.getHours() * 60 + dt.getMinutes() };
   }
+  if (params.TZID) {
+    const converted = convertIcsTzidToLocal(y, mo, d, hh, mm, ss, params.TZID);
+    if (converted) return converted;
+  }
   return { allDay: false, date: formatIsoParts(y, mo, d), min: hh * 60 + mm };
 }
 
@@ -354,13 +382,13 @@ function parseIcsDurationMin(raw) {
 function deriveUntilFromCount(startDate, rule, count) {
   const n = clampInt(count, 1, 500, 0);
   if (!n || !parseIsoParts(startDate) || !rule) return '';
-  const probeDays = rule.freq === 'yearly'
-    ? n * rule.interval * 366 + 32
-    : (rule.freq === 'monthly'
-      ? n * rule.interval * 32 + 32
-      : (rule.freq === 'weekly' ? n * rule.interval * 7 + 14 : n * rule.interval + 7));
-  const maxProbeDays = rule.freq === 'yearly' ? 36500 : 3650;
-  const probeEnd = dateKeyOffset(startDate, Math.min(maxProbeDays, probeDays));
+  if (rule.freq === 'yearly') {
+    return addCivilMonthsClamped(startDate, (n - 1) * rule.interval * 12);
+  }
+  const probeDays = rule.freq === 'monthly'
+    ? n * rule.interval * 32 + 32
+    : (rule.freq === 'weekly' ? n * rule.interval * 7 + 14 : n * rule.interval + 7);
+  const probeEnd = dateKeyOffset(startDate, Math.min(36500, probeDays));
   const probeEvt = {
     id: 'probe', title: 'probe', kind: 'external', timeMode: 'allDay',
     startDate, endDate: startDate, startMin: null, endMin: null,

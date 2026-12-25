@@ -2,6 +2,22 @@
 
 Notable changes to **Ekagra Patta** are recorded here alongside current-state specifications in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_AND_STORAGE.md`](docs/DATA_AND_STORAGE.md).
 
+## va109 (`epva109`, `SCHEMA_VERSION = 5`) — `va54→va108` Regression & Polish Pass
+
+Targeted remediation pass addressing every actionable item from the `va54` → `va81` → `va108` differential regression audit (`SCHEMA_VERSION = 5` / `IDB_VERSION = 5` unchanged):
+
+- **Mobile `360px` & WCAG AA Contrast (`05-modals.css`, `07b-temporal.css`, `08-responsive.css`):**
+  - Wrapped `.plan-stream-main` on `<= 420px` phones (`min-width: 8.5rem` on `.plan-stream-copy`, `margin-left: auto` + wrap on `.plan-stream-end`) so 4-button passed/bead rows stack cleanly beneath full-width titles instead of truncating to `…`, while keeping 1-value completed rows on one line.
+  - Replaced `.plan-stream-row.is-passed` `opacity: 0.72` with `background: var(--paper)` + muted `.plan-item-title` so all passed-row text stays comfortably `>= 4.5:1` across Day, Night, and Grayscale.
+  - Upgraded `.hz-active-cap`, `.hz-active-band` stroke, and Data Vault `.data-status-row .dot` / `.is-warn .dot` to `--sage-ink` / `--terra-ink` (`>= 3:1` in Night & Grayscale), equalized desktop short-viewport `min-height: min(var(--plan-canvas-h), calc(100dvh - 84px))` across Month, Week, and Day Sheet, and tightened `<= 420px` `.plan-month-card` padding for `>= 44px` cells on `360px`.
+- **Timer, CSV, Notes, Recovery & Night-Owl Parity (`03b-calendar.js`, `05b-note-repo.js`, `05c-storage-engine.js`, `07-timer.js`, `13a-actions-focus.js`, `13b-actions-manage.js`, `14-platform.js`, `15a-events-core.js`):**
+  - Preserved staged planned Focus blocks when only `restMin` changes (`stepRest()` / rest-only `setDurations()`); committed `bindDurationInput()` on `change`/`Enter` instead of mid-typing `input` events so typing multi-digit durations never detaches staged blocks on the first keystroke.
+  - Symmetrically handled `logRestBlock()` cap/read-only rejections in `restoreLiveTimer()`, persisted optional `restTitle` in `LIVE_KEY`, and refreshed `live.restTitle` on `selectRestActivity()` / `shuffleRestActivity()` during active Rest so recovered rest sessions keep the original ritual title.
+  - Passed `validRuleIds` to `isDayEngaged(d, validRuleIds)` in `buildCsvExport()` to match `computeInsights()`.
+  - Enforced `MAX_NOTES` across pre-index `noteRepo.save()` writes inside `hydrateNoteIndexUnlocked()` (reserving slots for edits to existing disk keys before admitting brand-new keys), wrapped targeted read-only escalation in `syncFromRemoteUnlocked()` with `transport.runWithDbRetry()`, and documented the 2-arg `buildBackupPayload()` contract.
+  - Disabled `#input-recovery-intent`, `.recovery-check`, `#btn-launch-10m`, and `#btn-launch-15m` in `openRecoveryModal()` when read-only; aligned `appendToActiveDomainNote()` and `notes-search-results` Diary matching to `getActiveDateKey()`; added direct `O(1)` `YEARLY` `deriveUntilFromCount()` math and DST-safe IANA `TZID` conversion in `parseIcsDateVal()`; switched `focusRestoredEditor` scroll inside View Transitions to `behavior: 'auto'`.
+- **Tests:** Added regression assertions in `tests/suites/01-schema-storage.mjs`, `02-timer.mjs`, `07-plan.mjs`, and `08-events.mjs`.
+
 ## va108 (`epva108`, `SCHEMA_VERSION = 5`) — Core Spine, Dynamic Surface, Modal & Hygiene Hardening (`va105`–`va108`)
 
 Consolidated hardening pass over `epva104` (same 33-module strictly top-down acyclic layout, `SCHEMA_VERSION = 5` / `IDB_VERSION = 5`, 100% storage and backup parity):

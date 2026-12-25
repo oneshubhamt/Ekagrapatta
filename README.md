@@ -1,6 +1,6 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva108`, `SCHEMA_VERSION = 5`) is a local-first, zero-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Modular vanilla HTML/CSS/JS is compiled with standard-library Python 3 (`build.py`) into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva109`, `SCHEMA_VERSION = 5`) is a local-first, zero-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Modular vanilla HTML/CSS/JS is compiled with standard-library Python 3 (`build.py`) into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
 ## Run, Rebuild & Deploy
 

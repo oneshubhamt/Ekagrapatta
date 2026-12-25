@@ -46,9 +46,9 @@
   padding: 9px 11px; border-radius: var(--r-md);
   background: var(--surface); border: 1px solid var(--line);
 }
-.data-status-row .dot { background: var(--sage); }
+.data-status-row .dot { background: var(--sage-ink); }
 .data-status-row.is-warn { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
-.data-status-row.is-warn .dot { background: var(--terra); }
+.data-status-row.is-warn .dot { background: var(--terra-ink); }
 .data-status-row.is-warn .muted { color: var(--terra-ink); }
 .data-paste-drawer { padding-top: 10px; border-top: 1px dashed var(--line); }
 

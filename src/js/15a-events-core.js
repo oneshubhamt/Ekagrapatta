@@ -98,7 +98,7 @@ function wireSyncAndNotesEvents() {
       const dk = hit.dataset.noteHitDate || key.slice(6);
       if (!isValidIsoDate(dk)) return;
       notesUi.tab = 'diary';
-      notesUi.diaryDateKey = dk === activeDateKey ? null : dk;
+      notesUi.diaryDateKey = dk === getActiveDateKey() ? null : dk;
     } else if (key.startsWith('goal:')) {
       showToast('Goal strategy notes open in a future update — included in backups & exports.');
       return;
@@ -331,13 +331,9 @@ function wireGoalManagerEvents() {
   });
 }
 
-function bindDurationInput(id, min, max, isFocus) {
+function bindDurationInput(id, isFocus) {
   const inp = byId(id);
   const apply = (val) => isFocus ? setDurations(val, state.config.restMin) : setDurations(state.config.focusMin, val);
-  inp.addEventListener('input', () => {
-    const n = Number(inp.value);
-    if (Number.isInteger(n) && n >= min && n <= max) apply(n);
-  });
   inp.addEventListener('change', () => {
     const raw = inp.value.trim();
     apply(raw === '' ? NaN : raw);
@@ -379,8 +375,8 @@ function wireStageAndTimerEvents() {
   onClick('btn-focus-inc', () => stepDefaultFocus(1));
   onClick('btn-rest-dec', () => stepRest(-1));
   onClick('btn-rest-inc', () => stepRest(1));
-  bindDurationInput('input-focus-min', 1, 180, true);
-  bindDurationInput('input-rest-min', 1, 60, false);
+  bindDurationInput('input-focus-min', true);
+  bindDurationInput('input-rest-min', false);
 
   onClick('preset-strip', (ev) => {
     const btn = closestFromEvent(ev, '[data-preset-focus]');

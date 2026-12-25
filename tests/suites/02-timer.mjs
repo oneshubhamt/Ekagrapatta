@@ -867,6 +867,59 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       assert.equal(EP.resetRestActivitiesToDefault(), false);
     });
 
+    // 6) va109: stepRest() preserves staged Focus block, and restoreLiveTimer() preserves restTitle & handles rest cap rejection
+    EP.resetTimer({ resetPhase: true });
+    EP.setState(EP.createDefaultState());
+    const today109 = EP.localDateKey();
+    EP.setActiveDateKey(today109);
+    EP.getState().days[today109] = EP.sanitizeDay({
+      blocks: [{
+        id: 'blk_keep_on_rest_step', kind: 'focus', state: 'anchored',
+        goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+        intent: 'Stay staged', plannedStartMin: 600, plannedMin: 45
+      }]
+    });
+    assert.equal(EP.stageTimerForBlock('blk_keep_on_rest_step', 45), true);
+    assert.equal(EP.stepRest(1), true);
+    assert.equal(EP.timer.activeBlockId, 'blk_keep_on_rest_step');
+    assert.equal(EP.timer.overrideFocusMin, 45);
+    EP.resetTimer({ resetPhase: true });
+
+    const cappedRestBlocks = Array.from({ length: EP.MAX_BLOCKS_PER_DAY }, (_, i) => ({
+      id: `rc_${i}`, kind: 'focus', state: 'inscribed',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      plannedMin: 25, startAt: Date.now() - (i + 2) * 60000, endAt: Date.now() - (i + 1) * 60000, actualMin: 1, source: 'timer'
+    }));
+    EP.getState().days[today109] = EP.sanitizeDay({ blocks: cappedRestBlocks });
+    EP.setTimerEndBehavior('auto');
+    lsStore.set(EP.storageScope.liveKey, JSON.stringify({
+      v: EP.SCHEMA_VERSION, phase: 'rest', mode: 'standard', status: 'running',
+      targetSec: 300, accumulatedMs: 0, segmentStartedAt: Date.now() - 400000,
+      endsAt: Date.now() - 100000, startedDateKey: today109, restTitle: 'Balcony Air'
+    }));
+    assert.equal(EP.restoreLiveTimer(), false);
+    assert.equal(lsStore.has(EP.storageScope.liveKey), false);
+    assert.equal(EP.timer.phase, 'focus');
+
+    // Non-capped rest recovery preserves original restTitle even when current selectedRestIdx changed
+    EP.getState().days[today109] = EP.sanitizeDay({ blocks: [] });
+    EP.timer.selectedRestIdx = 0;
+    lsStore.set(EP.storageScope.liveKey, JSON.stringify({
+      v: EP.SCHEMA_VERSION, phase: 'rest', mode: 'standard', status: 'running',
+      targetSec: 300, accumulatedMs: 0, segmentStartedAt: Date.now() - 400000,
+      endsAt: Date.now() - 100000, startedDateKey: today109, restTitle: 'Balcony Air'
+    }));
+    assert.equal(EP.restoreLiveTimer(), true);
+    const recRest = EP.getState().days[today109].blocks.find((b) => b.kind === 'rest');
+    assert.equal(recRest?.intent, 'Balcony Air');
+
+    // Running Rest ritual switch updates live.restTitle immediately
+    EP.resetTimer({ resetPhase: true });
+    EP.timer.phase = 'rest';
+    EP.dispatchTimer('START');
+    EP.selectRestActivity(2);
+    assert.equal(JSON.parse(lsStore.get(EP.storageScope.liveKey)).restTitle, EP.getRestActivities(EP.getState())[2].title);
+
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());
     EP.renderAll();

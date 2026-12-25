@@ -162,7 +162,7 @@ function appendToActiveDomainNote(chunk, targetCtx = null) {
   const dom = targetCtx?.dom || getActiveDomain();
   const destKey = targetCtx?.destKey || domainNoteKey(dom.id);
   const existing = noteRepo.getCached(destKey)?.body || '';
-  const stamp = `[${localDateKey()} ${formatTimeNow()}]`;
+  const stamp = `[${getActiveDateKey()} ${formatTimeNow()}]`;
   const appended = existing
     ? `${existing.trimEnd()}\n\n${stamp}\n${clean}`
     : `${stamp}\n${clean}`;
@@ -462,8 +462,13 @@ function saveDayHeadlineText(key, rawVal, immediate = false, skipPlanRender = fa
 }
 
 function openRecoveryModal() {
-  document.querySelectorAll('.recovery-check').forEach((cb) => { cb.checked = false; });
-  byId('input-recovery-intent').value = '';
+  const readOnly = storage.getMode() === 'readonly';
+  document.querySelectorAll('.recovery-check').forEach((cb) => { cb.checked = false; cb.disabled = readOnly; });
+  const intentInp = byId('input-recovery-intent');
+  intentInp.value = '';
+  intentInp.readOnly = readOnly;
+  byId('btn-launch-10m').disabled = readOnly;
+  byId('btn-launch-15m').disabled = readOnly;
   openModal('recovery-modal');
 }
 

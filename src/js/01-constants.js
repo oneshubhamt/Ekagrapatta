@@ -1,7 +1,7 @@
 /* =========================================================================
  * 1. CONSTANTS & DEFAULTS (Clean Schema v5 — Grouped State, Typed Lanes, Pure IDB & Sparse Streams)
  * ========================================================================= */
-const APP_VERSION = 'a108';
+const APP_VERSION = 'a109';
 const SCHEMA_VERSION = 5;
 const IDB_NAME = 'ekagrapatta_db';
 const IDB_VERSION = 5;
