@@ -516,7 +516,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(rehydrated.device.railState, 'collapsed');
     assert.equal(EP.isRailExpanded(rehydrated), false);
 
-    // Module toggles gate UI surfaces cleanly & disabling all 3 collapses panel while keeping Quick Restart bar
+    // Module toggles gate UI surfaces cleanly (targeted invalidation without dirtying Plan) & disabling all 3 collapses panel while keeping Quick Restart bar
+    EP.shellUi.activeView = 'plan';
+    EP.shellUi.dirtyViews.clear();
+    EP.setRailModule('posture', false);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), false);
+    assert.equal(EP.getRailModules(EP.getState()).posture, false);
+    EP.setRailModule('posture', true);
+    EP.shellUi.activeView = 'focus';
     EP.setRailState('open');
     EP.setRailModule('posture', false);
     assert.equal(getMockEl('rail-sec-posture').hidden, true);

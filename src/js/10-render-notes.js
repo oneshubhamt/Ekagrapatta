@@ -38,8 +38,16 @@ function getEffectiveNoteTarget() {
 }
 
 let notesSearchSeq = 0;
-
 let notesSearchDebounceId = null;
+let notesSearchStateRef = null;
+let notesSearchRenderedSig = '';
+let notesSearchPendingSig = '';
+
+function clearNotesSearchTracking() {
+  notesSearchStateRef = null;
+  notesSearchRenderedSig = '';
+  notesSearchPendingSig = '';
+}
 
 function resetNotesSearch() {
   if (notesSearchDebounceId) {
@@ -47,6 +55,7 @@ function resetNotesSearch() {
     notesSearchDebounceId = null;
   }
   notesSearchSeq += 1;
+  clearNotesSearchTracking();
   notesUi.searchOpen = false;
   notesUi.searchQuery = '';
   byId('notes-search-input').value = '';
@@ -154,19 +163,20 @@ function renderNotesSearchHits(rawHits, rawQuery) {
   }));
 }
 
-function renderNotesSearch(immediate = true) {
+function renderNotesSearch(immediate = true, force = false) {
   const wrap = byId('notes-search-wrap');
   const btn = byId('btn-notes-search');
   const resultsEl = byId('notes-search-results');
   wrap.hidden = !notesUi.searchOpen;
   btn.setAttribute('aria-expanded', String(notesUi.searchOpen));
   btn.classList.toggle('is-on', notesUi.searchOpen);
-  if (notesSearchDebounceId) {
-    clearTimeout(notesSearchDebounceId);
-    notesSearchDebounceId = null;
-  }
   if (!notesUi.searchOpen) {
+    if (notesSearchDebounceId) {
+      clearTimeout(notesSearchDebounceId);
+      notesSearchDebounceId = null;
+    }
     notesSearchSeq += 1;
+    clearNotesSearchTracking();
     resultsEl.hidden = true;
     return;
   }
@@ -174,13 +184,33 @@ function renderNotesSearch(immediate = true) {
   const rawQuery = notesUi.searchQuery.trim();
   const q = rawQuery.toLowerCase();
   if (!q) {
+    if (notesSearchDebounceId) {
+      clearTimeout(notesSearchDebounceId);
+      notesSearchDebounceId = null;
+    }
     notesSearchSeq += 1;
+    clearNotesSearchTracking();
     resultsEl.hidden = true;
     resultsEl.replaceChildren();
     return;
   }
 
+  const searchSig = `${storage.getMode()}|${noteRepo.getRev()}|${getStoreRevForState(state, 'goals')}|${q}`;
+  const hasRenderedMatch = notesSearchStateRef === state
+    && notesSearchRenderedSig === searchSig
+    && !resultsEl.hidden
+    && resultsEl.childElementCount > 0;
+  const hasPendingMatch = notesSearchStateRef === state && notesSearchPendingSig === searchSig;
+  if (!force && (hasRenderedMatch || hasPendingMatch)) return;
+
+  if (notesSearchDebounceId) {
+    clearTimeout(notesSearchDebounceId);
+    notesSearchDebounceId = null;
+  }
   const seq = ++notesSearchSeq;
+  notesSearchStateRef = state;
+  notesSearchRenderedSig = '';
+  notesSearchPendingSig = searchSig;
   const isFresh = () => seq === notesSearchSeq && notesUi.searchOpen && notesUi.searchQuery.trim().toLowerCase() === q;
   if (storage.getMode() === 'idb') {
     resultsEl.hidden = false;
@@ -191,9 +221,13 @@ function renderNotesSearch(immediate = true) {
     if (!isFresh()) return;
     void noteRepo.search(q, 12, isFresh).then((hits) => {
       if (!isFresh()) return;
+      notesSearchPendingSig = '';
+      notesSearchRenderedSig = searchSig;
       renderNotesSearchHits(hits, rawQuery);
     }).catch(() => {
       if (seq !== notesSearchSeq || !notesUi.searchOpen) return;
+      notesSearchPendingSig = '';
+      notesSearchRenderedSig = '';
       resultsEl.hidden = false;
       resultsEl.replaceChildren(el('div', { className: 'txt-xs muted' }, 'Unable to search notes right now.'));
     });

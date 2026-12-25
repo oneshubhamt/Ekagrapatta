@@ -2,8 +2,8 @@
  * Ekagra Patta — Behavioral Suite: Schema v5, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
-  test("1. Version lock: APP_VERSION='a111', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a111');
+  test("1. Version lock: APP_VERSION='a112', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a112');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 5);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -616,6 +616,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       failNextOlderDaysTx: false,
       failNextClosedTx: false,
       failNextClosedReadTx: false,
+      failNextLostConnAbortTx: false,
+      failNextLostConnUnknownTx: false,
+      failNextGenericAbortTx: false,
       failNoteReads: false,
       failNoteKeyReads: false
     };
@@ -626,6 +629,18 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
         if (flags.failNextClosedTx && txMode === 'readwrite') {
           flags.failNextClosedTx = false;
           throw Object.assign(new Error('The database connection is closing.'), { name: 'InvalidStateError' });
+        }
+        if (flags.failNextLostConnAbortTx && txMode === 'readwrite') {
+          flags.failNextLostConnAbortTx = false;
+          throw Object.assign(new Error('Connection to Indexed Database server lost.'), { name: 'AbortError' });
+        }
+        if (flags.failNextLostConnUnknownTx && txMode === 'readwrite') {
+          flags.failNextLostConnUnknownTx = false;
+          throw Object.assign(new Error('Connection to Indexed Database server lost. Refresh the page to try again.'), { name: 'UnknownError' });
+        }
+        if (flags.failNextGenericAbortTx && txMode === 'readwrite') {
+          flags.failNextGenericAbortTx = false;
+          throw Object.assign(new Error('Transaction aborted by quota constraint.'), { name: 'AbortError' });
         }
         if (flags.failNextClosedReadTx && txMode === 'readonly') {
           flags.failNextClosedReadTx = false;
@@ -1203,6 +1218,122 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       }
       assert.equal(EP.noteRepo.getCached('diary:2026-11-11')?.body, 'Reopened read needle alpha');
       assert.equal(EP.noteRepo.hasKey('diary:2026-11-11'), true);
+
+      // WebKit process-reclaim AbortError / UnknownError ("Connection to Indexed Database server lost") auto-reopens & retries once, while unrelated AbortError does NOT trigger futile reopen
+      const opensBeforeAbort = counters.dbOpens;
+      flags.failNextLostConnAbortTx = true;
+      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Reopened after WebKit AbortError'; });
+      assert.equal(await EP.storage.flushPending(), true);
+      assert.equal(counters.dbOpens, opensBeforeAbort + 1);
+      assert.equal(idbStores.meta.get('local').intentText, 'Reopened after WebKit AbortError');
+
+      flags.failNextLostConnUnknownTx = true;
+      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Reopened after WebKit UnknownError'; });
+      assert.equal(await EP.storage.flushPending(), true);
+      assert.equal(counters.dbOpens, opensBeforeAbort + 2);
+      assert.equal(idbStores.meta.get('local').intentText, 'Reopened after WebKit UnknownError');
+
+      flags.failNextGenericAbortTx = true;
+      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Generic abort stays queued'; });
+      assert.equal(await EP.storage.flushPending(), false);
+      assert.equal(counters.dbOpens, opensBeforeAbort + 2);
+      assert.equal(await EP.storage.flushPending(), true);
+
+      // Multi-tab remote sync arriving while local/core/note writes are pending stays armed (not silently dropped) and auto-applies via onWriteIdle() once local writes drain
+      const origHidden112 = ctx.document.hidden;
+      ctx.document.hidden = false;
+      try {
+        EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Pending local lane write'; });
+        assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'local' }), true);
+        assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'state' }), true);
+        assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'device' }), false);
+
+        const remoteSeq112 = EP.getState().clock.seq + 1;
+        idbStores.meta.set('clock', { ...idbStores.meta.get('clock'), seq: remoteSeq112, updatedAt: Date.now() + 500 });
+        idbStores.meta.set('config', { ...idbStores.meta.get('config'), focusMin: 40 });
+        const deferredOk = await EP.maybeApplyRemoteSync({
+          kind: 'state',
+          prevSeq: EP.getState().clock.seq,
+          seq: remoteSeq112,
+          changed: { replaceAll: false, config: true, workspace: false, local: false, goals: [], deletedGoals: [], days: [], deletedDays: [], calendar: [], deletedCalendar: [] }
+        });
+        assert.equal(deferredOk, false);
+        assert.equal(EP.hasPendingRemoteSync(), true);
+        assert.equal(EP.getState().config.focusMin, 35);
+
+        // Flushing local lane drains localPending -> onWriteIdle() schedules flushPendingRemoteSync() -> remote focusMin=40 applies automatically
+        assert.equal(await EP.storage.flushPending(), true);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(EP.hasPendingRemoteSync(), false);
+        assert.equal(EP.getState().config.focusMin, 40);
+
+        // Same resilience for note lane: pending debounced note save defers sibling state commit and auto-retries on note flush
+        EP.noteRepo.save('scratch', 'Pending note before remote sync', false);
+        assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'state' }), true);
+        const remoteSeq112b = EP.getState().clock.seq + 1;
+        idbStores.meta.set('clock', { ...idbStores.meta.get('clock'), seq: remoteSeq112b, updatedAt: Date.now() + 1000 });
+        idbStores.meta.set('config', { ...idbStores.meta.get('config'), focusMin: 45 });
+        const deferredNoteOk = await EP.maybeApplyRemoteSync({
+          kind: 'state',
+          prevSeq: EP.getState().clock.seq,
+          seq: remoteSeq112b,
+          changed: { replaceAll: false, config: true, workspace: false, local: false, goals: [], deletedGoals: [], days: [], deletedDays: [], calendar: [], deletedCalendar: [] }
+        });
+        assert.equal(deferredNoteOk, false);
+        assert.equal(EP.hasPendingRemoteSync(), true);
+        assert.equal(await EP.noteRepo.flush(), true);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(EP.hasPendingRemoteSync(), false);
+        assert.equal(EP.getState().config.focusMin, 45);
+
+        // clearPendingRemoteSync() disarms stale queued remote sync hints cleanly (used before confirmed backup restores)
+        EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Arm before clear test'; });
+        await EP.maybeApplyRemoteSync({ kind: 'state', changed: { replaceAll: true } });
+        assert.equal(EP.hasPendingRemoteSync(), true);
+        EP.clearPendingRemoteSync();
+        assert.equal(EP.hasPendingRemoteSync(), false);
+        assert.equal(await EP.storage.flushPending(), true);
+
+        // Notes Drawer search skips redundant openCursor() scans on tab switches / cold noteRepo.load(), and refreshes when noteRepo.getRev() changes
+        idbStores.notes.set('diary:2026-11-12', { key: 'diary:2026-11-12', body: 'Cold unloaded diary entry', updatedAt: Date.now() });
+        EP.noteRepo.reset(null, false);
+        assert.equal(await EP.noteRepo.ensureIndex(), true);
+        EP.openNotesDrawer('scratch');
+        await EP.noteRepo.load('scratch');
+        EP.toggleNotesSearch(true);
+        EP.notesUi.searchQuery = 'needle alpha';
+        const revBeforeSearch = EP.noteRepo.getRev();
+        const cursorReadsBefore = counters.noteCursorReads;
+        EP.renderNotesDrawer(true);
+        await new Promise((r) => setTimeout(r, 15));
+        const cursorReadsAfterFirst = counters.noteCursorReads;
+        assert.equal(cursorReadsAfterFirst, cursorReadsBefore + 1);
+        assert.equal(getMockEl('notes-search-results').textContent.includes('Searching notes'), false);
+        assert.equal(getMockEl('notes-search-results').querySelectorAll('[data-note-hit-key]').length, 1);
+
+        // Switching tabs & cold noteRepo.load() must NOT bump noteRepo.getRev() or re-run openCursor()
+        EP.setNotesTab('diary');
+        assert.equal(EP.noteRepo.isLoaded('diary:2026-11-12'), false);
+        const coldLoaded = await EP.noteRepo.load('diary:2026-11-12');
+        assert.equal(coldLoaded?.body, 'Cold unloaded diary entry');
+        EP.renderNotesDrawer(true);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(EP.noteRepo.getRev(), revBeforeSearch);
+        assert.equal(counters.noteCursorReads, cursorReadsAfterFirst);
+        assert.equal(getMockEl('notes-search-results').textContent.includes('Searching notes'), false);
+
+        // Mutating a note bumps noteRepo.getRev(), so next renderNotesDrawer() refreshes search hits
+        assert.equal(EP.noteRepo.save('scratch', 'Another needle alpha hit', false), true);
+        assert.ok(EP.noteRepo.getRev() > revBeforeSearch);
+        EP.renderNotesDrawer(true);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(counters.noteCursorReads, cursorReadsAfterFirst + 1);
+        assert.equal(getMockEl('notes-search-results').querySelectorAll('[data-note-hit-key]').length, 2);
+        EP.closeModal('notes-drawer');
+        await EP.noteRepo.flush();
+      } finally {
+        ctx.document.hidden = origHidden112;
+      }
     });
   });
 

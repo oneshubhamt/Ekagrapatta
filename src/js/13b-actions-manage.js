@@ -79,10 +79,14 @@ function setRailModule(modKey, enabled) {
     return;
   }
   const next = Boolean(enabled);
+  const cur = getRailModules(state);
+  if (cur[modKey] === next) return;
   storage.mutateDevice(() => {
-    state.device.railModules = { ...getRailModules(state), [modKey]: next };
+    state.device.railModules = { ...cur, [modKey]: next };
   });
-  renderAll();
+  byId('ins-qual-sub').textContent = getVoiceCopy(state.config.voice).insQualSub(getRailModules(state));
+  invalidateViews(['focus', 'insights']);
+  renderSettingsModal();
 }
 
 function setRestRatingPrompt(enabled) {
@@ -891,6 +895,7 @@ async function applyBackupJsonText(rawText) {
   );
   if (!ok) return false;
 
+  clearPendingRemoteSync();
   MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: true, skipNavSync: true }));
   const committed = await storage.replaceAll(nextState, nextNotes);
   const storageMode = storage.getMode();

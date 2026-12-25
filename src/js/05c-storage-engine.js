@@ -29,11 +29,26 @@ function createStorageEngine(scope = storageScope) {
   let persistAttempted = false;
   let onReadOnlyBlocked = null;
   const stateCommitListeners = new Map();
-  const emitStateCommitted = () => {
-    for (const fn of stateCommitListeners.values()) {
+  const writeIdleListeners = new Map();
+  const emitSlotListeners = (map) => {
+    for (const fn of map.values()) {
       try { fn(); } catch (_err) { /* isolate listener failure */ }
     }
   };
+  const registerSlotListener = (map, keyOrFn, maybeFn) => {
+    const hasSlot = typeof keyOrFn === 'string' && keyOrFn.length > 0;
+    const slotKey = keyOrFn;
+    const fn = hasSlot ? maybeFn : keyOrFn;
+    if (fn === null) {
+      if (hasSlot) map.delete(slotKey);
+      return () => {};
+    }
+    if (typeof fn !== 'function') return () => {};
+    map.set(slotKey, fn);
+    return () => { if (map.get(slotKey) === fn) map.delete(slotKey); };
+  };
+  const emitStateCommitted = () => emitSlotListeners(stateCommitListeners);
+  const emitWriteIdle = () => emitSlotListeners(writeIdleListeners);
   let onStatusChange = null;
   let onNotice = null;
   let onWorkspaceReplaced = null;
@@ -126,7 +141,8 @@ function createStorageEngine(scope = storageScope) {
     getLastBroadcastSeq: () => lastBroadcastSeq,
     broadcastCommit: (kind, changed, prevSeq, seq) => transport.broadcastCommit(kind, changed, prevSeq, seq),
     getNotesUpdatedAt: () => state.clock.notesUpdatedAt,
-    setNotesUpdatedAt: (ts) => { state.clock.notesUpdatedAt = ts; }
+    setNotesUpdatedAt: (ts) => { state.clock.notesUpdatedAt = ts; },
+    onNotesWriteIdle: emitWriteIdle
   });
 
   async function flushNowUnlocked() {
@@ -219,6 +235,7 @@ function createStorageEngine(scope = storageScope) {
       if (hasDirtyBag(pending)) return flushNowUnlocked();
       if (!notesInt.hasUncommitted() && !notesInt.isWriteFailed()) setStatus(idleIdbStatus(), false);
       emitStateCommitted();
+      emitWriteIdle();
       return true;
     } catch (err) {
       transport.resetDbIfClosed(activeDb, err);
@@ -256,6 +273,7 @@ function createStorageEngine(scope = storageScope) {
       localInFlightBusy = false;
       transport.broadcastCommit('local', { local: true }, lastBroadcastSeq, lastBroadcastSeq);
       if (localPending) return flushLocalNowUnlocked();
+      emitWriteIdle();
       return true;
     } catch (_err) {
       localPending = true;
@@ -745,6 +763,15 @@ function createStorageEngine(scope = storageScope) {
     }
   }
 
+  function isRemoteSyncBlocked(hint = null) {
+    if (!hydrated || mode !== 'idb' || hint?.kind === 'device') return false;
+    if (hint?.kind === 'local') return Boolean(localInFlightBusy || localPending);
+    return Boolean(
+      inFlightBusy || notesInt.isBusy() || localInFlightBusy
+      || hasUncommitted() || notesInt.hasUncommitted() || localPending
+    );
+  }
+
   async function syncFromRemoteUnlocked(hint = null, metaOut = null) {
     if (!hydrated || mode === 'readonly') return false;
     if (hint?.kind === 'device') {
@@ -755,7 +782,7 @@ function createStorageEngine(scope = storageScope) {
       return true;
     }
     if (hint?.kind === 'local') {
-      if (mode !== 'idb' || localInFlightBusy || localPending) return false;
+      if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return false;
       try {
         const rawLocal = await transport.runWithDbRetry((conn) => transport.readLocalMetaIdb(conn));
         if (!rawLocal) return false;
@@ -767,7 +794,7 @@ function createStorageEngine(scope = storageScope) {
         return false;
       }
     }
-    if (mode !== 'idb' || inFlightBusy || notesInt.isBusy() || localInFlightBusy || hasUncommitted() || notesInt.hasUncommitted() || localPending) return false;
+    if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return false;
     try {
       let opened = null;
       const ch = hint?.changed;
@@ -957,6 +984,7 @@ function createStorageEngine(scope = storageScope) {
     getRev: (store) => revs[store] || 0,
     isPersisted: () => storagePersisted,
     isAllDaysHydrated: () => allDaysHydrated,
+    isSyncBusyOrDirty: (hint = null) => isRemoteSyncBlocked(hint),
     getDaysWindowCutoff: () => daysWindowCutoff,
     setStatusListener: (fn) => {
       const prev = onStatusChange;
@@ -974,18 +1002,8 @@ function createStorageEngine(scope = storageScope) {
       return () => { onWorkspaceReplaced = prev; };
     },
     setDaysHydratedListener: (fn) => { onAllDaysHydrated = fn; },
-    onStateCommit: (keyOrFn, maybeFn) => {
-      const hasSlot = typeof keyOrFn === 'string' && keyOrFn.length > 0;
-      const slotKey = keyOrFn;
-      const fn = hasSlot ? maybeFn : keyOrFn;
-      if (fn === null) {
-        if (hasSlot) stateCommitListeners.delete(slotKey);
-        return () => {};
-      }
-      if (typeof fn !== 'function') return () => {};
-      stateCommitListeners.set(slotKey, fn);
-      return () => { if (stateCommitListeners.get(slotKey) === fn) stateCommitListeners.delete(slotKey); };
-    },
+    onStateCommit: (keyOrFn, maybeFn) => registerSlotListener(stateCommitListeners, keyOrFn, maybeFn),
+    onWriteIdle: (keyOrFn, maybeFn) => registerSlotListener(writeIdleListeners, keyOrFn, maybeFn),
     setRemoteSyncListener: transport.setRemoteSyncListener,
     setRemoteTimerListener: transport.setRemoteTimerListener,
     setReadOnlyListener: (fn) => { onReadOnlyBlocked = typeof fn === 'function' ? fn : null; lastReadOnlyNotifyAt = 0; },

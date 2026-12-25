@@ -267,7 +267,9 @@ function createIdbTransport(scope = storageScope) {
 
   function resetDbIfClosed(conn, err) {
     const name = err?.name;
-    if (name === 'InvalidStateError' || name === 'TransactionInactiveError') {
+    const isLostConnAbort = (name === 'AbortError' || name === 'UnknownError')
+      && /connection|closed|lost/i.test(String(err?.message || ''));
+    if (name === 'InvalidStateError' || name === 'TransactionInactiveError' || isLostConnAbort) {
       closeDbSafe(conn);
       return true;
     }

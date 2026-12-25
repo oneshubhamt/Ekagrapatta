@@ -927,7 +927,19 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.timer.phase = 'rest';
     EP.dispatchTimer('START');
     EP.selectRestActivity(2);
-    assert.equal(JSON.parse(lsStore.get(EP.storageScope.liveKey)).restTitle, EP.getRestActivities(EP.getState())[2].title);
+    const chosenRestTitle = EP.getRestActivities(EP.getState())[2].title;
+    assert.equal(JSON.parse(lsStore.get(EP.storageScope.liveKey)).restTitle, chosenRestTitle);
+
+    // Reloading while Rest is still active re-aligns timer.selectedRestIdx to live.restTitle (and keeps LIVE_KEY restTitle intact) even if lastRestIdx differs
+    const savedLiveRest = lsStore.get(EP.storageScope.liveKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.getState().local.lastRestIdx = 0;
+    EP.timer.selectedRestIdx = 0;
+    lsStore.set(EP.storageScope.liveKey, savedLiveRest);
+    assert.equal(EP.restoreLiveTimer(), true);
+    assert.equal(EP.timer.phase, 'rest');
+    assert.equal(EP.timer.selectedRestIdx, 2);
+    assert.equal(JSON.parse(lsStore.get(EP.storageScope.liveKey)).restTitle, chosenRestTitle);
 
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());

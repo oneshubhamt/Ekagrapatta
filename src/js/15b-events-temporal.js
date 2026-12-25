@@ -14,9 +14,10 @@ function wireInsightsEvents() {
     if (!btn || btn.dataset.insRange === insightsUi.range) return;
     insightsUi.range = btn.dataset.insRange;
     insightsUi.pinnedRhythmKey = null;
-    renderInsightsView();
+    if (!checkMidnightRollover()) renderInsightsView();
   });
   const refreshInsightsCard = (cardFn) => {
+    if (checkMidnightRollover()) return;
     if (shellUi.dirtyViews.has('insights')) renderInsightsView();
     else cardFn(computeInsights(state, insightsUi.range, activeDateKey, insightsUi.heatSpan));
   };
@@ -66,7 +67,7 @@ function wireInsightsEvents() {
       byId(readoutId).textContent = res.text;
     };
     const restoreReadout = (ev) => {
-      if (ev?.type === 'focusout' && ev.relatedTarget && wrap.contains(ev.relatedTarget)) return;
+      if (ev?.type === 'focusout' && ev.relatedTarget instanceof Node && wrap.contains(ev.relatedTarget)) return;
       const txt = resolveDefault();
       if (txt) byId(readoutId).textContent = txt;
     };
@@ -166,7 +167,7 @@ function wireInsightsEvents() {
     updateHeatmapSelection(insightsUi.selectedHeatKey);
   };
   const restoreHeatReadout = (ev) => {
-    if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-heatmap-wrap').contains(ev.relatedTarget)) return;
+    if (ev?.type === 'focusout' && ev.relatedTarget instanceof Node && byId('ins-heatmap-wrap').contains(ev.relatedTarget)) return;
     const picked = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.get(insightsUi.selectedHeatKey))
       || insightsChartCache.heatmapMap.get(activeDateKey);
     if (picked) byId('ins-heat-readout').textContent = formatHeatDaySummary(picked);

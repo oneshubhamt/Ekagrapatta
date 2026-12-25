@@ -341,11 +341,27 @@ let remoteSyncPending = false;
 let remoteSyncHint = null;
 let remoteSyncMulti = false;
 let remoteSyncSawReplaceAll = false;
+let remoteSyncWriteIdleQueued = false;
 function hasPendingRemoteSync() {
   return remoteSyncPending;
 }
+function clearPendingRemoteSync() {
+  remoteSyncPending = false;
+  remoteSyncHint = null;
+  remoteSyncMulti = false;
+  remoteSyncSawReplaceAll = false;
+  remoteSyncWriteIdleQueued = false;
+}
 function flushPendingRemoteSync() {
   if (remoteSyncPending) void maybeApplyRemoteSync();
+}
+function scheduleWriteIdleRemoteFlush() {
+  if (!remoteSyncPending || remoteSyncWriteIdleQueued) return;
+  remoteSyncWriteIdleQueued = true;
+  Promise.resolve().then(() => {
+    remoteSyncWriteIdleQueued = false;
+    flushPendingRemoteSync();
+  });
 }
 async function maybeApplyRemoteSync(hint = null) {
   if (hint) {
@@ -353,22 +369,33 @@ async function maybeApplyRemoteSync(hint = null) {
     if (remoteSyncPending) remoteSyncMulti = true;
     else remoteSyncHint = hint;
   }
+  const useHint = remoteSyncMulti
+    ? (remoteSyncSawReplaceAll ? { kind: 'state', changed: { replaceAll: true } } : null)
+    : (hint || remoteSyncHint);
   const activeEl = document.activeElement;
   const tag = activeEl?.tagName || '';
   const isEditable = activeEl instanceof HTMLElement && activeEl.isContentEditable;
   const hasInlineEditor = Boolean(focusUi.daylineComposerOpen || planUi.eventFormOpen || planUi.sketchFormOpen);
-  if (document.hidden || isTimerRunning() || getOpenModal() || hasInlineEditor || isEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+  if (
+    document.hidden || isTimerRunning() || getOpenModal() || hasInlineEditor
+    || isEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    || storage.isSyncBusyOrDirty(useHint)
+  ) {
     remoteSyncPending = true;
     return false;
   }
-  const useHint = remoteSyncMulti
-    ? (remoteSyncSawReplaceAll ? { kind: 'state', changed: { replaceAll: true } } : null)
-    : (hint || remoteSyncHint);
   remoteSyncPending = false;
   remoteSyncHint = null;
   remoteSyncMulti = false;
   remoteSyncSawReplaceAll = false;
   const updated = await storage.syncFromRemote(useHint);
+  if (!updated && storage.isSyncBusyOrDirty(useHint)) {
+    if (useHint?.changed?.replaceAll) remoteSyncSawReplaceAll = true;
+    if (remoteSyncPending) remoteSyncMulti = true;
+    else if (useHint) remoteSyncHint = useHint;
+    remoteSyncPending = true;
+    return false;
+  }
   if (updated) {
     syncIdleTimerFromState();
     checkMidnightRollover();
@@ -732,6 +759,7 @@ function resetTodayFloorPin() {
   return true;
 }
 
+storage.onWriteIdle('remote-sync-retry', scheduleWriteIdleRemoteFlush);
 registerRuntimeHooks({ onInlineEditorClosed: flushPendingRemoteSync });
 registerTimerHooks({
   closeModal,

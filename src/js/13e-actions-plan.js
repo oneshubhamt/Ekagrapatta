@@ -350,6 +350,7 @@ function selectPlanDate(dateKey, openHours = false, opts = {}) {
   const prevDayTab = planUi.dayTab;
   const prevCursor = getPlanCursorKey();
   const hadEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
+  checkMidnightRollover();
   planUi.selectedDateKey = dateKey;
   planUi.cursorDateKey = dateKey;
   resetPlanTransientUi();

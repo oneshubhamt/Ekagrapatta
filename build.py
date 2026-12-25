@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va111 — Zero-Dependency Modular PWA Builder
+Ekagra Patta va112 — Zero-Dependency Modular PWA Builder
 --------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
 lexicographical order into:
@@ -918,7 +918,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va111 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va112 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)

@@ -16,7 +16,8 @@ function createNoteRepo(ctx) {
     getLastBroadcastSeq,
     broadcastCommit,
     getNotesUpdatedAt,
-    setNotesUpdatedAt
+    setNotesUpdatedAt,
+    onNotesWriteIdle
   } = ctx;
 
   let noteIndexHydrated = false;
@@ -31,6 +32,7 @@ function createNoteRepo(ctx) {
   let noteDebounceId = null;
   let noteInFlightBusy = false;
   let noteEpoch = 0;
+  let noteDataRev = 0;
   let noteWriteFailed = false;
   const notePending = new Set();
   const noteInFlight = new Set();
@@ -77,6 +79,7 @@ function createNoteRepo(ctx) {
   function resetNotesStore(rawNotes = null, markIndexHydrated = true) {
     if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
     noteEpoch += 1;
+    noteDataRev += 1;
     noteWriteFailed = false;
     noteCache.clear();
     noteKeysIndex.clear();
@@ -173,6 +176,7 @@ function createNoteRepo(ctx) {
       if (onNoteCommitted) onNoteCommitted(keys, true);
       if (notePending.size > 0) return flushNotesNowUnlocked();
       if (!hasUncommittedCore()) setStatus(getIdleStatus(), false);
+      if (onNotesWriteIdle) onNotesWriteIdle();
       return true;
     } catch (err) {
       transport.resetDbIfClosed(activeDb, err);
@@ -251,11 +255,15 @@ function createNoteRepo(ctx) {
         onNoteCommitted(absentPreIndexDeletes, true);
       }
       if (droppedOverCap.length > 0) {
+        noteDataRev += 1;
         if (emitNotice) emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
         if (onNoteCommitted) onNoteCommitted(droppedOverCap, false);
       }
 
       if (notePending.size > 0) await flushNotesNowUnlocked();
+      else if ((absentPreIndexDeletes.length > 0 || droppedOverCap.length > 0) && !hasUncommittedNotes() && onNotesWriteIdle) {
+        onNotesWriteIdle();
+      }
       if (onNoteIndexChange) onNoteIndexChange();
       return true;
     } catch (_err) {
@@ -292,6 +300,7 @@ function createNoteRepo(ctx) {
         }
       } else if (!noteCache.has(key) && !notePending.has(key) && !noteInFlight.has(key)) {
         pendingPreIndexDeletes.add(key);
+        noteDataRev += 1;
         if (isHydrated()) void ensureNoteIndex();
         return true;
       }
@@ -305,6 +314,7 @@ function createNoteRepo(ctx) {
     pendingPreIndexDeletes.delete(key);
     if (curMode === 'idb') notePending.add(key);
     setCachedNote(key, hasContent ? { key, body: cleanBody, updatedAt: now } : null);
+    noteDataRev += 1;
 
     if (curMode !== 'idb') {
       setNotesUpdatedAt(Math.max(now, (Number(getNotesUpdatedAt()) || 0) + 1));
@@ -369,7 +379,10 @@ function createNoteRepo(ctx) {
           queued = true;
         }
       }
-      if (queued && isHydrated()) void ensureNoteIndex();
+      if (queued) {
+        noteDataRev += 1;
+        if (isHydrated()) void ensureNoteIndex();
+      }
       return;
     }
     for (const k of keys) {
@@ -556,6 +569,7 @@ function createNoteRepo(ctx) {
     }
     loadedNoteKeys.clear();
     for (const k of noteCache.keys()) loadedNoteKeys.add(k);
+    if (notesChanged) noteDataRev += 1;
     return notesChanged;
   }
 
@@ -566,6 +580,7 @@ function createNoteRepo(ctx) {
     isLoaded: isNoteLoaded,
     getCached: getCachedNote,
     getCacheSize: () => noteCache.size,
+    getRev: () => noteDataRev,
     ensureIndex: ensureNoteIndex,
     load: ensureNoteLoaded,
     save: saveNote,
@@ -607,6 +622,7 @@ function createNoteRepo(ctx) {
       inFlightReplaceNotes = null;
     },
     applyRemoteNotePatch: (notePairs) => {
+      if (notePairs.length > 0) noteDataRev += 1;
       for (const [k, rec] of notePairs) {
         const cleanNote = rec ? sanitizeNote(k, rec) : null;
         setCachedNote(k, cleanNote);

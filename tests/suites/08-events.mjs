@@ -2057,6 +2057,31 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
     EP.toggleNapFree();
 
+    // 25g) Overnight rollover guards on Insights filter tabs (range, scope, rhythm, heatSpan) and selectPlanDate()
+    EP.setWorkspaceView('insights');
+    EP.insightsUi.range = '30d';
+    EP.setActiveDateKey(yestKey);
+    const rangeBtn90 = makeEl('', 'BUTTON');
+    rangeBtn90.dataset.insRange = '90d';
+    getMockEl('ins-range-tabs').append(rangeBtn90);
+    getMockEl('ins-range-tabs').dispatchEvent({ type: 'click', target: rangeBtn90, bubbles: true });
+    assert.equal(EP.insightsUi.range, '90d');
+    assert.equal(EP.getActiveDateKey(), todayKey);
+
+    EP.insightsUi.domainScope = 'active';
+    EP.setActiveDateKey(yestKey);
+    getMockEl('ins-dom-scope-all').dispatchEvent({ type: 'click', target: getMockEl('ins-dom-scope-all') });
+    assert.equal(EP.insightsUi.domainScope, 'all');
+    assert.equal(EP.getActiveDateKey(), todayKey);
+
+    EP.setWorkspaceView('plan');
+    const targetPlanDay = EP.dateKeyOffset(todayKey, 2);
+    EP.setActiveDateKey(yestKey);
+    assert.equal(EP.selectPlanDate(targetPlanDay, false), true);
+    assert.equal(EP.getActiveDateKey(), todayKey);
+    assert.equal(EP.planUi.selectedDateKey, targetPlanDay);
+    assert.equal(EP.planUi.cursorDateKey, targetPlanDay);
+
     EP.setWorkspaceView('focus');
   });
 }

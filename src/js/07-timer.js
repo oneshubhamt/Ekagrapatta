@@ -852,8 +852,18 @@ function restoreLiveTimer() {
     timer.overrideFocusMin = (typeof live.overrideFocusMin === 'number' && Number.isFinite(live.overrideFocusMin))
       ? clampInt(live.overrideFocusMin, 1, 180, isRec ? 10 : state.config.focusMin)
       : null;
+    let alignedRestIdx = false;
+    if (live.phase === 'rest' && typeof live.restTitle === 'string' && live.restTitle.trim()) {
+      const targetTitle = live.restTitle.trim().toLowerCase();
+      const matchedIdx = getRestActivities(state).findIndex((a) => String(a.title || '').trim().toLowerCase() === targetTitle);
+      if (matchedIdx >= 0) {
+        timer.selectedRestIdx = matchedIdx;
+        alignedRestIdx = true;
+      }
+    }
     timer.status = 'paused';
     dispatchTimer('START');
+    if (alignedRestIdx) timerHooks.syncFocusIfActive?.(() => { timerHooks.renderRestView?.(); });
     showToast(overtimeMs >= 0
       ? `Resumed ${timer.phase} overtime after reload.`
       : `Resumed active ${timer.phase} timer after reload.`);

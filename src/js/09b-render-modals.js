@@ -64,23 +64,26 @@ function buildWeekRhythmChips(weekMap, readOnly) {
 
 function replaceRhythmGridPreservingFocus(host, nodes) {
   const active = document.activeElement;
-  const hadFocus = Boolean(active && host && typeof host.contains === 'function' && host.contains(active));
-  const modeStep = hadFocus ? active.dataset?.floorModeStep : null;
-  const stepDelta = hadFocus ? active.dataset?.floorStepDelta : null;
-  const weekDay = hadFocus ? active.dataset?.floorWeekDay : null;
+  const activeEl = (active instanceof HTMLElement && host && typeof host.contains === 'function' && host.contains(active))
+    ? active
+    : null;
+  const modeStep = activeEl ? activeEl.dataset?.floorModeStep : null;
+  const stepDelta = activeEl ? activeEl.dataset?.floorStepDelta : null;
+  const weekDay = activeEl ? activeEl.dataset?.floorWeekDay : null;
   host.replaceChildren(...nodes);
-  if (!hadFocus) return;
+  if (!activeEl) return;
+  const isEnabledBtn = (node) => node instanceof HTMLButtonElement && !node.disabled;
   let nextTarget = null;
   if (modeStep) {
     const exact = (stepDelta !== null && stepDelta !== undefined)
       ? host.querySelector(`[data-floor-mode-step="${modeStep}"][data-floor-step-delta="${stepDelta}"]`)
       : null;
-    nextTarget = (exact && !exact.disabled)
+    nextTarget = isEnabledBtn(exact)
       ? exact
-      : (Array.from(host.querySelectorAll(`[data-floor-mode-step="${modeStep}"]`)).find((b) => !b.disabled) || null);
+      : (Array.from(host.querySelectorAll(`[data-floor-mode-step="${modeStep}"]`)).find(isEnabledBtn) || null);
   } else if (weekDay) {
     const chip = host.querySelector(`[data-floor-week-day="${weekDay}"]`);
-    if (chip && !chip.disabled) nextTarget = chip;
+    if (isEnabledBtn(chip)) nextTarget = chip;
   }
   nextTarget?.focus();
 }
