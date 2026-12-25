@@ -39,7 +39,8 @@
 .goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 18px; align-items: start; }
 .workspace-grid.is-rail-collapsed { grid-template-columns: minmax(0, 760px); justify-content: center; }
-.bottom-grid, .ins-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.bottom-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 18px; align-items: stretch; }
+.ins-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
 .bottom-grid > .card, .ins-grid-2 > .card { display: flex; flex-direction: column; min-width: 0; }
 .strip-head { margin-bottom: 6px; }
 
@@ -58,23 +59,39 @@ html[data-vt] .topbar { view-transition-name: vt-topbar; }
 html[data-vt="layout"] #session-stage,
 html[data-vt="phase"] #session-stage { view-transition-name: vt-stage; }
 html[data-vt^="plan-"] .plan-head { view-transition-name: vt-plan-head; }
+html[data-vt^="plan-"] #plan-day-sheet { view-transition-name: vt-plan-sheet; }
+html[data-vt^="plan-"] #plan-horizon-view { view-transition-name: vt-plan-horizon; }
 html[data-vt^="plan-"] #plan-month-view:not([hidden]),
-html[data-vt^="plan-"] #plan-week-view:not([hidden]),
-html[data-vt^="plan-"] #plan-day-view:not([hidden]) { view-transition-name: vt-plan-canvas; }
-::view-transition-group(vt-topbar), ::view-transition-group(vt-plan-head) { z-index: 2; animation-duration: 0ms; }
+html[data-vt^="plan-"] #plan-week-view:not([hidden]) { view-transition-name: vt-plan-canvas; }
+::view-transition-group(vt-topbar),
+::view-transition-group(vt-plan-head),
+::view-transition-group(vt-plan-sheet) { z-index: 2; animation-duration: 0ms; }
+::view-transition-old(vt-plan-sheet),
+::view-transition-new(vt-plan-sheet),
+::view-transition-old(vt-plan-horizon),
+::view-transition-new(vt-plan-horizon) { animation: none; }
+::view-transition-old(vt-plan-sheet),
+::view-transition-old(vt-plan-horizon) { opacity: 0; }
+::view-transition-group(vt-plan-horizon) { animation-duration: 240ms; animation-timing-function: var(--ease-craft); }
 ::view-transition-group(vt-stage) { animation-duration: 280ms; animation-timing-function: var(--ease-craft); }
 ::view-transition-old(vt-stage), ::view-transition-new(vt-stage) { animation-duration: 220ms; animation-timing-function: ease; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 190ms; animation-timing-function: ease; }
-::view-transition-group(vt-plan-canvas) { animation-duration: 175ms; animation-timing-function: var(--ease-craft); overflow: clip; }
-::view-transition-old(vt-plan-canvas), ::view-transition-new(vt-plan-canvas) { height: auto; }
-html[data-vt="plan-zoom"]::view-transition-old(vt-plan-canvas) { animation: vt-fade-out 150ms var(--ease-craft) both; }
-html[data-vt="plan-zoom"]::view-transition-new(vt-plan-canvas) { animation: vt-plan-zoom-in 175ms var(--ease-craft) both; }
+::view-transition-group(vt-plan-canvas) { animation-duration: 240ms; animation-timing-function: var(--ease-craft); overflow: clip; }
+::view-transition-old(vt-plan-canvas), ::view-transition-new(vt-plan-canvas) { height: auto; transform-origin: 50% var(--plan-week-origin-y, 50%); }
+html[data-vt="plan-expand"]::view-transition-old(vt-plan-canvas) { animation: vt-plan-expand-out 200ms var(--ease-craft) both; }
+html[data-vt="plan-expand"]::view-transition-new(vt-plan-canvas) { animation: vt-plan-expand-in 240ms var(--ease-craft) both; }
+html[data-vt="plan-collapse"]::view-transition-old(vt-plan-canvas) { z-index: 1; animation: vt-plan-collapse-out 200ms var(--ease-craft) both; }
+html[data-vt="plan-collapse"]::view-transition-new(vt-plan-canvas) { animation: vt-plan-collapse-in 240ms var(--ease-craft) both; }
 html[data-vt="plan-next"]::view-transition-old(vt-plan-canvas) { animation: vt-slide-out-l 145ms var(--ease-craft) both; }
 html[data-vt="plan-next"]::view-transition-new(vt-plan-canvas) { animation: vt-slide-in-r 155ms var(--ease-craft) both; }
 html[data-vt="plan-prev"]::view-transition-old(vt-plan-canvas) { animation: vt-slide-out-r 145ms var(--ease-craft) both; }
 html[data-vt="plan-prev"]::view-transition-new(vt-plan-canvas) { animation: vt-slide-in-l 155ms var(--ease-craft) both; }
-@keyframes vt-fade-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes vt-plan-zoom-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
+.plan-canvas-main.is-plan-expand { transform-origin: 50% var(--plan-week-origin-y, 50%); animation: vt-plan-expand-in 240ms var(--ease-craft) both; }
+.plan-canvas-main.is-plan-collapse { transform-origin: 50% var(--plan-week-origin-y, 50%); animation: vt-plan-collapse-in 220ms var(--ease-craft) both; }
+@keyframes vt-plan-expand-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.035); } }
+@keyframes vt-plan-expand-in { from { opacity: 0; transform: scale(0.975); clip-path: inset(var(--plan-clip-top, 35%) 0 var(--plan-clip-bot, 35%) 0 round 12px); } to { opacity: 1; transform: scale(1); clip-path: inset(0 0 0 0 round 12px); } }
+@keyframes vt-plan-collapse-out { from { opacity: 1; transform: scale(1); clip-path: inset(0 0 0 0 round 12px); } to { opacity: 0; transform: scale(0.975); clip-path: inset(var(--plan-clip-top, 35%) 0 var(--plan-clip-bot, 35%) 0 round 12px); } }
+@keyframes vt-plan-collapse-in { from { opacity: 0; transform: scale(1.03); } to { opacity: 1; transform: scale(1); } }
 @keyframes vt-slide-out-l { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(-10px); } }
 @keyframes vt-slide-in-r { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes vt-slide-out-r { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(10px); } }

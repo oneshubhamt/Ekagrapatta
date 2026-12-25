@@ -104,6 +104,10 @@
   --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
+  --plan-canvas-h: 32rem;
+  --plan-week-origin-y: 50%;
+  --plan-clip-top: 35%;
+  --plan-clip-bot: 35%;
 }
 
 html[data-theme="dark"] {

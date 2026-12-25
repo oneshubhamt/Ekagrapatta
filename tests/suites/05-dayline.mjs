@@ -32,7 +32,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     const { s, todayKey } = resetDaylineFixture();
     const prevKey = EP.dateKeyOffset(todayKey, -1);
     const todayStartMs = EP.parseIsoDate(todayKey).getTime();
-    s.dayWindow = { dayStartMin: 360, dayEndMin: 1380 };
+    s.config.dayWindow = { dayStartMin: 360, dayEndMin: 1380 };
     s.days[prevKey] = EP.sanitizeDay({
       blocks: [{
         id: 'blk_prev_night', kind: 'focus', state: 'inscribed',
@@ -104,7 +104,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
     assert.equal(EP.timer.activeBlockId, created.id);
     assert.equal(EP.timer.overrideFocusMin, 90);
-    assert.equal(EP.getState().intentText, 'Core algebra');
+    assert.equal(EP.getState().local.intentText, 'Core algebra');
     assert.equal(EP.setDurations(25, 5), true);
     assert.equal(EP.timer.overrideFocusMin, null);
 
@@ -122,7 +122,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(EP.timer.overrideFocusMin, 90);
     assert.equal(EP.stepFocus(-1), true);
     assert.equal(EP.timer.overrideFocusMin, 85);
-    assert.equal(EP.getState().focusMin, 25); // default focusMin untouched!
+    assert.equal(EP.getState().config.focusMin, 25); // default focusMin untouched!
     assert.equal(EP.resizePlannedBlock(created.id, 60), true);
     assert.equal(EP.timer.overrideFocusMin, 60);
     assert.equal(EP.timer.targetSec, 3600);
@@ -132,7 +132,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     getMockEl('dl-intent-input').value = 'Core algebra revised';
     assert.equal(EP.saveDaylineSketch(), true);
     assert.equal(EP.timer.overrideFocusMin, 90);
-    assert.equal(EP.getState().intentText, 'Core algebra revised');
+    assert.equal(EP.getState().local.intentText, 'Core algebra revised');
     EP.shellUi.dirtyViews.clear();
     assert.equal(EP.setDurations(30, 5), true);
     assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
@@ -141,7 +141,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
       id: 'blk_temp_stage_del', kind: 'focus', state: 'anchored',
       goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
       intent: 'Temp 75m', posture: 'seated', bucket: null, plannedStartMin: 780, plannedMin: 75,
-      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
     EP.getState().days[todayKey].blocks.push(tempStage);
     assert.equal(EP.loadPlannedBlockIntoFocus(tempStage.id), true);
@@ -149,7 +149,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(EP.removePlannedBlock(tempStage.id), true);
     assert.equal(EP.timer.activeBlockId, null);
     assert.equal(EP.timer.overrideFocusMin, null);
-    assert.equal(EP.timer.targetSec, EP.getState().focusMin * 60);
+    assert.equal(EP.timer.targetSec, EP.getState().config.focusMin * 60);
 
     // Reload recovery preserves >60m staged overrideFocusMin (90m) without clamping to 60m
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
@@ -159,11 +159,11 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(EP.movePlannedBlock(created.id, 720), false);
     assert.equal(EP.resizePlannedBlock(created.id, 60), false);
     assert.equal(EP.removePlannedBlock(created.id), false);
-    const liveRaw = lsStore.get('ekagrapatta.v3.live');
+    const liveRaw = lsStore.get('ekagrapatta.v5.live');
     assert.ok(liveRaw);
     assert.equal(EP.resetTimer({ resetPhase: true }), true);
     assert.equal(EP.timer.activeBlockId, null);
-    lsStore.set('ekagrapatta.v3.live', liveRaw);
+    lsStore.set('ekagrapatta.v5.live', liveRaw);
     assert.equal(EP.restoreLiveTimer(), true);
     assert.equal(EP.timer.overrideFocusMin, 90);
     assert.equal(EP.timer.activeBlockId, created.id);
@@ -179,13 +179,13 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
       id: 'blk_cross_paused', kind: 'focus', state: 'anchored',
       goalId: pausedGoal.id, domainId: archivedDom.id, intent: 'Paused sketch',
       posture: 'seated', bucket: null, plannedStartMin: 660, plannedMin: 30,
-      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
     EP.getState().days[todayKey].blocks.push(crossBlk);
     assert.equal(EP.loadPlannedBlockIntoFocus(crossBlk.id), true);
     assert.equal(pausedGoal.status, 'active');
-    assert.equal(EP.getState().activeGoalContextId, pausedGoal.id);
-    assert.notEqual(EP.getState().activeDomainId, archivedDom.id);
+    assert.equal(EP.getState().workspace.activeGoalContextId, pausedGoal.id);
+    assert.notEqual(EP.getState().workspace.activeDomainId, archivedDom.id);
     assert.equal(EP.resetTimer({ resetPhase: true }), true);
     assert.equal(EP.removePlannedBlock(crossBlk.id), true);
     assert.equal(EP.activateGoal(EP.getState().goals[0].id, false), true);
@@ -196,11 +196,11 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
       id: 'blk_term_goal', kind: 'focus', state: 'anchored',
       goalId: pausedGoal.id, domainId: pausedGoal.domains[0].id, intent: 'Old retired sketch',
       posture: 'seated', bucket: null, plannedStartMin: 690, plannedMin: 25,
-      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
     EP.getState().days[todayKey].blocks.push(termBlk);
     assert.equal(EP.loadPlannedBlockIntoFocus(termBlk.id), true);
-    assert.equal(EP.getState().activeGoalContextId, EP.getState().goals[0].id);
+    assert.equal(EP.getState().workspace.activeGoalContextId, EP.getState().goals[0].id);
     assert.equal(pausedGoal.status, 'retired');
     assert.equal(EP.resetTimer({ resetPhase: true }), true);
     assert.equal(EP.removePlannedBlock(termBlk.id), true);
@@ -212,7 +212,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
       id: 'blk_g0_guard', kind: 'focus', state: 'anchored',
       goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
       intent: 'Goal 0 planned', posture: 'seated', bucket: null, plannedStartMin: 720, plannedMin: 30,
-      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
     EP.getState().days[todayKey].blocks.push(g0Sketch);
     EP.logFocusBlock(todayKey, 25, false, { goalId: otherGoal.id, domainId: otherGoal.domains[0].id, blockId: g0Sketch.id });
@@ -283,7 +283,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
         id: `blk_fill_${dayBlocks.length}`, kind: 'focus', state: 'anchored',
         goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, intent: '',
         posture: 'seated', bucket: null, plannedStartMin: 600, plannedMin: 15,
-        startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+        startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
       });
     }
     EP.openDaylineComposer(800);
@@ -322,10 +322,10 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     // Sanitization & backward-compatible v2 backup defaults
     assert.equal(EP.sanitizeDayCutoff(999), 360);
     assert.equal(EP.sanitizeDayCutoff(-5), 0);
-    const legacyV2 = EP.sanitizeState({ ...EP.extractMeta(s), dayCutoffMin: undefined, goals: s.goals, days: {} });
-    assert.equal(legacyV2.dayCutoffMin, 0);
-    assert.equal(legacyV2.dayWindow.dayStartMin, 360);
-    assert.equal(legacyV2.dayWindow.dayEndMin, 1380);
+    const legacyV2 = EP.sanitizeState({ config: { ...EP.extractMetaConfig(s), dayCutoffMin: undefined }, workspace: EP.extractMetaWorkspace(s), goals: s.goals, days: {} });
+    assert.equal(legacyV2.config.dayCutoffMin, 0);
+    assert.equal(legacyV2.config.dayWindow.dayStartMin, 360);
+    assert.equal(legacyV2.config.dayWindow.dayEndMin, 1380);
     const clampedWin = EP.sanitizeDayWindow({ dayStartMin: 120, dayEndMin: 1800 }, 240);
     assert.equal(clampedWin.dayStartMin, 240);
     assert.equal(clampedWin.dayEndMin, 1680);
@@ -335,25 +335,25 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     try {
       assert.equal(EP.DAY_RHYTHM_PRESETS.length, 4);
       assert.equal(EP.applyDayRhythmPreset('night'), true);
-      assert.equal(EP.getState().dayCutoffMin, 240);
-      assert.equal(EP.getState().dayWindow.dayStartMin, 600);
-      assert.equal(EP.getState().dayWindow.dayEndMin, 1560);
+      assert.equal(EP.getState().config.dayCutoffMin, 240);
+      assert.equal(EP.getState().config.dayWindow.dayStartMin, 600);
+      assert.equal(EP.getState().config.dayWindow.dayEndMin, 1560);
       assert.equal(getMockEl('settings-day-span-pill').textContent, '10:00–02:00 (+1)');
       assert.ok(getMockEl('settings-day-summary').textContent.includes('04:00'));
 
       // Smart wrap & 2h rollover buffer: picking End=02:00 (120) while Start=06:00 wraps to 02:00 (+1) with 04:00 cutoff
       assert.equal(EP.applyDayRhythmPreset('standard'), true);
-      assert.equal(EP.getState().dayCutoffMin, 0);
+      assert.equal(EP.getState().config.dayCutoffMin, 0);
       assert.equal(EP.setDayRhythm({ dayEndMin: 120 }), true);
-      assert.equal(EP.getState().dayWindow.dayEndMin, 1560);
-      assert.equal(EP.getState().dayCutoffMin, 240);
+      assert.equal(EP.getState().config.dayWindow.dayEndMin, 1560);
+      assert.equal(EP.getState().config.dayCutoffMin, 240);
       // Picking End=05:00 (+1) caps buffered rollover cleanly at 06:00 (360)
       assert.equal(EP.setDayRhythm({ dayEndMin: 1740 }), true);
-      assert.equal(EP.getState().dayCutoffMin, 360);
+      assert.equal(EP.getState().config.dayCutoffMin, 360);
       // Picking Start earlier than cutoff auto-lowers cutoff cleanly
       assert.equal(EP.setDayRhythm({ dayStartMin: 60 }), true);
-      assert.equal(EP.getState().dayCutoffMin, 60);
-      assert.equal(EP.getState().dayWindow.dayStartMin, 60);
+      assert.equal(EP.getState().config.dayCutoffMin, 60);
+      assert.equal(EP.getState().config.dayWindow.dayStartMin, 60);
 
       // Read-only guard rejects mutations & disables selects
       withReadOnly(() => {
@@ -375,7 +375,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     const { todayKey } = resetDaylineFixture();
     const nextKey = EP.dateKeyOffset(todayKey, 1);
     assert.equal(EP.applyDayRhythmPreset('night'), true);
-    const activeKey = EP.getState().dayCutoffMin > 0 ? EP.getLogicalDateKey(new Date(), EP.getState().dayCutoffMin) : todayKey;
+    const activeKey = EP.getState().config.dayCutoffMin > 0 ? EP.getLogicalDateKey(new Date(), EP.getState().config.dayCutoffMin) : todayKey;
     EP.setActiveDateKey(activeKey);
 
     // Planned sketch at 00:30 (+1) is NOT marked passed when now is 23:30 (1410)
@@ -384,7 +384,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
       goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
       intent: 'Night sprint', posture: 'seated', bucket: null,
       plannedStartMin: 30, plannedMin: 45,
-      startAt: null, endAt: null, actualMin: null, overtimeMin: 0, source: null, rating: null, ref: null
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
     EP.getState().days[activeKey] = EP.sanitizeDay({ blocks: [lateSketch] });
     const storedSketch = EP.getState().days[activeKey].blocks[0];
@@ -405,7 +405,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     // Next civil day early-AM event projects onto logical night window [1440..1440+cut]
     const nextCivil = EP.dateKeyOffset(activeKey, 1);
     EP.getState().calendar.evt_night_anchor = {
-      id: 'evt_night_anchor', title: 'Late Call', kind: 'anchor', allDay: false,
+      id: 'evt_night_anchor', title: 'Late Call', kind: 'anchor', timeMode: 'interval',
       startDate: nextCivil, endDate: nextCivil, startMin: 60, endMin: 120,
       recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
     };
@@ -414,6 +414,17 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(spans[0].startMin, 1500);
     assert.equal(spans[0].endMin, 1560);
     delete EP.getState().calendar.evt_night_anchor;
+    // Post-midnight timed point event projects onto logical night window [1440..1440+cut] via getDaylinePointMarkers()
+    EP.getState().calendar.evt_night_pt = {
+      id: 'evt_night_pt', title: 'Midnight Cutoff', kind: 'milestone', timeMode: 'point',
+      startDate: nextCivil, endDate: nextCivil, startMin: 90, endMin: null,
+      recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
+    };
+    const nightPts = EP.getDaylinePointMarkers(EP.getState(), activeKey);
+    assert.equal(nightPts.length, 1);
+    assert.equal(nightPts[0].timeMin, 1530);
+    assert.equal(EP.getDaylineEventSpans(EP.getState(), activeKey).length, 0);
+    delete EP.getState().calendar.evt_night_pt;
 
     // Manual Quick-Log on a past logical day at 01:30 stores timestamp on civil day + 1
     const pastLogical = EP.dateKeyOffset(activeKey, -2);
@@ -438,6 +449,15 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     // Ribbon & Studio SVG render cleanly across midnight seam, and >17h ribbons use scale-locked tiers
     assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'ribbon' }));
     assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'studio' }));
+    EP.focusUi.daylineLegendOpen = false;
+    EP.renderTodayDayline();
+    assert.equal(getMockEl('dayline-legend-drawer').hidden, true);
+    assert.equal(getMockEl('btn-dayline-legend').getAttribute('aria-expanded'), 'false');
+    EP.focusUi.daylineLegendOpen = true;
+    EP.renderTodayDayline();
+    assert.equal(getMockEl('dayline-legend-drawer').hidden, false);
+    assert.equal(getMockEl('btn-dayline-legend').getAttribute('aria-expanded'), 'true');
+    EP.focusUi.daylineLegendOpen = false;
     assert.equal(EP.applyDayRhythmPreset('full'), true);
     const fullSvg = EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'ribbon' });
     assert.ok(fullSvg);
@@ -454,7 +474,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(getMockEl('btn-plan-studio-later').hidden, false);
     assert.equal(EP.expandPlanStudioWindow('earlier'), true);
     assert.equal(EP.planUi.studioPadBeforeMin, 120);
-    assert.equal(EP.getState().dayWindow.dayStartMin, 360);
+    assert.equal(EP.getState().config.dayWindow.dayStartMin, 360);
     assert.equal(EP.expandPlanStudioWindow('later'), true);
     assert.equal(EP.planUi.studioPadAfterMin, 60);
     assert.equal(getMockEl('btn-plan-studio-later').hidden, true);
@@ -534,13 +554,13 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     assert.equal(EP.dispatchTimer('START'), true);
     assert.equal(EP.timer.activeBlockId, bead.id);
     assert.equal(EP.timer.overrideFocusMin, 35);
-    assert.equal(EP.getState().intentText, 'Read chapter 4');
+    assert.equal(EP.getState().local.intentText, 'Read chapter 4');
     assert.equal(EP.isBlockLiveActive(bead.id), true);
 
-    const liveRaw = lsStore.get('ekagrapatta.v3.live');
+    const liveRaw = lsStore.get('ekagrapatta.v5.live');
     assert.ok(liveRaw && JSON.parse(liveRaw).activeBlockId === bead.id);
     EP.resetTimer({ resetPhase: true });
-    lsStore.set('ekagrapatta.v3.live', liveRaw);
+    lsStore.set('ekagrapatta.v5.live', liveRaw);
     assert.equal(EP.restoreLiveTimer(), true);
     assert.equal(EP.timer.activeBlockId, bead.id);
 
@@ -625,7 +645,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
     EP.timer.accumulatedMs = 4 * 60 * 1000;
     EP.timer.segmentStartedAt = Date.now();
     assert.equal(EP.finishCurrentPhase(), true);
-    assert.equal(EP.getInscribedRestBlocks(EP.getState().days[todayKey]).length, 2);
+    assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 2);
     assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).blocks, 1);
 
     // Ribbon & Studio render cleanly with Energy Tide + Rest spacers + rating/duration classes
@@ -635,19 +655,19 @@ export function registerSuite({ test, assert, withReadOnly, EP, lsStore, getMock
 
     // Reload recovery of a finished Rest timer records a screen-free Rest spacer cleanly
     const restDoneNow = Date.now();
-    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
-      v: 3, phase: 'rest', mode: 'standard', status: 'running',
+    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
+      v: 5, phase: 'rest', mode: 'standard', status: 'running',
       targetSec: 300, accumulatedMs: 0, segmentStartedAt: restDoneNow - 90 * 60000,
       endsAt: restDoneNow - 85 * 60000, overtimeChimed: false, startedDateKey: todayKey
     }));
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.getInscribedRestBlocks(EP.getState().days[todayKey]).length, 3);
+    assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 3);
 
     // Plan Day Panel renders rest spacers and supports clean removal
     EP.openPlanForDate(todayKey, 'day');
     const firstRestId = proj.restBlocks[0].id;
     assert.equal(EP.removeRestBlock(todayKey, firstRestId), true);
-    assert.equal(EP.getInscribedRestBlocks(EP.getState().days[todayKey]).length, 2);
+    assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 2);
     EP.setWorkspaceView('focus');
 
     resetDaylineFixture();

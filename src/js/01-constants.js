@@ -1,30 +1,32 @@
 /* =========================================================================
- * 1. CONSTANTS & DEFAULTS (Clean Schema v3 — Floor Rhythm, Seasons & Time-Stream)
+ * 1. CONSTANTS & DEFAULTS (Clean Schema v5 — Grouped State, Typed Lanes, Pure IDB & Sparse Streams)
  * ========================================================================= */
-const APP_VERSION = 'a54';
-const SCHEMA_VERSION = 3;
+const APP_VERSION = 'a81';
+const SCHEMA_VERSION = 5;
 const IDB_NAME = 'ekagrapatta_db';
-const IDB_VERSION = 3;
+const IDB_VERSION = 5;
 const STORE_META = 'meta';
 const STORE_GOALS = 'goals';
 const STORE_DAYS = 'days';
 const STORE_CALENDAR = 'calendar';
 const STORE_NOTES = 'notes';
-const META_KEY = 'settings';
+const META_CLOCK_KEY = 'clock';
+const META_CONFIG_KEY = 'config';
+const META_WORKSPACE_KEY = 'workspace';
+const META_LOCAL_KEY = 'local';
 const SCRATCH_KEY = 'scratch';
-const JOURNAL_KEY = `ekagrapatta.v${SCHEMA_VERSION}.journal`;
-const NOTE_WAL_KEY = `ekagrapatta.v${SCHEMA_VERSION}.notes.wal`;
 const LIVE_KEY = `ekagrapatta.v${SCHEMA_VERSION}.live`;
-const THEME_HINT_KEY = `ekagrapatta.v${SCHEMA_VERSION}.theme`;
+const DEVICE_PREFS_KEY = `ekagrapatta.v${SCHEMA_VERSION}.device`;
 const STORAGE_LOCK_NAME = `ekagrapatta.v${SCHEMA_VERSION}.storage`;
 const SYNC_CHANNEL_NAME = `ekagrapatta.v${SCHEMA_VERSION}.sync`;
 const STALE_THRESHOLD_DAYS = 5;
-const FALLBACK_MAX_DAYS = 14;
-const WAL_MAX_BYTES = 160000;
-const NOTE_WAL_MAX_BYTES = 250000;
 const NOTE_DEBOUNCE_MS = 400;
 const NOTE_MAX_CHARS = 100000;
 const MAX_NOTES = 5000;
+const NOTE_CACHE_MAX = 32;
+const DAYS_BOOT_WINDOW_DAYS = 90;
+const ENERGY_TIDE_WINDOW_DAYS = 90;
+const OLDER_DAYS_CHUNK_SIZE = 60;
 const LIVE_MAX_STALE_MS = 12 * 3600 * 1000;
 const SW_UPDATE_CHECK_MS = 60 * 60 * 1000;
 const SW_ONLINE_COOLDOWN_MS = 60 * 1000;
@@ -36,7 +38,7 @@ const MAX_PHASES_PER_GOAL = 8;
 const MAX_CYCLES_PER_TRACK = 24;
 const MAX_RHYTHM_SEASONS = 48;
 const MAX_BLOCKS_PER_DAY = 120;
-const MAX_CALENDAR_EVENTS = 500;
+const MAX_CALENDAR_EVENTS = 2000;
 const MAX_FRICTION_RULES = 12;
 const MAX_REST_ACTIVITIES = 12;
 const DAY_MODES = ['standard', 'sprint', 'light', 'rest'];
@@ -70,6 +72,7 @@ const BLOCK_BUCKET_META = {
 };
 const BLOCK_SOURCES = ['timer', 'manual', 'recovery', 'partial'];
 const CALENDAR_EVENT_KINDS = ['anchor', 'milestone', 'external', 'blockout'];
+const CALENDAR_TIME_MODES = ['interval', 'point', 'allDay'];
 const MAX_DAY_CUTOFF_MIN = 360;
 const MAX_DAY_END_MIN = 1800;
 const DEFAULT_DAY_WINDOW = { dayStartMin: 360, dayEndMin: 1380 };
@@ -190,7 +193,7 @@ const VOICE_COPY = {
     drowsyStep3Parts: ['Try a gentle ', 'Standing', " 15-minute block to keep tonight's sleep rhythm strong."],
     winsTitle: "Today's Fresh Starts",
     winsSub: 'Moments you paused, re-centered, and chose to continue.',
-    reviewPlaceholder: 'What supported your focus today? (optional 1-line reflection)',
+    headlinePlaceholder: 'What supported your focus today? (optional 1-line headline)',
     ledgerTitle: '7-Day Rhythm Ledger',
     ledgerFlagR: 'Fresh Start',
     ledgerFlagTitle: (n) => `${n} fresh start(s)`,
@@ -217,7 +220,7 @@ const VOICE_COPY = {
     timerOvertimeRest: 'Rest target reached. Tap Done when you are ready to return.',
     timerRecRunning: (m) => `Re-centered · ${m}m gentle restart block running.`,
     timerRecLaunch: (m, norm) => `Re-centered · ${m}m restart block running (usual ${norm}m preserved).`,
-    timerRecToast: (m) => `Fresh start logged · ${m}m restart block running.`,
+    timerRecToast: (m) => `Fresh start running · ${m}m restart block.`,
     phaseRec: (name) => `Restart Block · ${name}`,
     restCue: (minWord) => `Quiet pauses let your mind settle and recharge. Enjoy ${minWord} away from feeds and screens.`,
     recPill: 'Restart',
@@ -304,7 +307,7 @@ const VOICE_COPY = {
     drowsyStep3Parts: ['Run a ', 'Standing', " 15-minute block and protect tonight's 7–8 hr sleep pressure."],
     winsTitle: "Today's Recovery Wins",
     winsSub: 'Scroll urges broken instead of writing off the day.',
-    reviewPlaceholder: 'What helped or broke focus today? (optional 1-line note)',
+    headlinePlaceholder: 'One-line headline for today (what helped or broke focus)',
     ledgerTitle: '7-Day Self-Trust Ledger',
     ledgerFlagR: 'Recovery Win',
     ledgerFlagTitle: (n) => `${n} recovery win(s)`,
@@ -331,7 +334,7 @@ const VOICE_COPY = {
     timerOvertimeRest: 'Rest time up. Tap Done and get back to your desk.',
     timerRecRunning: (m) => `Loop broken · ${m}m recovery sprint running.`,
     timerRecLaunch: (m, norm) => `Loop broken · ${m}m recovery sprint running (normal ${norm}m preserved).`,
-    timerRecToast: (m) => `Recovery win logged! ${m}m sprint running.`,
+    timerRecToast: (m) => `Recovery sprint running · ${m}m — finish to log the win.`,
     phaseRec: (name) => `Recovery Sprint · ${name}`,
     restCue: (minWord) => `Boredom resets your dopamine baseline. Tolerate ${minWord} — no YouTube, Instagram, phone, or bed.`,
     recPill: 'Recovery',
@@ -386,7 +389,7 @@ function getVoiceCopy(voice) {
 
 const STARTER_GOALS = [
   {
-    id: 'goal_primary', kind: 'goal', name: 'Primary Goal', accentToken: 'sage',
+    id: 'goal_primary', kind: 'goal', name: 'Primary Goal', accentToken: 'sage', sortOrder: 0,
     startDate: '', targetDate: '', tentative: 'Main Focus', status: 'active',
     pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
@@ -397,7 +400,7 @@ const STARTER_GOALS = [
     ]
   },
   {
-    id: 'track_reading', kind: 'track', name: 'Daily Reading', accentToken: 'slate',
+    id: 'track_reading', kind: 'track', name: 'Daily Reading', accentToken: 'slate', sortOrder: 1,
     startDate: '', targetDate: '', tentative: 'Ongoing Track', status: 'planned',
     pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
@@ -406,7 +409,7 @@ const STARTER_GOALS = [
     ]
   },
   {
-    id: 'goal_project', kind: 'goal', name: 'Side Project', accentToken: 'amber',
+    id: 'goal_project', kind: 'goal', name: 'Side Project', accentToken: 'amber', sortOrder: 2,
     startDate: '', targetDate: '', tentative: 'Planned', status: 'planned',
     pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [

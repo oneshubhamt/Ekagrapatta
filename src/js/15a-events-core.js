@@ -20,9 +20,18 @@ function wireSyncAndNotesEvents() {
   storage.setReadOnlyListener(() => {
     showToast('Storage is read-only — changes cannot be saved in an older app version.');
   });
-  storage.setNotesHydratedListener(() => {
+  noteRepo.setChangeListener(() => {
     if (!byId('notes-drawer').hidden) renderNotesDrawer(true);
+    if (!byId('data-modal').hidden) renderDataModal();
     invalidateViews(['plan']);
+  });
+  storage.setDaysHydratedListener((addedCount) => {
+    if (!byId('goal-manager-modal').hidden) renderGoalManager(false);
+    if (!byId('data-modal').hidden) renderDataModal();
+    if (addedCount > 0) {
+      if (shellUi.activeView === 'focus') renderTodayDayline();
+      invalidateViews(['plan', 'insights']);
+    }
   });
   storage.setRemoteSyncListener((msg) => {
     void maybeApplyRemoteSync(msg || null);
@@ -38,7 +47,7 @@ function wireSyncAndNotesEvents() {
     if (!remoteSyncPending) return;
     setTimeout(() => { if (remoteSyncPending) void maybeApplyRemoteSync(); }, 0);
   });
-  storage.setNoteCommitListener(() => { renderNotesStatus(); });
+  noteRepo.setCommitListener(() => { renderNotesStatus(); });
   onClick('btn-open-notes', () => {
     if (byId('notes-drawer').hidden) openNotesDrawer();
     else closeModal('notes-drawer');
@@ -51,45 +60,39 @@ function wireSyncAndNotesEvents() {
   onClick('btn-notes-diary-next', (ev) => shiftDiaryDate(1, Boolean(ev.shiftKey)));
   onClick('btn-notes-diary-today', () => setDiaryDate(getActiveDateKey()));
   byId('notes-diary-date').addEventListener('change', (ev) => {
-    if (parseIsoDate(ev.target.value)) setDiaryDate(ev.target.value);
+    if (isValidIsoDate(ev.target.value)) setDiaryDate(ev.target.value);
     else ev.target.value = getNotesDiaryDateKey();
   });
   byId('notes-domain-select').addEventListener('change', (ev) => {
-    void storage.flushNotesNow();
+    void noteRepo.flush();
     const pickedId = ev.target.value;
     notesUi.pinnedDomainId = pickedId === getActiveDomain().id ? null : pickedId;
     renderNotesDrawer(true);
+    syncAppNav('replace');
   });
   onClick('btn-notes-jump-active', () => {
-    void storage.flushNotesNow();
+    void noteRepo.flush();
     notesUi.pinnedDomainId = null;
     renderNotesDrawer(true);
     byId('notes-textarea').focus();
+    syncAppNav('replace');
   });
   byId('notes-textarea').addEventListener('input', (ev) => saveActiveNoteDraft(ev.target.value));
-  onClick('btn-notes-search', () => {
-    notesUi.searchOpen = !notesUi.searchOpen;
-    if (!notesUi.searchOpen) {
-      notesUi.searchQuery = '';
-      byId('notes-search-input').value = '';
-    }
-    renderNotesSearch();
-    if (notesUi.searchOpen) byId('notes-search-input').focus();
-  });
+  onClick('btn-notes-search', () => toggleNotesSearch());
   byId('notes-search-input').addEventListener('input', (ev) => {
     notesUi.searchQuery = ev.target.value;
-    renderNotesSearch();
+    renderNotesSearch(false);
   });
   byId('notes-search-results').addEventListener('click', (ev) => {
     const hit = ev.target.closest('[data-note-hit-key]');
     if (!hit) return;
-    void storage.flushNotesNow();
+    void noteRepo.flush();
     const key = hit.dataset.noteHitKey;
     if (key === SCRATCH_KEY) {
       notesUi.tab = 'scratch';
     } else if (key.startsWith('diary:')) {
       const dk = hit.dataset.noteHitDate || key.slice(6);
-      if (!parseIsoDate(dk)) return;
+      if (!isValidIsoDate(dk)) return;
       notesUi.tab = 'diary';
       notesUi.diaryDateKey = dk === activeDateKey ? null : dk;
     } else if (key.startsWith('goal:')) {
@@ -107,6 +110,7 @@ function wireSyncAndNotesEvents() {
     resetNotesSearch();
     renderNotesDrawer(true);
     byId('notes-textarea').focus();
+    syncAppNav('pop-if-match');
   });
   onClick('btn-notes-stamp', insertScratchStamp);
   onClick('btn-notes-move', moveScratchToActiveDomain);
@@ -120,7 +124,7 @@ function wireGoalManagerEvents() {
   onClick('goal-cards-grid', (ev) => {
     const card = ev.target.closest('[data-goal-id]');
     const nextId = card?.dataset.goalId;
-    if (!nextId || nextId === state.activeGoalContextId) return;
+    if (!nextId || nextId === state.workspace.activeGoalContextId) return;
     activateGoal(nextId, true);
   });
   onClick('btn-manage-goals', () => openGoalManager(false));
@@ -320,7 +324,7 @@ function wireGoalManagerEvents() {
 
 function bindDurationInput(id, min, max, isFocus) {
   const inp = byId(id);
-  const apply = (val) => isFocus ? setDurations(val, state.restMin) : setDurations(state.focusMin, val);
+  const apply = (val) => isFocus ? setDurations(val, state.config.restMin) : setDurations(state.config.focusMin, val);
   inp.addEventListener('input', (ev) => {
     const n = Number(ev.target.value);
     if (Number.isInteger(n) && n >= min && n <= max) apply(n);
@@ -403,11 +407,12 @@ function wireStageAndTimerEvents() {
   });
 
   const intentInp = byId('input-intent');
-  intentInp.addEventListener('input', (ev) => setIntentText(ev.target.value));
+  intentInp.addEventListener('input', (ev) => setIntentText(ev.target.value, false));
+  intentInp.addEventListener('blur', () => flushActiveFocusContext());
   intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
   byId('input-recovery-intent').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
 
-  onClick('btn-posture-pill', () => setPosture(state.posture === 'seated' ? 'standing' : 'seated'));
+  onClick('btn-posture-pill', () => setPosture(state.local.posture === 'seated' ? 'standing' : 'seated'));
 }
 
 function wireGuardrailsAndLogEvents() {
@@ -438,12 +443,12 @@ function wireGuardrailsAndLogEvents() {
     const btn = byId('btn-toggle-groggy');
     const hidden = !card.hidden;
     card.hidden = hidden;
-    byId('groggy-label').textContent = hidden ? `${getVoiceCopy(state.voice).drowsyShow} ▾` : 'Hide ▴';
+    byId('groggy-label').textContent = hidden ? `${getVoiceCopy(state.config.voice).drowsyShow} ▾` : 'Hide ▴';
     btn.classList.toggle('is-open', !hidden);
     btn.setAttribute('aria-expanded', String(!hidden));
   });
 
-  // Today's Session Log: Manual Quick-Log, inline 1-5 rating, 2-tap remove & 1-line Day Review
+  // Today's Session Log: Manual Quick-Log, inline 1-5 rating, 2-tap remove & 1-line Day Headline
   onClick('btn-open-manual-log', () => openManualLogModal());
   onClick('ledger-grid', (ev) => {
     const btn = ev.target.closest('[data-open-plan-date]');
@@ -529,33 +534,35 @@ function wireGuardrailsAndLogEvents() {
     if (Number.isInteger(idx) && idx >= 0) handleSessionDeleteClick(idx, delBtn.dataset.delSessionKey || '');
   });
 
-  const dayRevInp = byId('input-day-review');
-  let reviewDateKey = null;
-  let reviewDirty = false;
+  const dayHeadInp = byId('input-day-headline');
+  let headlineDateKey = null;
+  let headlineDirty = false;
   storage.setStateCommitListener(() => {
-    if (!reviewDirty) return;
-    reviewDirty = false;
-    const val = dayRevInp.value.trim().slice(0, 300);
-    byId('day-review-status').textContent = val ? 'Saved' : '';
+    if (headlineDirty) {
+      headlineDirty = false;
+      const val = dayHeadInp.value.trim().slice(0, 300);
+      byId('day-headline-status').textContent = val ? 'Saved' : '';
+    }
+    syncPlanHeadlineCommitted();
   });
-  const saveDayReview = (immediate) => {
+  const saveDayHeadline = (immediate) => {
     if (storage.getMode() === 'readonly') return;
-    const key = reviewDateKey || getActiveDateKey();
-    const val = dayRevInp.value.trim().slice(0, 300);
-    const prev = state.days[key]?.review || '';
-    if (prev === val && !(immediate && reviewDirty)) return;
-    reviewDirty = !immediate;
-    byId('day-review-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
-    if (!saveDayReviewText(key, val, immediate)) {
-      reviewDirty = false;
-      byId('day-review-status').textContent = prev ? 'Saved' : '';
+    const key = headlineDateKey || getActiveDateKey();
+    const val = dayHeadInp.value.trim().slice(0, 300);
+    const prev = state.days[key]?.headline || '';
+    if (prev === val && !(immediate && headlineDirty)) return;
+    headlineDirty = !immediate;
+    byId('day-headline-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
+    if (!saveDayHeadlineText(key, val, immediate)) {
+      headlineDirty = false;
+      byId('day-headline-status').textContent = prev ? 'Saved' : '';
     }
   };
-  dayRevInp.addEventListener('focus', () => { reviewDateKey = getActiveDateKey(); });
-  dayRevInp.addEventListener('input', () => saveDayReview(false));
-  dayRevInp.addEventListener('blur', () => { saveDayReview(true); reviewDateKey = null; reviewDirty = false; });
-  dayRevInp.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); saveDayReview(true); ev.target.blur(); }
+  dayHeadInp.addEventListener('focus', () => { headlineDateKey = getActiveDateKey(); });
+  dayHeadInp.addEventListener('input', () => saveDayHeadline(false));
+  dayHeadInp.addEventListener('blur', () => { saveDayHeadline(true); headlineDateKey = null; headlineDirty = false; });
+  dayHeadInp.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); saveDayHeadline(true); ev.target.blur(); }
   });
 
 }
@@ -565,8 +572,8 @@ function wireSettingsAndBackupEvents() {
   onClick('btn-open-settings', () => openSettingsModal('prefs'));
   onClick('btn-open-guide', () => openSettingsModal('guide'));
   onClick('btn-close-settings', () => closeModal('settings-modal'));
-  onClick('tab-settings-prefs', () => { settingsUi.tab = 'prefs'; settingsUi.editingRuleId = null; settingsUi.editingRestId = null; settingsUi.seasonFormOpen = false; settingsUi.editingSeasonId = null; renderSettingsModal(); });
-  onClick('tab-settings-guide', () => { settingsUi.tab = 'guide'; settingsUi.editingRuleId = null; settingsUi.editingRestId = null; settingsUi.seasonFormOpen = false; settingsUi.editingSeasonId = null; renderSettingsModal(); });
+  onClick('tab-settings-prefs', () => setSettingsTab('prefs'));
+  onClick('tab-settings-guide', () => setSettingsTab('guide'));
   onClick('btn-voice-calm', () => setAppVoice('calm'));
   onClick('btn-voice-direct', () => setAppVoice('direct'));
   onClick('btn-rail-auto', () => setRailState('auto'));
@@ -682,8 +689,6 @@ function wireSettingsAndBackupEvents() {
   onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
   onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
   onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
-  onClick('btn-settings-import-file', () => triggerBackupImportFile(true));
-  onClick('btn-settings-paste-json', () => openPasteBackupModal(true));
   onClick('btn-cues-add', addCueItemFromSettings);
   byId('settings-cue-add-input').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addCueItemFromSettings(); }
@@ -714,18 +719,19 @@ function wireSettingsAndBackupEvents() {
     else if (ev.key === 'Escape') { ev.stopPropagation(); cancelSettingsRowEdit('editingRuleId', inp.dataset.cueInput, 'settings-cues-list', 'data-cue-edit'); }
   });
 
-  // Recovery modal, CSV & JSON Backup (File + Clipboard)
+  // Recovery modal & Data Vault modal (Local Storage, JSON Backups, Clipboard Restore & CSV)
   onClick('btn-close-recovery', () => closeModal('recovery-modal'));
   onClick('btn-launch-10m', () => launchRecoverySprint(10));
   onClick('btn-launch-15m', () => launchRecoverySprint(15));
-  onClick('btn-export-csv', exportCsv);
+  onClick('btn-open-data', () => openDataModal(false));
+  onClick('btn-close-data', () => closeModal('data-modal'));
+  onClick('btn-export-csv', () => { void exportCsv(); });
   onClick('btn-copy-json', () => { void copyBackupJson(); });
-  onClick('btn-paste-json', () => openPasteBackupModal(false));
-  onClick('btn-close-paste-backup', () => closeModal('paste-backup-modal'));
-  onClick('btn-paste-backup-cancel', () => closeModal('paste-backup-modal'));
-  onClick('btn-paste-backup-apply', () => { applyBackupJsonText(byId('input-paste-backup').value); });
+  onClick('btn-paste-json', () => toggleDataPasteDrawer());
+  onClick('btn-paste-backup-cancel', () => toggleDataPasteDrawer(false));
+  onClick('btn-paste-backup-apply', () => { void applyBackupJsonText(byId('input-paste-backup').value); });
   onClick('btn-export', exportBackup);
-  onClick('btn-import', () => triggerBackupImportFile(false));
+  onClick('btn-import', triggerBackupImportFile);
   byId('input-import-file').addEventListener('change', (ev) => { importBackup(ev.target.files[0]); ev.target.value = ''; });
 
 }
@@ -776,7 +782,7 @@ function wireGlobalLifecycleEvents() {
 
     if (ev.key === 'Escape') {
       if (openModalEl && openModalEl.id === 'notes-drawer' && notesUi.searchOpen) {
-        resetNotesSearch(); renderNotesSearch(); byId('notes-textarea').focus();
+        toggleNotesSearch(false);
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.renamingDomainId) {
         const domId = gm.renamingDomainId;
         gm.renamingDomainId = null;
@@ -795,6 +801,7 @@ function wireGlobalLifecycleEvents() {
       } else if (openModalEl) closeModal(openModalEl.id);
       else if (shellUi.activeView === 'plan' && planUi.eventFormOpen) closeCalendarEventEditor();
       else if (shellUi.activeView === 'plan' && planUi.sketchFormOpen) closePlanSketchEditor();
+      else if (shellUi.activeView === 'plan' && planUi.rhythmOpen) togglePlanRhythmPicker(false);
       else if (shellUi.activeView === 'plan' && planUi.stampMode) { planUi.stampMode = null; renderPlanView(); }
       else if (shellUi.activeView === 'plan' && planUi.toolsOpen) { togglePlanTools(false); }
       else if (shellUi.activeView === 'plan' && planUi.selectedBlockId) { planUi.selectedBlockId = null; renderPlanView(); }
@@ -854,7 +861,7 @@ function wireGlobalLifecycleEvents() {
       stopCalendarGuard();
       releaseWakeLock();
       if (isTimerRunning()) writeLiveTimer();
-      storage.flushEmergencySync();
+      storage.flushPending();
     } else {
       startCalendarGuard();
       checkMidnightRollover();
@@ -867,7 +874,7 @@ function wireGlobalLifecycleEvents() {
   window.addEventListener('pagehide', () => {
     releaseWakeLock();
     if (isTimerRunning()) writeLiveTimer();
-    storage.flushEmergencySync();
+    storage.flushPending();
   });
 }
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va54 — Zero-Dependency Modular Single-File & PWA Builder
+Ekagra Patta va81 — Zero-Dependency Modular Single-File & PWA Builder
 --------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
 lexicographical order into:
-  1. dist/epva54.html  — 100% offline portable single-file HTML bundle
+  1. dist/epva81.html  — 100% offline portable single-file HTML bundle
   2. dist/pwa/        — Firebase-ready Progressive Web App bundle (index.html,
                         manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build dist/epva54.html + dist/pwa/
+  python3 build.py                   # Build dist/epva81.html + dist/pwa/
   python3 build.py --check           # Build + run full CLEER static & PWA QA suite
   python3 build.py --out path.html   # Custom single-file output path
   python3 build.py --no-pwa          # Build only the single-file HTML bundle
@@ -38,7 +38,7 @@ TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
 PWA_SRC_DIR = SRC_DIR / "pwa"
-DEFAULT_OUT = ROOT / "dist" / "epva54.html"
+DEFAULT_OUT = ROOT / "dist" / "epva81.html"
 DEFAULT_PWA_DIR = ROOT / "dist" / "pwa"
 
 STANDALONE_HEAD = (
@@ -60,7 +60,7 @@ VOID_TAGS = frozenset({
     "link", "meta", "param", "source", "track", "wbr",
 })
 ALLOWED_URLS = frozenset({"http://www.w3.org/2000/svg"})
-ALLOWED_LS_KEYS = frozenset({"JOURNAL_KEY", "NOTE_WAL_KEY", "LIVE_KEY", "THEME_HINT_KEY"})
+ALLOWED_LS_KEYS = frozenset({"storageScope.liveKey", "storageScope.devicePrefsKey"})
 
 
 def indent_block(text: str, prefix: str = "  ") -> str:
@@ -407,6 +407,22 @@ REGEX_PREV_TOKENS = frozenset({
 })
 
 
+_JS_SPECIAL_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?(?:\*/|\Z)"
+    r"|'(?:\\[\s\S]|[^'\\\n])*'?"
+    r"|\"(?:\\[\s\S]|[^\"\\\n])*\"?"
+    r"|`"
+    r"|/"
+    r"|[()\[\]{}]"
+)
+_JS_REGEX_BODY_RE = re.compile(
+    r"(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*(?:\]|(?=\n|\Z))|[^/\\\n\[])*"
+)
+_JS_TPL_SPECIAL_RE = re.compile(r"\\[\s\S]|\$\{|`")
+_JS_PREV_TOK_RE = re.compile(r"([A-Za-z_$][A-Za-z0-9_$]*|[0-9][A-Za-z0-9_.]*|\+\+|--|\S)\s*$")
+
+
 def scan_js_full(
     js_code: str,
     want_comments: bool = False,
@@ -421,171 +437,131 @@ def scan_js_full(
     pairs = {"(": ")", "[": "]", "{": "}"}
     closing = {")": "(", "]": "[", "}": "{"}
 
-    def put_code(s: str) -> None:
-        if want_comments:
-            out_c.append(s)
-        if want_literals:
-            out_l.append(s)
+    append_c = out_c.append
+    append_l = out_l.append
+    search_code = _JS_SPECIAL_RE.search
+    match_regex = _JS_REGEX_BODY_RE.match
+    search_tpl = _JS_TPL_SPECIAL_RE.search
 
-    def put_lit(s: str, replace: str = "") -> None:
-        if want_comments:
-            out_c.append(s)
-        if want_literals and replace:
-            out_l.append(replace)
-
-    i = 0
     n = len(js_code)
-    line = 1
+    pos = 0
     state = "code"
     brace_depth = 0
     tpl_brace_depth: list[int] = []
-    prev_token = ""
+    last_lit_pos = -1
+    last_lit_kind = ""
+    comment_ranges: list[tuple[int, int]] = []
 
-    while i < n:
-        ch = js_code[i]
-        nxt = js_code[i + 1] if i + 1 < n else ""
-
-        if state == "line_comment":
-            if ch == "\n":
-                line += 1
-                state = "code"
-                put_code("\n")
-            i += 1
-            continue
-
-        if state == "block_comment":
-            if ch == "*" and nxt == "/":
-                state = "code"
-                put_code(" ")
-                i += 2
-            else:
-                if ch == "\n":
-                    line += 1
-                    put_code("\n")
-                i += 1
-            continue
-
-        if state in ("sq", "dq", "regex", "regex_class", "tpl"):
-            if ch == "\\" and i + 1 < n:
-                if nxt == "\n":
-                    line += 1
-                put_lit(ch + nxt, "\n" if nxt == "\n" else "")
-                i += 2
+    def prev_token_before(slash_pos: int) -> str:
+        cur = slash_pos
+        c_idx = len(comment_ranges) - 1
+        while cur > 0:
+            while cur > 0 and js_code[cur - 1].isspace():
+                cur -= 1
+            if cur == 0:
+                return ""
+            while c_idx >= 0 and comment_ranges[c_idx][1] > cur:
+                c_idx -= 1
+            if c_idx >= 0 and comment_ranges[c_idx][1] == cur:
+                cur = comment_ranges[c_idx][0]
+                c_idx -= 1
                 continue
-            if ch == "\n":
-                if check_delims and state in ("sq", "dq", "regex", "regex_class"):
-                    errors.append(f"Unterminated JS {state} literal before newline at line {line}")
-                    state = "code"
-                line += 1
-                put_lit("\n", "\n" if state in ("sq", "dq", "tpl") else "")
-                i += 1
-                continue
-            if state in ("sq", "dq"):
-                if (state == "sq" and ch == "'") or (state == "dq" and ch == '"'):
-                    put_lit(ch, " ")
-                    state = "code"
-                    prev_token = "str"
-                else:
-                    put_lit(ch)
-            elif state == "regex":
-                if ch == "[":
-                    put_lit(ch)
-                    state = "regex_class"
-                elif ch == "/":
-                    put_lit(ch, " ")
-                    state = "code"
-                    prev_token = "regex"
-                else:
-                    put_lit(ch)
-            elif state == "regex_class":
-                put_lit(ch)
-                if ch == "]":
-                    state = "regex"
-            else:  # state == "tpl"
-                if ch == "`":
-                    put_lit(ch, " ")
-                    state = "code"
-                    prev_token = "tpl"
-                elif ch == "$" and nxt == "{":
-                    put_lit("${", " ")
-                    tpl_brace_depth.append(brace_depth)
-                    brace_depth += 1
-                    if check_delims:
-                        stack.append(("{", line))
-                    state = "code"
-                    prev_token = "{"
-                    i += 2
-                    continue
-                else:
-                    put_lit(ch)
-            i += 1
+            if cur == last_lit_pos:
+                return last_lit_kind
+            pm = _JS_PREV_TOK_RE.search(js_code, max(0, cur - 64), cur)
+            if not pm:
+                return ""
+            t = pm.group(1)
+            return "num" if t[0].isdigit() else t
+        return ""
+
+    while pos < n:
+        if state == "tpl":
+            m = search_tpl(js_code, pos)
+            if m is None:
+                chunk = js_code[pos:n]
+                if want_comments:
+                    append_c(chunk)
+                if want_literals:
+                    nl_cnt = chunk.count("\n")
+                    if nl_cnt:
+                        append_l("\n" * nl_cnt)
+                pos = n
+                break
+            ms = m.start()
+            me = m.end()
+            if ms > pos:
+                chunk = js_code[pos:ms]
+                if want_comments:
+                    append_c(chunk)
+                if want_literals:
+                    nl_cnt = chunk.count("\n")
+                    if nl_cnt:
+                        append_l("\n" * nl_cnt)
+            tok = m.group()
+            pos = me
+            if tok[0] == "\\":
+                if want_comments:
+                    append_c(tok)
+                if want_literals and tok == "\\\n":
+                    append_l("\n")
+            elif tok == "`":
+                if want_comments:
+                    append_c("`")
+                if want_literals:
+                    append_l(" ")
+                state = "code"
+                last_lit_pos = pos
+                last_lit_kind = "tpl"
+            else:  # "${"
+                if want_comments:
+                    append_c("${")
+                if want_literals:
+                    append_l(" ")
+                tpl_brace_depth.append(brace_depth)
+                brace_depth += 1
+                if check_delims:
+                    stack.append(("{", ms))
+                state = "code"
             continue
 
-        # state == "code"
-        if ch == "\n":
-            line += 1
-            put_code("\n")
-            i += 1
-            continue
-        if ch == "/" and nxt == "/":
-            state = "line_comment"
-            put_code(" ")
-            i += 2
-            continue
-        if ch == "/" and nxt == "*":
-            state = "block_comment"
-            i += 2
-            continue
-        if ch in ("'", '"', "`"):
-            state = {"'": "sq", '"': "dq", "`": "tpl"}[ch]
-            put_lit(ch, " ")
-            i += 1
-            continue
-        if ch == "/" and (prev_token in REGEX_PREV_TOKENS or prev_token in REGEX_KEYWORDS):
-            state = "regex"
-            put_lit(ch, " ")
-            i += 1
-            continue
+        m = search_code(js_code, pos)
+        if m is None:
+            chunk = js_code[pos:n]
+            if want_comments:
+                append_c(chunk)
+            if want_literals:
+                append_l(chunk)
+            pos = n
+            break
 
-        if ch.isalpha() or ch in ("_", "$"):
-            j = i + 1
-            while j < n and (js_code[j].isalnum() or js_code[j] in ("_", "$")):
-                j += 1
-            word = js_code[i:j]
-            put_code(word)
-            prev_token = word
-            i = j
-            continue
+        ms = m.start()
+        me = m.end()
+        if ms > pos:
+            chunk = js_code[pos:ms]
+            if want_comments:
+                append_c(chunk)
+            if want_literals:
+                append_l(chunk)
 
-        if ch.isdigit():
-            j = i + 1
-            while j < n and (js_code[j].isalnum() or js_code[j] == "."):
-                j += 1
-            put_code(js_code[i:j])
-            prev_token = "num"
-            i = j
-            continue
-
-        if (ch == "+" and nxt == "+") or (ch == "-" and nxt == "-"):
-            put_code(ch + nxt)
-            prev_token = ch + nxt
-            i += 2
-            continue
+        tok = m.group()
+        ch = tok[0]
+        pos = me
 
         if ch in pairs:
             if ch == "{":
                 brace_depth += 1
             if check_delims:
-                stack.append((ch, line))
-            put_code(ch)
-            prev_token = ch
-            i += 1
-            continue
-
-        if ch in closing:
+                stack.append((ch, ms))
+            if want_comments:
+                append_c(ch)
+            if want_literals:
+                append_l(ch)
+        elif ch in closing:
             if check_delims:
                 if not stack or stack[-1][0] != closing[ch]:
-                    errors.append(f"Unmatched {ch!r} at JS line {line}")
+                    line_no = js_code.count("\n", 0, ms) + 1
+                    errors.append(f"Unmatched {ch!r} at JS line {line_no}")
                 else:
                     stack.pop()
             if ch == "}":
@@ -594,22 +570,104 @@ def scan_js_full(
                 if tpl_brace_depth and brace_depth == tpl_brace_depth[-1]:
                     tpl_brace_depth.pop()
                     state = "tpl"
-                    put_lit(ch, " ")
-                    i += 1
+                    if want_comments:
+                        append_c("}")
+                    if want_literals:
+                        append_l(" ")
                     continue
-            put_code(ch)
-            prev_token = ch
-            i += 1
-            continue
-
-        put_code(ch)
-        if not ch.isspace():
-            prev_token = ch
-        i += 1
+            if want_comments:
+                append_c(ch)
+            if want_literals:
+                append_l(ch)
+        elif ch == "`":
+            state = "tpl"
+            if want_comments:
+                append_c("`")
+            if want_literals:
+                append_l(" ")
+        elif ch == "'" or ch == '"':
+            nl_cnt = tok.count("\n")
+            if len(tok) >= 2 and tok[-1] == ch:
+                bs = 0
+                k = len(tok) - 2
+                while k >= 1 and tok[k] == "\\":
+                    bs += 1
+                    k -= 1
+                terminated = (bs % 2 == 0)
+            else:
+                terminated = False
+            if terminated:
+                if want_comments:
+                    append_c(tok)
+                if want_literals:
+                    append_l(" " + ("\n" * nl_cnt) + " ")
+                last_lit_pos = pos
+                last_lit_kind = "str"
+            else:
+                if want_comments:
+                    append_c(tok)
+                if want_literals:
+                    append_l(" " + ("\n" * nl_cnt))
+                if check_delims:
+                    s_name = "sq" if ch == "'" else "dq"
+                    if pos < n and js_code[pos] == "\n":
+                        line_no = js_code.count("\n", 0, pos) + 1
+                        errors.append(f"Unterminated JS {s_name} literal before newline at line {line_no}")
+                    else:
+                        state = s_name
+        elif tok.startswith("//"):
+            comment_ranges.append((ms, me))
+            if want_comments:
+                append_c(" ")
+            if want_literals:
+                append_l(" ")
+        elif tok.startswith("/*"):
+            comment_ranges.append((ms, me))
+            nl_cnt = tok.count("\n")
+            closed = len(tok) >= 4 and tok.endswith("*/")
+            if not closed:
+                state = "block_comment"
+            rep = ("\n" * nl_cnt) + (" " if closed else "")
+            if rep:
+                if want_comments:
+                    append_c(rep)
+                if want_literals:
+                    append_l(rep)
+        else:  # single "/"
+            pt = prev_token_before(ms)
+            if pt in REGEX_PREV_TOKENS or pt in REGEX_KEYWORDS:
+                rm = match_regex(js_code, pos)
+                body_end = rm.end()
+                if body_end < n and js_code[body_end] == "/":
+                    if want_comments:
+                        append_c(js_code[ms : body_end + 1])
+                    if want_literals:
+                        append_l("  ")
+                    pos = body_end + 1
+                    last_lit_pos = pos
+                    last_lit_kind = "regex"
+                else:
+                    if want_comments:
+                        append_c(js_code[ms:body_end])
+                    if want_literals:
+                        append_l(" ")
+                    pos = body_end
+                    if check_delims:
+                        if pos < n and js_code[pos] == "\n":
+                            line_no = js_code.count("\n", 0, pos) + 1
+                            errors.append(f"Unterminated JS regex literal before newline at line {line_no}")
+                        else:
+                            state = "regex"
+            else:
+                if want_comments:
+                    append_c("/")
+                if want_literals:
+                    append_l("/")
 
     if check_delims:
         if stack:
-            errors.append(f"Unclosed delimiters in JS: {stack[:5]}")
+            err_stack = [(c, js_code.count("\n", 0, p) + 1) for c, p in stack[:5]]
+            errors.append(f"Unclosed delimiters in JS: {err_stack}")
         if state not in ("code", "line_comment"):
             errors.append(f"Unterminated JS lexer state at EOF: {state}")
 
@@ -846,9 +904,9 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if not sv_m:
         errors.append("Missing SCHEMA_VERSION constant")
     else:
-        expected_theme_key = f"ekagrapatta.v{sv_m.group(1)}.theme"
-        if expected_theme_key not in (script_blocks[0] if script_blocks else ""):
-            errors.append(f"Pre-paint theme script missing expected key {expected_theme_key}")
+        expected_device_key = f"ekagrapatta.v{sv_m.group(1)}.device"
+        if expected_device_key not in (script_blocks[0] if script_blocks else ""):
+            errors.append(f"Pre-paint device prefs script missing expected key {expected_device_key}")
 
     # Active JS functions & top-level arrow helpers check (comments stripped; O(N) identifier frequency table)
     fn_names = re.findall(r"^\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)\s*\(", app_js_clean, re.M)
@@ -873,8 +931,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va54 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva54.html)")
+    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va81 from modular sources.")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva81.html)")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--no-pwa", action="store_true", help="Skip building the dist/pwa/ Firebase PWA bundle")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static & PWA QA verification after build")

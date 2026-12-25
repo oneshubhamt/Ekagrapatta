@@ -92,12 +92,14 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       EP.gm.selectedGoalId = g0.id;
       assert.equal(EP.pauseSelectedGoal(resumeIso, 'Short breather'), true);
       assert.equal(g0.status, 'paused');
-      assert.notEqual(EP.getState().activeGoalContextId, g0.id);
+      assert.notEqual(EP.getState().workspace.activeGoalContextId, g0.id);
 
       // Complete g0 freezes pattaSnapshot computed directly from days (45+10=55m, 1 full block, 1 active day)
       assert.equal(EP.completeSelectedGoal('Solid cycle complete.'), true);
       assert.equal(g0.status, 'completed');
       assert.ok(g0.pattaSnapshot);
+      assert.equal('closedAt' in g0.pattaSnapshot, false);
+      assert.ok(g0.closedAt > 0);
       assert.equal(g0.pattaSnapshot.totalMinutes, 55);
       assert.equal(g0.pattaSnapshot.totalBlocks, 1);
       assert.equal(g0.pattaSnapshot.activeDays, 1);
@@ -119,7 +121,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
 
       // Unreferenced retired goal g2 CAN be 2-tap hard-deleted & clears dangling calendar[].goalId links
       EP.getState().calendar.evt_g2_link = {
-        id: 'evt_g2_link', title: 'Linked Exam', kind: 'milestone', allDay: true,
+        id: 'evt_g2_link', title: 'Linked Exam', kind: 'milestone', timeMode: 'allDay',
         startDate: todayKey, endDate: todayKey, startMin: null, endMin: null,
         recurrence: null, goalId: g2.id, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
       };
@@ -250,10 +252,10 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
 
     // Context-safe eviction: when focused on t2, promoting t1 evicts t3 rather than t2
     assert.equal(EP.activateGoal(t2.id, false), true);
-    assert.equal(EP.getState().activeGoalContextId, t2.id);
+    assert.equal(EP.getState().workspace.activeGoalContextId, t2.id);
     assert.equal(EP.toggleCompanionTrack(t1.id), true);
     assert.equal(t2.status, 'active');
-    assert.equal(EP.getState().activeGoalContextId, t2.id);
+    assert.equal(EP.getState().workspace.activeGoalContextId, t2.id);
     assert.equal(t3.status, 'paused');
 
     // Hairline accent change persists on selected Goal/Track & propagates to Focus Stage dots
@@ -338,6 +340,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.closeTrackCycle(cy.id, 'Steady reading rhythm.'), true);
       assert.equal(cy.status, 'closed');
       assert.ok(cy.pattaSnapshot);
+      assert.equal('closedAt' in cy.pattaSnapshot, false);
+      assert.ok(cy.closedAt > 0);
       assert.equal(cy.pattaSnapshot.totalMinutes, 30);
       assert.equal(cy.pattaSnapshot.reflection, 'Steady reading rhythm.');
       assert.equal(EP.openTrackCycleEditor(cy.id), false); // closed snapshot locked

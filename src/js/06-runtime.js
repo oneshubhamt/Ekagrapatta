@@ -58,7 +58,8 @@ const focusUi = {
   daylineDraftStartMin: null,
   daylineDraftMin: null,
   daylineDraftKind: 'anchored',
-  daylineDraftBucket: 'anytime'
+  daylineDraftBucket: 'anytime',
+  daylineLegendOpen: false
 };
 
 // Ephemeral UI state for Long-Term Insights Workspace
@@ -74,7 +75,10 @@ const insightsUi = {
 
 // Ephemeral UI state for Plan (Native Calendar) Workspace
 const planUi = {
-  mode: 'month',
+  mode: 'month',         // 'month' | 'week'
+  dayTab: 'agenda',      // 'agenda' | 'hours'
+  rhythmOpen: false,
+  horizonOpen: true,
   horizonMonths: 6,
   stampMode: null,
   toolsOpen: false,
@@ -82,7 +86,10 @@ const planUi = {
   selectedDateKey: null,
   selectedBlockId: null,
   eventFormOpen: false,
+  evtMoreOpen: false,
   editingEventId: null,
+  evtDraftGoalId: null,
+  evtDraftTimeMode: 'interval',
   evtRecWeekdays: [],
   sketchFormOpen: false,
   editingBlockId: null,
@@ -121,6 +128,11 @@ function getSeasonDraftProfile(unitOverride = null) {
   }, unit, true);
 }
 
+// Ephemeral UI state for Data & Backups modal
+const dataUi = {
+  pasteOpen: false
+};
+
 // Ephemeral UI state for Manual Quick-Log modal
 const mlUi = {
   dateKey: null,
@@ -131,7 +143,7 @@ const mlUi = {
   rating: null
 };
 
-// Decoupled block lifecycle hook seam ('block:inscribed' | 'block:rated')
+// Decoupled block & workspace lifecycle hook seam ('block:inscribed' | 'block:rated' | 'block:deleted' | 'workspace:replaced')
 const blockLifecycleListeners = new Set();
 function onBlockEvent(fn) {
   if (typeof fn !== 'function') return () => {};
@@ -173,8 +185,12 @@ function resetEphemeralUiForMidnight() {
   planUi.cursorDateKey = null;
   planUi.selectedDateKey = null;
   planUi.selectedBlockId = null;
+  planUi.rhythmOpen = false;
   planUi.eventFormOpen = false;
+  planUi.evtMoreOpen = false;
   planUi.editingEventId = null;
+  planUi.evtDraftGoalId = null;
+  planUi.evtDraftTimeMode = 'interval';
   planUi.sketchFormOpen = false;
   planUi.editingBlockId = null;
   planUi.sketchDraftStartMin = null;
@@ -196,7 +212,12 @@ function resetEphemeralUiForBackup() {
   focusUi.restListOpen = false;
   focusUi.igniteFloorIdx = null;
   focusUi.daylineMode = 'stream';
+  focusUi.daylineLegendOpen = false;
+  dataUi.pasteOpen = false;
   planUi.mode = 'month';
+  planUi.dayTab = 'agenda';
+  planUi.rhythmOpen = false;
+  planUi.horizonOpen = true;
   planUi.horizonMonths = 6;
   planUi.stampMode = null;
   planUi.toolsOpen = false;
@@ -229,7 +250,7 @@ function showToast(msg) {
 }
 
 function checkMidnightRollover() {
-  const nowKey = getLogicalDateKey(new Date(), state?.dayCutoffMin);
+  const nowKey = getLogicalDateKey(new Date(), state?.config?.dayCutoffMin);
   if (nowKey !== activeDateKey) {
     activeDateKey = nowKey;
     resetEphemeralUiForMidnight();

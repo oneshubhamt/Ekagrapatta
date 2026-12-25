@@ -2,7 +2,7 @@
  * 5B. NOTES & DAILY DIARY DRAWER + ON-DEMAND SEARCH RENDERER
  * ========================================================================= */
 function getNotesDiaryDateKey() {
-  return parseIsoDate(notesUi.diaryDateKey) ? notesUi.diaryDateKey : activeDateKey;
+  return isValidIsoDate(notesUi.diaryDateKey) ? notesUi.diaryDateKey : activeDateKey;
 }
 
 function getEffectiveNoteTarget() {
@@ -37,7 +37,16 @@ function getEffectiveNoteTarget() {
   };
 }
 
+let notesSearchSeq = 0;
+
+let notesSearchDebounceId = null;
+
 function resetNotesSearch() {
+  if (notesSearchDebounceId) {
+    clearTimeout(notesSearchDebounceId);
+    notesSearchDebounceId = null;
+  }
+  notesSearchSeq += 1;
   notesUi.searchOpen = false;
   notesUi.searchQuery = '';
   byId('notes-search-input').value = '';
@@ -47,11 +56,12 @@ function renderNotesStatus() {
   const drawer = byId('notes-drawer');
   if (drawer.hidden) return;
   const target = getEffectiveNoteTarget();
-  const rec = state.notes[target.key];
+  const rec = noteRepo.getCached(target.key);
   const len = rec ? rec.body.length : 0;
   const statusEl = byId('notes-meta-status');
 
   const readOnly = storage.getMode() === 'readonly';
+  const noteLoading = storage.getMode() === 'idb' && !noteRepo.isLoaded(target.key);
   const nearCap = len >= Math.floor(NOTE_MAX_CHARS * 0.9);
   const savedAt = rec ? formatTimeFromTs(rec.updatedAt) : '';
   const savedTip = savedAt ? `Saved ${savedAt}` : 'Saved';
@@ -63,13 +73,18 @@ function renderNotesStatus() {
     statusEl.textContent = 'Read-only';
     statusEl.title = 'Storage is read-only — notes cannot be edited in an older app version.';
     statusEl.setAttribute('aria-label', 'Read-only');
-  } else if (storage.isNoteWriteFailed()) {
+  } else if (noteLoading) {
+    statusEl.hidden = false;
+    statusEl.textContent = '…';
+    statusEl.title = 'Loading note…';
+    statusEl.setAttribute('aria-label', 'Loading note…');
+  } else if (noteRepo.isWriteFailed()) {
     statusEl.hidden = false;
     statusEl.classList.add('is-warn');
-    statusEl.textContent = 'Export';
-    statusEl.title = 'Notes journal full — export Markdown or JSON backup.';
-    statusEl.setAttribute('aria-label', 'Notes journal full — export backup');
-  } else if (storage.isNotePending(target.key)) {
+    statusEl.textContent = 'Retry';
+    statusEl.title = 'Note save failed — retry or export Markdown/JSON backup.';
+    statusEl.setAttribute('aria-label', 'Note save failed — export backup');
+  } else if (noteRepo.isPending(target.key)) {
     statusEl.hidden = false;
     const tip = len > 0 ? 'Saving…' : 'Clearing…';
     statusEl.textContent = '…';
@@ -96,45 +111,24 @@ function renderNotesStatus() {
   }
 
   const hasText = Boolean(rec && rec.body.trim().length > 0);
-  let nonEmptyCount = 0;
-  for (const n of Object.values(state.notes)) {
-    if (n && n.body.trim().length > 0) {
-      nonEmptyCount += 1;
-      if (nonEmptyCount >= 2) break;
-    }
-  }
+  const knownCount = noteRepo.listKeys().length;
   byId('btn-notes-stamp').hidden = notesUi.tab === 'domain';
-  byId('btn-notes-stamp').disabled = readOnly;
+  byId('btn-notes-stamp').disabled = readOnly || noteLoading;
   byId('btn-notes-move').hidden = notesUi.tab !== 'scratch';
-  byId('btn-notes-move').disabled = readOnly || !hasText;
-  byId('btn-notes-export-md').disabled = !hasText;
-  byId('btn-notes-export-all-md').hidden = nonEmptyCount < 2;
+  byId('btn-notes-move').disabled = readOnly || noteLoading || !hasText;
+  byId('btn-notes-export-md').disabled = noteLoading || !hasText;
+  byId('btn-notes-export-all-md').hidden = knownCount < 2;
 }
 
-function renderNotesSearch() {
-  const wrap = byId('notes-search-wrap');
-  const btn = byId('btn-notes-search');
+function renderNotesSearchHits(rawHits, rawQuery) {
   const resultsEl = byId('notes-search-results');
-  wrap.hidden = !notesUi.searchOpen;
-  btn.setAttribute('aria-expanded', String(notesUi.searchOpen));
-  btn.classList.toggle('is-on', notesUi.searchOpen);
-  if (!notesUi.searchOpen) {
-    resultsEl.hidden = true;
+  resultsEl.hidden = false;
+  if (!rawHits || rawHits.length === 0) {
+    resultsEl.replaceChildren(el('div', { className: 'txt-xs muted' }, `No matches for "${rawQuery}".`));
     return;
   }
-
-  const q = notesUi.searchQuery.trim().toLowerCase();
-  if (!q) {
-    resultsEl.hidden = true;
-    resultsEl.replaceChildren();
-    return;
-  }
-
-  const hits = [];
-  for (const [key, rec] of Object.entries(state.notes)) {
-    if (!rec || !rec.body) continue;
-    const idx = rec.body.toLowerCase().indexOf(q);
-    if (idx === -1) continue;
+  resultsEl.replaceChildren(...rawHits.slice(0, 12).map((h) => {
+    const key = h.key;
     let title = 'Scratchpad';
     let domainId = '';
     let diaryDate = '';
@@ -149,28 +143,63 @@ function renderNotesSearch() {
       diaryDate = key.slice(6);
       title = `Diary · ${formatDateNice(diaryDate, true)}`;
     }
-    const start = Math.max(0, idx - 24);
-    const rawSnip = rec.body.slice(start, start + 96).replace(/\s+/g, ' ').trim();
-    const snip = `${start > 0 ? '…' : ''}${rawSnip}${start + 96 < rec.body.length ? '…' : ''}`;
-    hits.push({ key, domainId, diaryDate, title, snip, updatedAt: Number(rec.updatedAt) || 0 });
-  }
-  hits.sort((a, b) => b.updatedAt - a.updatedAt);
-
-  resultsEl.hidden = false;
-  if (hits.length === 0) {
-    resultsEl.replaceChildren(el('div', { className: 'txt-xs muted' }, `No matches for "${notesUi.searchQuery.trim()}".`));
-    return;
-  }
-  resultsEl.replaceChildren(...hits.slice(0, 12).map((h) =>
-    el('button', {
+    return el('button', {
       type: 'button',
       className: 'notes-hit-btn col',
-      dataset: { noteHitKey: h.key, noteHitDomain: h.domainId, noteHitDate: h.diaryDate }
+      dataset: { noteHitKey: key, noteHitDomain: domainId, noteHitDate: diaryDate }
     },
-      el('span', { className: 'notes-hit-title' }, h.title),
+      el('span', { className: 'notes-hit-title' }, title),
       el('span', { className: 'notes-hit-snip' }, h.snip)
-    )
-  ));
+    );
+  }));
+}
+
+function renderNotesSearch(immediate = true) {
+  const wrap = byId('notes-search-wrap');
+  const btn = byId('btn-notes-search');
+  const resultsEl = byId('notes-search-results');
+  wrap.hidden = !notesUi.searchOpen;
+  btn.setAttribute('aria-expanded', String(notesUi.searchOpen));
+  btn.classList.toggle('is-on', notesUi.searchOpen);
+  if (notesSearchDebounceId) {
+    clearTimeout(notesSearchDebounceId);
+    notesSearchDebounceId = null;
+  }
+  if (!notesUi.searchOpen) {
+    notesSearchSeq += 1;
+    resultsEl.hidden = true;
+    return;
+  }
+
+  const rawQuery = notesUi.searchQuery.trim();
+  const q = rawQuery.toLowerCase();
+  if (!q) {
+    notesSearchSeq += 1;
+    resultsEl.hidden = true;
+    resultsEl.replaceChildren();
+    return;
+  }
+
+  const seq = ++notesSearchSeq;
+  const isFresh = () => seq === notesSearchSeq && notesUi.searchOpen && notesUi.searchQuery.trim().toLowerCase() === q;
+  if (storage.getMode() === 'idb') {
+    resultsEl.hidden = false;
+    resultsEl.replaceChildren(el('div', { className: 'txt-xs muted' }, 'Searching notes…'));
+  }
+  const runSearch = () => {
+    notesSearchDebounceId = null;
+    if (!isFresh()) return;
+    void noteRepo.search(q, 12, isFresh).then((hits) => {
+      if (!isFresh()) return;
+      renderNotesSearchHits(hits, rawQuery);
+    }).catch(() => {
+      if (seq !== notesSearchSeq || !notesUi.searchOpen) return;
+      resultsEl.hidden = false;
+      resultsEl.replaceChildren(el('div', { className: 'txt-xs muted' }, 'Unable to search notes right now.'));
+    });
+  };
+  if (immediate || storage.getMode() !== 'idb') runSearch();
+  else notesSearchDebounceId = setTimeout(runSearch, 150);
 }
 
 function renderNotesDrawer(syncTextarea = true) {
@@ -199,8 +228,8 @@ function renderNotesDrawer(syncTextarea = true) {
   if (isDiary) {
     byId('notes-diary-date').value = target.dateKey;
     byId('btn-notes-diary-today').hidden = target.dateKey === activeDateKey;
-    for (const [k, rec] of Object.entries(state.notes)) {
-      if (k.startsWith('diary:') && rec && rec.body && rec.body.trim()) diaryCount += 1;
+    for (const k of noteRepo.listKeys()) {
+      if (k.startsWith('diary:')) diaryCount += 1;
     }
   }
   const diaryCountBit = diaryCount > 0 ? ` · ${diaryCount} ${diaryCount === 1 ? 'entry' : 'entries'}` : '';
@@ -216,8 +245,8 @@ function renderNotesDrawer(syncTextarea = true) {
     const orderedGoals = orderedGoalsList();
     const groups = [];
     for (const g of orderedGoals) {
-      const domOpts = g.domains.filter((d) => !d.archived || d.id === target.domain.id || state.notes[domainNoteKey(d.id)]).map((d) => {
-        const hasNote = Boolean(state.notes[domainNoteKey(d.id)]?.body?.trim());
+      const domOpts = g.domains.filter((d) => !d.archived || d.id === target.domain.id || noteRepo.hasKey(domainNoteKey(d.id))).map((d) => {
+        const hasNote = noteRepo.hasKey(domainNoteKey(d.id));
         const label = `${d.name}${d.archived ? ' [Archived]' : ''}${hasNote ? ' •' : ''}`;
         return el('option', { value: d.id }, label);
       });
@@ -230,16 +259,22 @@ function renderNotesDrawer(syncTextarea = true) {
   }
 
   const ta = byId('notes-textarea');
+  const noteLoading = storage.getMode() === 'idb' && !noteRepo.isLoaded(target.key);
   ta.maxLength = NOTE_MAX_CHARS;
-  ta.readOnly = storage.getMode() === 'readonly';
-  ta.placeholder = isScratch
-    ? getVoiceCopy(state.voice).scratchPlaceholder
-    : (isDiary
-        ? getVoiceCopy(state.voice).diaryPlaceholder(formatDateNice(target.dateKey, true))
-        : getVoiceCopy(state.voice).domainNotePlaceholder(target.domain.name));
+  ta.readOnly = storage.getMode() === 'readonly' || noteLoading;
+  ta.placeholder = noteLoading
+    ? 'Loading note…'
+    : (isScratch
+        ? getVoiceCopy(state.config.voice).scratchPlaceholder
+        : (isDiary
+            ? getVoiceCopy(state.config.voice).diaryPlaceholder(formatDateNice(target.dateKey, true))
+            : getVoiceCopy(state.config.voice).domainNotePlaceholder(target.domain.name)));
   if (syncTextarea) {
-    const nextBody = state.notes[target.key]?.body || '';
+    const nextBody = noteLoading ? '' : (noteRepo.getCached(target.key)?.body || '');
     if (ta.value !== nextBody) ta.value = nextBody;
+  }
+  if (noteLoading) {
+    void noteRepo.load(target.key);
   }
 
   const shortDom = activeDom.name.length > 16 ? `${activeDom.name.slice(0, 15)}…` : activeDom.name;

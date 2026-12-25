@@ -3,29 +3,6 @@
  * ========================================================================= */
 const ICS_WEEKDAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
-function isLeapYear(year) {
-  return (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
-}
-
-function daysInCivilMonth(year, month1To12) {
-  const m = clampInt(month1To12, 1, 12, 1);
-  if (m === 2) return isLeapYear(year) ? 29 : 28;
-  return (m === 4 || m === 6 || m === 9 || m === 11) ? 30 : 31;
-}
-
-function parseIsoParts(iso) {
-  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
-  const y = Number(iso.slice(0, 4));
-  const m = Number(iso.slice(5, 7));
-  const d = Number(iso.slice(8, 10));
-  if (m < 1 || m > 12 || d < 1 || d > daysInCivilMonth(y, m)) return null;
-  return { year: y, month: m, day: d };
-}
-
-function formatIsoParts(year, month, day) {
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
 function addCivilMonthsClamped(iso, deltaMonths) {
   const p = parseIsoParts(iso);
   if (!p) return '';
@@ -34,18 +11,6 @@ function addCivilMonthsClamped(iso, deltaMonths) {
   const nextM = ((total % 12) + 12) % 12 + 1;
   const clampedD = Math.min(p.day, daysInCivilMonth(nextY, nextM));
   return formatIsoParts(nextY, nextM, clampedD);
-}
-
-function getCivilWeekday(iso) {
-  const p = parseIsoParts(iso);
-  if (!p) return 0;
-  return new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
-}
-
-function civilDayNumber(iso) {
-  const p = parseIsoParts(iso);
-  if (!p) return null;
-  return Math.floor(Date.UTC(p.year, p.month - 1, p.day) / 86400000);
 }
 
 function expandCalendarEventInRange(evt, startIso, endIso) {
@@ -131,6 +96,20 @@ function expandCalendarEventInRange(evt, startIso, endIso) {
     return out;
   }
 
+  if (freq === 'yearly') {
+    const bp = parseIsoParts(evt.startDate);
+    const ep = parseIsoParts(emitStart);
+    const yearsDiff = Math.max(0, ep.year - bp.year);
+    let yStep = Math.floor(yearsDiff / interval) * interval;
+    if (yStep > 0) yStep = Math.max(0, yStep - interval);
+    for (let y = yStep, guard = 0; guard < 200; y += interval, guard += 1) {
+      const cand = addCivilMonthsClamped(evt.startDate, y * 12);
+      if (!cand || cand > hardEnd) break;
+      pushIfValid(cand);
+    }
+    return out;
+  }
+
   return out;
 }
 
@@ -143,7 +122,7 @@ function expandCalendarRange(calendarMap, startIso, endIso) {
   }
   occurrences.sort((a, b) => (
     a.startDate.localeCompare(b.startDate)
-    || ((a.allDay ? -1 : (a.startMin ?? 0)) - (b.allDay ? -1 : (b.startMin ?? 0)))
+    || ((a.timeMode === 'allDay' ? -1 : (a.startMin ?? 0)) - (b.timeMode === 'allDay' ? -1 : (b.startMin ?? 0)))
     || String(a.id).localeCompare(String(b.id))
   ));
   return occurrences;
@@ -362,19 +341,24 @@ function parseIcsDateVal(rawValue, params = {}) {
 function parseIcsDurationMin(raw) {
   const m = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i.exec(String(raw || '').trim());
   if (!m) return null;
-  const total = (Number(m[1] || 0) * 7 * 1440) + (Number(m[2] || 0) * 1440) + (Number(m[3] || 0) * 60) + Number(m[4] || 0);
-  return total > 0 ? total : null;
+  if (!(m[1] || m[2] || m[3] || m[4] || m[5])) return null;
+  const mins = (Number(m[1] || 0) * 7 * 1440) + (Number(m[2] || 0) * 1440) + (Number(m[3] || 0) * 60) + Number(m[4] || 0);
+  const secs = Number(m[5] || 0);
+  return mins + (secs > 0 ? Math.ceil(secs / 60) : 0);
 }
 
 function deriveUntilFromCount(startDate, rule, count) {
   const n = clampInt(count, 1, 500, 0);
   if (!n || !parseIsoParts(startDate) || !rule) return '';
-  const probeDays = rule.freq === 'monthly'
-    ? n * rule.interval * 32 + 32
-    : (rule.freq === 'weekly' ? n * rule.interval * 7 + 14 : n * rule.interval + 7);
-  const probeEnd = dateKeyOffset(startDate, Math.min(3650, probeDays));
+  const probeDays = rule.freq === 'yearly'
+    ? n * rule.interval * 366 + 32
+    : (rule.freq === 'monthly'
+      ? n * rule.interval * 32 + 32
+      : (rule.freq === 'weekly' ? n * rule.interval * 7 + 14 : n * rule.interval + 7));
+  const maxProbeDays = rule.freq === 'yearly' ? 36500 : 3650;
+  const probeEnd = dateKeyOffset(startDate, Math.min(maxProbeDays, probeDays));
   const probeEvt = {
-    id: 'probe', title: 'probe', kind: 'external', allDay: true,
+    id: 'probe', title: 'probe', kind: 'external', timeMode: 'allDay',
     startDate, endDate: startDate, startMin: null, endMin: null,
     recurrence: { ...rule, until: '', exDates: [] }
   };
@@ -388,7 +372,7 @@ function parseIcsRRule(rawValue, startDate = '') {
     const eq = seg.indexOf('=');
     if (eq > 0) parts[seg.slice(0, eq).trim().toUpperCase()] = seg.slice(eq + 1).trim().toUpperCase();
   }
-  const freqMap = { DAILY: 'daily', WEEKLY: 'weekly', MONTHLY: 'monthly' };
+  const freqMap = { DAILY: 'daily', WEEKLY: 'weekly', MONTHLY: 'monthly', YEARLY: 'yearly' };
   const freq = freqMap[parts.FREQ];
   if (!freq) return null;
   const interval = clampInt(parts.INTERVAL, 1, 12, 1);
@@ -428,6 +412,7 @@ function parseIcsVEventProps(props, sourceTag, uidOverride = null, detached = fa
   const dtEndProp = getOne('DTEND');
   const durProp = getOne('DURATION');
   let endDate = start.date;
+  let timeMode = start.allDay ? 'allDay' : 'interval';
   let startMin = start.allDay ? null : start.min;
   let endMin = null;
 
@@ -442,36 +427,47 @@ function parseIcsVEventProps(props, sourceTag, uidOverride = null, detached = fa
       const durMin = parseIcsDurationMin(durProp.value);
       if (durMin && durMin >= 1440) endDate = dateKeyOffset(start.date, Math.max(0, Math.floor(durMin / 1440) - 1));
     }
+  } else if (dtEndProp) {
+    const parsedEnd = parseIcsDateVal(dtEndProp.value, dtEndProp.params);
+    if (parsedEnd && !parsedEnd.allDay) {
+      if (parsedEnd.date === start.date && parsedEnd.min === startMin) {
+        timeMode = 'point';
+        endDate = start.date;
+        endMin = null;
+      } else if (parsedEnd.date > start.date && parsedEnd.min === 0) {
+        endDate = dateKeyOffset(parsedEnd.date, -1);
+        endMin = 1440;
+      } else {
+        endDate = parsedEnd.date >= start.date ? parsedEnd.date : start.date;
+        endMin = parsedEnd.min;
+      }
+    }
+  } else if (durProp) {
+    const durMin = parseIcsDurationMin(durProp.value);
+    if (durMin === 0) {
+      timeMode = 'point';
+      endDate = start.date;
+      endMin = null;
+    } else if (durMin && durMin > 0) {
+      const totalMin = startMin + durMin;
+      const extraDays = Math.floor(totalMin / 1440);
+      const rem = totalMin % 1440;
+      if (extraDays > 0 && rem === 0) {
+        endDate = dateKeyOffset(start.date, extraDays - 1);
+        endMin = 1440;
+      } else {
+        endDate = dateKeyOffset(start.date, extraDays);
+        endMin = rem || 1440;
+      }
+    }
   } else {
-    if (dtEndProp) {
-      const parsedEnd = parseIcsDateVal(dtEndProp.value, dtEndProp.params);
-      if (parsedEnd && !parsedEnd.allDay) {
-        if (parsedEnd.date > start.date && parsedEnd.min === 0) {
-          endDate = dateKeyOffset(parsedEnd.date, -1);
-          endMin = 1440;
-        } else {
-          endDate = parsedEnd.date >= start.date ? parsedEnd.date : start.date;
-          endMin = parsedEnd.min;
-        }
-      }
-    } else if (durProp) {
-      const durMin = parseIcsDurationMin(durProp.value);
-      if (durMin) {
-        const totalMin = startMin + durMin;
-        const extraDays = Math.floor(totalMin / 1440);
-        const rem = totalMin % 1440;
-        if (extraDays > 0 && rem === 0) {
-          endDate = dateKeyOffset(start.date, extraDays - 1);
-          endMin = 1440;
-        } else {
-          endDate = dateKeyOffset(start.date, extraDays);
-          endMin = rem || 1440;
-        }
-      }
-    }
-    if (endMin === null || (endDate === start.date && endMin <= startMin)) {
-      endMin = startMin >= 1439 ? 1440 : Math.min(1440, startMin + 60);
-    }
+    // RFC 5545 §3.6.1: DATE-TIME DTSTART with neither DTEND nor DURATION is a zero-duration point event
+    timeMode = 'point';
+    endDate = start.date;
+    endMin = null;
+  }
+  if (timeMode === 'interval' && (endMin === null || (endDate === start.date && endMin <= startMin))) {
+    endMin = startMin >= 1439 ? 1440 : Math.min(1440, startMin + 60);
   }
 
   const rruleProp = !detached ? getOne('RRULE') : null;
@@ -491,7 +487,7 @@ function parseIcsVEventProps(props, sourceTag, uidOverride = null, detached = fa
     id: makeId('evt'),
     title,
     kind: 'external',
-    allDay: start.allDay,
+    timeMode,
     startDate: start.date,
     endDate,
     startMin,
@@ -612,17 +608,22 @@ function buildIcsExport(s = state, opts = {}) {
   ];
 
   let exportedCount = 0;
-  const pushVEvent = ({ uid, title, allDay, startDate, endDate, startMin, endMin, recurrence, category }) => {
+  const pushVEvent = ({ uid, title, timeMode, startDate, endDate, startMin, endMin, recurrence, category }) => {
+    const mode = CALENDAR_TIME_MODES.includes(timeMode) ? timeMode : 'interval';
     exportedCount += 1;
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${escapeIcsText(uid)}`);
     lines.push(`DTSTAMP:${dtstamp}`);
     lines.push(`SUMMARY:${escapeIcsText(title)}`);
     if (category) lines.push(`CATEGORIES:${escapeIcsText(category)}`);
-    if (allDay) {
+    if (mode === 'allDay') {
       const exclEnd = dateKeyOffset(endDate || startDate, 1);
       lines.push(`DTSTART;VALUE=DATE:${formatIcsDateBasic(startDate)}`);
       lines.push(`DTEND;VALUE=DATE:${formatIcsDateBasic(exclEnd)}`);
+    } else if (mode === 'point') {
+      const stamp = formatIcsLocalDateTime(startDate, startMin ?? 540);
+      lines.push(`DTSTART:${stamp}`);
+      lines.push(`DTEND:${stamp}`);
     } else {
       lines.push(`DTSTART:${formatIcsLocalDateTime(startDate, startMin ?? 540)}`);
       if ((endMin ?? 600) >= 1440) {
@@ -638,7 +639,7 @@ function buildIcsExport(s = state, opts = {}) {
         rParts.push(`BYDAY=${recurrence.byWeekday.map((d) => ICS_WEEKDAY_CODES[d]).filter(Boolean).join(',')}`);
       }
       if (recurrence.until && parseIsoParts(recurrence.until)) {
-        rParts.push(`UNTIL=${formatIcsDateBasic(recurrence.until)}${allDay ? '' : 'T235959'}`);
+        rParts.push(`UNTIL=${formatIcsDateBasic(recurrence.until)}${mode === 'allDay' ? '' : 'T235959'}`);
       }
       lines.push(`RRULE:${rParts.join(';')}`);
       if (Array.isArray(recurrence.exDates) && recurrence.exDates.length > 0) {
@@ -653,7 +654,7 @@ function buildIcsExport(s = state, opts = {}) {
     pushVEvent({
       uid: evt.externalUid || `${evt.id}@ekagrapatta.local`,
       title: evt.title,
-      allDay: Boolean(evt.allDay),
+      timeMode: evt.timeMode,
       startDate: evt.startDate,
       endDate: evt.endDate || evt.startDate,
       startMin: evt.startMin,
@@ -670,7 +671,7 @@ function buildIcsExport(s = state, opts = {}) {
         pushVEvent({
           uid: `target-${g.id}@ekagrapatta.local`,
           title: `Target: ${g.name}`,
-          allDay: true,
+          timeMode: 'allDay',
           startDate: g.targetDate,
           endDate: g.targetDate,
           category: 'milestone'
@@ -681,7 +682,7 @@ function buildIcsExport(s = state, opts = {}) {
 
   if (includePlanned) {
     const todayKey = opts.fromDate || activeDateKey;
-    const cut = sanitizeDayCutoff(s?.dayCutoffMin);
+    const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
     for (const [dk, day] of Object.entries(s?.days || {})) {
       if (!parseIsoParts(dk) || dk < todayKey || !Array.isArray(day?.blocks)) continue;
       for (const blk of day.blocks) {
@@ -695,7 +696,7 @@ function buildIcsExport(s = state, opts = {}) {
         pushVEvent({
           uid: `plan-${dk}-${blk.id}@ekagrapatta.local`,
           title: `Focus: ${blk.intent || labels.domainName} (${labels.goalName})`,
-          allDay: false,
+          timeMode: 'interval',
           startDate: civilStartDate,
           endDate: civilEndDate,
           startMin: blk.plannedStartMin,
@@ -714,16 +715,34 @@ function buildIcsExport(s = state, opts = {}) {
   return { ics: `${folded.join('\r\n')}\r\n`, count: exportedCount };
 }
 
+const icsFeedsCache = { stateRef: null, calRef: null, rev: -1, value: [] };
 function getImportedIcsFeeds(s = state) {
-  const counts = new Map();
-  for (const evt of Object.values(s?.calendar || {})) {
-    if (!evt || evt.source !== 'ics') continue;
-    const tag = evt.sourceTag || 'import.ics';
-    counts.set(tag, (counts.get(tag) || 0) + 1);
+  const cal = s?.calendar || null;
+  const isLive = typeof state !== 'undefined' && s === state && typeof storage !== 'undefined';
+  const rev = isLive ? storage.getRev('calendar') : (s?.clock?.seq ?? -1);
+  if (
+    icsFeedsCache.stateRef === s
+    && icsFeedsCache.calRef === cal
+    && icsFeedsCache.rev === rev
+  ) {
+    return icsFeedsCache.value;
   }
-  return Array.from(counts.entries())
+  const counts = new Map();
+  if (cal) {
+    for (const evt of Object.values(cal)) {
+      if (!evt || evt.source !== 'ics') continue;
+      const tag = evt.sourceTag || 'import.ics';
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  }
+  const out = Array.from(counts.entries())
     .map(([sourceTag, count]) => ({ sourceTag, count }))
     .sort((a, b) => a.sourceTag.localeCompare(b.sourceTag));
+  icsFeedsCache.stateRef = s;
+  icsFeedsCache.calRef = cal;
+  icsFeedsCache.rev = rev;
+  icsFeedsCache.value = out;
+  return out;
 }
 
 function detectHorizonDeadlineOverlaps(s = state, startIso = '', endIso = '', windowDays = 14) {

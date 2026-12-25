@@ -27,27 +27,27 @@ function getNowLocalMin(nowMs = Date.now(), cutoffMin = 0) {
   return (cut > 0 && civilMin < cut) ? (civilMin + 1440) : civilMin;
 }
 
-function getDefaultSketchStartMin(cutoffMin = state?.dayCutoffMin, nowMs = Date.now()) {
+function getDefaultSketchStartMin(cutoffMin = state?.config?.dayCutoffMin, nowMs = Date.now()) {
   const cut = sanitizeDayCutoff(cutoffMin);
   const maxL = 1440 + cut - 5;
   const rounded = Math.ceil(getNowLocalMin(nowMs, cut) / 15) * 15;
   return fromLogicalDayMin(Math.min(maxL, rounded));
 }
 
-function formatPlannedStartLabel(plannedStartMin, cutoffMin = state?.dayCutoffMin) {
+function formatPlannedStartLabel(plannedStartMin, cutoffMin = state?.config?.dayCutoffMin) {
   const cut = sanitizeDayCutoff(cutoffMin);
   const logical = toLogicalDayMin(plannedStartMin, cut);
   return formatLogicalClock(logical, logical >= 1440);
 }
 
-function isPlannedSketchPassed(blk, dateKey, todayKey, nowMin, cutoffMin = state?.dayCutoffMin) {
+function isPlannedSketchPassed(blk, dateKey, todayKey, nowMin, cutoffMin = state?.config?.dayCutoffMin) {
   if (!blk || blk.state !== 'anchored' || !Number.isInteger(blk.plannedStartMin)) return false;
   if (dateKey !== todayKey) return false;
   if (isBlockLiveActive(blk.id)) return false;
   return toLogicalDayMin(blk.plannedStartMin, cutoffMin) < Math.floor(nowMin);
 }
 
-function sortPlannedBlocks(blocks, cutoffMin = state?.dayCutoffMin) {
+function sortPlannedBlocks(blocks, cutoffMin = state?.config?.dayCutoffMin) {
   const cut = sanitizeDayCutoff(cutoffMin);
   return [...(blocks || [])].sort((a, b) => {
     const am = Number.isInteger(a.plannedStartMin) ? toLogicalDayMin(a.plannedStartMin, cut) : 1900;
@@ -107,7 +107,7 @@ function appendDaylineHatchDef(svg, hatchId) {
 
 function buildDaylineRenderContext(dateKey, proj, s = state, nowMs = Date.now()) {
   const todayKey = activeDateKey;
-  const cut = sanitizeDayCutoff(s?.dayCutoffMin);
+  const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
   const nowMin = getNowLocalMin(nowMs, cut);
   const isToday = dateKey === todayKey;
   const liveSeg = isToday ? getLiveFocusTimelineSegment(dateKey, nowMs) : null;
@@ -180,15 +180,67 @@ function buildDaylineSvgBlock(opts) {
   return g;
 }
 
+function getDaylineHorizontalGeom(win, density = 'ribbon') {
+  const spanMin = Math.max(60, win.endMin - win.startMin);
+  const firstHr = Math.floor(win.startMin / 60);
+  const lastHr = Math.ceil(win.endMin / 60);
+  const totalHrs = Math.max(1, lastHr - firstHr);
+  const hasMidnightSeam = win.startMin < 1440 && win.endMin > 1440;
+  let width = 580;
+  let spanClass = '';
+  if ((density === 'ribbon' || density === 'week') && totalHrs > 20) {
+    width = 860;
+    spanClass = ' dl-svg-span-24';
+  } else if ((density === 'ribbon' || density === 'week') && totalHrs > 17) {
+    width = 720;
+    spanClass = ' dl-svg-span-20';
+  }
+  const padStart = 14;
+  const padEnd = 14;
+  const trackX = padStart;
+  const trackW = width - padStart - padEnd;
+  const lblStep = totalHrs >= 14 ? 3 : 2;
+  return { spanMin, firstHr, lastHr, totalHrs, hasMidnightSeam, width, spanClass, trackX, trackW, lblStep };
+}
+
+function renderDaylineAxisSvg(win) {
+  const g = getDaylineHorizontalGeom(win, 'week');
+  const toX = (min) => g.trackX + Math.max(0, Math.min(1, (min - win.startMin) / g.spanMin)) * g.trackW;
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${g.width} 18`,
+    class: `dl-svg-axis${g.spanClass}`,
+    'aria-hidden': 'true'
+  });
+  for (let hr = g.firstHr; hr <= g.lastHr; hr += 1) {
+    const pos = toX(hr * 60);
+    const isMidnightSeam = hr === 24 && g.hasMidnightSeam;
+    const isEdgeTick = hr === g.firstHr || hr === g.lastHr || isMidnightSeam;
+    const nearEdgeTick = !isEdgeTick && (
+      hr === g.firstHr + 1 || hr === g.lastHr - 1 || (g.hasMidnightSeam && Math.abs(hr - 24) === 1)
+    );
+    const major = isEdgeTick || (!nearEdgeTick && hr % g.lblStep === 0);
+    if (!major) continue;
+    const hrLbl = hr === 24 ? (win.endMin > 1440 ? '00' : '24') : String(hr % 24).padStart(2, '0');
+    svg.append(svgEl('text', {
+      x: pos.toFixed(1),
+      y: '13',
+      'text-anchor': hr === g.firstHr ? 'start' : (hr === g.lastHr ? 'end' : 'middle'),
+      class: 'dl-hour-lbl'
+    }, hrLbl));
+  }
+  return svg;
+}
+
 function renderDaylineSvg(opts = {}) {
   const s = opts.stateRef || state;
-  const dateKey = parseIsoDate(opts.dateKey) ? opts.dateKey : activeDateKey;
-  const density = (opts.density === 'studio' || opts.density === 'inspector') ? opts.density : 'ribbon';
+  const dateKey = isValidIsoDate(opts.dateKey) ? opts.dateKey : activeDateKey;
+  const density = (opts.density === 'studio' || opts.density === 'inspector' || opts.density === 'week') ? opts.density : 'ribbon';
   const vertical = density === 'studio';
+  const isWeek = density === 'week';
   const interactive = opts.interactive !== false && density !== 'inspector';
   const selectedId = opts.selectedId || null;
   const todayKey = opts.todayKey || activeDateKey;
-  const cut = sanitizeDayCutoff(s?.dayCutoffMin);
+  const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
   const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
   const nowMin = Number.isFinite(opts.nowMin) ? opts.nowMin : getNowLocalMin(nowMs, cut);
   const showNow = dateKey === todayKey;
@@ -197,30 +249,18 @@ function renderDaylineSvg(opts = {}) {
   const liveSeg = opts.liveSeg !== undefined ? opts.liveSeg : (showNow ? getLiveFocusTimelineSegment(dateKey, nowMs) : null);
   const spillover = opts.spillover !== undefined ? opts.spillover : getCrossMidnightSpillover(s, dateKey);
   const win = opts.win || computeEffectiveDayWindow(s, dateKey, proj, liveSeg, spillover, showNow ? nowMin : null);
-  const spanMin = Math.max(60, win.endMin - win.startMin);
-  const firstHr = Math.floor(win.startMin / 60);
-  const lastHr = Math.ceil(win.endMin / 60);
-  const totalHrs = Math.max(1, lastHr - firstHr);
-  const hasMidnightSeam = win.startMin < 1440 && win.endMin > 1440;
+  const hg = getDaylineHorizontalGeom(win, density);
+  const { spanMin, firstHr, lastHr, hasMidnightSeam } = hg;
 
-  let width = 680;
-  let spanClass = '';
-  if (vertical) {
-    width = 420;
-  } else if (density === 'ribbon' && totalHrs > 20) {
-    width = 960;
-    spanClass = ' dl-svg-span-24';
-  } else if (density === 'ribbon' && totalHrs > 17) {
-    width = 800;
-    spanClass = ' dl-svg-span-20';
-  }
-  const height = vertical ? Math.max(420, Math.round((spanMin / 60) * 38)) : (density === 'inspector' ? 72 : 86);
-  const padStart = vertical ? 54 : 18;
-  const padEnd = vertical ? 14 : 18;
-  const trackX = vertical ? 56 : padStart;
-  const trackY = vertical ? 14 : 30;
-  const trackW = vertical ? (width - 68) : (width - padStart - padEnd);
-  const trackH = vertical ? (height - 28) : (density === 'inspector' ? 32 : 42);
+  const width = vertical ? 420 : hg.width;
+  const spanClass = vertical ? '' : hg.spanClass;
+  const height = vertical
+    ? Math.max(400, Math.round((spanMin / 60) * 38))
+    : (isWeek ? 52 : (density === 'inspector' ? 72 : 89));
+  const trackX = vertical ? 52 : hg.trackX;
+  const trackY = vertical ? 12 : (isWeek ? 5 : (density === 'inspector' ? 20 : 24));
+  const trackW = vertical ? (width - 62) : hg.trackW;
+  const trackH = vertical ? (height - 24) : (isWeek ? 34 : (density === 'inspector' ? 34 : 50));
   const toPos = (min) => {
     const ratio = Math.max(0, Math.min(1, (min - win.startMin) / spanMin));
     return vertical ? (trackY + ratio * trackH) : (trackX + ratio * trackW);
@@ -236,7 +276,7 @@ function renderDaylineSvg(opts = {}) {
 
   const svg = svgEl('svg', {
     viewBox: `0 0 ${width} ${height}`,
-    class: `dl-svg${vertical ? ' dl-svg-studio' : (density === 'inspector' ? ' dl-svg-inspector' : spanClass)}`,
+    class: `dl-svg${vertical ? ' dl-svg-studio' : (isWeek ? ` dl-svg-week${spanClass}` : (density === 'inspector' ? ' dl-svg-inspector' : spanClass))}`,
     role: 'group',
     'aria-label': `Dayline timeline for ${dateKey}`,
     'data-dl-date': dateKey,
@@ -249,7 +289,7 @@ function renderDaylineSvg(opts = {}) {
   });
 
   const hatchId = `dl-hatch-${++daylineHatchSeq}`;
-  const eventSpans = getDaylineEventSpans(s, dateKey, proj);
+  const eventSpans = Array.isArray(opts.eventSpans) ? opts.eventSpans : getDaylineEventSpans(s, dateKey, proj);
   if (eventSpans.length > 0) appendDaylineHatchDef(svg, hatchId);
   const tide = opts.energyTide !== undefined ? opts.energyTide : computeEnergyTide(s, todayKey);
   svg.append(svgEl('rect', { x: trackX, y: trackY, width: trackW, height: trackH, rx: 6, class: 'dl-track-bg' }));
@@ -258,7 +298,9 @@ function renderDaylineSvg(opts = {}) {
     if (elapsedD) svg.append(svgEl('path', { d: elapsedD, class: 'dl-elapsed-bg', 'aria-hidden': 'true' }));
   }
 
-  const lblStep = vertical ? 1 : 2;
+  const lblStep = vertical ? 1 : hg.lblStep;
+  const tideY = trackY + trackH + (isWeek ? 4 : (density === 'inspector' ? 5 : 6));
+  const tickLen = (isWeek || density === 'inspector') ? 4 : 6;
   for (let hr = firstHr; hr <= lastHr; hr += 1) {
     const m = hr * 60;
     const pos = toPos(m);
@@ -274,16 +316,28 @@ function renderDaylineSvg(opts = {}) {
         x1: trackX, y1: pos.toFixed(1), x2: trackX + trackW, y2: pos.toFixed(1),
         class: isMidnightSeam ? 'dl-midnight-line' : `dl-hour-line${major ? ' dl-hour-line-major' : ''}`
       }));
-      if (major) svg.append(svgEl('text', { x: 6, y: (pos + 4).toFixed(1), class: 'dl-hour-lbl' }, hrLbl));
+      if (hr < lastHr) {
+        const halfPos = toPos(m + 30);
+        svg.append(svgEl('line', {
+          x1: trackX, y1: halfPos.toFixed(1), x2: trackX + trackW, y2: halfPos.toFixed(1),
+          class: 'dl-half-line'
+        }));
+      }
+      if (major) svg.append(svgEl('text', { x: (trackX - 20).toFixed(1), y: (pos + 3.5).toFixed(1), 'text-anchor': 'end', class: 'dl-hour-lbl' }, hrLbl));
       if (isMidnightSeam) svg.append(svgEl('text', { x: (trackX + trackW - 4).toFixed(1), y: (pos - 3).toFixed(1), 'text-anchor': 'end', class: 'dl-midnight-tag' }, '00:00 · +1'));
     } else {
-      svg.append(svgEl('line', {
-        x1: pos.toFixed(1), y1: trackY, x2: pos.toFixed(1), y2: trackY + trackH,
-        class: isMidnightSeam ? 'dl-midnight-line' : `dl-hour-line${major ? ' dl-hour-line-major' : ''}`
-      }));
-      if (major) {
+      if (isMidnightSeam || (major && !isEdgeTick)) {
+        svg.append(svgEl('line', {
+          x1: pos.toFixed(1), y1: trackY, x2: pos.toFixed(1), y2: trackY + trackH,
+          class: isMidnightSeam ? 'dl-midnight-line' : 'dl-hour-line dl-hour-line-major'
+        }));
+      } else if (!isEdgeTick) {
+        svg.append(svgEl('line', { x1: pos.toFixed(1), y1: trackY, x2: pos.toFixed(1), y2: trackY + tickLen, class: 'dl-hour-tick' }));
+        svg.append(svgEl('line', { x1: pos.toFixed(1), y1: trackY + trackH - tickLen, x2: pos.toFixed(1), y2: trackY + trackH, class: 'dl-hour-tick' }));
+      }
+      if (major && !isWeek) {
         svg.append(svgEl('text', {
-          x: pos.toFixed(1), y: 13,
+          x: pos.toFixed(1), y: density === 'inspector' ? 12 : 14,
           'text-anchor': hr === firstHr ? 'start' : (hr === lastHr ? 'end' : 'middle'),
           class: 'dl-hour-lbl'
         }, hrLbl));
@@ -298,8 +352,8 @@ function renderDaylineSvg(opts = {}) {
         const segLen = Math.max(3, nextPos - pos - 2);
         const tideTip = `${String(hr % 24).padStart(2, '0')}:00 rhythm · ${tideSlot.minutes}m focused${tideSlot.avgRating !== null ? ` · avg ${tideSlot.avgRating}/5` : ''}`;
         svg.append(svgEl('rect', vertical
-          ? { x: (trackX - 13).toFixed(1), y: (pos + 1).toFixed(1), width: '4', height: segLen.toFixed(1), rx: '2', class: `dl-tide-bar ${tideCls}` }
-          : { x: (pos + 1).toFixed(1), y: '17', width: segLen.toFixed(1), height: '4', rx: '2', class: `dl-tide-bar ${tideCls}` },
+          ? { x: (trackX - 10).toFixed(1), y: (pos + 1).toFixed(1), width: '4', height: segLen.toFixed(1), rx: '2', class: `dl-tide-bar ${tideCls}` }
+          : { x: (pos + 1).toFixed(1), y: String(tideY), width: segLen.toFixed(1), height: '4', rx: '2', class: `dl-tide-bar ${tideCls}` },
           svgEl('title', null, tideTip)
         ));
       }
@@ -338,10 +392,10 @@ function renderDaylineSvg(opts = {}) {
   }
 
   if (interactive && dateKey >= todayKey) {
-    const pockets = computeOpenPockets(dateKey, proj.day, eventSpans, win, {
+    const pockets = Array.isArray(opts.pockets) ? opts.pockets : computeOpenPockets(dateKey, proj.day, eventSpans, win, {
       cutoffMin: cut,
-      focusMin: state.focusMin,
-      restMin: state.restMin,
+      focusMin: state.config.focusMin,
+      restMin: state.config.restMin,
       liveSeg,
       spillover,
       minStartMin: showNow ? Math.ceil(nowMin / 5) * 5 : win.startMin
@@ -355,11 +409,11 @@ function renderDaylineSvg(opts = {}) {
       const tip = `${pk.label} (${formatLogicalClock(pk.startMin, pk.startMin >= 1440)}–${formatLogicalClock(pk.endMin, pk.endMin > 1440)}) — click to fill`;
       svg.append(svgEl('rect', { x: px.toFixed(1), y: py.toFixed(1), width: Math.max(8, pw).toFixed(1), height: Math.max(8, ph).toFixed(1), rx: '4', class: 'dl-pocket-outline' }));
       const chipText = `+ ${Math.min(6, pk.fitsCount)}×${pk.focusMin}m`;
-      const chipW = Math.min(vertical ? (pw - 8) : pw, Math.max(46, chipText.length * 6.4 + 10));
-      const chipH = 16;
-      if ((vertical && ph >= 22 && pw >= 54) || (!vertical && pw >= 50 && ph >= 22)) {
-        const cx = vertical ? (px + pw - chipW - 3) : (px + pw - chipW - 2);
-        const cy = vertical ? (py + 3) : (py + ph - chipH - 2);
+      const chipW = Math.min(vertical ? (pw - 10) : (pw - 6), Math.max(64, chipText.length * 7.2 + 16));
+      const chipH = 22;
+      if ((vertical && ph >= 28 && pw >= 68) || (!vertical && pw >= 70 && ph >= 24)) {
+        const cx = vertical ? (px + pw - chipW - 5) : (px + (pw - chipW) / 2);
+        const cy = vertical ? (py + 5) : (py + (ph - chipH) / 2);
         svg.append(svgEl('g', {
           class: 'dl-pocket-group',
           role: 'button',
@@ -369,8 +423,8 @@ function renderDaylineSvg(opts = {}) {
           'aria-label': tip
         },
           svgEl('title', null, tip),
-          svgEl('rect', { x: cx.toFixed(1), y: cy.toFixed(1), width: chipW.toFixed(1), height: String(chipH), rx: '8', class: 'dl-pocket-hit' }),
-          svgEl('text', { x: (cx + chipW / 2).toFixed(1), y: (cy + 11.5).toFixed(1), 'text-anchor': 'middle', class: 'dl-pocket-lbl' }, chipText)
+          svgEl('rect', { x: cx.toFixed(1), y: cy.toFixed(1), width: chipW.toFixed(1), height: String(chipH), rx: '11', class: 'dl-pocket-hit' }),
+          svgEl('text', { x: (cx + chipW / 2).toFixed(1), y: (cy + chipH / 2 + 3.8).toFixed(1), 'text-anchor': 'middle', class: 'dl-pocket-lbl' }, chipText)
         ));
       }
     }
@@ -483,6 +537,46 @@ function renderDaylineSvg(opts = {}) {
     }));
   }
 
+  const pointClickable = density !== 'inspector';
+  let lastPointLblY = -Infinity;
+  for (const pt of getDaylinePointMarkers(s, dateKey, proj)) {
+    const pos = toPos(pt.timeMin);
+    const clk = formatLogicalClock(pt.timeMin, pt.timeMin >= 1440);
+    const tip = `${clk} · ${pt.evt.title}${pt.goalName ? ` · ${pt.goalName}` : ''}`;
+    const g = svgEl('g', {
+      class: 'dl-point-marker',
+      role: pointClickable ? 'button' : 'img',
+      tabindex: pointClickable ? '0' : null,
+      'data-accent': pt.accentToken || 'slate',
+      'data-dl-point-id': pointClickable ? pt.evt.id : null,
+      'aria-label': tip
+    }, svgEl('title', null, tip));
+    if (vertical) {
+      const yStr = pos.toFixed(1);
+      const cx = trackX;
+      const ptNodes = [svgEl('line', { x1: cx.toFixed(1), y1: yStr, x2: (trackX + trackW).toFixed(1), y2: yStr, class: 'dl-point-pin' })];
+      if (pointClickable) ptNodes.push(svgEl('rect', { x: (cx - 7).toFixed(1), y: (pos - 7).toFixed(1), width: '14', height: '14', rx: '3', class: 'dl-point-hit' }));
+      ptNodes.push(svgEl('polygon', { points: `${cx},${(pos - 4).toFixed(1)} ${(cx + 4).toFixed(1)},${yStr} ${cx},${(pos + 4).toFixed(1)} ${(cx - 4).toFixed(1)},${yStr}`, class: 'dl-point-diamond' }));
+      g.append(...ptNodes);
+      const lbl = truncateSvgLabel(`${clk} ${pt.evt.title}`, trackW - 22);
+      if (lbl) {
+        let lblY = pos - 3;
+        if (lblY < trackY + 10 || (lblY - lastPointLblY) < 12) lblY = pos + 10;
+        if ((lblY - lastPointLblY) < 11) lblY = Math.min(trackY + trackH - 2, lastPointLblY + 11);
+        lastPointLblY = lblY;
+        g.append(svgEl('text', { x: (trackX + 8).toFixed(1), y: lblY.toFixed(1), class: 'dl-point-lbl' }, lbl));
+      }
+    } else {
+      const xStr = pos.toFixed(1);
+      const cy = trackY;
+      const ptNodes = [svgEl('line', { x1: xStr, y1: cy.toFixed(1), x2: xStr, y2: (trackY + trackH).toFixed(1), class: 'dl-point-pin' })];
+      if (pointClickable) ptNodes.push(svgEl('rect', { x: (pos - 7).toFixed(1), y: (cy - 7).toFixed(1), width: '14', height: '14', rx: '3', class: 'dl-point-hit' }));
+      ptNodes.push(svgEl('polygon', { points: `${xStr},${(cy - 4).toFixed(1)} ${(pos + 4).toFixed(1)},${cy} ${xStr},${(cy + 4).toFixed(1)} ${(pos - 4).toFixed(1)},${cy}`, class: 'dl-point-diamond' }));
+      g.append(...ptNodes);
+    }
+    svg.append(g);
+  }
+
   if (showNow) {
     const nowPos = toPos(nowMin);
     const dotLive = Boolean(liveSeg && !liveSeg.isPaused);
@@ -495,8 +589,8 @@ function renderDaylineSvg(opts = {}) {
       svg.append(svgEl('line', { x1: trackX - 4, y1: nowPos.toFixed(1), x2: trackX + trackW + 3, y2: nowPos.toFixed(1), class: 'dl-now-line' }));
       svg.append(svgEl('circle', { cx: trackX - 4, cy: nowPos.toFixed(1), ...dotAttrs }));
     } else {
-      svg.append(svgEl('line', { x1: nowPos.toFixed(1), y1: trackY - 4, x2: nowPos.toFixed(1), y2: trackY + trackH + 3, class: 'dl-now-line' }));
-      svg.append(svgEl('circle', { cx: nowPos.toFixed(1), cy: trackY - 4, ...dotAttrs }));
+      svg.append(svgEl('line', { x1: nowPos.toFixed(1), y1: trackY - 3, x2: nowPos.toFixed(1), y2: trackY + trackH + 3, class: 'dl-now-line' }));
+      svg.append(svgEl('circle', { cx: nowPos.toFixed(1), cy: trackY - 3, ...dotAttrs }));
     }
   }
   return svg;
@@ -708,7 +802,24 @@ function renderTodayDayline(projOverride = null) {
       ribbonHost.scrollLeft = 0;
     }
   }
-  byId('dayline-window-note').textContent = `${formatDayWindowSpan(ctx.win.startMin, ctx.win.endMin)} · ${readOnly ? 'read-only' : 'tap hour to plan'}`;
+  const doneCnt = proj.inscribedBlocks.length;
+  const planCnt = proj.plannedBlocks.length;
+  const footParts = [];
+  if (doneCnt > 0) footParts.push(`${doneCnt} done`);
+  if (planCnt > 0) footParts.push(`${planCnt} planned`);
+  byId('dayline-window-note').textContent = readOnly
+    ? (footParts.length > 0 ? `${footParts.join(' · ')} · read-only` : 'Read-only')
+    : (footParts.length > 0 ? `${footParts.join(' · ')} · tap hour to plan` : 'Tap an hour to plan');
+  const winBtn = byId('btn-dayline-window');
+  if (winBtn) winBtn.textContent = formatDayWindowSpan(ctx.win.startMin, ctx.win.endMin);
+  const legBtn = byId('btn-dayline-legend');
+  const legDrawer = byId('dayline-legend-drawer');
+  const legOpen = Boolean(focusUi.daylineLegendOpen);
+  if (legBtn) {
+    legBtn.setAttribute('aria-expanded', String(legOpen));
+    legBtn.classList.toggle('is-on', legOpen);
+  }
+  if (legDrawer) legDrawer.hidden = !legOpen;
 
   const unschedEl = byId('dayline-unscheduled-strip');
   const unschedContent = buildDaylineUnscheduledStrip(proj.unscheduledBlocks, focusUi.daylineSelectedId, readOnly);
@@ -737,11 +848,10 @@ function renderTodayDayline(projOverride = null) {
 }
 
 function buildDaylinePulseKey(nowMs = Date.now()) {
-  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.activeDomainId}|${state.intentText}`;
+  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.workspace.activeDomainId}|${state.local.intentText}`;
 }
 
 function isPlanShowingTodayDayline() {
-  if (planUi.mode === 'horizon') return false;
   if (planUi.mode === 'week') return getWeekDates(getPlanCursorKey()).includes(activeDateKey);
   return getPlanSelectedKey() === activeDateKey;
 }

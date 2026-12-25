@@ -18,9 +18,35 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     const insEngaged = EP.computeInsights(s, '30d', '2026-12-19', 90);
     assert.equal(insEngaged.engagedDays, 1);
     assert.ok(insEngaged.synthesis.text.includes('Workspace cues active'));
-    s.voice = 'direct';
+    s.config.voice = 'direct';
     const insDirect = EP.computeInsights(s, '30d', '2026-12-19', 90);
     assert.ok(insDirect.synthesis.text.includes('Guardrails active'));
+    // Orphaned historical friction keys (removed rules) do NOT inflate active cue counts, engagedDays, or Habit Correlations
+    const sOrph = EP.createDefaultState();
+    sOrph.config.frictionRules = [{ id: 'cue_keep', text: 'Keep' }, { id: 'cue_keep2', text: 'Keep 2' }];
+    sOrph.days['2026-12-19'] = EP.sanitizeDay({ friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true }, blocks: [] });
+    const insOrph = EP.computeInsights(sOrph, '30d', '2026-12-19', 90);
+    assert.equal(insOrph.engagedDays, 0);
+    assert.equal(insOrph.synthesis.text.includes('Workspace cues active'), false);
+    assert.ok(insOrph.synthesis.text.includes('Quiet rear-view mirror ready'));
+    assert.equal(insOrph.correlations.highFric.days, 0);
+    assert.equal(insOrph.correlations.lowFric.days, 0);
+    // Even on an active focus day, removed friction rules do not push the day into highFric correlations
+    const gOrph = sOrph.goals[0];
+    const endOrph = new Date('2026-12-19T10:00:00').getTime();
+    sOrph.days['2026-12-19'] = EP.sanitizeDay({
+      friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true },
+      blocks: [{
+        id: 'blk_orph_1', kind: 'focus', state: 'inscribed',
+        goalId: gOrph.id, domainId: gOrph.domains[0].id,
+        plannedMin: 25, startAt: endOrph - 1500000, endAt: endOrph, actualMin: 25, posture: 'seated', source: 'timer'
+      }]
+    });
+    sOrph.clock.seq += 1;
+    const insOrphBlk = EP.computeInsights(sOrph, '30d', '2026-12-19', 90);
+    assert.equal(insOrphBlk.engagedDays, 1);
+    assert.equal(insOrphBlk.correlations.highFric.days, 0);
+    assert.equal(insOrphBlk.correlations.lowFric.days, 1);
   });
 
   test('5. computeInsights Weekly Recap, 14d Usual Band (p25-p75), and Focus Quality', () => {
@@ -48,11 +74,11 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
           id: `blk_${k}_${idx}`, kind: 'focus', state: 'inscribed',
           goalId: g.id, domainId: d0.id, intent: 'Drill', posture,
           plannedMin: m, startAt: endAt - m * 60000, endAt: endAt + idx * 1000,
-          actualMin: m, overtimeMin: 0, source: 'timer', rating: idx === 0 ? rating : null
+          actualMin: m, source: 'timer', rating: idx === 0 ? rating : null
         };
       });
       s.days[k] = EP.sanitizeDay({
-        floorLocked: { value: floor, unit: 'blocks' }, napFree, review: `Review ${k}`, blocks: dayBlocks
+        floorLocked: { value: floor, unit: 'blocks' }, napFree, headline: `Headline ${k}`, blocks: dayBlocks
       });
     }
     const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
@@ -82,7 +108,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     const endAt = new Date('2026-12-19T14:30:00').getTime();
     s.days['2026-12-19'] = EP.sanitizeDay({
       dayMode: 'standard', napFree: true,
-      review: 'Quick chapter skim',
+      headline: 'Quick chapter skim',
       blocks: [{
         id: 'blk_drift_1', kind: 'focus', state: 'inscribed',
         goalId: parked.id, domainId: pDom.id,
@@ -96,8 +122,8 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(ins.synthesis.tone, 'terra');
     assert.ok(ins.synthesis.text.includes('parked targets'));
     assert.equal(ins.staleness.every((d) => d.isUnstarted && !d.isStale), true);
-    assert.equal(ins.recentReviews.length, 1);
-    assert.equal(ins.recentReviews[0].review, 'Quick chapter skim');
+    assert.equal(ins.recentHeadlines.length, 1);
+    assert.equal(ins.recentHeadlines[0].headline, 'Quick chapter skim');
     assert.equal(ins.focusQuality.byDomain.length, 1);
     assert.equal(ins.focusQuality.byDomain[0].avgRating, 4);
     assert.equal(ins.weekdayProfile.length, 7);
@@ -133,15 +159,15 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     // 1) Synthesis respects railModules.cues (0 blocks) & railModules.sleep (nap-free clause falls through to sharpest focus hour)
     const s0 = EP.createDefaultState();
     s0.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
-    s0.railModules = { posture: true, cues: false, sleep: true };
+    s0.device.railModules = { posture: true, cues: false, sleep: true };
     const insNoCues = EP.computeInsights(s0, '30d', '2026-12-19', 90);
     assert.equal(insNoCues.synthesis.text.includes('Workspace cues active'), false);
     assert.ok(insNoCues.synthesis.text.includes('Quiet rear-view mirror ready'));
 
-    const sReviewOnly = EP.createDefaultState();
-    sReviewOnly.days['2026-12-19'] = EP.sanitizeDay({ review: 'Just reflecting', blocks: [] });
-    const insReviewOnly = EP.computeInsights(sReviewOnly, '30d', '2026-12-19', 90);
-    assert.equal(insReviewOnly.synthesis.text.includes('Workspace cues active'), false);
+    const sHeadlineOnly = EP.createDefaultState();
+    sHeadlineOnly.days['2026-12-19'] = EP.sanitizeDay({ headline: 'Just reflecting', blocks: [] });
+    const insHeadlineOnly = EP.computeInsights(sHeadlineOnly, '30d', '2026-12-19', 90);
+    assert.equal(insHeadlineOnly.synthesis.text.includes('Workspace cues active'), false);
 
     const sSleep = EP.createDefaultState();
     const g = sSleep.goals[0];
@@ -155,15 +181,15 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     sSleep.days['2026-12-19'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b19a', ts9b, 5), mkBlk('b19b', ts9b + 1800000, null), mkBlk('b19c', ts9b + 3600000, null)] });
     const insSleepOn = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
     assert.ok(insSleepOn.synthesis.text.includes('nap-free days average'));
-    sSleep.railModules = { posture: true, cues: true, sleep: false };
+    sSleep.device.railModules = { posture: true, cues: true, sleep: false };
     const insSleepOff = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
     assert.equal(insSleepOff.synthesis.text.includes('nap-free'), false);
     assert.ok(insSleepOff.synthesis.text.includes('sharpest focus around'));
 
     // 2) Settings disables Auto/Open/Collapsed & hides #settings-cues-body when cues/all modules are off
     const sMod = EP.createDefaultState();
-    sMod.railState = 'open';
-    sMod.railModules = { posture: false, cues: false, sleep: false };
+    sMod.device.railState = 'open';
+    sMod.device.railModules = { posture: false, cues: false, sleep: false };
     EP.setState(sMod);
     EP.openSettingsModal('prefs');
     assert.equal(getMockEl('btn-rail-auto').disabled, true);
@@ -183,29 +209,27 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(getMockEl('settings-cues-body').hidden, false);
     EP.closeModal('settings-modal');
 
-    // 3) Warning-only #storage-pill runtime lifecycle: fallback (warn=true) -> healthy IDB (warn=false) -> readonly newer DB (warn=true)
-    lsStore.delete('ekagrapatta.v3.journal');
-    lsStore.delete('ekagrapatta.v3.notes.wal');
+    // 3) Warning-only #storage-pill runtime lifecycle: unavailable (warn=true) -> healthy IDB (warn=false) -> readonly newer DB (warn=true)
     delete ctx.indexedDB;
     await EP.storage.hydrate();
-    assert.equal(EP.storage.getMode(), 'fallback');
+    assert.equal(EP.storage.getMode(), 'unavailable');
     assert.equal(getMockEl('storage-pill').hidden, false);
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
-    assert.ok(getMockEl('settings-storage-status').textContent.includes('Emergency Journal Only'));
+    assert.ok(getMockEl('data-storage-status').textContent.includes('In-Memory Only'));
 
-    const makeMockIdb = (metaRec, goalsRec = []) => {
+    const makeMockIdb = (metaMap, goalsRec = []) => {
       let connRef = null;
       const api = {
         open() {
           const req = {};
           const conn = {
             objectStoreNames: { contains: () => true },
-            createObjectStore() { return { createIndex() {} }; },
+            createObjectStore() { return {}; },
             close() {},
             transaction() {
               const tx = {};
               const mkStore = (name) => ({
-                get() { return { result: name === 'meta' ? metaRec : null }; },
+                get(k) { return { result: name === 'meta' ? (metaMap[k] || null) : null }; },
                 getAll() { return { result: name === 'goals' ? goalsRec : [] }; },
                 put() {},
                 clear() {}
@@ -227,22 +251,22 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     };
 
     const healthyBase = EP.createDefaultState();
-    const healthyMock = makeMockIdb(EP.extractMeta(healthyBase), healthyBase.goals);
+    const healthyMock = makeMockIdb({ clock: EP.extractMetaClock(healthyBase), config: EP.extractMetaConfig(healthyBase), workspace: EP.extractMetaWorkspace(healthyBase), local: EP.extractMetaLocal(healthyBase) }, healthyBase.goals);
     ctx.indexedDB = healthyMock.api;
     await EP.storage.hydrate();
     assert.equal(EP.storage.getMode(), 'idb');
     assert.equal(getMockEl('storage-pill').hidden, true);
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), false);
-    assert.ok(getMockEl('settings-storage-status').textContent.includes('IndexedDB'));
+    assert.ok(getMockEl('data-storage-status').textContent.includes('IndexedDB'));
     healthyMock.closeConn();
 
-    const newerMock = makeMockIdb({ version: EP.SCHEMA_VERSION + 1 }, healthyBase.goals);
+    const newerMock = makeMockIdb({ clock: { key: 'clock', version: EP.SCHEMA_VERSION + 1 } }, healthyBase.goals);
     ctx.indexedDB = newerMock.api;
     await EP.storage.hydrate();
     assert.equal(EP.storage.getMode(), 'readonly');
     assert.equal(getMockEl('storage-pill').hidden, false);
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
-    assert.ok(getMockEl('settings-storage-status').textContent.includes('Read-Only'));
+    assert.ok(getMockEl('data-storage-status').textContent.includes('Read-Only'));
     newerMock.closeConn();
 
     // Restore clean environment
@@ -259,7 +283,6 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     const g0 = s.goals[0];
     const t1 = s.goals[1];
     t1.status = 'active';
-    s.activeTrackIds = [t1.id];
 
     const yestBase = EP.parseIsoDate(yestKey).getTime();
     s.days[yestKey] = EP.sanitizeDay({
@@ -269,7 +292,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
           goalId: g0.id, domainId: g0.domains[0].id, intent: 'Draft proof',
           posture: 'seated', bucket: null, plannedStartMin: 540, plannedMin: 25,
           startAt: yestBase + 545 * 60000, endAt: yestBase + 575 * 60000,
-          actualMin: 30, overtimeMin: 5, source: 'timer', rating: 5
+          actualMin: 30, source: 'timer', rating: 5
         },
         {
           id: 'blk_pa_left', kind: 'focus', state: 'anchored',
@@ -298,7 +321,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
           goalId: t1.id, domainId: t1.domains[0].id, intent: 'Book chapter',
           posture: 'standing', bucket: null, plannedStartMin: null, plannedMin: 25,
           startAt: todayBase + 600 * 60000, endAt: todayBase + 625 * 60000,
-          actualMin: 25, overtimeMin: 0, source: 'timer', rating: 4
+          actualMin: 25, source: 'timer', rating: 4
         }
       ]
     });

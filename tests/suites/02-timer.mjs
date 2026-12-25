@@ -4,9 +4,9 @@
 export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
   test('3. logFocusBlock logs selected active domain, respects weekday schedule & auto-locks floor', () => {
     const s = EP.createDefaultState();
-    s.defaultRhythm.week['6'] = 'sprint'; // Saturday = sprint (6 blocks)
-    s.activeDomainId = s.goals[0].domains[2].id;
-    s.posture = 'standing';
+    s.config.defaultRhythm.week['6'] = 'sprint'; // Saturday = sprint (6 blocks)
+    s.workspace.activeDomainId = s.goals[0].domains[2].id;
+    s.local.posture = 'standing';
     EP.setState(s);
     EP.setActiveDateKey('2026-12-19');
 
@@ -34,23 +34,25 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.hasEkagraBackupSignature({ version: 1, goals: [], days: {} }), false);
     assert.equal(EP.hasEkagraBackupSignature({ app: 'ekagrapatta', schemaVersion: 1, meta: {}, goals: [], days: {} }), false);
     assert.equal(EP.hasEkagraBackupSignature({ app: 'ekagrapatta', schemaVersion: 2, meta: {}, goals: [], days: {} }), false);
-    assert.equal(EP.hasEkagraBackupSignature({ app: 'ekagrapatta', schemaVersion: 3, meta: {}, goals: [], days: {} }), true);
+    assert.equal(EP.hasEkagraBackupSignature({ app: 'ekagrapatta', schemaVersion: 4, meta: { config: {}, workspace: {} }, goals: [], days: {} }), false);
+    assert.equal(EP.hasEkagraBackupSignature({ app: 'ekagrapatta', schemaVersion: 5, meta: {}, goals: [], days: {} }), false);
+    assert.equal(EP.hasEkagraBackupSignature({ app: 'ekagrapatta', schemaVersion: 5, meta: { config: {}, workspace: {} }, goals: [], days: {} }), true);
 
-    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
-      v: 3, phase: 'focus', mode: 'standard', status: 'running',
+    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
+      v: 5, phase: 'focus', mode: 'standard', status: 'running',
       targetSec: 0, accumulatedMs: 0, segmentStartedAt: Date.now(), endsAt: Date.now() + 60000,
       startedDateKey: '2026-12-19'
     }));
     assert.equal(EP.readLiveTimer(), null);
 
     // Pre-elapsed legacy snapshot without segmentStartedAt/accumulatedMs is rejected cleanly
-    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
-      v: 3, phase: 'focus', targetSec: 1500, endsAt: Date.now() + 60000, startedDateKey: '2026-12-19'
+    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
+      v: 5, phase: 'focus', targetSec: 1500, endsAt: Date.now() + 60000, startedDateKey: '2026-12-19'
     }));
     assert.equal(EP.readLiveTimer(), null);
 
-    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
-      v: 3, phase: 'rest', mode: 'standard', status: 'running',
+    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
+      v: 5, phase: 'rest', mode: 'standard', status: 'running',
       targetSec: 300, accumulatedMs: 0, segmentStartedAt: Date.now() - 1000, endsAt: Date.now() + 299000,
       startedDateKey: '2026-12-19'
     }));
@@ -99,8 +101,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.resetTimer({ resetPhase: true });
 
     // 1) Defaults & signed clock formatting
-    assert.equal(EP.getState().timerEndBehavior, 'overtime');
-    assert.equal(EP.extractMeta(EP.getState()).timerEndBehavior, 'overtime');
+    assert.equal(EP.getState().config.timerEndBehavior, 'overtime');
+    assert.equal(EP.extractMetaConfig(EP.getState()).timerEndBehavior, 'overtime');
     assert.equal(EP.sanitizeTimerEndBehavior('bogus'), 'overtime');
     assert.equal(EP.sanitizeTimerEndBehavior('auto'), 'auto');
     assert.equal(EP.formatSignedClock(125), '02:05');
@@ -134,7 +136,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.timer.phase, 'focus');
 
     // 4) Running Focus: Done hidden < 10%, 2-tap armed while running -> logs Partial (+0 blocks, +12m mins)
-    EP.getState().autoRest = false;
+    EP.getState().config.autoRest = false;
     EP.dispatchTimer('START');
     assert.equal(EP.takeStandaloneRest(), false); // blocked while active
     assert.equal(getMockEl('btn-take-rest').hidden, true);
@@ -228,7 +230,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // 8) Auto-finish mode: crossing 00:00 immediately logs planned 25m and transitions to Rest
     EP.setTimerEndBehavior('auto');
-    assert.equal(EP.getState().timerEndBehavior, 'auto');
+    assert.equal(EP.getState().config.timerEndBehavior, 'auto');
     EP.dispatchTimer('START');
     EP.timer.accumulatedMs = 25 * 60 * 1000 + 1000;
     EP.timer.segmentStartedAt = Date.now();
@@ -241,8 +243,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.setTimerEndBehavior('overtime');
     EP.resetTimer({ resetPhase: true });
     const now = Date.now();
-    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
-      v: 3, phase: 'focus', mode: 'standard', status: 'overtime',
+    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
+      v: 5, phase: 'focus', mode: 'standard', status: 'overtime',
       targetSec: 1500, accumulatedMs: 0, segmentStartedAt: now - 28 * 60 * 1000,
       endsAt: now - 3 * 60 * 1000, overtimeChimed: true, startedDateKey: todayKey
     }));
@@ -311,7 +313,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     });
 
     // Now commit the 28m overtime block normally and verify paused Rest overtime Done styling
-    EP.getState().autoRest = false;
+    EP.getState().config.autoRest = false;
     assert.equal(EP.finishCurrentPhase(), true);
     assert.equal(EP.timer.phase, 'rest');
     EP.setTimerEndBehavior('overtime');
@@ -346,7 +348,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.renderAll();
   });
 
-  test('30. Timer hardening: autoStart statusMsg, partial no-autoRest, readonly reload safety, overtime reload, cross-midnight rest rating & partial analytics', () => {
+  test('30. Timer hardening: autoStart statusMsg, partial no-autoRest, readonly reload safety, overtime reload, cross-midnight rest rating & partial analytics', async () => {
     const todayKey = EP.localDateKey();
     const yesterdayKey = EP.dateKeyOffset(todayKey, -1);
     EP.setState(EP.createDefaultState());
@@ -377,27 +379,27 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.setTimerEndBehavior('auto');
     const now = Date.now();
     const expiredSnap = JSON.stringify({
-      v: 3, phase: 'focus', mode: 'standard', status: 'running',
+      v: 5, phase: 'focus', mode: 'standard', status: 'running',
       targetSec: 1500, accumulatedMs: 0, segmentStartedAt: now - 30 * 60 * 1000,
       endsAt: now - 5 * 60 * 1000, overtimeChimed: false, startedDateKey: todayKey
     });
-    lsStore.set('ekagrapatta.v3.live', expiredSnap);
+    lsStore.set('ekagrapatta.v5.live', expiredSnap);
     try {
       withReadOnly(() => {
         assert.equal(EP.restoreLiveTimer(), false);
-        assert.ok(lsStore.has('ekagrapatta.v3.live')); // Not wiped on readonly failure!
+        assert.ok(lsStore.has('ekagrapatta.v5.live')); // Not wiped on readonly failure!
         // Also verify setDurations() rejects in readonly without mutating focusMin
         EP.setDurations(45, 10);
-        assert.equal(EP.getState().focusMin, 25);
+        assert.equal(EP.getState().config.focusMin, 25);
       });
     } finally {
-      lsStore.delete('ekagrapatta.v3.live');
+      lsStore.delete('ekagrapatta.v5.live');
     }
 
     // 4) Reloading after flipping Auto-finish mid-overtime still restores live overtime (does not clip)
     EP.setTimerEndBehavior('auto');
-    lsStore.set('ekagrapatta.v3.live', JSON.stringify({
-      v: 3, phase: 'focus', mode: 'standard', status: 'overtime',
+    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
+      v: 5, phase: 'focus', mode: 'standard', status: 'overtime',
       targetSec: 1500, accumulatedMs: 0, segmentStartedAt: now - 28 * 60 * 1000,
       endsAt: now - 3 * 60 * 1000, overtimeChimed: true, startedDateKey: todayKey
     }));
@@ -407,7 +409,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.resetTimer({ resetPhase: true });
 
     // 5) Partial Focus finish lands in rest:idle even when autoRest=true; full block honors autoRest=true + preserves statusMsg
-    EP.getState().autoRest = true;
+    EP.getState().config.autoRest = true;
     EP.dispatchTimer('START');
     EP.timer.accumulatedMs = 12 * 60 * 1000;
     EP.timer.segmentStartedAt = Date.now();
@@ -424,7 +426,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.timer.status, 'running'); // Full block auto-starts Rest
     assert.ok(EP.timer.statusMsg.includes('Focus block complete'));
     EP.resetTimer({ resetPhase: true });
-    EP.getState().autoRest = false;
+    EP.getState().config.autoRest = false;
 
     // 6) Cross-midnight Focus -> Rest preserves lastLoggedDayKey for rating widget
     EP.setState(EP.createDefaultState());
@@ -469,9 +471,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     ctx.confirm = () => true;
     try {
       const cleanPayload = JSON.stringify(EP.buildBackupPayload(EP.createDefaultState()));
-      assert.equal(EP.applyBackupJsonText(cleanPayload), true);
+      assert.equal(await EP.applyBackupJsonText(cleanPayload), true);
       assert.equal(EP.focusUi.intervalsOpen, false);
-      assert.equal(EP.timer.statusMsg, EP.getVoiceCopy(EP.getState().voice).timerInit);
+      assert.equal(EP.timer.statusMsg, EP.getVoiceCopy(EP.getState().config.voice).timerInit);
     } finally {
       ctx.confirm = origConfirm;
     }
@@ -491,13 +493,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     // 1) stepFocus uses getFocusStep cleanly across 10m boundary
     EP.setDurations(15, 5);
     EP.stepFocus(-1);
-    assert.equal(EP.getState().focusMin, 10);
+    assert.equal(EP.getState().config.focusMin, 10);
     EP.stepFocus(-1);
-    assert.equal(EP.getState().focusMin, 9);
+    assert.equal(EP.getState().config.focusMin, 9);
     EP.stepFocus(1);
-    assert.equal(EP.getState().focusMin, 10);
+    assert.equal(EP.getState().config.focusMin, 10);
     EP.stepFocus(1);
-    assert.equal(EP.getState().focusMin, 15);
+    assert.equal(EP.getState().config.focusMin, 15);
     EP.setDurations(25, 5);
 
     // 2) #rest-status-line displays Rest overtime & voice-synced status without mutating hidden #status-line
@@ -565,10 +567,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     // 5) Writable activateGoal / selectDomain return true
     const secondGoal = EP.getState().goals[1];
     assert.equal(EP.activateGoal(secondGoal.id, false), true);
-    assert.equal(EP.getState().activeGoalContextId, secondGoal.id);
+    assert.equal(EP.getState().workspace.activeGoalContextId, secondGoal.id);
     const secondDom = secondGoal.domains[1];
     assert.equal(EP.selectDomain(secondDom.id), true);
-    assert.equal(EP.getState().activeDomainId, secondDom.id);
+    assert.equal(EP.getState().workspace.activeDomainId, secondDom.id);
 
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());
@@ -643,7 +645,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('btn-rest-nudge-minus').hidden, false);
     assert.equal(getMockEl('btn-rest-nudge-plus').hidden, false);
     assert.equal(EP.stepRest(1), true);
-    assert.equal(EP.getState().restMin, 6);
+    assert.equal(EP.getState().config.restMin, 6);
     assert.ok(getMockEl('rest-status-line').textContent.includes('6 quiet minutes'));
     EP.setAppVoice('direct');
     assert.ok(getMockEl('rest-status-line').textContent.includes('Tolerate 6 quiet minutes'));
@@ -661,15 +663,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('rest-clock-display').classList.contains('is-ticking'), true);
     EP.resetTimer({ resetPhase: true });
 
-    // 4) Configurable restRatingPrompt preference (default true, persisted in extractMeta & sanitizeState, hides strip when false)
-    assert.equal(EP.createDefaultState().restRatingPrompt, true);
-    assert.equal(EP.sanitizeState({ restRatingPrompt: false }).restRatingPrompt, false);
-    assert.equal(EP.sanitizeState({}).restRatingPrompt, true);
+    // 4) Configurable restRatingPrompt preference (default true, persisted in extractMetaConfig & sanitizeState, hides strip when false)
+    assert.equal(EP.createDefaultState().config.restRatingPrompt, true);
+    assert.equal(EP.sanitizeState({ config: { restRatingPrompt: false } }).config.restRatingPrompt, false);
+    assert.equal(EP.sanitizeState({}).config.restRatingPrompt, true);
     EP.logFocusBlock(todayKey, 25, false, { ts: Date.now() });
     EP.takeStandaloneRest();
     assert.equal(getMockEl('rest-rating-row').hidden, false);
     assert.equal(EP.setRestRatingPrompt(false), true);
-    assert.equal(EP.extractMeta(EP.getState()).restRatingPrompt, false);
+    assert.equal(EP.extractMetaConfig(EP.getState()).restRatingPrompt, false);
     assert.equal(getMockEl('rest-rating-row').hidden, true);
     assert.equal(EP.setRestRatingPrompt(true), true);
     assert.equal(getMockEl('rest-rating-row').hidden, false);
@@ -687,7 +689,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.renderAll();
 
     // 1) Default state keeps restActivities null (voice-linked) and Switch drawer collapsed
-    assert.equal(EP.getState().restActivities, null);
+    assert.equal(EP.getState().config.restActivities, null);
     assert.equal(EP.getRestActivities().length, 5);
     assert.equal(EP.focusUi.restListOpen, false);
     assert.equal(getMockEl('rest-options-list').hidden, true);
@@ -713,7 +715,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'balcony', title: 'Balcony Air', desc: '' }], 'Added'), true);
     assert.equal(EP.getRestActivities().length, 6);
     assert.equal(getMockEl('rest-switch-label').textContent, 'Switch (6)');
-    assert.equal(EP.extractMeta(EP.getState()).restActivities.length, 6);
+    assert.equal(EP.extractMetaConfig(EP.getState()).restActivities.length, 6);
 
     // Selecting custom title-only ritual hides empty desc node cleanly
     EP.selectRestActivity(5);
@@ -724,7 +726,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.deleteRestActivity('balcony'), true);
     assert.equal(EP.getRestActivities().length, 5);
     assert.ok(EP.timer.selectedRestIdx >= 0 && EP.timer.selectedRestIdx < 5);
-    assert.equal(EP.getState().lastRestIdx, EP.timer.selectedRestIdx);
+    assert.equal(EP.getState().local.lastRestIdx, EP.timer.selectedRestIdx);
 
     // Reduce to 1 ritual: min-1 delete guard blocks removal, disables Switch & Shuffle, auto-collapses drawer
     assert.equal(EP.mutateRestActivities((list) => [list[0]]), true);
@@ -739,12 +741,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     const cleanMany = EP.sanitizeRestActivities(many);
     assert.equal(cleanMany.length, EP.MAX_REST_ACTIVITIES);
     assert.equal(new Set(cleanMany.map((r) => r.id)).size, EP.MAX_REST_ACTIVITIES);
-    const sClamped = EP.sanitizeState({ restActivities: [{ id: 'only', title: 'Breathe' }], lastRestIdx: 9 });
-    assert.equal(sClamped.lastRestIdx, 0);
+    const sClamped = EP.sanitizeState({ config: { restActivities: [{ id: 'only', title: 'Breathe' }] }, local: { lastRestIdx: 9 } });
+    assert.equal(sClamped.local.lastRestIdx, 0);
 
     // 4) Reset back to voice default restores restActivities: null & 5 items
     assert.equal(EP.resetRestActivitiesToDefault(), true);
-    assert.equal(EP.getState().restActivities, null);
+    assert.equal(EP.getState().config.restActivities, null);
     assert.equal(EP.getRestActivities().length, 5);
     assert.equal(getMockEl('btn-toggle-rest-list').disabled, false);
 

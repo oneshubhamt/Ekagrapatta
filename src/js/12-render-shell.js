@@ -5,7 +5,6 @@ function applyThemeSurface(theme, grayscale = false, textScale = 100) {
   const dark = theme === 'dark';
   const gray = Boolean(grayscale);
   const scale = sanitizeTextScale(textScale);
-  const nextVal = `${dark ? 'dark' : 'light'}${scale !== 100 ? `:${scale}` : ''}${gray ? ':gray' : ''}`;
   const rootEl = document.documentElement;
   if (dark) rootEl.setAttribute('data-theme', 'dark');
   else rootEl.removeAttribute('data-theme');
@@ -14,12 +13,15 @@ function applyThemeSurface(theme, grayscale = false, textScale = 100) {
   else rootEl.removeAttribute('data-text-scale');
   byId('meta-theme-color')?.setAttribute('content', dark ? '#131514' : '#F6F5F1');
   byId('meta-apple-bar')?.setAttribute('content', dark ? 'black' : 'default');
-  if (lsGet(THEME_HINT_KEY) !== nextVal) lsSet(THEME_HINT_KEY, nextVal);
+  if (storage.getMode() !== 'readonly') {
+    const basePrefs = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(state));
+    writeDevicePrefs({ ...basePrefs, theme: dark ? 'dark' : 'light', grayscale: gray, textScale: scale });
+  }
 }
 
 let activeViewTransition = false;
 function canUseViewTransition() {
-  if (activeViewTransition || document.hidden || document.body.classList.contains('modal-open')) return false;
+  if (activeViewTransition || appNavSuppressVt || document.hidden || document.body.classList.contains('modal-open')) return false;
   if (typeof document.startViewTransition !== 'function') return false;
   if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
   return true;
@@ -115,6 +117,7 @@ function setWorkspaceView(nextView) {
   };
   if (changed) runViewTransition(applyDom, 'view');
   else applyDom();
+  if (changed) syncAppNav('push');
 }
 
 function syncToggleBtn(id, active, label) {
@@ -132,17 +135,17 @@ function applyDesignCraft(s = state) {
 }
 
 function renderHeaderControls() {
-  const dark = state.theme === 'dark';
-  applyThemeSurface(state.theme, state.grayscale, state.textScale);
+  const dark = state.device.theme === 'dark';
+  applyThemeSurface(state.device.theme, state.device.grayscale, state.device.textScale);
   syncToggleBtn('btn-theme', dark, dark ? 'Theme: Night (switch to Day)' : 'Theme: Day (switch to Night)');
   byId('icon-theme-day').hidden = dark;
   byId('icon-theme-night').hidden = !dark;
 
-  syncToggleBtn('btn-grayscale', state.grayscale, `Grayscale: ${state.grayscale ? 'On' : 'Off'}`);
+  syncToggleBtn('btn-grayscale', state.device.grayscale, `Grayscale: ${state.device.grayscale ? 'On' : 'Off'}`);
 
-  syncToggleBtn('btn-sound', state.chime, `Chime: ${state.chime ? 'On' : 'Off'}`);
-  byId('icon-sound-on').hidden = !state.chime;
-  byId('icon-sound-off').hidden = state.chime;
+  syncToggleBtn('btn-sound', state.device.chime, `Chime: ${state.device.chime ? 'On' : 'Off'}`);
+  byId('icon-sound-on').hidden = !state.device.chime;
+  byId('icon-sound-off').hidden = state.device.chime;
 }
 
 const VOICE_DOM_BINDINGS = [
@@ -168,7 +171,7 @@ const VOICE_DOM_BINDINGS = [
   ['groggy-step-2', (vc) => vc.drowsySteps[1]],
   ['wins-card-title', (vc) => vc.winsTitle],
   ['wins-card-sub', (vc) => vc.winsSub],
-  ['input-day-review', (vc) => vc.reviewPlaceholder, 'placeholder'],
+  ['input-day-headline', (vc) => vc.headlinePlaceholder, 'placeholder'],
   ['ledger-card-title', (vc) => vc.ledgerTitle],
   ['ledger-flag-r-label', (vc) => vc.ledgerFlagR],
   ['ins-base-partial-label', (vc) => vc.insBaselinePartial],
@@ -193,7 +196,7 @@ const VOICE_DOM_BINDINGS = [
 ];
 
 function renderVoiceCopy() {
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   syncTimerVoiceCopy();
   for (const [id, pick, target] of VOICE_DOM_BINDINGS) {
     const node = byId(id);
@@ -210,6 +213,7 @@ function renderVoiceCopy() {
 function renderOpenModals() {
   if (!byId('goal-manager-modal').hidden) renderGoalManager();
   if (!byId('settings-modal').hidden) renderSettingsModal();
+  if (!byId('data-modal').hidden) renderDataModal();
   if (!byId('manual-log-modal').hidden) renderManualLogModal();
 }
 
@@ -242,6 +246,28 @@ function renderAll() {
   invalidateViews(['all']);
 }
 
-onBlockEvent(() => {
+function renderStorageStatus(label, warn) {
+  const isWarn = Boolean(warn);
+  const pill = byId('storage-pill');
+  const txt = byId('storage-status-text');
+  const dataTxt = byId('data-storage-status');
+  const dataRow = byId('data-status-row');
+  if (txt) txt.textContent = label;
+  if (dataTxt) dataTxt.textContent = label;
+  if (dataRow) dataRow.classList.toggle('is-warn', isWarn);
+  if (pill) {
+    pill.hidden = !isWarn;
+    pill.classList.toggle('is-warn', isWarn);
+  }
+}
+
+storage.setStatusListener(renderStorageStatus);
+storage.setNoticeListener(showToast);
+storage.setWorkspaceReplacedListener((payload) => {
+  emitBlockLifecycle('workspace:replaced', payload);
+});
+
+onBlockEvent((type) => {
+  if (type === 'workspace:replaced') return;
   invalidateViews(['plan', 'insights']);
 });

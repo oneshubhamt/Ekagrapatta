@@ -15,6 +15,7 @@ let lastRenderedTitle = '';
 let lastRenderedFocusPct = '';
 let lastRenderedRestPct = '';
 let lastFocusDoneSig = '';
+let lastClockTickSig = '';
 
 function syncFocusDoneButton(force = false) {
   const btn = byId('btn-focus-done');
@@ -116,6 +117,16 @@ function renderClockTick() {
   const stateSuffix = running ? (overtime ? ' over' : '') : ' paused';
   const compactLive = `${phaseWord}${stateSuffix} · ${clockStr}`;
   const clockChanged = lastRenderedClock !== clockStr;
+  const notesOpen = !byId('notes-drawer').hidden;
+  const doneArmed = running && timer.doneArmedUntil > now;
+  const recMode = isRecoveryMode();
+  const dispEl = byId(timer.phase === 'focus' ? 'clock-display' : 'rest-clock-display');
+  const tickSig = `${timer.phase}|${clockStr}|${pctStr}|${running ? 1 : 0}|${overtime ? 1 : 0}|${pastTarget ? 1 : 0}|${isActiveTimer ? 1 : 0}|${recMode ? 1 : 0}|${doneArmed ? 1 : 0}|${shellUi.activeView}|${notesOpen ? 1 : 0}`;
+  if (tickSig === lastClockTickSig && dispEl.dataset.clock === clockStr && document.title === lastRenderedTitle) {
+    renderDaylinePulse(false);
+    return;
+  }
+  lastClockTickSig = tickSig;
 
   if (timer.phase === 'focus') {
     const disp = byId('clock-display');
@@ -141,7 +152,7 @@ function renderClockTick() {
     rFill.classList.toggle('is-active-fill', pct > 0 || !isTimerIdle());
   }
 
-  syncLivePill('notes-live-pill', !byId('notes-drawer').hidden && isActiveTimer, compactLive);
+  syncLivePill('notes-live-pill', notesOpen && isActiveTimer, compactLive);
   syncLivePill('insights-live-pill', shellUi.activeView === 'insights' && isActiveTimer, compactLive);
   syncLivePill('plan-live-pill', shellUi.activeView === 'plan' && isActiveTimer, compactLive);
   renderDaylinePulse(false);
@@ -182,7 +193,7 @@ function renderStageChrome() {
   stageDot.classList.toggle('is-warn', (isFocus && rec) || (!isFocus && pastTarget));
   if (isFocus && !rec && !pastTarget) stageDot.setAttribute('data-accent', goalAccent);
   else stageDot.removeAttribute('data-accent');
-  const baseStageLbl = isFocus ? (rec ? getVoiceCopy(state.voice).recPill : 'Focus') : 'Rest';
+  const baseStageLbl = isFocus ? (rec ? getVoiceCopy(state.config.voice).recPill : 'Focus') : 'Rest';
   byId('stage-phase-text').textContent = overtime
     ? `${baseStageLbl} · Overtime`
     : (pastTarget ? `${baseStageLbl} · Overtime (Paused)` : baseStageLbl);
@@ -204,7 +215,7 @@ function renderStageChrome() {
   if (!rec) phaseDot.setAttribute('data-accent', goalAccent);
   else phaseDot.removeAttribute('data-accent');
 
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   const days = goal.targetDate ? daysUntil(goal.targetDate, activeDateKey) : null;
   byId('phase-label').textContent = rec
     ? vc.phaseRec(goal.name)
@@ -217,7 +228,7 @@ function renderStageChrome() {
   const plusBtn = byId('btn-nudge-plus');
   minusBtn.hidden = plusBtn.hidden = !showNudges;
   if (showNudges) {
-    const baseFocus = timer.overrideFocusMin ?? state.focusMin;
+    const baseFocus = timer.overrideFocusMin ?? state.config.focusMin;
     const mStep = getFocusStep(baseFocus, -1);
     const pStep = getFocusStep(baseFocus, 1);
     minusBtn.textContent = `−${mStep}m`;
@@ -233,8 +244,8 @@ function renderStageChrome() {
   const rPlus = byId('btn-rest-nudge-plus');
   rMinus.hidden = rPlus.hidden = !showRestNudges;
   if (showRestNudges) {
-    rMinus.disabled = readOnly || state.restMin <= 1;
-    rPlus.disabled = readOnly || state.restMin >= 60;
+    rMinus.disabled = readOnly || state.config.restMin <= 1;
+    rPlus.disabled = readOnly || state.config.restMin >= 60;
   }
 
   byId('btn-reset').hidden = isFocus && ((idle && !rec) || overtime);
@@ -276,8 +287,8 @@ function renderStageChrome() {
 
   syncIntentPin();
 
-  syncHorizonTicks('focus-horizon-ticks', isFocus ? getTargetMinutes() : state.focusMin);
-  syncHorizonTicks('rest-horizon-ticks', !isFocus ? getTargetMinutes() : state.restMin);
+  syncHorizonTicks('focus-horizon-ticks', isFocus ? getTargetMinutes() : state.config.focusMin);
+  syncHorizonTicks('rest-horizon-ticks', !isFocus ? getTargetMinutes() : state.config.restMin);
 
   const skipMorph = focusUi.skipMorphOnce;
   focusUi.skipMorphOnce = false;
@@ -303,7 +314,7 @@ function syncSessionVeil() {
 }
 
 function syncIntentPin() {
-  const txt = state.intentText.trim();
+  const txt = state.local.intentText.trim();
   const showPin = timer.phase === 'focus' && isTimerRunning() && getDesignCraft(state).veil && Boolean(txt);
   const pinEl = byId('focus-intent-pin');
   pinEl.hidden = !showPin;
@@ -313,11 +324,11 @@ function syncIntentPin() {
 
 function syncPosturePill() {
   const mods = getRailModules(state);
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   const focusActive = shellUi.focusMode && shellUi.activeView === 'focus';
   const showPill = mods.posture && (!isRailExpanded(state) || focusActive);
   byId('btn-posture-pill').hidden = !showPill;
-  byId('posture-live-text').textContent = state.posture === 'standing' ? vc.postureStandingLive : vc.postureSeatedLive;
+  byId('posture-live-text').textContent = state.local.posture === 'standing' ? vc.postureStandingLive : vc.postureSeatedLive;
 }
 
 function renderFocusMode() {
@@ -355,7 +366,7 @@ function renderDurationNote() {
 }
 
 function renderDurations() {
-  byId('intervals-summary').textContent = `${state.focusMin} / ${state.restMin}m`;
+  byId('intervals-summary').textContent = `${state.config.focusMin} / ${state.config.restMin}m`;
   byId('interval-drawer').hidden = !focusUi.intervalsOpen;
   byId('btn-toggle-intervals').classList.toggle('is-open', focusUi.intervalsOpen);
   byId('btn-toggle-intervals').setAttribute('aria-expanded', String(focusUi.intervalsOpen));
@@ -366,22 +377,22 @@ function renderDurations() {
   const rIn = byId('input-rest-min');
   fIn.readOnly = readOnly;
   rIn.readOnly = readOnly;
-  if (document.activeElement !== fIn) fIn.value = String(state.focusMin);
-  if (document.activeElement !== rIn) rIn.value = String(state.restMin);
-  byId('btn-focus-dec').disabled = state.focusMin <= 1;
-  byId('btn-focus-inc').disabled = state.focusMin >= 180;
-  byId('btn-rest-dec').disabled = state.restMin <= 1;
-  byId('btn-rest-inc').disabled = state.restMin >= 60;
+  if (document.activeElement !== fIn) fIn.value = String(state.config.focusMin);
+  if (document.activeElement !== rIn) rIn.value = String(state.config.restMin);
+  byId('btn-focus-dec').disabled = state.config.focusMin <= 1;
+  byId('btn-focus-inc').disabled = state.config.focusMin >= 180;
+  byId('btn-rest-dec').disabled = state.config.restMin <= 1;
+  byId('btn-rest-inc').disabled = state.config.restMin >= 60;
   const autoRestEl = byId('chk-auto-rest');
-  autoRestEl.checked = state.autoRest;
+  autoRestEl.checked = state.config.autoRest;
   autoRestEl.disabled = readOnly;
-  const isAutoEnd = sanitizeTimerEndBehavior(state.timerEndBehavior) === 'auto';
+  const isAutoEnd = sanitizeTimerEndBehavior(state.config.timerEndBehavior) === 'auto';
   setActiveTab('btn-end-overtime', !isAutoEnd, 'aria-pressed');
   setActiveTab('btn-end-auto', isAutoEnd, 'aria-pressed');
 
-  const matched = PRESETS.find((p) => p.focus === state.focusMin && p.rest === state.restMin);
-  const presetLabel = (p) => (state.voice === 'direct' && p.directLabel) ? p.directLabel : p.label;
-  byId('preset-status').textContent = matched ? presetLabel(matched) : `Custom · ${state.focusMin}m focus / ${state.restMin}m rest`;
+  const matched = PRESETS.find((p) => p.focus === state.config.focusMin && p.rest === state.config.restMin);
+  const presetLabel = (p) => (state.config.voice === 'direct' && p.directLabel) ? p.directLabel : p.label;
+  byId('preset-status').textContent = matched ? presetLabel(matched) : `Custom · ${state.config.focusMin}m focus / ${state.config.restMin}m rest`;
 
   byId('preset-strip').replaceChildren(...PRESETS.map((p) =>
     el('button', {
@@ -415,7 +426,7 @@ function renderRestView() {
   const todayDay = getDayReadOnly(state, getRestRatingDayKey());
   const latest = getInscribedFocusBlocks(todayDay)[0] || null;
   const ratingRow = byId('rest-rating-row');
-  const showRating = state.restRatingPrompt !== false && Boolean(latest);
+  const showRating = state.config.restRatingPrompt !== false && Boolean(latest);
   ratingRow.hidden = !showRating;
   if (showRating) {
     const isPart = latest.source === 'partial';
@@ -484,8 +495,8 @@ function renderGoalStrip(scrollActiveIntoView = false) {
     const subParts = [];
     if (curPhase) subParts.push(`Phase ${curPhase.index + 1}/${curPhase.total} · ${curPhase.phase.name}`);
     else if (activeCycle) {
-      const cyStats = computeCycleStats(state, g, activeCycle, activeDateKey);
-      subParts.push(`${activeCycle.name} · ${cyStats.weekDays}/${activeCycle.weeklyTargetDays}d wk`);
+      const weekDays = countTrackWeekDays(state, g.id, activeCycle, activeDateKey);
+      subParts.push(`${activeCycle.name} · ${weekDays}/${activeCycle.weeklyTargetDays}d wk`);
     } else if (dateBit) subParts.push(dateBit);
     if (g.tentative) subParts.push(g.tentative);
     if (g.status === 'paused' && g.pauseState?.resumeDate) subParts.push(`Resume ${formatDateNice(g.pauseState.resumeDate, false)}`);
@@ -524,7 +535,7 @@ function renderDomainAndIntent() {
   const readOnly = storage.getMode() === 'readonly';
   const inp = byId('input-intent');
   inp.readOnly = readOnly;
-  if (document.activeElement !== inp) inp.value = state.intentText;
+  if (document.activeElement !== inp) inp.value = state.local.intentText;
 
   const goal = getActiveGoal();
   const activeDom = getActiveDomain();
@@ -546,13 +557,14 @@ function renderDomainAndIntent() {
 }
 
 function renderFloorAndStats() {
-  const proj = getDayProjection(state, activeDateKey);
-  const sum = proj.summary;
-  const rhythm = proj.rhythm;
+  const day = getDayReadOnly(state, activeDateKey);
+  const sum = getDaySummary(day);
+  const rhythm = resolveDayRhythm(state, activeDateKey, day);
+  const prog = getDayFloorProgress(sum, rhythm);
   const unit = rhythm.unit;
-  const done = proj.floorDone;
-  const floor = proj.floor;
-  const met = proj.floorMet;
+  const done = prog.done;
+  const floor = prog.floor;
+  const met = prog.met;
   const isZeroRest = rhythm.isZeroRest;
 
   const isZeroFloor = floor === 0;
@@ -582,7 +594,7 @@ function renderFloorAndStats() {
   resetBtn.hidden = !rhythm.isPinned;
   resetBtn.disabled = readOnly;
 
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   const st = byId('floor-status');
   st.textContent = isZeroRest
     ? 'Intentional Rest Day — recharge guilt-free.'
@@ -639,7 +651,7 @@ function renderFloorAndStats() {
 }
 
 function renderGuardrails() {
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   const mods = getRailModules(state);
   const anyMod = mods.posture || mods.cues || mods.sleep;
   const expanded = isRailExpanded(state);
@@ -677,9 +689,10 @@ function renderGuardrails() {
   const napBtn = byId('btn-toggle-nap');
   napBtn.textContent = day.napFree ? vc.napBtnTake : vc.napBtnClear;
   napBtn.disabled = readOnly;
+  const recWins = getDaySummary(day).recoveryWins;
   const winsVal = byId('recovery-wins-val');
-  winsVal.textContent = String(day.recoveryWins);
-  winsVal.classList.toggle('is-earned', day.recoveryWins > 0);
+  winsVal.textContent = String(recWins);
+  winsVal.classList.toggle('is-earned', recWins > 0);
 
   // Unified right panel state, Pattern A collapsed layout, and modular visibility
   byId('workspace-grid').classList.toggle('is-rail-collapsed', !expanded);
@@ -689,8 +702,8 @@ function renderGuardrails() {
   const summaryEl = byId('rail-summary');
   summaryEl.hidden = expanded;
   const parts = [];
-  if (mods.posture) parts.push(state.posture === 'standing' ? 'Standing' : 'Seated');
-  if (day.recoveryWins > 0) parts.push(vc.insKpiWinEmpty(day.recoveryWins));
+  if (mods.posture) parts.push(state.local.posture === 'standing' ? 'Standing' : 'Seated');
+  if (recWins > 0) parts.push(vc.insKpiWinEmpty(recWins));
   if (mods.sleep) parts.push(day.napFree ? vc.railNapFreeChip : vc.railNapTakenChip);
   if (mods.cues) parts.push(vc.railCuesChip(doneCount, rules.length, allLocked));
   if (parts.length === 0) parts.push(vc.railQuickChip);
@@ -703,7 +716,7 @@ function renderGuardrails() {
   byId('lbl-rail-toggle').textContent = expanded ? 'Hide' : 'Expand';
   byId('rail-toggle-caret').textContent = expanded ? '▴' : '▾';
 
-  const seated = state.posture === 'seated';
+  const seated = state.local.posture === 'seated';
   setActiveTab('btn-posture-seated', seated, 'aria-pressed');
   setActiveTab('btn-posture-standing', !seated, 'aria-pressed');
   byId('btn-posture-seated').disabled = readOnly;
@@ -726,19 +739,21 @@ function renderSessionLog() {
   const plannedCount = proj.plannedBlocks.length;
   const dateSub = formatDateNice(activeDateKey, true);
   byId('today-date-label').textContent = plannedCount > 0 ? `${dateSub} · ${plannedCount} planned` : dateSub;
-  byId('today-mins-pill').textContent = `${sum.focusMinutes} min focused`;
+  byId('today-mins-pill').textContent = sum.blocks > 0
+    ? `${sum.blocks} ${sum.blocks === 1 ? 'block' : 'blocks'} · ${formatDurationCompact(sum.focusMinutes)}`
+    : `${formatDurationCompact(sum.focusMinutes)} focused`;
 
   const readOnly = storage.getMode() === 'readonly';
   byId('btn-open-manual-log').disabled = readOnly;
-  const revInp = byId('input-day-review');
-  revInp.readOnly = readOnly;
-  if (document.activeElement !== revInp) revInp.value = day.review || '';
-  byId('day-review-status').textContent = day.review ? 'Saved' : '';
+  const headInp = byId('input-day-headline');
+  headInp.readOnly = readOnly;
+  if (document.activeElement !== headInp) headInp.value = day.headline || '';
+  byId('day-headline-status').textContent = day.headline ? 'Saved' : '';
 
   renderTodayDayline(proj);
   if (focusUi.daylineMode === 'stream') return;
 
-  const listNodes = buildListPlannedRows(proj.plannedBlocks, activeDateKey, getNowLocalMin(Date.now(), state.dayCutoffMin), readOnly);
+  const listNodes = buildListPlannedRows(proj.plannedBlocks, activeDateKey, getNowLocalMin(Date.now(), state.config.dayCutoffMin), readOnly);
   if (inscribed.length === 0) {
     listNodes.push(
       el('div', { className: 'log-empty' },
@@ -781,7 +796,7 @@ function renderSessionLog() {
               className: 'tag-pill tag-partial',
               title: blk.plannedMin ? `${blk.actualMin}m of ${blk.plannedMin}m target (below 80% floor threshold)` : 'Partial focus session (below 80% floor threshold)'
             }, 'Partial'),
-            isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.voice).recPill)
+            isRecovery && el('span', { className: 'tag-pill tag-recovery' }, getVoiceCopy(state.config.voice).recPill)
           )
         ),
         el('div', { className: 'row gap-xs' },
@@ -845,7 +860,7 @@ function renderLedger() {
       el('span', { className: cellCls }, cellTxt),
       el('span', { className: 'ledger-flags row' },
         showSleep && d.napFree && el('span', { className: 'flag-u', title: 'Nap-free day' }, 'U'),
-        d.recoveryWins > 0 && el('span', { className: 'flag-r', title: getVoiceCopy(state.voice).ledgerFlagTitle(d.recoveryWins) }, d.recoveryWins > 1 ? `R${d.recoveryWins}` : 'R')
+        d.recoveryWins > 0 && el('span', { className: 'flag-r', title: getVoiceCopy(state.config.voice).ledgerFlagTitle(d.recoveryWins) }, d.recoveryWins > 1 ? `R${d.recoveryWins}` : 'R')
       )
     );
   }));

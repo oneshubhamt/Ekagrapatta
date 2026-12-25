@@ -41,11 +41,20 @@
 .reset-box { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 13px; gap: 9px; }
 .reset-check { display: flex; align-items: flex-start; gap: 9px; font-size: 0.78125rem; cursor: pointer; }
 .modal-launch .btn-terra, .modal-launch .btn-sage { flex: 1; }
-.paste-backup-area { min-height: 170px; font: 0.75rem/1.45 var(--mono); }
+.paste-backup-area { min-height: 150px; font: 0.75rem/1.45 var(--mono); }
+.data-status-row {
+  padding: 9px 11px; border-radius: var(--r-md);
+  background: var(--surface); border: 1px solid var(--line);
+}
+.data-status-row .dot { background: var(--sage); }
+.data-status-row.is-warn { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
+.data-status-row.is-warn .dot { background: var(--terra); }
+.data-status-row.is-warn .muted { color: var(--terra-ink); }
+.data-paste-drawer { padding-top: 10px; border-top: 1px dashed var(--line); }
 
 /* Goal / Track & Domain Manager internals */
 .gm-tab { padding: 6px 11px; border-radius: 9px; font-size: 0.75rem; background: var(--paper); color: var(--muted); white-space: nowrap; flex-shrink: 0; }
-.gm-tab.is-selected { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
+.gm-tab.is-selected, .gm-accent-btn.is-active { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
 .gm-tab.is-archived { border-style: dashed; background: transparent; }
 .gm-panel { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; gap: 11px; }
 .gm-divider { border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
@@ -83,7 +92,6 @@
   background: var(--surface); border: 1px solid var(--line); color: var(--muted);
   font-size: 0.6875rem; font-weight: 500;
 }
-.gm-accent-btn.is-active { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
 .gm-accent-swatch { width: 8px; height: 8px; border-radius: 999px; background: var(--acc); display: inline-block; flex-shrink: 0; }
 .gm-pause-banner {
   padding: 9px 11px; border-radius: var(--r-md);
@@ -107,7 +115,6 @@
 .settings-list-row { padding: 8px 2px; gap: 8px; }
 .settings-list-row + .settings-list-row { border-top: 1px solid var(--line); }
 .settings-row-text { font-size: 0.78125rem; font-weight: 500; color: var(--ink); line-height: 1.38; min-width: 0; overflow-wrap: anywhere; }
-.settings-storage-meta { gap: 4px 12px; }
 .day-rhythm-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .day-rhythm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .day-rhythm-select {

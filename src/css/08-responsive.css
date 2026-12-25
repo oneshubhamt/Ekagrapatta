@@ -2,7 +2,7 @@
 
 /* Prevent iOS Safari input auto-zoom (<16px) on touchscreens & tablets */
 @media (pointer: coarse), (max-width: 959px) {
-  .text-field, .stepper-input, .date-input, .notes-editor, .notes-select, .dl-time-input, .dl-bucket-select, .day-rhythm-select { font-size: 16px; font-size: max(16px, 1rem); }
+  .text-field, .stepper-input, .date-input, .notes-editor, .notes-select, .dl-time-input, .dl-bucket-select, .day-rhythm-select, .plan-headline-input { font-size: 16px; font-size: max(16px, 1rem); }
 }
 
 /* Enlarge touch targets on coarse pointers (Android / iPhone / iPad) */
@@ -10,14 +10,13 @@
   .stepper-btn { width: 42px; height: 42px; font-size: 1.125rem; }
   .stepper-input { height: 42px; }
   .date-input, .notes-select, .day-rhythm-select { min-height: 42px; }
-  .plan-window-btn { min-height: 30px; padding: 3px 10px; font-size: 0.71875rem; }
+  .plan-window-btn, .dl-key-btn { min-height: 30px; padding: 3px 10px; font-size: 0.71875rem; }
   .plan-studio-edge-btn { min-height: 32px; font-size: 0.71875rem; }
   .text-field { min-height: 44px; padding: 10px 13px; }
   .seg-tab { min-height: 36px; padding: 6px 14px; }
   .stage-bar .btn-sm { min-height: 36px; }
-  .nudge-btn { min-height: 38px; padding: 6px 12px; font-size: 0.78125rem; }
+  .nudge-btn, .preset-btn { min-height: 38px; padding: 6px 12px; font-size: 0.78125rem; }
   .chip, .gm-tab { min-height: 36px; padding: 6px 13px; font-size: 0.78125rem; }
-  .preset-btn { min-height: 38px; padding: 6px 12px; font-size: 0.78125rem; }
   .floor-stepper button { min-width: 40px; min-height: 38px; font-size: 1rem; }
   .fr-step { min-width: 34px; min-height: 36px; font-size: 0.9375rem; }
   .fr-day-chip { min-height: 40px; }
@@ -29,9 +28,10 @@
   .btn-xs, .rail-rec-btn, .rail-toggle-btn, .dl-action-btn { min-height: 34px; padding: 5px 10px; font-size: 0.75rem; }
   .dl-mode-btn { min-height: 32px; padding: 4px 11px; font-size: 0.75rem; }
   .dl-dur-chip { min-height: 30px; padding: 4px 9px; font-size: 0.71875rem; }
-  .dl-bead-pill { min-height: 34px; padding: 5px 11px; font-size: 0.75rem; }
-  .gm-accent-btn { min-height: 34px; padding: 5px 11px; font-size: 0.75rem; }
-  .plan-stamp-btn, .plan-week-stamp-btn, .plan-rec-day-btn, .plan-feed-chip, .plan-tools-btn { min-height: 32px; padding: 4px 10px; font-size: 0.71875rem; }
+  .dl-bead-pill, .gm-accent-btn { min-height: 34px; padding: 5px 11px; font-size: 0.75rem; }
+  .plan-stamp-btn, .plan-week-stamp-btn, .plan-rec-day-btn, .plan-feed-chip, .plan-tools-btn, .plan-rhythm-pill, .plan-act-btn, .plan-more-btn { min-height: 32px; padding: 4px 10px; font-size: 0.71875rem; }
+  .plan-nav-btn { min-height: 34px; padding: 5px 11px; }
+  .plan-horizon-toggle { min-height: 36px; }
   .dl-pocket-group { opacity: 0.82; }
   .dl-bucket-select { min-height: 40px; }
   .plan-cell { min-height: 44px; }
@@ -65,7 +65,7 @@
 
 /* iPad Portrait (681px–959px) */
 @media (max-width: 959px) {
-  .workspace-grid, .workspace-grid.is-rail-collapsed, .ins-grid-2, .heat-layout { grid-template-columns: 1fr; }
+  .workspace-grid, .workspace-grid.is-rail-collapsed, .bottom-grid, .ins-grid-2, .heat-layout { grid-template-columns: 1fr; }
   .ins-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .corr-grid, .corr-grid.is-cols-2 { grid-template-columns: 1fr; }
   .rail-body.has-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; row-gap: 14px; align-items: start; }
@@ -180,11 +180,13 @@
   .qual-pairs { grid-template-columns: 1fr; }
   .action-cluster { flex-wrap: wrap; gap: 4px; border: 0; background: transparent; }
   .cluster-btn { padding: 5px 8px; font-size: 0.6875rem; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-  .plan-month-grid, .plan-weekdays { gap: 2px; }
-  .plan-cell { padding: 3px 3px; }
-  .plan-period-title { min-width: 0; font-size: 0.84375rem; text-align: left; }
-  .plan-toolbar .seg-tabs { width: 100%; }
-  .plan-toolbar .seg-tab { flex: 1; padding: 5px 6px; font-size: 0.71875rem; text-align: center; }
+  .plan-cell { padding: 4px 3px; }
+  .plan-period-title { font-size: 0.9375rem; }
+  .plan-bar-end { width: 100%; }
+  .plan-bar-end .seg-tabs { flex: 1; }
+  .plan-bar-end .seg-tab { flex: 1; padding: 5px 6px; font-size: 0.71875rem; text-align: center; }
+  .ins-heat-foot { flex-wrap: wrap; }
+  .plan-form-times { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 420px) and (pointer: fine) {

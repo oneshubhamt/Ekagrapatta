@@ -12,7 +12,7 @@ function buildCompletionPlate(goal, liveStats, opts = {}) {
   const peakHour = src.peakHour ?? null;
   const topDomains = Array.isArray(src.topDomains) ? src.topDomains : [];
   const reflection = snap?.reflection || '';
-  const closedAt = snap?.closedAt || goal?.closedAt || null;
+  const closedAt = opts.closedAt || goal?.closedAt || null;
   const closedStr = closedAt ? formatDateNice(localDateKey(new Date(closedAt)), false) : '';
   const titleText = opts.title || 'Completed Summary';
   const subtitleText = opts.subtitle || '';
@@ -184,7 +184,7 @@ function renderGoalCyclesSection(track, readOnly) {
             el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmDeleteCycle: cy.id }, 'aria-label': `Remove cycle ${cy.name}` }, 'Remove')
           )
         ),
-        isClosed && cy.pattaSnapshot && el('div', { className: 'gm-plate' }, buildCompletionPlate(track, null, { snapOverride: cy.pattaSnapshot, title: `${cy.name} Snapshot` }))
+        isClosed && cy.pattaSnapshot && el('div', { className: 'gm-plate' }, buildCompletionPlate(track, null, { snapOverride: cy.pattaSnapshot, closedAt: cy.closedAt, title: `${cy.name} Snapshot` }))
       );
     }));
   }
@@ -211,7 +211,7 @@ function renderGoalCyclesSection(track, readOnly) {
     byId('gm-cycle-close-title').textContent = `Close "${closingCy.name}"`;
     byId('gm-cycle-close-preview').textContent = `${formatDurationCompact(st.totalMinutes)} focused · ${st.totalBlocks} ${st.totalBlocks === 1 ? 'block' : 'blocks'} · ${st.activeDays} active ${st.activeDays === 1 ? 'day' : 'days'}`;
     byId('gm-cycle-close-reflection').readOnly = readOnly;
-    byId('btn-gm-cycle-close-confirm').disabled = readOnly;
+    byId('btn-gm-cycle-close-confirm').disabled = readOnly || (storage.getMode() === 'idb' && !storage.isAllDaysHydrated());
   }
 }
 
@@ -235,6 +235,7 @@ function renderGoalManager(syncInputs = true) {
       gallery.replaceChildren(...plates.map((pl) => el('div', { className: 'gm-plate', dataset: { accent: pl.accentToken } },
         buildCompletionPlate(null, null, {
           snapOverride: pl.snapshot,
+          closedAt: pl.closedAt,
           title: pl.title,
           subtitle: pl.subtitle,
           actionBtn: el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { gmOpenPlateGoal: pl.goalId } }, pl.kind === 'goal' ? 'Inspect' : 'Open Track')
@@ -320,7 +321,7 @@ function renderGoalManager(syncInputs = true) {
     editTentInp.value = g.tentative || '';
   }
 
-  const isContext = g.id === state.activeGoalContextId;
+  const isContext = g.id === state.workspace.activeGoalContextId;
   const openPeers = state.goals.filter((item) => item.id !== g.id && !isGoalTerminal(item));
   const canLeaveFocus = !isContext || openPeers.length > 0;
   const stats = computeGoalCompletionStats(state, g);
@@ -365,13 +366,16 @@ function renderGoalManager(syncInputs = true) {
   byId('btn-gm-restore').hidden = !isArc;
   byId('btn-gm-restore').disabled = readOnly;
 
+  const historyLoading = storage.getMode() === 'idb' && !storage.isAllDaysHydrated();
   const delBtn = byId('btn-gm-delete');
   delBtn.hidden = !isArc || state.goals.length <= 1;
-  delBtn.disabled = readOnly || hasHistory;
+  delBtn.disabled = readOnly || hasHistory || historyLoading;
   delBtn.textContent = gm.confirmDeleteId === g.id ? 'Confirm Delete' : 'Delete';
-  delBtn.title = hasHistory
-    ? `Protected: ${stats.referencedBlocks} logged ${stats.referencedBlocks === 1 ? 'session references' : 'sessions reference'} this item`
-    : 'Permanently delete this unreferenced archived item';
+  delBtn.title = historyLoading
+    ? 'Loading full history to check logged sessions…'
+    : (hasHistory
+        ? `Protected: ${stats.referencedBlocks} logged ${stats.referencedBlocks === 1 ? 'session references' : 'sessions reference'} this item`
+        : 'Permanently delete this unreferenced archived item');
 
   const guardNote = byId('gm-delete-guard-note');
   const showGuard = isArc && hasHistory;
@@ -418,7 +422,7 @@ function renderGoalManager(syncInputs = true) {
   if (showComp) {
     byId('gm-complete-preview').textContent = `${formatDurationCompact(stats.totalMinutes)} focused · ${stats.totalBlocks} ${stats.totalBlocks === 1 ? 'block' : 'blocks'} · ${stats.activeDays} active ${stats.activeDays === 1 ? 'day' : 'days'}`;
     byId('gm-complete-reflection').readOnly = readOnly;
-    byId('btn-gm-complete-confirm').disabled = readOnly;
+    byId('btn-gm-complete-confirm').disabled = readOnly || historyLoading;
   }
 
   // Frozen / Live Completion Summary Plate
@@ -509,7 +513,7 @@ function renderGoalManager(syncInputs = true) {
 function buildFloorModeRows(profile, unit, readOnly) {
   const u = sanitizeFloorUnit(unit);
   const isRel = profile.modeCalc === 'relative';
-  const fMin = clampInt(state.focusMin, 1, 180, 25);
+  const fMin = clampInt(state.config.focusMin, 1, 180, 25);
   const step = u === 'minutes' ? 15 : 1;
   const maxVal = u === 'minutes' ? 720 : 16;
   const minStd = u === 'minutes' ? 15 : 1;
@@ -568,8 +572,8 @@ function buildWeekRhythmChips(weekMap, readOnly) {
 }
 
 function renderSettingsFloorAndSeasons(readOnly) {
-  const unit = sanitizeFloorUnit(state.floorUnit);
-  const prof = state.defaultRhythm || createDefaultRhythmProfile(unit);
+  const unit = sanitizeFloorUnit(state.config.floorUnit);
+  const prof = state.config.defaultRhythm || createDefaultRhythmProfile(unit);
   const isMins = unit === 'minutes';
   const isRel = prof.modeCalc === 'relative';
 
@@ -596,7 +600,7 @@ function renderSettingsFloorAndSeasons(readOnly) {
     ? `Active season "${activeSeason.name}" (${formatDateNice(activeSeason.startDate, false)}–${formatDateNice(activeSeason.endDate, false)}) overrides this default. Past logged days keep their locked floor.`
     : 'Tap any weekday to cycle Standard, Light, Rest, or Sprint. Past logged days keep their locked floor.';
 
-  const seasons = Array.isArray(state.seasons) ? state.seasons : [];
+  const seasons = Array.isArray(state.config.seasons) ? state.config.seasons : [];
   byId('settings-seasons-count').textContent = activeSeason
     ? `${seasons.length} · Active: ${activeSeason.name}`
     : `${seasons.length} ${seasons.length === 1 ? 'season' : 'seasons'}`;
@@ -688,17 +692,16 @@ function renderSettingsModal() {
   if (!isPrefs) return;
 
   const readOnly = storage.getMode() === 'readonly';
-  const isDirect = state.voice === 'direct';
+  const isDirect = state.config.voice === 'direct';
   setActiveTab('btn-voice-calm', !isDirect, 'aria-pressed');
   setActiveTab('btn-voice-direct', isDirect, 'aria-pressed');
   byId('btn-voice-calm').disabled = readOnly;
   byId('btn-voice-direct').disabled = readOnly;
-  byId('settings-voice-note').textContent = getVoiceCopy(state.voice).voiceNote;
-  byId('settings-backup-freshness').textContent = formatBackupFreshness(state.lastBackupAt, activeDateKey, state.dayCutoffMin);
+  byId('settings-voice-note').textContent = getVoiceCopy(state.config.voice).voiceNote;
 
   const mods = getRailModules(state);
   const anyMod = mods.posture || mods.cues || mods.sleep;
-  const rs = sanitizeRailState(state.railState);
+  const rs = sanitizeRailState(state.device.railState);
   setActiveTab('btn-rail-auto', rs === 'auto', 'aria-pressed');
   setActiveTab('btn-rail-open', rs === 'open', 'aria-pressed');
   setActiveTab('btn-rail-collapsed', rs === 'collapsed', 'aria-pressed');
@@ -716,15 +719,15 @@ function renderSettingsModal() {
   byId('chk-mod-posture').checked = mods.posture;
   byId('chk-mod-cues').checked = mods.cues;
   byId('chk-mod-sleep').checked = mods.sleep;
-  byId('chk-rest-rating-prompt').checked = state.restRatingPrompt !== false;
+  byId('chk-rest-rating-prompt').checked = state.config.restRatingPrompt !== false;
   byId('chk-mod-posture').disabled = readOnly;
   byId('chk-mod-cues').disabled = readOnly;
   byId('chk-mod-sleep').disabled = readOnly;
   byId('chk-rest-rating-prompt').disabled = readOnly;
   renderSettingsFloorAndSeasons(readOnly);
 
-  const cut = sanitizeDayCutoff(state.dayCutoffMin);
-  const win = sanitizeDayWindow(state.dayWindow, cut);
+  const cut = sanitizeDayCutoff(state.config.dayCutoffMin);
+  const win = sanitizeDayWindow(state.config.dayWindow, cut);
   const matchedRhythm = DAY_RHYTHM_PRESETS.find((p) => (
     p.dayStartMin === win.dayStartMin && p.dayEndMin === win.dayEndMin && p.dayCutoffMin === cut
   ));
@@ -759,7 +762,7 @@ function renderSettingsModal() {
     ? `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)}. Sessions before ${formatMinAsClock(cut)} count toward the previous day.`
     : `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)} (auto-expands if you log outside). New day starts at midnight.`;
 
-  const scale = sanitizeTextScale(state.textScale);
+  const scale = sanitizeTextScale(state.device.textScale);
   const scaleIdx = TEXT_SCALES.indexOf(scale);
   byId('btn-text-scale-dec').disabled = readOnly || scaleIdx <= 0;
   byId('btn-text-scale-inc').disabled = readOnly || scaleIdx >= TEXT_SCALES.length - 1;
@@ -780,7 +783,7 @@ function renderSettingsModal() {
   }
 
   const rituals = getRestActivities(state);
-  const ritualsCustom = Array.isArray(state.restActivities) && state.restActivities.length > 0;
+  const ritualsCustom = Array.isArray(state.config.restActivities) && state.config.restActivities.length > 0;
   const ritualsAtCap = rituals.length >= MAX_REST_ACTIVITIES;
   byId('settings-rituals-count').textContent = `${rituals.length}/${MAX_REST_ACTIVITIES}${ritualsCustom ? ' · Custom' : ' · Default'}`;
   const ritualsOpen = Boolean(settingsUi.ritualsOpen);
@@ -861,7 +864,7 @@ function renderSettingsModal() {
   }
 
   const rules = getFrictionRules(state);
-  const isCustom = Array.isArray(state.frictionRules) && state.frictionRules.length > 0;
+  const isCustom = Array.isArray(state.config.frictionRules) && state.config.frictionRules.length > 0;
   const cuesAtCap = rules.length >= MAX_FRICTION_RULES;
   byId('settings-cues-count').textContent = `${rules.length}/${MAX_FRICTION_RULES}${isCustom ? ' · Custom' : ' · Default'}`;
   byId('settings-cues-hidden-note').hidden = mods.cues;
@@ -934,9 +937,39 @@ function renderSettingsModal() {
   }));
 }
 
+function renderDataModal() {
+  const modal = byId('data-modal');
+  if (!modal || modal.hidden) return;
+  const readOnly = storage.getMode() === 'readonly';
+  const st = storage.getStatus();
+  const statusEl = byId('data-storage-status');
+  const rowEl = byId('data-status-row');
+  if (statusEl) statusEl.textContent = st.label;
+  if (rowEl) rowEl.classList.toggle('is-warn', Boolean(st.warn));
+  byId('data-backup-freshness').textContent = formatBackupFreshness(state.local.lastBackupAt, activeDateKey, state.config.dayCutoffMin);
+  const gCnt = state.goals.length;
+  const dCnt = Object.keys(state.days || {}).length;
+  const nCnt = noteRepo.listKeys().length;
+  const cCnt = Object.keys(state.calendar || {}).length;
+  const notesHydrated = storage.getMode() !== 'idb' || noteRepo.isIndexHydrated();
+  const parts = [`${gCnt} ${gCnt === 1 ? 'goal' : 'goals'}`, `${dCnt}${storage.isAllDaysHydrated() ? '' : '+'} ${dCnt === 1 ? 'day' : 'days'}`, `${nCnt}${notesHydrated ? '' : '+'} ${nCnt === 1 ? 'note' : 'notes'}`];
+  if (cCnt > 0) parts.push(`${cCnt} ${cCnt === 1 ? 'event' : 'events'}`);
+  byId('data-vault-summary').textContent = parts.join(' · ');
+
+  byId('btn-import').disabled = readOnly;
+  const pasteToggle = byId('btn-paste-json');
+  const pasteDrawer = byId('data-paste-drawer');
+  const pasteOpen = Boolean(dataUi.pasteOpen) && !readOnly;
+  pasteToggle.disabled = readOnly;
+  pasteToggle.setAttribute('aria-expanded', String(pasteOpen));
+  pasteToggle.textContent = pasteOpen ? 'Paste JSON ▴' : 'Paste JSON ▾';
+  pasteDrawer.hidden = !pasteOpen;
+  byId('btn-paste-backup-apply').disabled = readOnly;
+}
+
 function renderManualLogModal() {
   const readOnly = storage.getMode() === 'readonly';
-  const targetDate = parseIsoDate(mlUi.dateKey) ? mlUi.dateKey : activeDateKey;
+  const targetDate = isValidIsoDate(mlUi.dateKey) ? mlUi.dateKey : activeDateKey;
   byId('manual-log-modal-title').textContent = targetDate === activeDateKey
     ? 'Manual Quick-Log'
     : `Manual Quick-Log · ${formatDateNice(targetDate, true)}`;

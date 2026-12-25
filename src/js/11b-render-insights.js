@@ -4,14 +4,14 @@
 function renderRecentReflections() {
   const body = byId('ins-reflections-body');
   const titleEl = byId('ins-reflections-title');
-  titleEl.textContent = `Recent Reflections (${lastRecentReviews.length})`;
-  if (lastRecentReviews.length === 0) {
+  titleEl.textContent = `Recent Reflections (${lastRecentHeadlines.length})`;
+  if (lastRecentHeadlines.length === 0) {
     body.replaceChildren(
-      el('div', { className: 'ins-empty' }, 'No 1-line Day Reviews written yet. Add one at the bottom of Today\'s Dayline in Focus or on any day in Plan.')
+      el('div', { className: 'ins-empty' }, 'No 1-line Day Headlines written yet. Add one at the bottom of Today\'s Dayline in Focus or on any day in Plan.')
     );
     return;
   }
-  body.replaceChildren(...lastRecentReviews.map((r) =>
+  body.replaceChildren(...lastRecentHeadlines.map((r) =>
     el('button', {
       type: 'button',
       className: 'ref-row col',
@@ -23,7 +23,7 @@ function renderRecentReflections() {
         el('span', { className: 'mono txt-xs ' + (r.floorMet ? 'txt-sage fw-600' : 'muted') },
           `${r.isRestDay ? 'Rest Day' : (r.floorUnit === 'minutes' ? formatFloorRatio(r.done, r.floor, 'minutes') : `${r.blocks}/${r.floor}b`)}${r.floorUnit === 'minutes' ? '' : ` · ${formatDurationCompact(r.minutes)}`}${r.avgRating !== null ? ` · ${r.avgRating}/5` : ''}`)
       ),
-      el('span', { className: 'ref-text' }, r.review)
+      el('span', { className: 'ref-text' }, r.headline)
     )
   ));
 }
@@ -49,6 +49,82 @@ function updateHeatmapSelection(key) {
 }
 
 
+function renderInsBars(container, rows, denom, labelFn, toneFn, valFn, accentFn = null) {
+  container.replaceChildren(...rows.map((r) => {
+    const pct = Math.round((r.minutes / denom) * 100);
+    const lbl = labelFn(r);
+    const tone = toneFn(r);
+    const acc = accentFn ? accentFn(r) : null;
+    const fill = el('div', { className: 'ins-bar-fill' + (tone ? ` ${tone}` : '') });
+    fill.style.width = `${Math.max(pct, r.minutes > 0 ? 3 : 0)}%`;
+    return el('div', { className: 'ins-bar-item col', dataset: acc ? { accent: acc } : null },
+      el('div', { className: 'between' },
+        el('span', { className: 'ins-bar-label', title: lbl }, lbl),
+        el('span', { className: 'ins-bar-val' }, valFn(r, pct))
+      ),
+      el('div', { className: 'ins-bar-track', 'aria-hidden': 'true' }, fill)
+    );
+  }));
+}
+
+function renderDomainAllocCard(data) {
+  const activeScope = insightsUi.domainScope === 'active';
+  setActiveTab('ins-dom-scope-active', activeScope, 'aria-pressed');
+  setActiveTab('ins-dom-scope-all', !activeScope, 'aria-pressed');
+
+  const domList = activeScope ? data.domainAlloc.filter((d) => d.goalId === data.activeGoal.id) : data.domainAlloc;
+  const domBars = byId('ins-domain-bars');
+  const domCallout = byId('ins-domain-callout');
+  if (domList.length === 0) {
+    const hasOtherDomains = activeScope && data.domainAlloc.length > 0;
+    domBars.replaceChildren(
+      el('div', { className: 'ins-empty ins-empty-fill' },
+        el('div', null, activeScope
+          ? `No blocks logged for ${data.activeGoal.name} in this timeframe yet.`
+          : 'No domain sessions logged in this timeframe yet.'),
+        hasOtherDomains && el('button', {
+          type: 'button',
+          className: 'btn-sage-soft btn-xs ins-empty-cta',
+          dataset: { insSwitchAll: '1' }
+        }, `Show All Goals (${formatDurationCompact(data.sessionMinsTotal)} logged)`)
+      )
+    );
+    domCallout.hidden = true;
+    return;
+  }
+  const denom = Math.max(1, domList.reduce((acc, d) => acc + d.minutes, 0));
+  const activeAccent = sanitizeAccentToken(data.activeGoal.accentToken, data.activeGoal.kind);
+  renderInsBars(
+    domBars, domList.slice(0, 10), denom,
+    (d) => activeScope ? d.name : `${d.name} · ${d.goalName}`,
+    () => 'is-accent',
+    (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`,
+    (d) => {
+      if (activeScope) return activeAccent;
+      const g = d.goalId ? findGoalById(d.goalId, state) : null;
+      return g ? sanitizeAccentToken(g.accentToken, g.kind) : 'sage';
+    }
+  );
+  const topDom = domList[0];
+  const topPct = Math.round((topDom.minutes / denom) * 100);
+  const domListBlocks = domList.reduce((acc, d) => acc + d.blocks, 0);
+  if (activeScope && getActiveDomains(data.activeGoal).length >= 2 && topPct >= 65 && domListBlocks >= 4) {
+    domCallout.hidden = false;
+    domCallout.className = 'ins-callout is-terra';
+    domCallout.textContent = `${topDom.name} represents ${topPct}% of ${data.activeGoal.name} time — consider rotating other domains.`;
+  } else {
+    domCallout.hidden = true;
+  }
+}
+
+function renderHeatmapCard(data) {
+  byId('ins-heat-title').textContent = `${data.heatSpan}-Day Consistency Heatmap`;
+  setActiveTab('ins-heat-30', data.heatSpan === 30, 'aria-pressed');
+  setActiveTab('ins-heat-90', data.heatSpan === 90, 'aria-pressed');
+  byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
+  renderHeatmapSvg(data);
+}
+
 function renderRhythmCard(data) {
   const isWeek = insightsUi.rhythmTab === 'weekday';
   setActiveTab('ins-rhy-hour', !isWeek, 'aria-pressed');
@@ -57,7 +133,7 @@ function renderRhythmCard(data) {
   byId('ins-rhy-legend-week').hidden = !isWeek;
   byId('ins-rhy-sub').textContent = isWeek
     ? 'Average daily minutes by weekday — tune your Weekly Rhythm in Settings from real data.'
-    : getVoiceCopy(state.voice).insRhyHourSub;
+    : getVoiceCopy(state.config.voice).insRhyHourSub;
   if (isWeek) renderWeekdayRhythmSvg(data);
   else renderTimeOfDaySvg(data);
 }
@@ -66,6 +142,9 @@ function renderRhythmCard(data) {
 function renderInsightsView() {
   if (shellUi.activeView !== 'insights') return;
   shellUi.dirtyViews.delete('insights');
+  if (storage.getMode() === 'idb' && !storage.isAllDaysHydrated()) {
+    void storage.ensureAllDaysHydrated();
+  }
   const data = computeInsights(state, insightsUi.range, activeDateKey, insightsUi.heatSpan);
 
   // Timeframe tabs & caption
@@ -89,7 +168,7 @@ function renderInsightsView() {
   const mixParts = [];
   if (data.sourceMix.timer.count > 0) mixParts.push(`${data.sourceMix.timer.count} timed`);
   if (data.sourceMix.manual.count > 0) mixParts.push(`${data.sourceMix.manual.count} manual`);
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   if (data.sourceMix.recovery.count > 0) mixParts.push(`${data.sourceMix.recovery.count} ${vc.insKpiRecShort}`);
   if (data.partialCount > 0) mixParts.push(`${data.partialCount} partial`);
   byId('ins-stat-blocks-sub').textContent = mixParts.length > 0
@@ -107,24 +186,6 @@ function renderInsightsView() {
   renderFocusQuality(data);
 
   // 2A & 2B. Allocation Breakdown (Goal/Track + Focus Domain via shared bar builder)
-  const renderBars = (container, rows, denom, labelFn, toneFn, valFn, accentFn = null) => {
-    container.replaceChildren(...rows.map((r) => {
-      const pct = Math.round((r.minutes / denom) * 100);
-      const lbl = labelFn(r);
-      const tone = toneFn(r);
-      const acc = accentFn ? accentFn(r) : null;
-      const fill = el('div', { className: 'ins-bar-fill' + (tone ? ` ${tone}` : '') });
-      fill.style.width = `${Math.max(pct, r.minutes > 0 ? 3 : 0)}%`;
-      return el('div', { className: 'ins-bar-item col', dataset: acc ? { accent: acc } : null },
-        el('div', { className: 'between' },
-          el('span', { className: 'ins-bar-label', title: lbl }, lbl),
-          el('span', { className: 'ins-bar-val' }, valFn(r, pct))
-        ),
-        el('div', { className: 'ins-bar-track', 'aria-hidden': 'true' }, fill)
-      );
-    }));
-  };
-
   const goalBars = byId('ins-goal-bars');
   const goalCallout = byId('ins-goal-callout');
   byId('ins-goal-pill').textContent = `${data.goalAlloc.length} ${data.goalAlloc.length === 1 ? 'target' : 'targets'}`;
@@ -134,7 +195,7 @@ function renderInsightsView() {
   } else {
     const denom = Math.max(1, data.sessionMinsTotal);
     const activeFocusIds = getActiveFocusGoalIds(state);
-    renderBars(
+    renderInsBars(
       goalBars, data.goalAlloc, denom,
       (g) => g.id === data.activeGoal.id
         ? `${g.name} (Active)`
@@ -162,60 +223,10 @@ function renderInsightsView() {
     }
   }
 
-  const activeScope = insightsUi.domainScope === 'active';
-  setActiveTab('ins-dom-scope-active', activeScope, 'aria-pressed');
-  setActiveTab('ins-dom-scope-all', !activeScope, 'aria-pressed');
-
-  const domList = activeScope ? data.domainAlloc.filter((d) => d.goalId === data.activeGoal.id) : data.domainAlloc;
-  const domBars = byId('ins-domain-bars');
-  const domCallout = byId('ins-domain-callout');
-  if (domList.length === 0) {
-    const hasOtherDomains = activeScope && data.domainAlloc.length > 0;
-    domBars.replaceChildren(
-      el('div', { className: 'ins-empty ins-empty-fill' },
-        el('div', null, activeScope
-          ? `No blocks logged for ${data.activeGoal.name} in this timeframe yet.`
-          : 'No domain sessions logged in this timeframe yet.'),
-        hasOtherDomains && el('button', {
-          type: 'button',
-          className: 'btn-sage-soft btn-xs ins-empty-cta',
-          dataset: { insSwitchAll: '1' }
-        }, `Show All Goals (${formatDurationCompact(data.sessionMinsTotal)} logged)`)
-      )
-    );
-    domCallout.hidden = true;
-  } else {
-    const denom = Math.max(1, domList.reduce((acc, d) => acc + d.minutes, 0));
-    const activeAccent = sanitizeAccentToken(data.activeGoal.accentToken, data.activeGoal.kind);
-    renderBars(
-      domBars, domList.slice(0, 10), denom,
-      (d) => activeScope ? d.name : `${d.name} · ${d.goalName}`,
-      () => 'is-accent',
-      (d, pct) => `${formatDurationCompact(d.minutes)} · ${d.blocks > 0 ? `${d.blocks}b` : 'partial'} (${pct}%)${d.avgRating !== null ? ` · ${d.avgRating}/5` : ''}`,
-      (d) => {
-        if (activeScope) return activeAccent;
-        const g = d.goalId ? findGoalById(d.goalId, state) : null;
-        return g ? sanitizeAccentToken(g.accentToken, g.kind) : 'sage';
-      }
-    );
-    const topDom = domList[0];
-    const topPct = Math.round((topDom.minutes / denom) * 100);
-    const domListBlocks = domList.reduce((acc, d) => acc + d.blocks, 0);
-    if (activeScope && getActiveDomains(data.activeGoal).length >= 2 && topPct >= 65 && domListBlocks >= 4) {
-      domCallout.hidden = false;
-      domCallout.className = 'ins-callout is-terra';
-      domCallout.textContent = `${topDom.name} represents ${topPct}% of ${data.activeGoal.name} time — consider rotating other domains.`;
-    } else {
-      domCallout.hidden = true;
-    }
-  }
+  renderDomainAllocCard(data);
 
   // 3. 30/90-Day Consistency Heatmap + Day Inspector
-  byId('ins-heat-title').textContent = `${data.heatSpan}-Day Consistency Heatmap`;
-  setActiveTab('ins-heat-30', data.heatSpan === 30, 'aria-pressed');
-  setActiveTab('ins-heat-90', data.heatSpan === 90, 'aria-pressed');
-  byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
-  renderHeatmapSvg(data);
+  renderHeatmapCard(data);
 
   // 4A. Focus Rhythm (By Hour | Mon-Sun)
   renderRhythmCard(data);

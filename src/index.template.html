@@ -13,20 +13,24 @@
 {{PWA_HEAD}}
 <script>
 (() => {
-  let hint = '';
-  try { hint = localStorage.getItem('ekagrapatta.v3.theme') || ''; } catch (_err) { /* ignore */ }
-  const parts = hint.split(':');
-  const base = parts[0];
-  const gray = hint.endsWith(':gray');
-  const scaleTok = parts.find((p) => p === '90' || p === '95' || p === '110' || p === '120');
-  const dark = base === 'dark' || (base !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  let prefs = null;
+  try {
+    const raw = localStorage.getItem('ekagrapatta.v5.device');
+    if (raw) prefs = JSON.parse(raw);
+  } catch (_err) { /* ignore */ }
+  const theme = prefs?.theme;
+  const dark = theme === 'dark' || (theme !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  const gray = Boolean(prefs?.grayscale);
+  const scale = Number(prefs?.textScale);
   if (dark) {
     document.documentElement.setAttribute('data-theme', 'dark');
     document.getElementById('meta-theme-color')?.setAttribute('content', '#131514');
     document.getElementById('meta-apple-bar')?.setAttribute('content', 'black');
   }
   if (gray) document.documentElement.classList.add('grayscale-mode');
-  if (scaleTok) document.documentElement.setAttribute('data-text-scale', scaleTok);
+  if (scale === 90 || scale === 95 || scale === 110 || scale === 120) {
+    document.documentElement.setAttribute('data-text-scale', String(scale));
+  }
 })();
 </script>
 <style>
@@ -110,48 +114,36 @@
     <!-- PRIMARY VIEW 0: PLAN & NATIVE CALENDAR (Look Ahead & Past Dayline Inspection) -->
     <div id="main-view-plan" class="plan-view col" role="tabpanel" aria-labelledby="nav-tab-plan" hidden>
       <div class="plan-head col">
-        <div class="between-wrap gap-sm">
-          <div class="row-wrap gap-md">
-            <div>
-              <h2 class="insights-title">Plan &amp; Calendar</h2>
-              <p class="insights-sub">Look ahead across phases and scheduled events, or inspect any past dayline.</p>
+        <div class="plan-bar">
+          <div class="plan-bar-lead">
+            <h2 id="plan-period-label" class="plan-period-title">Month</h2>
+            <div class="plan-nav-seg" role="group" aria-label="Navigate calendar period">
+              <button id="btn-plan-prev" type="button" class="plan-nav-btn" aria-label="Previous period">‹</button>
+              <button id="btn-plan-today" type="button" class="plan-nav-btn plan-nav-today">Today</button>
+              <button id="btn-plan-next" type="button" class="plan-nav-btn" aria-label="Next period">›</button>
             </div>
             <button id="plan-live-pill" type="button" class="live-mini-pill live-jump-pill" hidden title="Jump back to active Focus timer">Focus · 25:00</button>
           </div>
-          <button id="btn-plan-tools" type="button" class="plan-tools-btn" aria-expanded="false" aria-controls="plan-tools-drawer" title="Day Mode stamp bar and .ics import/export">Tools ▾</button>
-        </div>
-        <div class="plan-toolbar">
-          <div class="plan-nav-group">
-            <button id="btn-plan-prev" type="button" class="btn-xs" aria-label="Previous period">‹</button>
-            <button id="btn-plan-today" type="button" class="btn-xs">Today</button>
-            <button id="btn-plan-next" type="button" class="btn-xs" aria-label="Next period">›</button>
-            <span id="plan-period-label" class="plan-period-title mono">Month</span>
-          </div>
-          <div class="row-wrap gap-xs">
+          <div class="plan-bar-end">
             <div class="seg-tabs" role="tablist" aria-label="Calendar Zoom">
               <button id="btn-plan-month" type="button" class="seg-tab is-active" role="tab" tabindex="0" aria-selected="true" aria-controls="plan-month-view">Month</button>
               <button id="btn-plan-week" type="button" class="seg-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="plan-week-view">Week</button>
-              <button id="btn-plan-day" type="button" class="seg-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="plan-day-view">Day</button>
-              <button id="btn-plan-horizon" type="button" class="seg-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="plan-horizon-view">Horizon</button>
             </div>
-            <div id="plan-horizon-span-bar" class="seg-tabs" role="group" aria-label="Horizon span" hidden>
-              <button id="btn-hz-span-3" type="button" class="seg-tab" aria-pressed="false" data-hz-months="3">3m</button>
-              <button id="btn-hz-span-6" type="button" class="seg-tab is-active" aria-pressed="true" data-hz-months="6">6m</button>
-              <button id="btn-hz-span-12" type="button" class="seg-tab" aria-pressed="false" data-hz-months="12">12m</button>
-            </div>
+            <button id="btn-plan-tools" type="button" class="plan-tools-btn" aria-expanded="false" aria-controls="plan-tools-drawer" title="Day Mode stamp bar, Rhythm Seasons, and .ics import/export">Tools ▾</button>
           </div>
         </div>
         <div id="plan-tools-drawer" class="plan-tools-drawer col gap-xs" hidden>
           <div class="plan-sub-bar">
             <div id="plan-stamp-bar" class="plan-stamp-group" role="group" aria-label="1-tap Day Mode stamp">
-              <span class="kicker">Stamp:</span>
+              <span class="kicker">Stamp</span>
               <button type="button" class="plan-stamp-btn" data-plan-stamp-pick="standard" aria-pressed="false">● Std</button>
               <button type="button" class="plan-stamp-btn" data-plan-stamp-pick="sprint" aria-pressed="false">●▸ Sprint</button>
               <button type="button" class="plan-stamp-btn" data-plan-stamp-pick="light" aria-pressed="false">◐ Light</button>
               <button type="button" class="plan-stamp-btn" data-plan-stamp-pick="rest" aria-pressed="false">○ Rest</button>
               <button type="button" class="plan-stamp-btn" data-plan-stamp-pick="reset" aria-pressed="false">↺ Sched</button>
             </div>
-            <div class="row gap-xs">
+            <div class="plan-tools-actions row-wrap gap-xs">
+              <button id="btn-plan-tools-season" type="button" class="btn-ghost btn-xs" title="Configure Rhythm Seasons in Settings">Rhythm Seasons</button>
               <button id="btn-plan-ics-import" type="button" class="btn-ghost btn-xs" title="Import external events from an .ics file (idempotent by UID)">Import .ics</button>
               <button id="btn-plan-ics-export" type="button" class="btn-ghost btn-xs" title="Export calendar events, Goal targets, and upcoming planned blocks as .ics">Export .ics</button>
               <input id="input-plan-ics-file" type="file" accept=".ics,text/calendar" hidden aria-label="Choose .ics calendar file">
@@ -161,150 +153,184 @@
         </div>
       </div>
 
-      <div id="plan-month-view" class="plan-month-layout" role="tabpanel" aria-labelledby="btn-plan-month">
-        <section class="card plan-month-card col" aria-label="Month Calendar Grid">
-          <div id="plan-month-season-bar" class="plan-season-bar between-wrap gap-xs" hidden></div>
-          <div class="plan-weekdays" aria-hidden="true">
-            <span class="plan-dow">Mo</span><span class="plan-dow">Tu</span><span class="plan-dow">We</span><span class="plan-dow">Th</span><span class="plan-dow">Fr</span><span class="plan-dow">Sa</span><span class="plan-dow">Su</span>
-          </div>
-          <div id="plan-month-grid" class="plan-month-grid" role="group" aria-label="Calendar Days"></div>
-          <div class="ledger-legend row-wrap">
-            <span class="row gap-xs"><span class="mono">●</span> Floor Met</span>
-            <span class="row gap-xs"><span class="mono">◐</span> In Progress / Light</span>
-            <span class="row gap-xs"><span class="mono">○</span> Rest Day</span>
-            <span class="row gap-xs"><span class="mono">◆</span> Event / Milestone</span>
-          </div>
-        </section>
-        <section id="plan-month-inspector" class="card plan-day-panel col" aria-label="Selected Day Details"></section>
-      </div>
-
-      <div id="plan-week-view" class="plan-week-list" role="tabpanel" aria-labelledby="btn-plan-week" hidden></div>
-
-      <div id="plan-day-view" class="plan-studio-layout" role="tabpanel" aria-labelledby="btn-plan-day" hidden>
-        <section class="card col gap-sm" aria-label="Day Studio Hourly Timeline">
-          <div class="between-wrap gap-xs">
-            <span id="plan-studio-title" class="kicker">Day Studio</span>
-            <button id="plan-studio-window" type="button" class="plan-window-btn mono" title="Customize Dayline hours &amp; day rollover in Settings">06:00–23:00</button>
-          </div>
-          <div class="plan-studio-canvas col gap-xs">
-            <button id="btn-plan-studio-earlier" type="button" class="plan-studio-edge-btn" hidden>↑ + Earlier</button>
-            <div id="plan-studio-host"></div>
-            <button id="btn-plan-studio-later" type="button" class="plan-studio-edge-btn" hidden>↓ + Later</button>
-          </div>
-        </section>
-        <section id="plan-day-inspector" class="card plan-day-panel col" aria-label="Day Studio Workspace"></section>
-      </div>
-
-      <div id="plan-horizon-view" class="col gap-md" role="tabpanel" aria-labelledby="btn-plan-horizon" hidden>
-        <section class="card plan-horizon-card col" aria-label="Multi-Month Horizon Strip">
-          <div class="between-wrap gap-xs">
-            <div>
-              <h3 id="plan-horizon-title" class="m-0 txt-md fw-600">Horizon Arcs &amp; Workspace Seasons</h3>
-              <p id="plan-horizon-sub" class="muted txt-xs m-0">Goals, phases, warm-pause resume cues &amp; rhythm seasons across months</p>
+      <div id="plan-stage" class="plan-stage">
+        <div id="plan-month-view" class="plan-canvas-main" role="tabpanel" aria-labelledby="btn-plan-month">
+          <section class="card plan-month-card col" aria-label="Month Calendar Grid">
+            <div id="plan-month-season-bar" class="plan-season-bar between-wrap gap-xs" hidden></div>
+            <div class="plan-month-frame">
+              <div class="plan-weekdays" aria-hidden="true">
+                <span class="plan-dow">Mo</span><span class="plan-dow">Tu</span><span class="plan-dow">We</span><span class="plan-dow">Th</span><span class="plan-dow">Fr</span><span class="plan-dow is-weekend">Sa</span><span class="plan-dow is-weekend">Su</span>
+              </div>
+              <div id="plan-month-grid" class="plan-month-grid" role="group" aria-label="Calendar Days"></div>
             </div>
-            <span id="plan-horizon-summary" class="count-pill mono">6 months</span>
+            <div class="plan-month-foot row-wrap">
+              <span class="plan-key-item"><span class="mono">●</span> Met</span>
+              <span class="plan-key-item"><span class="mono">◐</span> Active / Light</span>
+              <span class="plan-key-item"><span class="mono">○</span> Rest</span>
+              <span class="plan-key-item"><span class="mono">◆</span> Event / Target</span>
+            </div>
+          </section>
+        </div>
+
+        <div id="plan-week-view" class="plan-canvas-main" role="tabpanel" aria-labelledby="btn-plan-week" hidden>
+          <section id="plan-week-ledger" class="card plan-week-ledger col" aria-label="Week Timeline Ledger"></section>
+        </div>
+
+        <aside id="plan-day-sheet" class="card plan-sheet col" aria-label="Selected Day Workspace">
+          <div id="plan-sheet-head" class="plan-sheet-head"></div>
+          <div id="plan-sheet-bar" class="plan-sheet-bar col"></div>
+          <div id="plan-agenda-pane" class="plan-sheet-body col"></div>
+          <div id="plan-hours-pane" class="plan-studio-pane col" hidden>
+            <div class="between-wrap gap-xs">
+              <button id="plan-studio-window" type="button" class="plan-window-btn mono" title="Customize Dayline hours &amp; day rollover in Settings">06:00–23:00</button>
+              <span class="plan-studio-hint">Click hour to plan · drag to move</span>
+            </div>
+            <div class="plan-inline-slot" data-plan-slot="studio-editor"></div>
+            <div id="plan-studio-selection" class="plan-studio-sel" hidden></div>
+            <div class="plan-studio-canvas col gap-xs">
+              <button id="btn-plan-studio-earlier" type="button" class="plan-studio-edge-btn" hidden>↑ Earlier</button>
+              <div id="plan-studio-host"></div>
+              <button id="btn-plan-studio-later" type="button" class="plan-studio-edge-btn" hidden>↓ Later</button>
+            </div>
           </div>
+          <div id="plan-sheet-foot" class="plan-sheet-foot" hidden></div>
+        </aside>
+      </div>
+
+      <section id="plan-horizon-view" class="card plan-horizon-card col" aria-label="Multi-Month Horizon Strip">
+        <div class="between-wrap gap-xs">
+          <button id="btn-plan-horizon-toggle" type="button" class="plan-horizon-toggle row gap-xs" aria-expanded="true" aria-controls="plan-horizon-body">
+            <span id="plan-horizon-caret" class="plan-hz-caret" aria-hidden="true">▾</span>
+            <span class="txt-md fw-600">Horizon Arcs</span>
+            <span id="plan-horizon-summary" class="plan-hz-meta mono">6m</span>
+          </button>
+          <div class="row-wrap gap-xs">
+            <div id="plan-horizon-span-bar" class="seg-tabs" role="group" aria-label="Horizon span">
+              <button id="btn-hz-span-3" type="button" class="seg-tab" aria-pressed="false" data-hz-months="3">3m</button>
+              <button id="btn-hz-span-6" type="button" class="seg-tab is-active" aria-pressed="true" data-hz-months="6">6m</button>
+              <button id="btn-hz-span-12" type="button" class="seg-tab" aria-pressed="false" data-hz-months="12">12m</button>
+            </div>
+            <button id="btn-plan-horizon-season" type="button" class="btn-ghost btn-xs" title="Add or manage Rhythm Seasons in Settings">+ Season</button>
+          </div>
+        </div>
+        <div id="plan-horizon-body" class="col gap-sm">
           <div id="plan-horizon-overlaps" class="hz-overlap-banner" hidden></div>
           <div id="plan-horizon-host" class="hz-scroll"></div>
-        </section>
-      </div>
+        </div>
+      </section>
 
       <div id="plan-editors-dock" hidden>
       <section id="plan-event-editor" class="plan-form" hidden aria-label="Calendar Event Editor">
         <div class="between">
-          <span id="plan-evt-form-title" class="kicker">Add Calendar Event</span>
+          <span id="plan-evt-form-title" class="kicker">Add Event</span>
           <button id="btn-plan-evt-cancel" type="button" class="btn-link">Cancel</button>
         </div>
-        <div class="grid-2">
-          <div class="field-group col">
-            <label for="plan-evt-title">Title</label>
-            <input id="plan-evt-title" type="text" class="text-field input-compact" maxlength="80" placeholder="e.g., Seminar, Exam, Travel">
-          </div>
-          <div class="field-group col">
-            <label for="plan-evt-kind">Kind</label>
-            <select id="plan-evt-kind" class="notes-select">
-              <option value="anchor">Event (Class / Meeting)</option>
-              <option value="milestone">Milestone / Exam</option>
-              <option value="blockout">Rest / Travel Blockout</option>
-              <option value="external">External Event</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="field-group col">
-            <label for="plan-evt-start-date">Start Date</label>
-            <input id="plan-evt-start-date" type="date" class="date-input">
-          </div>
-          <div class="field-group col">
-            <label for="plan-evt-end-date">End Date</label>
-            <input id="plan-evt-end-date" type="date" class="date-input">
-          </div>
-        </div>
-        <label class="check-inline">
-          <input id="plan-evt-allday" type="checkbox">
-          <span>All-day marker</span>
-        </label>
-        <div id="plan-evt-time-row" class="grid-2">
-          <div class="field-group col">
-            <label for="plan-evt-start-time">Start Time</label>
-            <input id="plan-evt-start-time" type="time" class="dl-time-input" step="300" value="10:00">
-          </div>
-          <div class="field-group col">
-            <label for="plan-evt-end-time">End Time</label>
-            <input id="plan-evt-end-time" type="time" class="dl-time-input" step="300" value="11:00">
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="field-group col">
-            <label for="plan-evt-repeat">Repeat</label>
-            <select id="plan-evt-repeat" class="notes-select">
-              <option value="none">Does not repeat</option>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-            </select>
-          </div>
-          <div id="plan-evt-rec-interval-field" class="field-group col" hidden>
-            <label for="plan-evt-rec-interval">Every (1–12)</label>
-            <input id="plan-evt-rec-interval" type="number" class="dl-time-input" min="1" max="12" value="1">
-          </div>
-        </div>
-        <div id="plan-evt-rec-weekly-row" class="field-group col" hidden>
-          <span class="dl-field-lbl">On Weekdays</span>
-          <div id="plan-evt-rec-days" class="plan-rec-days" role="group" aria-label="Repeat weekdays">
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="1" aria-pressed="false">Mo</button>
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="2" aria-pressed="false">Tu</button>
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="3" aria-pressed="false">We</button>
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="4" aria-pressed="false">Th</button>
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="5" aria-pressed="false">Fr</button>
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="6" aria-pressed="false">Sa</button>
-            <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="0" aria-pressed="false">Su</button>
-          </div>
-        </div>
-        <div id="plan-evt-rec-until-row" class="field-group col" hidden>
-          <label for="plan-evt-rec-until">Repeat Until (optional)</label>
-          <input id="plan-evt-rec-until" type="date" class="date-input">
+        <div class="field-group col">
+          <label for="plan-evt-title">Title</label>
+          <input id="plan-evt-title" type="text" class="text-field input-compact" maxlength="80" placeholder="e.g., Seminar, Exam, Travel">
         </div>
         <div class="between-wrap gap-xs">
+          <div class="dl-mode-seg" role="group" aria-label="Event timing mode">
+            <button id="btn-plan-evt-mode-interval" type="button" class="dl-mode-btn is-active" aria-pressed="true">Timed</button>
+            <button id="btn-plan-evt-mode-point" type="button" class="dl-mode-btn" aria-pressed="false">Point</button>
+            <button id="btn-plan-evt-mode-allday" type="button" class="dl-mode-btn" aria-pressed="false">All-day</button>
+          </div>
+          <select id="plan-evt-kind" class="notes-select plan-kind-select" aria-label="Event kind">
+            <option value="anchor">Event</option>
+            <option value="milestone">Milestone / Exam</option>
+            <option value="blockout">Rest / Travel</option>
+            <option value="external">External</option>
+          </select>
+        </div>
+        <div class="plan-form-row">
+          <div class="field-group col">
+            <label id="plan-evt-start-date-lbl" for="plan-evt-start-date">Date</label>
+            <input id="plan-evt-start-date" type="date" class="date-input">
+          </div>
+          <div id="plan-evt-time-row" class="plan-form-times">
+            <div class="field-group col">
+              <label id="plan-evt-start-time-lbl" for="plan-evt-start-time">Start</label>
+              <input id="plan-evt-start-time" type="time" class="dl-time-input" step="300" value="10:00">
+            </div>
+            <div id="plan-evt-end-time-field" class="field-group col">
+              <label for="plan-evt-end-time">End</label>
+              <input id="plan-evt-end-time" type="time" class="dl-time-input" step="300" value="11:00">
+            </div>
+          </div>
+        </div>
+        <div class="plan-form-more-bar">
+          <button id="btn-plan-evt-more" type="button" class="plan-more-btn" aria-expanded="false" aria-controls="plan-evt-more-panel">More options ▾</button>
           <span id="plan-evt-meta" class="muted txt-xs"></span>
-          <button id="btn-plan-evt-save" type="button" class="btn-sage btn-xs">Save Event</button>
+        </div>
+        <div id="plan-evt-more-panel" class="plan-form-more col gap-sm" hidden>
+          <div class="grid-2">
+            <div id="plan-evt-end-date-field" class="field-group col">
+              <label for="plan-evt-end-date">End Date</label>
+              <input id="plan-evt-end-date" type="date" class="date-input">
+            </div>
+            <div class="field-group col">
+              <label for="plan-evt-goal">Linked Goal / Track</label>
+              <select id="plan-evt-goal" class="notes-select">
+                <option value="">None (General)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field-group col">
+              <label for="plan-evt-repeat">Repeat</label>
+              <select id="plan-evt-repeat" class="notes-select">
+                <option value="none">Does not repeat</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </div>
+            <div id="plan-evt-rec-interval-field" class="field-group col" hidden>
+              <label for="plan-evt-rec-interval">Every (1–12)</label>
+              <input id="plan-evt-rec-interval" type="number" class="dl-time-input" min="1" max="12" value="1">
+            </div>
+          </div>
+          <div id="plan-evt-rec-weekly-row" class="field-group col" hidden>
+            <span class="dl-field-lbl">On Weekdays</span>
+            <div id="plan-evt-rec-days" class="plan-rec-days" role="group" aria-label="Repeat weekdays">
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="1" aria-pressed="false">Mo</button>
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="2" aria-pressed="false">Tu</button>
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="3" aria-pressed="false">We</button>
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="4" aria-pressed="false">Th</button>
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="5" aria-pressed="false">Fr</button>
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="6" aria-pressed="false">Sa</button>
+              <button type="button" class="plan-rec-day-btn" data-plan-rec-dow="0" aria-pressed="false">Su</button>
+            </div>
+          </div>
+          <div id="plan-evt-rec-until-row" class="field-group col" hidden>
+            <label for="plan-evt-rec-until">Repeat Until (optional)</label>
+            <input id="plan-evt-rec-until" type="date" class="date-input">
+          </div>
+        </div>
+        <div class="plan-form-foot">
+          <button id="btn-plan-evt-save" type="button" class="btn-sage btn-xs">Add Event</button>
         </div>
       </section>
 
       <section id="plan-sketch-editor" class="plan-form" hidden aria-label="Plan Focus Block Editor">
         <div class="between-wrap gap-xs">
-          <span id="plan-sk-form-title" class="kicker">Sketch Planned Focus Block</span>
+          <span id="plan-sk-form-title" class="kicker">Plan Block</span>
           <div class="row gap-xs">
             <div class="dl-mode-seg" role="group" aria-label="Plan sketch placement">
-              <button id="btn-plan-sk-kind-pinned" type="button" class="dl-mode-btn is-active" aria-pressed="true">Pinned Time</button>
+              <button id="btn-plan-sk-kind-pinned" type="button" class="dl-mode-btn is-active" aria-pressed="true">Timed</button>
               <button id="btn-plan-sk-kind-bead" type="button" class="dl-mode-btn" aria-pressed="false">Unscheduled</button>
             </div>
             <button id="btn-plan-sk-cancel" type="button" class="btn-link">Cancel</button>
           </div>
         </div>
+        <div class="field-group col">
+          <label for="plan-sk-intent">Focus Intent (optional)</label>
+          <input id="plan-sk-intent" type="text" class="text-field input-compact" maxlength="100" placeholder="What will you focus on?">
+        </div>
         <div class="grid-2">
           <div id="plan-sk-start-field" class="field-group col">
-            <label for="plan-sk-start-time">Start Time (HH:MM)</label>
+            <label for="plan-sk-start-time">Start Time</label>
             <input id="plan-sk-start-time" type="time" class="dl-time-input" step="300" value="09:00">
           </div>
           <div id="plan-sk-bucket-field" class="field-group col" hidden>
@@ -317,7 +343,7 @@
             </select>
           </div>
           <div class="field-group col">
-            <label for="plan-sk-duration">Duration (minutes)</label>
+            <label for="plan-sk-duration">Duration (min)</label>
             <input id="plan-sk-duration" type="number" class="dl-time-input" min="5" max="180" step="5" value="25">
             <div id="plan-sk-dur-presets" class="dl-dur-presets" role="group" aria-label="Quick duration presets">
               <button type="button" class="dl-dur-chip" data-plan-dur-preset="15">15m</button>
@@ -327,13 +353,9 @@
             </div>
           </div>
         </div>
-        <div class="field-group col">
-          <label for="plan-sk-intent">Block Intent (Optional)</label>
-          <input id="plan-sk-intent" type="text" class="text-field input-compact" maxlength="100" placeholder="What will you focus on in this block?">
-        </div>
         <div class="between-wrap gap-xs">
           <span id="plan-sk-context" class="muted txt-xs"></span>
-          <button id="btn-plan-sk-save" type="button" class="btn-sage btn-xs">Add Planned Block</button>
+          <button id="btn-plan-sk-save" type="button" class="btn-sage btn-xs">Add Block</button>
         </div>
       </section>
       </div>
@@ -684,16 +706,19 @@
     <div class="bottom-grid">
       <section id="today-dayline-card" class="card" aria-label="Today's Dayline and Session Log">
         <div class="card-head between-wrap">
-          <div>
+          <div class="min-w-0">
             <h2>Today's Dayline</h2>
-            <p id="today-date-label">Completed focus blocks</p>
+            <div class="dl-sub-row">
+              <span id="today-date-label">Completed focus blocks</span>
+              <span class="dl-sub-sep" aria-hidden="true">·</span>
+              <span id="today-mins-pill" class="dl-sub-metric mono">0m focused</span>
+            </div>
           </div>
           <div class="dl-head-actions">
             <div class="dl-mode-seg" role="tablist" aria-label="Today's blocks view">
               <button id="btn-dayline-stream" type="button" class="dl-mode-btn is-active" role="tab" tabindex="0" aria-selected="true" aria-controls="dayline-stream-panel">Stream</button>
               <button id="btn-dayline-list" type="button" class="dl-mode-btn" role="tab" tabindex="-1" aria-selected="false" aria-controls="session-log-list">List</button>
             </div>
-            <span id="today-mins-pill" class="count-pill count-pill-sage">0 min focused</span>
             <button id="btn-dayline-plan" type="button" class="btn-ghost btn-xs" aria-expanded="false" aria-controls="dayline-composer" title="Sketch a planned focus block on today's timeline">+ Plan</button>
             <button id="btn-open-manual-log" type="button" class="btn-sage-soft btn-xs" title="Quick-log an offline or untimed focus session">+ Log</button>
           </div>
@@ -702,14 +727,22 @@
           <div class="dl-ribbon-shell">
             <div id="dayline-ribbon-host" class="dl-svg-scroll"></div>
             <div class="dl-ribbon-foot">
+              <span id="dayline-window-note" class="dl-foot-note mono">Tap an hour to plan</span>
+              <div class="dl-foot-controls row gap-xs">
+                <button id="btn-dayline-window" type="button" class="plan-window-btn mono" title="Customize Dayline waking hours and day rollover in Settings">06:00–23:00</button>
+                <button id="btn-dayline-open-plan" type="button" class="dl-key-btn" title="Open today in vertical Plan Day Studio for precision editing">Plan Day ↗</button>
+                <button id="btn-dayline-legend" type="button" class="dl-key-btn" aria-expanded="false" aria-controls="dayline-legend-drawer" title="Show or hide Dayline symbol key">Key</button>
+              </div>
+            </div>
+            <div id="dayline-legend-drawer" class="dl-legend-drawer" hidden>
               <div class="dl-legend">
                 <span class="dl-legend-item"><span class="dl-swatch dl-swatch-done" aria-hidden="true"></span> Completed</span>
                 <span class="dl-legend-item"><span class="dl-swatch dl-swatch-plan" aria-hidden="true"></span> Planned</span>
                 <span class="dl-legend-item"><span class="dl-swatch dl-swatch-rest" aria-hidden="true"></span> Rest</span>
+                <span class="dl-legend-item"><span class="dl-swatch dl-swatch-point" aria-hidden="true"></span> Point</span>
                 <span class="dl-legend-item"><span class="dl-swatch dl-swatch-tide" aria-hidden="true"></span> Rhythm</span>
                 <span class="dl-legend-item"><span class="dl-swatch dl-swatch-now" aria-hidden="true"></span> Now</span>
               </div>
-              <span id="dayline-window-note" class="mono">06:00–23:00 · tap hour to plan</span>
             </div>
           </div>
           <div id="dayline-unscheduled-strip" class="dl-unscheduled" hidden aria-label="Unscheduled focus items"></div>
@@ -762,12 +795,12 @@
           </div>
         </div>
         <div id="session-log-list" class="log-list col" role="tabpanel" aria-labelledby="btn-dayline-list" hidden></div>
-        <div class="day-review-bar col gap-xs">
+        <div class="day-headline-bar col gap-xs">
           <div class="between">
-            <label for="input-day-review" class="kicker">1-Line Day Review (Optional)</label>
-            <span id="day-review-status" class="muted txt-xs"></span>
+            <label for="input-day-headline" class="kicker">1-Line Day Headline (Optional)</label>
+            <span id="day-headline-status" class="muted txt-xs"></span>
           </div>
-          <input id="input-day-review" type="text" class="text-field input-compact" maxlength="300" enterkeyhint="done" placeholder="What supported your focus today? (optional 1-line reflection)">
+          <input id="input-day-headline" type="text" class="text-field input-compact" maxlength="300" enterkeyhint="done" placeholder="What supported your focus today? (optional 1-line headline)">
         </div>
       </section>
 
@@ -935,7 +968,7 @@
             <div id="ins-heatmap-wrap" class="svg-scroll heat-svg-box"></div>
             <div class="ins-heat-foot">
               <div id="ins-heat-readout" class="ins-heat-readout mono">Tap or hover any day square to preview its floor record.</div>
-              <button id="btn-ins-open-plan" type="button" class="btn-sage-soft btn-xs" title="Inspect selected date's Dayline and review in Plan">Inspect in Plan →</button>
+              <button id="btn-ins-open-plan" type="button" class="btn-sage-soft btn-xs" title="Inspect selected date's Dayline and headline in Plan">Inspect in Plan →</button>
             </div>
             <div class="ledger-legend row-wrap">
               <span class="row gap-xs"><span class="swatch swatch-h0"></span> 0</span>
@@ -976,7 +1009,7 @@
           <div id="ins-rhy-legend-hour" class="ledger-legend row-wrap">
             <span class="row gap-xs"><span class="swatch swatch-met"></span> Steady Focus</span>
             <span class="row gap-xs"><span class="swatch swatch-terra"></span> <span id="ins-rhy-rec-label">Restart Block</span></span>
-            <span class="row gap-xs"><span class="swatch swatch-tide"></span> All-Time Tide</span>
+            <span class="row gap-xs"><span class="swatch swatch-tide"></span> 90-Day Tide</span>
           </div>
           <div id="ins-rhy-legend-week" class="ledger-legend row-wrap" hidden>
             <span class="row gap-xs"><span class="swatch swatch-met"></span> Strong Weekday</span>
@@ -1003,7 +1036,7 @@
         <div class="card-head between-wrap gap-sm">
           <div>
             <h2 id="ins-pa-title">Planned vs. Actual Rhythm</h2>
-            <p id="ins-pa-sub">Compare planned durations &amp; Dayline sketches against completed focus — calibration without guilt.</p>
+            <p>Compare planned durations &amp; Dayline sketches against completed focus — calibration without guilt.</p>
           </div>
           <span id="ins-pa-pill" class="count-pill">No blocks</span>
         </div>
@@ -1037,16 +1070,10 @@
       <div class="footer-actions row-wrap">
         <button id="btn-install-pwa" type="button" class="btn-sage-soft btn-sm" hidden title="Install Ekagra Patta as an offline desktop or mobile app">Install App</button>
         <button id="btn-pwa-update" type="button" class="btn-sage btn-sm" hidden title="Reload to apply the latest offline version">Update Ready</button>
-        <div class="action-cluster" role="group" aria-label="Workspace Preferences and Guide">
-          <button id="btn-open-settings" type="button" class="cluster-btn" title="Voice, Workspace Panel, Text Size, Atmosphere, Rest Rituals, Checklist &amp; Backup">Settings</button>
+        <div class="action-cluster" role="group" aria-label="Workspace Settings, Data and Guide">
+          <button id="btn-open-settings" type="button" class="cluster-btn" title="Voice, Floor &amp; Rhythm, Dayline Hours, Text Size, Rest Rituals &amp; Checklist">Settings</button>
+          <button id="btn-open-data" type="button" class="cluster-btn" title="Local storage health, JSON backups, clipboard restore &amp; CSV export">Data</button>
           <button id="btn-open-guide" type="button" class="cluster-btn" title="Quick guide to Ekagra Patta workflow and shortcuts">Guide</button>
-        </div>
-        <div class="action-cluster" role="group" aria-label="Backup and Export Actions">
-          <button id="btn-export-csv" type="button" class="cluster-btn" title="Export session &amp; day history as spreadsheet CSV">CSV</button>
-          <button id="btn-copy-json" type="button" class="cluster-btn" title="Copy full JSON backup to clipboard">Copy</button>
-          <button id="btn-paste-json" type="button" class="cluster-btn" title="Restore backup from pasted JSON text">Paste</button>
-          <button id="btn-export" type="button" class="cluster-btn" title="Download full JSON backup file">Export</button>
-          <button id="btn-import" type="button" class="cluster-btn" title="Import JSON backup file">Import</button>
         </div>
         <input id="input-import-file" type="file" accept=".json,application/json" hidden>
       </div>
@@ -1509,15 +1536,15 @@
     </div>
   </div>
 
-  <!-- PASTE JSON BACKUP MODAL -->
-  <div id="paste-backup-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="paste-backup-title">
-    <div class="card modal col">
+  <!-- DATA & BACKUPS MODAL (Canonical Vault — Local Storage, Backups, Clipboard Restore & CSV Export) -->
+  <div id="data-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="data-modal-title">
+    <div class="card modal modal-wide col">
       <div class="between align-start">
         <div>
-          <span class="badge-sage">Clipboard Restore</span>
-          <h2 id="paste-backup-title">Paste JSON Backup</h2>
+          <span class="badge-sage">Local Vault · IndexedDB v5</span>
+          <h2 id="data-modal-title">Data &amp; Backups</h2>
         </div>
-        <button id="btn-close-paste-backup" type="button" class="modal-close" aria-label="Close paste backup modal">
+        <button id="btn-close-data" type="button" class="modal-close" aria-label="Close data and backups modal">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -1525,15 +1552,49 @@
         </button>
       </div>
 
-      <p class="muted modal-desc">
-        Paste JSON copied via <strong>Copy</strong> or from an exported Ekagra Patta backup file. You will see a confirmation summary before replacing current data.
-      </p>
+      <div class="gm-panel col gap-xs">
+        <div class="between-wrap gap-sm">
+          <span class="kicker">Local Storage Health</span>
+          <span id="data-vault-summary" class="muted txt-xs mono"></span>
+        </div>
+        <div id="data-status-row" class="data-status-row between-wrap gap-sm">
+          <span class="row gap-sm">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="data-storage-status" class="txt-xs fw-500">Storage: Connecting IndexedDB…</span>
+          </span>
+          <span id="data-backup-freshness" class="muted txt-xs">Last JSON backup: Not yet backed up</span>
+        </div>
+      </div>
 
-      <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Ekagra Patta JSON backup here…"></textarea>
+      <div class="gm-panel col gap-sm">
+        <div class="col gap-xs">
+          <span class="kicker">Full JSON Backup</span>
+          <p class="muted modal-desc">Includes Goals, Settings, Days, Calendar, and Notes. Device display preferences stay local to this browser.</p>
+        </div>
+        <div class="row-wrap gap-xs">
+          <button id="btn-export" type="button" class="btn-sage btn-sm" title="Download full JSON backup file">Download Backup (.json)</button>
+          <button id="btn-import" type="button" class="btn-sage-soft btn-sm" title="Restore workspace from a JSON backup file">Restore from File</button>
+          <button id="btn-copy-json" type="button" class="btn-sm" title="Copy full JSON backup to clipboard">Copy JSON</button>
+          <button id="btn-paste-json" type="button" class="btn-sm" aria-expanded="false" aria-controls="data-paste-drawer" title="Restore backup from pasted JSON text">Paste JSON ▾</button>
+        </div>
+        <div id="data-paste-drawer" class="data-paste-drawer col gap-sm" hidden>
+          <p class="muted modal-desc">Paste JSON copied via <strong>Copy JSON</strong> or from an exported backup file. You will see a confirmation summary before replacing current data.</p>
+          <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Ekagra Patta v5 JSON backup here…"></textarea>
+          <div class="modal-launch row-wrap gap-sm">
+            <button id="btn-paste-backup-apply" type="button" class="btn-sage btn-sm btn-modal-cta">Import Pasted JSON</button>
+            <button id="btn-paste-backup-cancel" type="button" class="btn-sm">Cancel</button>
+          </div>
+        </div>
+      </div>
 
-      <div class="modal-launch row-wrap gap-sm">
-        <button id="btn-paste-backup-apply" type="button" class="btn-sage btn-sm btn-modal-cta">Import Pasted JSON</button>
-        <button id="btn-paste-backup-cancel" type="button" class="btn-sm">Cancel</button>
+      <div class="gm-panel col gap-xs">
+        <div class="between-wrap gap-sm">
+          <div class="col gap-xs min-w-0 flex-1">
+            <span class="kicker">Exports</span>
+            <p class="muted modal-desc">Export inscribed focus sessions, daily floors, headlines, and recovery wins as formula-safe CSV.</p>
+          </div>
+          <button id="btn-export-csv" type="button" class="btn-sm" title="Export session &amp; day history as spreadsheet CSV">Export Sessions CSV</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1582,7 +1643,7 @@
     <div class="card modal modal-wide modal-sticky col">
       <div class="settings-head col gap-sm">
         <div class="between gap-sm">
-          <span class="badge-sage m-0">Personalize · Local-First · va54</span>
+          <span class="badge-sage m-0">Personalize · Local-First · va81</span>
           <button id="btn-close-settings" type="button" class="modal-close" aria-label="Close settings and guide">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1911,19 +1972,6 @@
             </div>
           </div>
 
-          <div class="gm-panel col gap-xs">
-            <div class="between-wrap gap-sm">
-              <span class="kicker">Backup &amp; Storage</span>
-              <div class="row-wrap gap-xs">
-                <button id="btn-settings-import-file" type="button" class="btn-sage-soft btn-xs">Import Backup</button>
-                <button id="btn-settings-paste-json" type="button" class="btn-xs">Paste JSON</button>
-              </div>
-            </div>
-            <div class="settings-storage-meta row-wrap">
-              <span id="settings-storage-status" class="muted txt-xs">Storage: Connecting IndexedDB…</span>
-              <span id="settings-backup-freshness" class="muted txt-xs">Last JSON backup: Not yet backed up</span>
-            </div>
-          </div>
         </div>
 
         <div id="settings-panel-guide" class="col gap-sm" role="tabpanel" aria-labelledby="tab-settings-guide" hidden>
@@ -1933,7 +1981,7 @@
           </div>
           <div class="guide-card col">
             <h3>2. Daily Floor, Plan Continuum &amp; .ics Terrain</h3>
-            <p>Aim for a repeatable daily floor via <strong>Settings → Floor &amp; Rhythm</strong> (<strong>Blocks</strong> or <strong>Minutes</strong>, <strong>Rest / Light / Standard / Sprint</strong> modes, <strong>Weekly Rhythm</strong>, and <strong>Rhythm Seasons</strong>). Open <strong>Plan</strong> to zoom across <strong>Month · Week · Day Studio · Horizon</strong> (3m/6m/12m arcs, Phases, Cycles, Seasons &amp; deadline overlap alerts), 1-tap stamp Day Modes, import/export recurring <code>.ics</code> schedules (with <strong>Skip Day</strong> &amp; 1-click feed removal), and fill hover <strong>Open Focus Pockets</strong>.</p>
+            <p>Aim for a repeatable daily floor via <strong>Settings → Floor &amp; Rhythm</strong> (<strong>Blocks</strong> or <strong>Minutes</strong>, <strong>Rest / Light / Standard / Sprint</strong> modes, <strong>Weekly Rhythm</strong>, and <strong>Rhythm Seasons</strong>). Open <strong>Plan</strong> for one unified calendar screen: toggle <strong>Month | Week</strong> on the left with a stationary sticky <strong>Day Sheet</strong> (<strong>Agenda | Hours</strong> inline Day Studio) on the right and collapsible <strong>Horizon Arcs</strong> (3m/6m/12m Goals, Phases, Cycles, Seasons &amp; deadline overlap alerts) underneath, plus 1-tap Day Mode stamping, recurring <code>.ics</code> import/export, and <strong>Open Runway</strong> pockets.</p>
           </div>
           <div class="guide-card col">
             <h3>3. Screen-Free Rest, Overtime Timer &amp; Insights</h3>
@@ -1941,7 +1989,7 @@
           </div>
           <div class="guide-card col">
             <h3>4. Personalize, Notes &amp; Local Privacy</h3>
-            <p>Open <strong>Preferences</strong> for <strong>Calm</strong> vs. <strong>Direct</strong> voice, Workspace Panel toggles, <strong>Floor &amp; Rhythm</strong>, <strong>Dayline Hours &amp; Rollover</strong>, Text Size (90–120%), Living Atmosphere, Session Veil, Rest Rituals, Environment Checklist, and JSON/CSV backups. Press <strong>N</strong> anytime for Scratchpad, Domain Notes, and Daily Diary. Everything stays 100% offline in local IndexedDB. Shortcuts: <strong>Space</strong> Start/Pause · <strong>D</strong> Done · <strong>R</strong> Reset · <strong>F</strong> Zen · <strong>N</strong> Notes · <strong>Esc</strong> Close.</p>
+            <p>Open <strong>Preferences</strong> for <strong>Calm</strong> vs. <strong>Direct</strong> voice, Workspace Panel toggles, <strong>Floor &amp; Rhythm</strong>, <strong>Dayline Hours &amp; Rollover</strong>, Text Size (90–120%), Living Atmosphere, Session Veil, Rest Rituals, and Environment Checklist. Open <strong>Data</strong> anytime for local storage health, strict v5 JSON backups, clipboard restore, and CSV exports. Press <strong>N</strong> for Scratchpad, Domain Notes, and Daily Diary. Everything stays 100% offline in local IndexedDB. Shortcuts: <strong>Space</strong> Start/Pause · <strong>D</strong> Done · <strong>R</strong> Reset · <strong>F</strong> Zen · <strong>N</strong> Notes · <strong>Esc</strong> Close.</p>
           </div>
         </div>
       </div>

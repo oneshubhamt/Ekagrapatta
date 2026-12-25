@@ -53,6 +53,8 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .focus-hero.is-morphing + .rest-ritual-tray,
   .floor-block.is-igniting::after,
   .floor-bar-fill.is-igniting,
+  .plan-canvas-main.is-plan-expand,
+  .plan-canvas-main.is-plan-collapse,
   .dl-now-dot.is-live,
   .dl-blk-live { animation: none !important; transition: none !important; }
 }
@@ -121,15 +123,14 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn-ink:hover:not(:disabled) { background: var(--btn-ink-hover); border-color: var(--btn-ink-hover); }
   .btn-terra:hover:not(:disabled) { background: var(--terra-hover); border-color: var(--terra-hover); }
   .btn-terra-soft:hover:not(:disabled) { background: var(--terra-soft-hover); border-color: var(--terra); }
-  .btn-ghost:hover:not(:disabled), .btn-link:hover:not(:disabled), .view-tab:hover:not(:disabled), .pref-btn:hover:not(:disabled), .posture-seg-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
+  .btn-ghost:hover:not(:disabled), .btn-link:hover:not(:disabled), .view-tab:hover:not(:disabled), .pref-btn:hover:not(:disabled), .posture-seg-btn:hover:not(:disabled), .rest-row:hover:not(:disabled), .settings-acc-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
   .btn-ghost.is-on:hover:not(:disabled), .btn-link.is-on:hover:not(:disabled), .pill-toggle.is-on:hover:not(:disabled), .posture-seg-btn.is-active:hover:not(:disabled), .chip.is-active:hover { background: var(--sage-soft-hover); border-color: var(--sage); color: var(--sage-ink); }
-  .rest-row:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
   .rest-row.is-active:hover:not(:disabled) { background: var(--sage-soft-hover); border-color: transparent; color: var(--sage-ink); }
   .live-jump-pill:hover:not(:disabled) { background: var(--sage-hover); border-color: transparent; color: var(--on-accent); }
   .live-jump-pill.is-paused:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
   .goal-card:hover { background: var(--surface); border-color: var(--acc-line); box-shadow: inset 3px 0 0 var(--acc), var(--sh-xs); }
   .goal-card.is-active:hover { border-color: var(--acc); }
-  .pref-btn.is-on:hover:not(:disabled), .modal-close.is-on:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
+  .pref-btn.is-on:hover:not(:disabled), .modal-close.is-on:hover:not(:disabled), .text-scale-val.is-custom:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
   .btn-log-del:hover:not(:disabled) { background: var(--terra-soft); border-color: transparent; color: var(--terra-ink); }
   .btn-log-rate:hover:not(:disabled) { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
   .rating-pill:hover:not(:disabled) { background: var(--surface); border-color: var(--sage-line); color: var(--ink); }
@@ -137,14 +138,12 @@ input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .seg-tab:hover, .dl-mode-btn:not(.is-active):hover:not(:disabled) { background: var(--hover-tint); color: var(--ink); }
   .preset-btn:hover, .nudge-btn:hover { color: var(--ink); }
   .floor-stepper button:hover, .text-scale-stepper button:hover:not(:disabled), .fr-step:hover:not(:disabled) { color: var(--ink); background: var(--paper); }
-  .text-scale-val.is-custom:hover:not(:disabled) { background: var(--sage-soft-hover); color: var(--sage-ink); }
   .checklist-item label:hover, .rail-mod-opt:hover { background: var(--paper); }
   .checklist-item label:hover input[type="checkbox"]:not(:checked),
   .rail-mod-opt:hover input[type="checkbox"]:not(:checked),
   .check-inline:hover input[type="checkbox"]:not(:checked),
   .done-pill:hover input[type="checkbox"]:not(:checked),
   .reset-check:hover input[type="checkbox"]:not(:checked) { border-color: var(--sage); }
-  .settings-acc-btn:hover:not(:disabled) { background: var(--hover-tint); border-color: transparent; color: var(--ink); }
   .groggy-trigger:hover:not(:disabled) { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
   .modal-close:hover { background: var(--paper); color: var(--ink); }
   .chip:hover, .gm-tab:hover, .notes-hit-btn:hover, .ref-row:hover, .plan-cell:hover, .plan-week-head-btn:hover, .ledger-col:hover { color: var(--ink); background: var(--surface); border-color: var(--line-strong); }

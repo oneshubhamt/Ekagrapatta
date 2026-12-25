@@ -1,7 +1,7 @@
 /* =========================================================================
  * 6A. MODAL CONTROLLER, NOTES, FOCUS, DAY & GUARDRAIL ACTIONS
  * ========================================================================= */
-const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'paste-backup-modal', 'recovery-modal', 'settings-modal'];
+const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'data-modal', 'recovery-modal', 'settings-modal'];
 const getOpenModal = () => MODAL_IDS.map(byId).find((m) => m && !m.hidden) || null;
 
 function openModal(id, focusSelector, onBeforeFocus) {
@@ -15,22 +15,23 @@ function openModal(id, focusSelector, onBeforeFocus) {
     ? preferred
     : getVisibleFocusables(modal)[0];
   target?.focus();
+  syncAppNav('push');
 }
 
 function renderDayViews() {
+  renderGoalStrip();
   renderFloorAndStats();
   renderSessionLog();
   renderRestView();
   renderLedger();
-  invalidateViews(['plan', 'insights']);
 }
 
 function closeModal(id, opts = {}) {
   const modal = byId(id);
   if (!modal || modal.hidden) return;
-  if (id === 'notes-drawer' && !opts.skipFlush) void storage.flushNotesNow();
+  if (id === 'notes-drawer' && !opts.skipFlush) void noteRepo.flush();
   modal.hidden = true;
-  if (id === 'settings-modal') { settingsUi.editingRuleId = null; settingsUi.editingRestId = null; settingsUi.ritualsOpen = false; settingsUi.cuesOpen = false; }
+  if (id === 'settings-modal') { settingsUi.editingRuleId = null; settingsUi.editingRestId = null; settingsUi.ritualsOpen = false; settingsUi.cuesOpen = false; settingsUi.seasonsOpen = false; settingsUi.seasonFormOpen = false; settingsUi.editingSeasonId = null; }
   if (id === 'goal-manager-modal') { resetGmSubpanels(); gm.renamingDomainId = null; gm.confirmDeleteId = null; }
   if (id === 'manual-log-modal') { mlUi.dateKey = null; }
   if (id === 'notes-drawer') {
@@ -46,12 +47,14 @@ function closeModal(id, opts = {}) {
   }
   lastFocusedModalTrigger?.focus();
   lastFocusedModalTrigger = null;
+  if (!opts.skipNavSync) syncAppNav('pop-if-match');
 }
 
 function saveActiveNoteDraft(rawBody) {
   const target = getEffectiveNoteTarget();
-  const hadDiary = target.dateKey ? Boolean(state.notes[target.key]?.body?.trim()) : false;
-  const ok = storage.saveNote(target.key, rawBody, { goalId: target.goal?.id }, false);
+  if (storage.getMode() === 'idb' && !noteRepo.isLoaded(target.key)) return false;
+  const hadDiary = target.dateKey ? noteRepo.hasKey(target.key) : false;
+  const ok = noteRepo.save(target.key, rawBody, false);
   renderNotesStatus();
   if (ok && target.dateKey) {
     const hasDiaryNow = Boolean(String(rawBody || '').trim());
@@ -62,35 +65,53 @@ function saveActiveNoteDraft(rawBody) {
 
 function openNotesDrawer(tab, dateKey = null, pinnedDomainId = null) {
   if (tab === 'scratch' || tab === 'domain' || tab === 'diary') notesUi.tab = tab;
-  if (parseIsoDate(dateKey)) notesUi.diaryDateKey = dateKey === activeDateKey ? null : dateKey;
+  if (isValidIsoDate(dateKey)) notesUi.diaryDateKey = dateKey === activeDateKey ? null : dateKey;
   notesUi.pinnedDomainId = (notesUi.tab === 'domain' && pinnedDomainId) ? pinnedDomainId : null;
   if (!byId('notes-drawer').hidden) {
     renderNotesDrawer(true);
     byId('notes-textarea')?.focus();
+    syncAppNav('replace');
   } else {
     openModal('notes-drawer', '#notes-textarea', () => renderNotesDrawer(true));
   }
-  if (storage.getMode() === 'idb' && !storage.isNotesHydrated()) {
-    void storage.ensureNotesHydrated();
+  if (storage.getMode() === 'idb' && !noteRepo.isIndexHydrated()) {
+    void noteRepo.ensureIndex();
   }
 }
 
 function setNotesTab(nextTab) {
   const clean = (nextTab === 'domain' || nextTab === 'diary') ? nextTab : 'scratch';
   if (notesUi.tab === clean) return false;
-  void storage.flushNotesNow();
+  void noteRepo.flush();
   notesUi.tab = clean;
   renderNotesDrawer(true);
   byId('notes-textarea')?.focus();
+  syncAppNav('replace');
+  return true;
+}
+
+function toggleNotesSearch(force = null) {
+  const next = typeof force === 'boolean' ? force : !notesUi.searchOpen;
+  if (notesUi.searchOpen === next) return false;
+  notesUi.searchOpen = next;
+  if (!next) {
+    notesUi.searchQuery = '';
+    byId('notes-search-input').value = '';
+  }
+  renderNotesSearch();
+  if (next) byId('notes-search-input')?.focus();
+  else byId('notes-textarea')?.focus();
+  syncAppNav(next ? 'push' : 'pop-if-match');
   return true;
 }
 
 function setDiaryDate(dateKey) {
-  if (!parseIsoDate(dateKey)) return false;
-  void storage.flushNotesNow();
+  if (!isValidIsoDate(dateKey)) return false;
+  void noteRepo.flush();
   notesUi.tab = 'diary';
   notesUi.diaryDateKey = dateKey === activeDateKey ? null : dateKey;
   renderNotesDrawer(true);
+  syncAppNav('replace');
   return true;
 }
 
@@ -98,9 +119,9 @@ function shiftDiaryDate(delta, savedOnly = false) {
   const dir = delta < 0 ? -1 : 1;
   const cur = getNotesDiaryDateKey();
   if (savedOnly) {
-    const savedDates = Object.entries(state.notes)
-      .filter(([k, rec]) => k.startsWith('diary:') && rec && rec.body && rec.body.trim())
-      .map(([k]) => k.slice(6))
+    const savedDates = noteRepo.listKeys()
+      .filter((k) => k.startsWith('diary:'))
+      .map((k) => k.slice(6))
       .sort();
     const target = dir < 0
       ? savedDates.filter((d) => d < cur).pop()
@@ -115,18 +136,18 @@ function shiftDiaryDate(delta, savedOnly = false) {
 }
 
 function openDiaryForDate(dateKey) {
-  const cleanKey = parseIsoDate(dateKey) ? dateKey : getActiveDateKey();
+  const cleanKey = isValidIsoDate(dateKey) ? dateKey : getActiveDateKey();
   openNotesDrawer('diary', cleanKey);
   return true;
 }
 
-function appendToActiveDomainNote(chunk) {
+function appendToActiveDomainNote(chunk, targetCtx = null) {
   const clean = String(chunk || '').trim();
   if (!clean) return { ok: false, reason: 'empty' };
-  const goal = getActiveGoal();
-  const dom = getActiveDomain();
-  const destKey = domainNoteKey(dom.id);
-  const existing = state.notes[destKey]?.body || '';
+  const goal = targetCtx?.goal || getActiveGoal();
+  const dom = targetCtx?.dom || getActiveDomain();
+  const destKey = targetCtx?.destKey || domainNoteKey(dom.id);
+  const existing = noteRepo.getCached(destKey)?.body || '';
   const stamp = `[${localDateKey()} ${formatTimeNow()}]`;
   const appended = existing
     ? `${existing.trimEnd()}\n\n${stamp}\n${clean}`
@@ -142,6 +163,7 @@ function appendToActiveDomainNote(chunk) {
 function insertScratchStamp() {
   if (notesUi.tab !== 'scratch' && notesUi.tab !== 'diary') return;
   if (!ensureWritable()) return;
+  if (storage.getMode() === 'idb' && !noteRepo.isLoaded(getEffectiveNoteTarget().key)) return;
   const ta = byId('notes-textarea');
   const val = ta.value;
   const start = typeof ta.selectionStart === 'number' ? ta.selectionStart : val.length;
@@ -160,11 +182,13 @@ function insertScratchStamp() {
   ta.focus();
 }
 
-function moveScratchToActiveDomain() {
-  if (notesUi.tab !== 'scratch') return;
+let movingScratch = false;
+async function moveScratchToActiveDomain() {
+  if (movingScratch || notesUi.tab !== 'scratch') return;
   if (!ensureWritable()) return;
+  if (storage.getMode() === 'idb' && !noteRepo.isLoaded(SCRATCH_KEY)) return;
   const ta = byId('notes-textarea');
-  const fullText = state.notes[SCRATCH_KEY]?.body || '';
+  const fullText = noteRepo.getCached(SCRATCH_KEY)?.body || '';
   if (!fullText.trim()) return;
 
   const selStart = ta.selectionStart;
@@ -175,19 +199,33 @@ function moveScratchToActiveDomain() {
     ? (fullText.slice(0, selStart) + fullText.slice(selEnd)).replace(/\n{3,}/g, '\n\n').trim()
     : '';
 
-  const res = appendToActiveDomainNote(chunk);
-  if (!res.ok) return;
-
-  storage.saveNote(res.destKey, res.appended, { goalId: res.goalId }, false);
-  storage.saveNote(SCRATCH_KEY, remaining, {}, true);
-  renderNotesDrawer(true);
-  showToast(`Appended to ${res.domName} Note.`);
+  const goal = getActiveGoal();
+  const dom = getActiveDomain();
+  const destKey = domainNoteKey(dom.id);
+  const moveBtn = byId('btn-notes-move');
+  movingScratch = true;
+  if (moveBtn) moveBtn.disabled = true;
+  try {
+    await noteRepo.load(destKey);
+    if (storage.getMode() === 'idb' && !noteRepo.isLoaded(destKey)) {
+      showToast('Could not load target Domain Note — try again.');
+      return;
+    }
+    const res = appendToActiveDomainNote(chunk, { goal, dom, destKey });
+    if (!res.ok) return;
+    if (!noteRepo.save(res.destKey, res.appended, false)) return;
+    noteRepo.save(SCRATCH_KEY, remaining, true);
+    renderNotesDrawer(true);
+    showToast(`Appended to ${res.domName} Note.`);
+  } finally {
+    movingScratch = false;
+    renderNotesStatus();
+  }
 }
 
 async function exportCurrentNoteMd() {
-  await storage.ensureNotesHydrated();
   const target = getEffectiveNoteTarget();
-  const rec = state.notes[target.key];
+  const rec = await noteRepo.load(target.key);
   if (!rec || !rec.body.trim()) return;
   const dateKey = localDateKey();
   const title = target.key === SCRATCH_KEY
@@ -205,30 +243,39 @@ async function exportCurrentNoteMd() {
   showToast(`Exported ${fname}`);
 }
 
-async function exportAllNotesMd() {
-  await storage.ensureNotesHydrated();
-  const dateKey = localDateKey();
+function buildAllNotesMarkdown(s = state, dateKey = localDateKey(), notesMap = null) {
+  const notes = notesMap !== null
+    ? notesMap
+    : (s === state
+        ? Object.fromEntries(noteRepo.listKeys().map((k) => [k, noteRepo.getCached(k)]).filter(([, r]) => r))
+        : {});
   const parts = [`# Ekagra Patta Notes Export (${dateKey})\n`];
-  const scratch = state.notes[SCRATCH_KEY];
+  const scratch = notes[SCRATCH_KEY];
   if (scratch && scratch.body.trim()) {
     parts.push(`## Scratchpad\n\n${scratch.body}\n`);
   }
   const exportedKeys = new Set([SCRATCH_KEY]);
-  for (const g of state.goals) {
-    const domBlocks = [];
-    for (const d of g.domains) {
+  for (const g of (s?.goals || [])) {
+    const goalBlocks = [];
+    const gk = goalNoteKey(g.id);
+    exportedKeys.add(gk);
+    const goalRec = notes[gk];
+    if (goalRec && goalRec.body.trim()) {
+      goalBlocks.push(`### Strategy Note\n\n${goalRec.body}\n`);
+    }
+    for (const d of (g.domains || [])) {
       const k = domainNoteKey(d.id);
       exportedKeys.add(k);
-      const rec = state.notes[k];
+      const rec = notes[k];
       if (rec && rec.body.trim()) {
-        domBlocks.push(`### ${d.name}${d.archived ? ' (Archived)' : ''}\n\n${rec.body}\n`);
+        goalBlocks.push(`### ${d.name}${d.archived ? ' (Archived)' : ''}\n\n${rec.body}\n`);
       }
     }
-    if (domBlocks.length > 0) {
-      parts.push(`## ${g.name}\n\n${domBlocks.join('\n')}`);
+    if (goalBlocks.length > 0) {
+      parts.push(`## ${g.name}\n\n${goalBlocks.join('\n')}`);
     }
   }
-  const diaryEntries = Object.entries(state.notes)
+  const diaryEntries = Object.entries(notes)
     .filter(([k, rec]) => k.startsWith('diary:') && rec && rec.body.trim())
     .sort((a, b) => b[0].localeCompare(a[0]));
   if (diaryEntries.length > 0) {
@@ -240,7 +287,7 @@ async function exportAllNotesMd() {
     parts.push(`## Diary Entries\n\n${diaryBlocks.join('\n')}`);
   }
   const extraBlocks = [];
-  for (const [k, rec] of Object.entries(state.notes)) {
+  for (const [k, rec] of Object.entries(notes)) {
     if (!exportedKeys.has(k) && rec && rec.body.trim()) {
       extraBlocks.push(`### ${k}\n\n${rec.body}\n`);
     }
@@ -248,17 +295,32 @@ async function exportAllNotesMd() {
   if (extraBlocks.length > 0) {
     parts.push(`## Other Notes\n\n${extraBlocks.join('\n')}`);
   }
+  return parts.join('\n---\n\n');
+}
+
+async function exportAllNotesMd() {
+  let allNotes;
+  try {
+    allNotes = await noteRepo.exportAll();
+  } catch (_err) {
+    showToast('Could not read notes — Markdown export cancelled.');
+    return false;
+  }
+  const dateKey = localDateKey();
   const fname = `ekagrapatta-all-notes-${dateKey}.md`;
-  downloadFile(fname, parts.join('\n---\n\n'), 'text/markdown;charset=utf-8');
+  downloadFile(fname, buildAllNotesMarkdown(state, dateKey, allNotes), 'text/markdown;charset=utf-8');
   showToast(`Exported ${fname}`);
+  return true;
 }
 
 
 let remoteSyncPending = false;
 let remoteSyncHint = null;
 let remoteSyncMulti = false;
+let remoteSyncSawReplaceAll = false;
 async function maybeApplyRemoteSync(hint = null) {
   if (hint) {
+    if (hint.changed?.replaceAll) remoteSyncSawReplaceAll = true;
     if (remoteSyncPending) remoteSyncMulti = true;
     else remoteSyncHint = hint;
   }
@@ -267,15 +329,18 @@ async function maybeApplyRemoteSync(hint = null) {
     remoteSyncPending = true;
     return false;
   }
-  const useHint = remoteSyncMulti ? null : (hint || remoteSyncHint);
+  const useHint = remoteSyncMulti
+    ? (remoteSyncSawReplaceAll ? { kind: 'state', changed: { replaceAll: true } } : null)
+    : (hint || remoteSyncHint);
   remoteSyncPending = false;
   remoteSyncHint = null;
   remoteSyncMulti = false;
+  remoteSyncSawReplaceAll = false;
   const updated = await storage.syncFromRemote(useHint);
   if (updated) {
     syncIdleTimerFromState();
     checkMidnightRollover();
-  renderAll();
+    renderAll();
   }
   return updated;
 }
@@ -288,22 +353,22 @@ function ensureWritable(msg = 'Storage is read-only — changes cannot be saved 
 
 
 function toggleTheme() {
-  const next = state.theme === 'dark' ? 'light' : 'dark';
-  if (!storage.mutate(() => { state.theme = next; }, { meta: true })) return false;
+  const next = state.device.theme === 'dark' ? 'light' : 'dark';
+  if (!storage.mutateDevice(() => { state.device.theme = next; })) return false;
   renderHeaderControls();
   return true;
 }
 
 function toggleGrayscale() {
-  const next = !state.grayscale;
-  if (!storage.mutate(() => { state.grayscale = next; }, { meta: true })) return false;
+  const next = !state.device.grayscale;
+  if (!storage.mutateDevice(() => { state.device.grayscale = next; })) return false;
   renderHeaderControls();
   return true;
 }
 
 function toggleChime() {
-  const next = !state.chime;
-  if (!storage.mutate(() => { state.chime = next; }, { meta: true })) return false;
+  const next = !state.device.chime;
+  if (!storage.mutateDevice(() => { state.device.chime = next; })) return false;
   renderHeaderControls();
   if (next) playChime('rest-done');
   return true;
@@ -311,24 +376,28 @@ function toggleChime() {
 
 function setAutoRest(checked) {
   const next = Boolean(checked);
-  if (!storage.mutate(() => { state.autoRest = next; }, { meta: true })) {
-    byId('chk-auto-rest').checked = state.autoRest;
+  if (!storage.mutateConfig(() => { state.config.autoRest = next; })) {
+    byId('chk-auto-rest').checked = state.config.autoRest;
     return false;
   }
   return true;
 }
 
-function setIntentText(rawVal) {
+function setIntentText(rawVal, immediate = true) {
   const val = String(rawVal || '').slice(0, 100);
-  if (!storage.mutate(() => { state.intentText = val; }, { meta: true })) return false;
-  syncActiveFocusContext(true);
+  if (!storage.mutateLocal(() => { state.local.intentText = val; })) return false;
+  syncActiveFocusContext(true, !immediate);
   return true;
 }
 
 function toggleFrictionRule(ruleId, checked) {
   const key = getActiveDateKey();
   const next = Boolean(checked);
-  const ok = storage.mutate(() => { ensureDay(state, key).friction[ruleId] = next; }, { meta: false, dayKey: key, immediate: true });
+  const ok = storage.mutateDay(key, () => {
+    const day = ensureDay(state, key);
+    if (next) day.friction[ruleId] = true;
+    else delete day.friction[ruleId];
+  }, { immediate: true });
   if (ok) {
     const day = getDayReadOnly(state, key);
     if (next && getFrictionRules(state).every((r) => Boolean(day.friction[r.id]))) focusUi.frictionExpanded = false;
@@ -341,19 +410,24 @@ function toggleFrictionRule(ruleId, checked) {
 function toggleNapFree() {
   const key = getActiveDateKey();
   const next = !getDayReadOnly(state, key).napFree;
-  if (!storage.mutate(() => { ensureDay(state, key).napFree = next; }, { meta: false, dayKey: key, immediate: true })) return false;
+  if (!storage.mutateDay(key, () => { ensureDay(state, key).napFree = next; }, { immediate: true })) return false;
   renderGuardrails();
   renderLedger();
   invalidateViews(['plan', 'insights']);
   return true;
 }
 
-function saveDayReviewText(key, rawVal, immediate = false) {
+function saveDayHeadlineText(key, rawVal, immediate = false, skipPlanRender = false) {
   if (storage.getMode() === 'readonly') return false;
-  const cleanKey = parseIsoDate(key) ? key : getActiveDateKey();
+  const cleanKey = isValidIsoDate(key) ? key : getActiveDateKey();
   const val = String(rawVal || '').trim().slice(0, 300);
-  const ok = storage.mutate(() => { ensureDay(state, cleanKey).review = val; }, { meta: false, dayKey: cleanKey, immediate });
-  if (ok) invalidateViews(shellUi.activeView === 'focus' ? ['plan', 'insights'] : ['focus', 'plan', 'insights']);
+  const ok = storage.mutateDay(cleanKey, () => { ensureDay(state, cleanKey).headline = val; }, { immediate });
+  if (ok) {
+    const scopes = shellUi.activeView === 'focus'
+      ? ['plan', 'insights']
+      : (skipPlanRender ? ['focus', 'insights'] : ['focus', 'plan', 'insights']);
+    invalidateViews(scopes);
+  }
   return ok;
 }
 
@@ -378,14 +452,16 @@ function setFocusMode(next) {
       renderFocusMode();
       renderClockTick();
     }, 'layout');
+    syncAppNav('push');
     return;
   }
   runViewTransition(() => { renderFocusMode(); }, 'layout');
+  syncAppNav(on ? 'push' : 'pop-if-match');
 }
 
 function setSessionRating(idx, nextVal, dayKeyOverride = null) {
   if (!ensureWritable()) return;
-  const key = (dayKeyOverride && parseIsoDate(dayKeyOverride)) ? dayKeyOverride : getActiveDateKey();
+  const key = (dayKeyOverride && isValidIsoDate(dayKeyOverride)) ? dayKeyOverride : getActiveDateKey();
   const day = state.days[key];
   const inscribed = getInscribedFocusBlocks(day);
   const target = inscribed[idx];
@@ -394,29 +470,33 @@ function setSessionRating(idx, nextVal, dayKeyOverride = null) {
   if (clean < 1 || clean > 5) return;
   const targetId = target.id;
   const finalRating = target.rating === clean ? null : clean;
-  storage.mutate(() => {
+  storage.mutateDay(key, () => {
     const rec = ensureDay(state, key);
     const blk = rec.blocks.find((b) => b.id === targetId);
     if (blk) blk.rating = finalRating;
-  }, { meta: false, dayKey: key, immediate: true });
+  }, { immediate: true });
   focusUi.ratingSessionKey = null;
   if (key === activeDateKey) {
-    renderRestView();
-    renderSessionLog();
+    if (shellUi.activeView === 'focus') {
+      renderRestView();
+      renderSessionLog();
+    } else {
+      invalidateViews(['focus']);
+    }
   }
   emitBlockLifecycle('block:rated', { dateKey: key, blockId: targetId, rating: finalRating });
 }
 
 function openManualLogModal(dateKey = null) {
   const todayKey = getActiveDateKey();
-  const targetDate = (typeof dateKey === 'string' && parseIsoDate(dateKey) && dateKey <= todayKey) ? dateKey : todayKey;
+  const targetDate = (typeof dateKey === 'string' && isValidIsoDate(dateKey) && dateKey <= todayKey) ? dateKey : todayKey;
   const activeGoal = getActiveGoal();
   const activeDom = getActiveDomain();
   mlUi.dateKey = targetDate === todayKey ? null : targetDate;
   mlUi.goalId = activeGoal.id;
   mlUi.domainId = activeDom.id;
-  mlUi.minutes = state.focusMin;
-  mlUi.posture = state.posture;
+  mlUi.minutes = state.config.focusMin;
+  mlUi.posture = state.local.posture;
   mlUi.rating = null;
   byId('ml-intent').value = '';
   byId('ml-time').value = targetDate === todayKey ? formatTimeNow() : '12:00';
@@ -426,7 +506,7 @@ function openManualLogModal(dateKey = null) {
 function saveManualLog() {
   if (!ensureWritable()) return;
   const todayKey = getActiveDateKey();
-  const targetKey = (mlUi.dateKey && parseIsoDate(mlUi.dateKey) && mlUi.dateKey <= todayKey) ? mlUi.dateKey : todayKey;
+  const targetKey = (mlUi.dateKey && isValidIsoDate(mlUi.dateKey) && mlUi.dateKey <= todayKey) ? mlUi.dateKey : todayKey;
   const minInp = byId('ml-minutes');
   const rawMin = minInp.value.trim();
   const parsedMin = Number(rawMin);
@@ -454,7 +534,7 @@ function saveManualLog() {
       timeInp.focus();
       return;
     }
-    const cut = sanitizeDayCutoff(state.dayCutoffMin);
+    const cut = sanitizeDayCutoff(state.config.dayCutoffMin);
     if (cut > 0 && parsedMinOfDay < cut) dt.setDate(dt.getDate() + 1);
     dt.setHours(Math.floor(parsedMinOfDay / 60), parsedMinOfDay % 60, 0, 0);
     if (targetKey === todayKey && dt.getTime() > nowMs + 60000) {
@@ -477,7 +557,8 @@ function saveManualLog() {
   });
   if (!logged) return;
   closeModal('manual-log-modal');
-  renderDayViews();
+  if (shellUi.activeView === 'focus') renderDayViews();
+  else invalidateViews(['focus']);
   showToast(targetKey === todayKey
     ? `Logged ${logged}m ${dom.name} session.`
     : `Logged ${logged}m ${dom.name} on ${formatDateNice(targetKey, false)}.`);
@@ -488,10 +569,10 @@ function selectDomain(domainId) {
   const goal = getActiveGoal();
   const dom = getActiveDomains(goal).find((d) => d.id === domainId);
   if (!dom) return false;
-  if (!storage.mutate(() => {
-    state.activeDomainId = dom.id;
-    state.posture = dom.defaultPosture;
-  }, { meta: true })) return false;
+  if (!storage.mutateWorkspace(() => {
+    state.workspace.activeDomainId = dom.id;
+    state.local.posture = dom.defaultPosture;
+  }, { local: true })) return false;
   const clearedStage = clearStagedPlannedBlock(goal.id, dom.id);
   syncActiveFocusContext();
   renderDomainAndIntent();
@@ -505,7 +586,7 @@ function selectDomain(domainId) {
 }
 
 function setPosture(next) {
-  if (!storage.mutate(() => { state.posture = next; }, { meta: true })) return false;
+  if (!storage.mutateLocal(() => { state.local.posture = next; })) return false;
   if (isTimerRunning()) writeLiveTimer();
   renderGuardrails();
   return true;
@@ -514,7 +595,7 @@ function setPosture(next) {
 let deleteArmTimer = null;
 function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
   const todayKey = getActiveDateKey();
-  const key = (dayKeyOverride && parseIsoDate(dayKeyOverride)) ? dayKeyOverride : todayKey;
+  const key = (dayKeyOverride && isValidIsoDate(dayKeyOverride)) ? dayKeyOverride : todayKey;
   const day = state.days[key];
   const inscribed = getInscribedFocusBlocks(day);
   const target = inscribed[idx];
@@ -545,7 +626,7 @@ function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
   if (!ensureWritable()) { refreshArmSurface(); return; }
   const targetId = target.id;
   let removed = null;
-  storage.mutate(() => {
+  storage.mutateDay(key, () => {
     const rec = ensureDay(state, key);
     const pos = rec.blocks.findIndex((b) => b.id === targetId);
     if (pos < 0) return;
@@ -553,12 +634,14 @@ function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
     if (!rec.floorPinned && getInscribedFocusBlocks(rec).length === 0) {
       rec.floorLocked = null;
     }
-  }, { meta: true, dayKey: key, immediate: true });
+  }, { immediate: true });
 
   if (planUi.selectedBlockId === targetId) planUi.selectedBlockId = null;
   if (focusUi.daylineSelectedId === targetId) focusUi.daylineSelectedId = null;
-  renderDayViews();
+  if (shellUi.activeView === 'focus') renderDayViews();
+  else invalidateViews(['focus']);
   if (removed) {
+    emitBlockLifecycle('block:deleted', { dateKey: key, block: removed });
     showToast(key === todayKey
       ? `Removed ${removed.actualMin}m session from today's log.`
       : `Removed ${removed.actualMin}m session from ${formatDateNice(key, false)}.`);
@@ -583,11 +666,11 @@ function adjustFloor(delta) {
   if (dir > 0 && rhythm.floor >= maxVal) return false;
   const nextFloor = Math.min(maxVal, Math.max(minVal, rhythm.floor + dir * step));
   if (nextFloor === rhythm.floor) return false;
-  if (!storage.mutate(() => {
+  if (!storage.mutateDay(todayKey, () => {
     const day = ensureDay(state, todayKey);
     day.floorLocked = { value: nextFloor, unit };
     day.floorPinned = true;
-  }, { meta: false, dayKey: todayKey, immediate: true })) return false;
+  }, { immediate: true })) return false;
   renderFloorAndStats();
   renderLedger();
   invalidateViews(['plan', 'insights']);
@@ -599,8 +682,7 @@ function resetTodayFloorPin() {
   const todayKey = getActiveDateKey();
   const rec = state.days[todayKey];
   if (!rec || !rec.floorPinned) return false;
-  const willPrune = isDayRecordPristine({ ...rec, floorPinned: false, floorLocked: null });
-  const ok = storage.mutate(() => {
+  const ok = storage.mutateDay(todayKey, () => {
     const day = state.days[todayKey];
     if (!day) return;
     day.floorPinned = false;
@@ -608,10 +690,8 @@ function resetTodayFloorPin() {
     if (getInscribedFocusBlocks(day).length > 0) {
       const r = resolveDayRhythm(state, todayKey, day);
       day.floorLocked = { value: r.floor, unit: r.unit };
-    } else if (isDayRecordPristine(day)) {
-      delete state.days[todayKey];
     }
-  }, willPrune ? { meta: false, deletedDayKey: todayKey, immediate: true } : { meta: false, dayKey: todayKey, immediate: true });
+  }, { immediate: true });
   if (!ok) return false;
   renderFloorAndStats();
   renderLedger();

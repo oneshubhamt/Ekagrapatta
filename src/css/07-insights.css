@@ -57,10 +57,10 @@
 .svg-scroll { width: 100%; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
 .ins-svg { display: block; width: 100%; height: auto; }
 .ins-heatmap-svg { display: block; width: auto; max-width: none; height: auto; }
-.heat-layout { display: grid; grid-template-columns: minmax(0, auto) minmax(260px, 1fr); gap: 18px; align-items: start; }
+.heat-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 18px; align-items: start; }
 .heat-left { min-width: 0; gap: 6px; }
 .heat-svg-box { padding: 4px 2px 6px; }
-.heat-inspector { background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 13px; gap: 10px; min-height: 196px; }
+.heat-inspector { min-width: 0; background: var(--stage); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 13px; gap: 10px; min-height: 196px; }
 .inspector-body { gap: 8px; }
 .ref-row { width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); gap: 3px; }
 .ref-text { font-size: 0.75rem; color: var(--ink); line-height: 1.38; }
@@ -89,7 +89,10 @@
 html[data-theme="dark"] .svg-bar-focus { fill: var(--heat-3); }
 html[data-theme="dark"] .svg-tpl-dot { fill: var(--track-ink); }
 html[data-theme="dark"] .svg-pat-stripe { stroke: var(--terra-ink); }
-.ins-heat-readout, .ins-chart-readout { margin-top: 6px; font-size: 0.71875rem; color: var(--muted); min-height: 18px; }
+.ins-heat-foot { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.ins-heat-foot > button { flex-shrink: 0; white-space: nowrap; }
+.ins-heat-readout { flex: 1; min-width: 0; padding-top: 2px; font-size: 0.71875rem; line-height: 1.45; color: var(--muted); min-height: 2.125rem; }
+.ins-chart-readout { margin-top: 6px; font-size: 0.71875rem; color: var(--muted); min-height: 18px; }
 .svg-hit { cursor: pointer; }
 .swatch-h0 { background: var(--paper); border: 1px solid var(--line); }
 .swatch-h1 { background: var(--heat-1); border: 1px solid var(--sage-line); }

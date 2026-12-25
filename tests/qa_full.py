@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va54 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Ekagra Patta va81 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
 
 Covers:
   1. Node.js Behavioral Test Suite (`tests/behavioral.mjs` + `tests/suites/*.mjs`)
-  2. Schema, Storage, Modal & Behavioral-Export Symmetry (`extractMeta`/`extractDay`/`MODAL_IDS`/`__EKAGRA__`)
+  2. Schema, Storage, Modal & Behavioral-Export Symmetry (`extractMetaConfig`/`extractMetaWorkspace`/`extractDevicePrefs`/`extractDay`/`MODAL_IDS`/`__EKAGRA__`)
   3. Event-Delegation Data-Attribute Pairing across HTML + JS
   4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale
-  5. Domain-Grouped Mobile, UX, Token Discipline, Schema v3 & Architecture Invariants
+  5. Domain-Grouped Mobile, UX, Token Discipline, Schema v4 & Architecture Invariants
   6. Undeclared ALL_CAPS JS Constant Scanner (regex/template-aware via `build.py`)
   7. Mathematical Reference Invariants (percentile p25/p50/p75, weekly delta, CSV neutralization)
 """
@@ -28,7 +28,7 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "epva54.html"
+DIST_HTML = ROOT / "dist" / "epva81.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 if str(ROOT) not in sys.path:
@@ -63,6 +63,113 @@ def camel_to_kebab(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", name).lower()
 
 
+def find_native_dom_coercion_bugs(js_text: str) -> list[tuple[int, str, str]]:
+    """Scan direct top-level args to native DOM .replaceChildren/.append/.prepend/.before/.after calls
+    for boolean/falsy coercion patterns (e.g. `cond && el(...)`, `cond && svgEl(...)`, `cond ? el(...) : null`).
+    Quote-, comment-, and balanced-delimiter-aware so nested safe `el(..., cond && ...)` children never false-positive.
+    """
+    bugs: list[tuple[int, str, str]] = []
+    n = len(js_text)
+    for m in re.finditer(r"\.(replaceChildren|append|prepend|before|after)\(", js_text):
+        method = m.group(1)
+        start = m.end()
+        line_no = js_text.count("\n", 0, m.start()) + 1
+        depth = 1
+        j = start
+        in_s: str | None = None
+        esc = False
+        while j < n and depth > 0:
+            ch = js_text[j]
+            if esc:
+                esc = False
+            elif in_s is not None:
+                if ch == "\\":
+                    esc = True
+                elif ch == in_s:
+                    in_s = None
+            else:
+                if ch == "/" and j + 1 < n and js_text[j + 1] == "/":
+                    nl = js_text.find("\n", j)
+                    j = n if nl == -1 else nl
+                    continue
+                if ch == "/" and j + 1 < n and js_text[j + 1] == "*":
+                    end_c = js_text.find("*/", j + 2)
+                    j = n if end_c == -1 else end_c + 2
+                    continue
+                if ch in ("'", '"', "`"):
+                    in_s = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+            j += 1
+        if depth != 0:
+            continue
+        inner = js_text[start : j - 1]
+        args: list[str] = []
+        cur: list[str] = []
+        d = 0
+        in_s = None
+        esc = False
+        for ch in inner:
+            if esc:
+                cur.append(ch)
+                esc = False
+            elif in_s is not None:
+                cur.append(ch)
+                if ch == "\\":
+                    esc = True
+                elif ch == in_s:
+                    in_s = None
+            else:
+                if ch in ("'", '"', "`"):
+                    in_s = ch
+                    cur.append(ch)
+                elif ch in "([{":
+                    d += 1
+                    cur.append(ch)
+                elif ch in ")]}":
+                    d -= 1
+                    cur.append(ch)
+                elif ch == "," and d == 0:
+                    args.append("".join(cur).strip())
+                    cur = []
+                else:
+                    cur.append(ch)
+        if cur:
+            args.append("".join(cur).strip())
+        for arg in args:
+            if not arg or arg.startswith("..."):
+                continue
+            top_chars: list[str] = []
+            td = 0
+            ts: str | None = None
+            te = False
+            for ch in arg:
+                if te:
+                    te = False
+                elif ts is not None:
+                    if ch == "\\":
+                        te = True
+                    elif ch == ts:
+                        ts = None
+                else:
+                    if ch in ("'", '"', "`"):
+                        ts = ch
+                    elif ch in "([{":
+                        td += 1
+                    elif ch in ")]}":
+                        td -= 1
+                    elif td == 0:
+                        top_chars.append(ch)
+            top = "".join(top_chars)
+            has_and = "&&" in top
+            has_falsy_ternary = "?" in top and bool(re.search(r":\s*(?:null|false|undefined)\b", top))
+            if has_and or has_falsy_ternary:
+                bugs.append((line_no, method, arg[:100]))
+    return bugs
+
+
 class DialogIDParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
@@ -88,21 +195,68 @@ class SourceCache:
         return self._cache[p]
 
 
+_FN_INDEX_CACHE: dict[int, tuple[str, dict[str, str]]] = {}
+_FN_DEF_RE = re.compile(r"\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(")
+_FN_BRACE_SKIP_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?\*/"
+    r"|'(?:\\[\s\S]|[^'\\\n])*'"
+    r'|"(?:\\[\s\S]|[^"\\\n])*"'
+    r"|`(?:\\[\s\S]|[^`\\])*`"
+    r"|[{}]"
+)
+
+
+def _index_js_functions(js_code: str) -> dict[str, str]:
+    """Index all JS function bodies once per source string (skipping braces inside strings/comments)."""
+    key = id(js_code)
+    cached = _FN_INDEX_CACHE.get(key)
+    if cached is not None and cached[0] is js_code:
+        return cached[1]
+    bodies: dict[str, str] = {}
+    n = len(js_code)
+    brace_find = _FN_BRACE_SKIP_RE.search
+    for m in _FN_DEF_RE.finditer(js_code):
+        name = m.group(1)
+        if name in bodies:
+            continue
+        p = m.end()
+        p_depth = 1
+        while p < n and p_depth > 0:
+            ch = js_code[p]
+            if ch == "(":
+                p_depth += 1
+            elif ch == ")":
+                p_depth -= 1
+            p += 1
+        while p < n and js_code[p].isspace():
+            p += 1
+        if p >= n or js_code[p] != "{":
+            continue
+        start = p + 1
+        depth = 1
+        cur = start
+        while cur < n and depth > 0:
+            bm = brace_find(js_code, cur)
+            if bm is None:
+                depth = -1
+                break
+            tok = bm.group()
+            cur = bm.end()
+            if tok == "{":
+                depth += 1
+            elif tok == "}":
+                depth -= 1
+        if depth == 0:
+            bodies[name] = js_code[start : cur - 1]
+    if len(_FN_INDEX_CACHE) >= 8:
+        _FN_INDEX_CACHE.clear()
+    _FN_INDEX_CACHE[key] = (js_code, bodies)
+    return bodies
+
+
 def extract_js_function_body(js_code: str, name: str) -> str:
-    m = re.search(rf"\bfunction\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", js_code)
-    if not m:
-        return ""
-    start = m.end()
-    depth = 1
-    i = start
-    while i < len(js_code) and depth > 0:
-        ch = js_code[i]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-        i += 1
-    return js_code[start:i - 1] if depth == 0 else ""
+    return _index_js_functions(js_code).get(name, "")
 
 
 def compute_percentile_ref(sorted_nums: list[float], p: float) -> float:
@@ -160,9 +314,9 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "assert." not in suites_text
         or "computeInsights" not in mjs_text
         or "__EKAGRA__" not in mjs_text
-        or "epva54.html" not in mjs_text
+        or "epva81.html" not in mjs_text
     ):
-        errors.append("tests/behavioral.mjs missing expected assertions or epva54 target")
+        errors.append("tests/behavioral.mjs missing expected assertions or epva81 target")
 
     if shutil.which("node"):
         r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
@@ -176,31 +330,42 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
 
 # Non-exported architectural entrypoints verified alongside every __EKAGRA__ export
 STRUCTURAL_DIST_FUNCTIONS = (
-    "extractMeta", "extractDay", "sanitizeBlockRef", "sanitizeCalendar", "sanitizeCalendarEvent",
+    "createStorageScope", "createIdbTransport", "createNoteRepo", "createStorageEngine", "renderStorageStatus",
+    "extractMetaClock", "extractMetaConfig", "extractMetaWorkspace", "extractMetaLocal", "extractDevicePrefs",
+    "extractBlock", "extractDay", "sanitizeGoal", "sanitizeClockMeta", "sanitizeConfigMeta", "sanitizeWorkspaceMeta", "sanitizeLocalMeta",
+    "sanitizeDevicePrefs", "sanitizeBlockRef", "rankCalendarEvent", "compareCalendarEventPriority", "sanitizeCalendar", "sanitizeCalendarEvent", "resolveRestSelectionIdx", "setTimerSelectedRestIdx",
     "resolveBlockLabels", "emitBlockLifecycle", "renderFocusWorkspace", "syncWorkspaceDom",
     "resetEphemeralUiForMidnight", "resetEphemeralUiForBackup", "maybeApplyRemoteSync",
     "writeLiveTimer", "stageTimerForBlock", "syncStagedPlannedBlockDuration", "clearStagedPlannedBlock", "getLiveFocusTimelineSegment",
-    "renderTodayDayline", "renderDaylinePulse", "formatPlannedStartLabel", "computeGoalCompletionStats", "buildCompletionPlate",
-    "renderGoalPhasesSection", "renderGoalCyclesSection", "buildPlanDayPanel", "renderPlanMonthView", "renderPlanWeekView",
-    "renderPlanDayStudio", "renderPlanHorizonView", "renderPlanEditors", "computePercentile", "computeFloorStreaks",
+    "renderTodayDayline", "renderDaylinePulse", "formatPlannedStartLabel", "computeGoalCompletionStats", "countTrackWeekDays", "flushActiveFocusContext", "buildCompletionPlate",
+    "renderGoalPhasesSection", "renderGoalCyclesSection", "renderPlanDaySheet", "renderPlanMonthView", "renderPlanWeekView",
+    "renderPlanHoursStudio", "renderDaylineAxisSvg", "renderPlanHorizonView", "renderPlanEditors", "renderDomainAllocCard", "renderHeatmapCard", "renderRhythmCard", "formatDateLocale", "isValidIsoDate", "computePercentile", "computeFloorStreaks",
     "buildHeatmapDays", "buildWeeklyBaseline", "buildDomainStaleness", "buildPeriodSynthesis", "renderPlannedActualCard",
-    "wireInsightsEvents", "wireGlobalLifecycleEvents", "exportCsv", "copyBackupJson", "triggerBackupImportFile",
+    "wireInsightsEvents", "wireGlobalLifecycleEvents", "initAppNavigation", "teardownAppNavigation", "captureNavSnapshot", "applyNavSnapshot", "syncAppNav", "flushAppNav", "exportCsv", "copyBackupJson", "triggerBackupImportFile",
 )
 
-META_REQUIRED_FIELDS = (
-    "primaryGoalId", "activeTrackIds", "activeGoalContextId", "activeDomainId", "dayWindow", "dayCutoffMin",
-    "focusMin", "restMin", "autoRest", "timerEndBehavior", "floorUnit", "defaultRhythm", "seasons",
-    "posture", "intentText", "theme", "grayscale", "textScale", "chime", "lastRestIdx",
-    "restActivities", "restRatingPrompt", "voice", "frictionRules", "lastBackupAt",
-    "railState", "railModules", "designCraft",
+META_CLOCK_REQUIRED_FIELDS = ("version", "seq", "updatedAt", "notesUpdatedAt")
+META_CONFIG_REQUIRED_FIELDS = (
+    "dayWindow", "dayCutoffMin", "focusMin", "restMin", "autoRest", "timerEndBehavior",
+    "floorUnit", "defaultRhythm", "seasons", "restActivities", "restRatingPrompt",
+    "voice", "frictionRules",
+)
+META_WORKSPACE_REQUIRED_FIELDS = (
+    "activeGoalContextId", "activeDomainId",
+)
+META_LOCAL_REQUIRED_FIELDS = (
+    "lastBackupAt", "intentText", "posture", "lastRestIdx",
+)
+DEVICE_PREFS_REQUIRED_FIELDS = (
+    "theme", "grayscale", "textScale", "chime", "railState", "railModules", "designCraft",
 )
 
 DAY_REQUIRED_FIELDS = (
-    "dayMode", "floorLocked", "floorPinned", "napFree", "recoveryWins", "review", "friction", "blocks", "updatedAt",
+    "dayMode", "floorLocked", "floorPinned", "napFree", "headline", "friction", "blocks", "updatedAt",
 )
 
 
-def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str) -> tuple[list[str], int]:
+def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str, suites_text: str = "") -> tuple[list[str], int]:
     errors: list[str] = []
     modal_m = re.search(r"const\s+MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
     modal_ids = set(re.findall(r"""['"]([a-zA-Z0-9_-]+)['"]""", modal_m.group(1))) if modal_m else set()
@@ -212,15 +377,26 @@ def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str) -> tuple
             f'MODAL_IDS mismatch with role="dialog" elements: JS={sorted(modal_ids)} vs HTML={sorted(dp.dialog_ids)}'
         )
 
-    meta_body = extract_js_function_body(app_js, "extractMeta")
-    for field in META_REQUIRED_FIELDS:
-        if not re.search(rf"\b{re.escape(field)}\s*:", meta_body):
-            errors.append(f"extractMeta() missing field: {field}")
+    for fn_name, req_fields in (
+        ("extractMetaClock", META_CLOCK_REQUIRED_FIELDS),
+        ("extractMetaConfig", META_CONFIG_REQUIRED_FIELDS),
+        ("extractMetaWorkspace", META_WORKSPACE_REQUIRED_FIELDS),
+        ("extractMetaLocal", META_LOCAL_REQUIRED_FIELDS),
+        ("extractDevicePrefs", DEVICE_PREFS_REQUIRED_FIELDS),
+    ):
+        fn_body = extract_js_function_body(app_js, fn_name)
+        for field in req_fields:
+            if not re.search(rf"\b{re.escape(field)}\s*[,:]", fn_body):
+                errors.append(f"{fn_name}() missing field: {field}")
 
     day_body = extract_js_function_body(app_js, "extractDay")
     for field in DAY_REQUIRED_FIELDS:
-        if not re.search(rf"\b{re.escape(field)}\s*[,:]", day_body):
+        if not re.search(rf"\b{re.escape(field)}\b", day_body):
             errors.append(f"extractDay() missing field: {field}")
+    if "recoveryWins" in day_body:
+        errors.append("extractDay() must not persist derived recoveryWins counter")
+    if "review" in day_body:
+        errors.append("extractDay() must use headline instead of legacy review")
 
     # Verify every symbol exported by tests/behavioral.mjs (__EKAGRA__) exists in dist app_js (single O(N) pass)
     exp_m = re.search(r"globalThis\.__EKAGRA__\s*=\s*\{([\s\S]*?)\};", mjs_text)
@@ -231,6 +407,29 @@ def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str) -> tuple
         for sym in sorted(set(re.findall(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\b", exp_clean)) - harness_shims):
             if sym not in declared_syms:
                 errors.append(f"tests/behavioral.mjs exports missing dist symbol: {sym}")
+        # Bidirectional check: parse exact top-level __EKAGRA__ keys and verify every EP.<sym> in suites exists (and zero dead exports)
+        flat_chars: list[str] = []
+        brace_depth = 0
+        for ch in exp_clean:
+            if ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth -= 1
+            elif brace_depth == 0:
+                flat_chars.append(ch)
+        export_keys = {
+            part.split(":", 1)[0].strip()
+            for part in "".join(flat_chars).split(",")
+            if part.strip()
+        }
+        if suites_text:
+            suite_ep_syms = set(re.findall(r"\bEP\.([a-zA-Z_][a-zA-Z0-9_]*)\b", suites_text))
+            missing_in_harness = sorted(suite_ep_syms - export_keys)
+            if missing_in_harness:
+                errors.append(f"tests/suites reference unexported EP symbols: {missing_in_harness}")
+            unused_in_harness = sorted(export_keys - suite_ep_syms)
+            if unused_in_harness:
+                errors.append(f"tests/behavioral.mjs exports unused EP symbols: {unused_in_harness}")
 
     for sym in STRUCTURAL_DIST_FUNCTIONS:
         if f"function {sym}(" not in app_js:
@@ -348,6 +547,11 @@ WCAG_NON_TEXT_PAIRS = (
     ("Insights accent bar clay on surface", "--clay-ink", "--surface"),
     ("Planned-vs-Actual under bar on surface", "--muted", "--surface"),
     ("Planned-vs-Actual under bar on stage", "--muted", "--stage"),
+    ("Dayline point marker sage on surface", "--sage-ink", "--surface"),
+    ("Dayline point marker slate on surface", "--track-ink", "--surface"),
+    ("Dayline point marker amber on surface", "--amber-ink", "--surface"),
+    ("Dayline point marker plum on surface", "--plum-ink", "--surface"),
+    ("Dayline point marker clay on surface", "--clay-ink", "--surface"),
 )
 
 
@@ -402,16 +606,12 @@ def check_domain_invariants(
     insights_css = cache.read("src/css/07-insights.css")
     temporal_css = cache.read("src/css/07b-temporal.css")
     tokens_css = cache.read("src/css/01-tokens.css")
-    analytics_js = cache.read("src/js/04-analytics.js")
-    calendar_js = cache.read("src/js/04b-calendar.js")
     timer_js = cache.read("src/js/07-timer.js")
     dayline_js = cache.read("src/js/08a-dayline.js")
-    modals_js = cache.read("src/js/09-render-modals.js")
-    charts_js = cache.read("src/js/11a-insights-charts.js")
-    insights_js = cache.read("src/js/11b-render-insights.js")
-    plan_js = cache.read("src/js/11c-render-plan.js")
+    calendar_js = cache.read("src/js/04b-calendar.js")
     actions_focus_js = cache.read("src/js/13a-actions-focus.js") + "\n" + cache.read("src/js/13d-actions-plan.js")
     events_js = cache.read("src/js/15a-events-core.js") + "\n" + cache.read("src/js/15b-events-temporal.js")
+    boot_js = cache.read("src/js/16-bootstrap.js")
     js_files = sorted((SRC_DIR / "js").glob("*.js"))
     css_files = sorted((SRC_DIR / "css").glob("*.css"))
 
@@ -419,362 +619,246 @@ def check_domain_invariants(
     dayline_card_html = html_text.split('id="today-dayline-card"')[1].split('id="session-log-list"')[0]
     harness_line = mjs_text.split("const harness =")[1].splitlines()[0] if "const harness =" in mjs_text else ""
 
-    domain_invariants = [
+    domain_groups: list[tuple[str, list[tuple[str, bool]]]] = [
         (
-            "Mobile & 360px ergonomics (single-row header, coarse-pointer targets, iOS 16px guard, rem-only temporal labels & clock clamp)",
-            "white-space: nowrap;" in html_text
-            and ".brand h1 { font-size: 14.5px; }" in resp_css
-            and "@media (max-width: 380px)" in resp_css
-            and "@media (pointer: coarse)" in html_text
-            and "font-size: max(16px, 1rem);" in resp_css
-            and ".clock-row { gap: 8px; }" in resp_css
-            and ".text-scale-stepper button { min-height: 38px;" in resp_css
-            and ".timer-actions { flex-wrap: wrap; }" in resp_css
-            and ".plan-cell { min-height: 44px; }" in resp_css
-            and ".day-rhythm-select" in resp_css
-            and ".dl-bead-pill { min-height: 34px;" in resp_css
-            and ".gm-accent-btn { min-height: 34px;" in resp_css
-            and not re.search(r"font-size:\s*[0-9.]+px", temporal_css),
+            "Mobile & 360px ergonomics (coarse-pointer targets, iOS 16px guard & rem-only temporal CSS)",
+            [
+                ("380px mobile breakpoint", "@media (max-width: 380px)" in resp_css),
+                ("coarse-pointer media query", "@media (pointer: coarse)" in resp_css),
+                ("iOS 16px input zoom guard", "font-size: max(16px, 1rem);" in resp_css),
+                ("rem-only temporal font sizes", not re.search(r"font-size:\s*[0-9.]+px", temporal_css)),
+                ("44px touch calendar cells", ".plan-cell { min-height: 44px; }" in resp_css),
+            ],
         ),
         (
             "Brand, security, token hygiene & zero-inline-style temporal rendering",
-            not re.search(
-                r"(anchor|afv\d*)",
-                html_text.replace("text-anchor", "").replace("'anchored'", "").replace("'anchor'", "").replace('value="anchor"', ""),
-                re.I,
-            )
-            and '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_text
-            and not any(
-                re.search(
-                    r"(#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\()",
-                    re.sub(r"/\*.*?\*/", "", cache.read(p), flags=re.S),
-                    re.I,
-                )
-                for p in css_files
-                if p.name != "01-tokens.css"
-            )
-            and all(tok in tokens_css for tok in ("--tide-low:", "--tide-high:", "--elapsed-bg:"))
-            and all(f'[data-accent="{tok}"]' in html_text for tok in ("sage", "slate", "amber", "plum", "clay"))
-            and "style=" not in dayline_js
-            and "style=" not in calendar_js
-            and "style=" not in dayline_card_html
-            and "calendar-main" not in app_js,
+            [
+                (
+                    "zero legacy afv/anchor brand strings",
+                    not re.search(
+                        r"(anchor|afv\d*)",
+                        html_text.replace("text-anchor", "").replace("'anchored'", "").replace("'anchor'", "").replace('value="anchor"', ""),
+                        re.I,
+                    ),
+                ),
+                ("inline SVG data-URI favicon", '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_text),
+                (
+                    "zero raw hex/rgb/hsl colors outside 01-tokens.css",
+                    not any(
+                        re.search(
+                            r"(#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\()",
+                            re.sub(r"/\*.*?\*/", "", cache.read(p), flags=re.S),
+                            re.I,
+                        )
+                        for p in css_files
+                        if p.name != "01-tokens.css"
+                    ),
+                ),
+                ("all 5 curated accent tokens defined", all(f'[data-accent="{t}"]' in tokens_css for t in ("sage", "slate", "amber", "plum", "clay"))),
+                ("zero inline style= in temporal modules/HTML", "style=" not in dayline_js and "style=" not in calendar_js and "style=" not in dayline_card_html),
+                ("zero external calendar-main bundle refs", "calendar-main" not in app_js),
+            ],
         ),
         (
-            "Dual-voice & Environment Cues symmetry + whole-app read-only write guard",
-            check_voice_and_friction_symmetry(cache)
-            and "storage.getMode() !== 'readonly'" in extract_js_function_body(app_js, "ensureWritable")
-            and "if (isReadOnlyMode()) return;" in extract_js_function_body(app_js, "flushEmergencySync")
-            and all(
-                guard in app_js
-                for guard in (
-                    "byId('btn-ml-save').disabled = readOnly;",
-                    "byId('btn-gm-save').disabled = readOnly;",
-                    "pauseBtn.disabled = readOnly;",
-                    "completeBtn.disabled = readOnly;",
-                    "byId('gm-complete-reflection').readOnly = readOnly;",
-                    "byId('btn-gm-phase-save').disabled = readOnly;",
-                )
-            )
-            and "getVisibleFocusables(openModalEl)" in events_js,
+            "Dual-voice & Environment Cues symmetry + read-only write guard",
+            [
+                ("voice & friction preset symmetry", check_voice_and_friction_symmetry(cache)),
+                ("ensureWritable guards readonly", "storage.getMode() !== 'readonly'" in extract_js_function_body(app_js, "ensureWritable")),
+                ("flushPending guards readonly", "isReadOnlyMode()" in extract_js_function_body(app_js, "flushPending")),
+                ("modal Tab focus trap wired", "getVisibleFocusables(openModalEl)" in events_js),
+            ],
         ),
         (
-            "Unified Focus/Rest stage, Timer FSM ownership, Right Panel & Rest Rituals",
-            all(
-                not re.search(r"\btimer\.[a-zA-Z0-9_]+\s*=[^=]", cache.read(p))
-                for p in js_files
-                if p.name != "07-timer.js"
-            )
-            and "const TIMER_TRANSITIONS = {" in app_js
-            and "const TIMER_MIN_RATIO = 0.10;" in app_js
-            and "const TIMER_FULL_RATIO = 0.80;" in app_js
-            and "const hasElapsedSnapshot =" in app_js
-            and "activeBlockId: timer.activeBlockId || null" in app_js
-            and "b.goalId === goal.id" in timer_js
-            and "clampInt(live.overrideFocusMin, 1, 180," in timer_js
-            and bool(re.search(r"RESET\(payload\)\s*\{[\s\S]*?timer\.activeBlockId\s*=\s*null;", timer_js))
-            and "totalSec" not in timer_js
-            and all(dead not in app_js for dead in ("isRecoverySprint", "hasLegacyEndsAt", "activeBlockMinutes"))
-            and 'id="readiness-panel"' in html_text
-            and 'id="rest-options-list"' in html_text
-            and "const MAX_REST_ACTIVITIES = 12;" in app_js
-            and all(
-                f'{sel} input[type="checkbox"]:checked::after' in html_text
-                for sel in (".checklist", ".rail-mod-opt", ".check-inline", ".done-pill", ".reset-check")
-            ),
+            "Unified Focus/Rest stage, Timer FSM ownership & Rest Rituals",
+            [
+                (
+                    "timer.* mutations exclusively owned by 07-timer.js",
+                    all(not re.search(r"\btimer\.[a-zA-Z0-9_]+\s*=[^=]", cache.read(p)) for p in js_files if p.name != "07-timer.js"),
+                ),
+                ("TIMER_TRANSITIONS table present", "const TIMER_TRANSITIONS = {" in timer_js),
+                ("zero dead timer shims", "totalSec" not in timer_js and all(d not in app_js for d in ("isRecoverySprint", "hasLegacyEndsAt", "activeBlockMinutes"))),
+                ("readiness panel & rest options DOM", 'id="readiness-panel"' in html_text and 'id="rest-options-list"' in html_text),
+                (
+                    "custom checkbox pseudo-elements across all 5 surfaces",
+                    all(f'{sel} input[type="checkbox"]:checked::after' in html_text for sel in (".checklist", ".rail-mod-opt", ".check-inline", ".done-pill", ".reset-check")),
+                ),
+            ],
         ),
         (
-            "Settings, Guide, Floor Rhythm & Seasons, Dayline Hours/Rollover & Aa Text Size (90%–120%)",
-            "const TEXT_SCALES = [90, 95, 100, 110, 120];" in app_js
-            and 'html[data-text-scale="90"] { font-size: 90%; }' in html_text
-            and 'html[data-text-scale="120"] { font-size: 120%; }' in html_text
-            and "data-text-scale" in head_html
-            and "ekagrapatta.v3.theme" in head_html
-            and "Ekagra Patta va54 · Offline" not in html_text
-            and "1 North Star + Companion Tracks" in html_text
-            and "Month · Week · Day Studio · Horizon" in html_text
-            and "const FLOOR_UNITS = ['blocks', 'minutes'];" in app_js
-            and "const MODE_CALC_TYPES = ['explicit', 'relative'];" in app_js
-            and "const MAX_RHYTHM_SEASONS = 48;" in app_js
-            and "const MAX_CYCLES_PER_TRACK = 24;" in app_js
-            and "const DAY_RHYTHM_PRESETS =" in app_js
-            and "const MAX_DAY_CUTOFF_MIN = 360;" in app_js
-            and "const MAX_DAY_END_MIN = 1800;" in app_js
-            and all(
-                fn in app_js
-                for fn in (
-                    "function resolveDayRhythm(", "function getDayFloorProgress(", "function isDayFloorMet(",
-                    "function setFloorUnit(", "function setFloorModeCalc(", "function saveRhythmSeason(",
-                    "function resetTodayFloorPin(", "function getSeasonDraftProfile(",
-                    "function isGapAllZeroRest(", "function isDayRecordPristine(",
-                )
-            )
-            and all(dead not in app_js for dead in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))
-            and all(dead not in html_text for dead in ("Use <strong>By Day</strong>", 'id="btn-toggle-weekday-floors"', 'id="weekday-floor-drawer"'))
-            and all(
-                f'id="{dom_id}"' in html_text
-                for dom_id in (
-                    "btn-open-floor-rhythm", "btn-floor-reset-today",
-                    "settings-floor-rhythm-panel", "btn-floor-unit-blocks", "btn-floor-unit-minutes",
-                    "btn-mode-calc-explicit", "btn-mode-calc-relative",
-                    "settings-floor-modes-grid", "settings-week-rhythm-grid",
-                    "btn-toggle-settings-seasons", "settings-season-form", "plan-month-season-bar",
-                    "settings-day-rhythm-panel", "settings-day-span-pill", "settings-day-presets",
-                    "settings-day-start", "settings-day-end", "settings-day-cutoff", "settings-day-summary",
-                    "btn-plan-studio-earlier", "btn-plan-studio-later",
-                )
-            )
-            and '<button id="plan-studio-window" type="button" class="plan-window-btn mono"' in html_text
-            and all(cls in focus_css for cls in (".floor-bar-svg", ".floor-bar-tick", ".floor-blocks.is-dense"))
-            and ".floor-bar-fill.is-igniting" in base_css
-            and all(cls in modals_css for cls in (".fr-modes-grid", ".fr-day-chip.is-rest", ".day-rhythm-select"))
-            and ".plan-season-bar" in temporal_css
-            and "endSel.dataset.rangeKey" in modals_js
-            and "checkMidnightRollover();" in cache.read("src/js/16-bootstrap.js"),
+            "Settings, Floor Rhythm & Seasons, Dayline Hours/Rollover & Aa Text Size (90%–120%)",
+            [
+                ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v5.device" in head_html and "data-text-scale" in head_html),
+                ("text scale bounds CSS", 'html[data-text-scale="90"]' in html_text and 'html[data-text-scale="120"]' in html_text),
+                ("no legacy footer/offline version badge", "Ekagra Patta va81 · Offline" not in html_text),
+                ("zero retired floor v1/v2 identifiers", all(d not in app_js for d in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))),
+                (
+                    "key rhythm & dayline settings DOM IDs",
+                    all(
+                        f'id="{dom_id}"' in html_text
+                        for dom_id in (
+                            "btn-open-floor-rhythm", "btn-floor-reset-today",
+                            "settings-floor-rhythm-panel", "btn-floor-unit-blocks", "btn-floor-unit-minutes",
+                            "settings-season-form", "plan-month-season-bar",
+                            "settings-day-rhythm-panel", "settings-day-start", "settings-day-end", "settings-day-cutoff",
+                            "btn-plan-studio-earlier", "btn-plan-studio-later",
+                        )
+                    ),
+                ),
+                ("bootstrap reads device prefs before first render", boot_js.find("readDevicePrefs()") < boot_js.find("renderAll()")),
+                ("applyThemeSurface respects readonly", "storage.getMode() !== 'readonly'" in extract_js_function_body(app_js, "applyThemeSurface")),
+            ],
         ),
         (
             "Experience & Flow: Atmosphere, unified Session Veil, View Transitions & reduced-motion guards",
-            "const DESIGN_CRAFT_KEYS =" in app_js
-            and "body.is-session-veiled" in html_text
-            and "is-session-veiled #today-dayline-card" in temporal_css
-            and "#today-dayline-card .dl-pocket-outline," in temporal_css
-            and "document.startViewTransition" in app_js
-            and "vt-plan-canvas" in layout_css
-            and "animation-iteration-count: 1 !important;" in html_text
-            and "::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }" in html_text
-            and ".dl-blk-live { animation: none !important; transition: none !important; }" in base_css,
+            [
+                ("Session Veil CSS hooks", "body.is-session-veiled" in html_text and "is-session-veiled #today-dayline-card" in temporal_css),
+                ("Dayline pocket veiled under active session", "#today-dayline-card .dl-pocket-outline," in temporal_css),
+                ("native View Transitions scoped (equal-height Month/Week canvas + pinned Day Sheet + row-anchored morph)", "document.startViewTransition" in app_js and "vt-plan-canvas" in layout_css and "vt-plan-sheet" in layout_css and "vt-plan-horizon" in layout_css and "plan-expand" in layout_css and "plan-collapse" in layout_css and "--plan-canvas-h" in temporal_css),
+                ("Navigation API + History fallback wired at boot (file:// guarded)", "window.navigation" in app_js and "loc.protocol === 'file:'" in app_js and "ev.intercept(" in app_js and "hasUAVisualTransition" in app_js and "initAppNavigation();" in boot_js),
+                (
+                    "prefers-reduced-motion disables animations & VTs",
+                    "animation-iteration-count: 1 !important;" in html_text
+                    and "::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }" in html_text
+                    and ".dl-blk-live { animation: none !important; transition: none !important; }" in base_css,
+                ),
+            ],
         ),
         (
-            "Schema v3 Data Topology, 5-store Persistence Engine & Multi-View Architecture (25 JS / 9 CSS, lazy views, unidirectional events & seams)",
-            len(js_files) == 25
-            and len(css_files) == 9
-            and all(
-                (SRC_DIR / "js" / name).is_file()
-                for name in (
-                    "03b-selectors.js", "04b-calendar.js", "08a-dayline.js",
-                    "11a-insights-charts.js", "11b-render-insights.js", "11c-render-plan.js",
-                    "13a-actions-focus.js", "13b-actions-manage.js", "13c-actions-goals.js", "13d-actions-plan.js",
-                    "15a-events-core.js", "15b-events-temporal.js",
-                )
-            )
-            and (SRC_DIR / "css" / "07b-temporal.css").is_file()
-            and "const SCHEMA_VERSION = 3;" in app_js
-            and "const IDB_VERSION = 3;" in app_js
-            and "const STORE_CALENDAR = 'calendar';" in app_js
-            and all(fn in app_js for fn in ("function applyStorePatch(", "function readIdbCore(", "function readIdbKeys(", "function ensureNotesHydrated("))
-            and "includeNotesInReplace" in app_js
-            and "let lastBroadcastSeq = 0;" in app_js
-            and "(mode === 'idb' && !notesHydrated)" in app_js
-            and "if (!preHydrateReplaced) notesHydrated = false;" in app_js
-            and "isValidNoteKey(k) && (!notesHydrated || state.notes[k])" in app_js
-            and "parsed.app === 'ekagrapatta'" in app_js
-            and "parsed.schemaVersion === SCHEMA_VERSION" in app_js
-            and 'maxlength="300"' in html_text
-            and "viewUi" not in app_js
-            and all(bad not in events_js for bad in ("storage.mutate", "storage.saveNote", "ensureDay("))
-            and "const WORKSPACE_VIEWS =" in app_js
-            and "function invalidateViews(" in app_js
-            and "if (shellUi.dirtyViews.has(v)) targetCfg.render();" in app_js
-            and "function getDayProjection(" in app_js
-            and "function buildWorkspaceSnapshot(" in app_js
-            and "function onBlockEvent(" in app_js
-            and "state.goals = norm.goals;" in extract_js_function_body(app_js, "setSelectedGoalKind")
-            and ".card-head {" in base_css
-            and ".count-pill {" in base_css,
+            "Schema v5 Data Topology, Modular Storage (05a/05b/05c), Parameterized StorageScope & Layer Boundaries",
+            [
+                ("27 JS / 9 CSS module count & retired 05-storage.js", len(js_files) == 27 and len(css_files) == 9 and not (SRC_DIR / "js" / "05-storage.js").exists()),
+                ("Schema v5 / IDB v5 constants & timeMode enum", "const SCHEMA_VERSION = 5;" in app_js and "const IDB_VERSION = 5;" in app_js and "const CALENDAR_TIME_MODES = ['interval', 'point', 'allDay'];" in app_js),
+                ("0 dead IDB secondary indexes & non-destructive openDb()", "createIndex(" not in app_js and "deleteObjectStore" not in extract_js_function_body(app_js, "openDb")),
+                (
+                    "0 DOM calls across storage modules 05a/05b/05c",
+                    all(all(bad not in cache.read(f"src/js/{mod}") for bad in ("byId(", "showToast(", "document.")) for mod in ("05a-storage-idb.js", "05b-note-repo.js", "05c-storage-engine.js")),
+                ),
+                (
+                    "StorageScope parameterization (no hardcoded profile constants outside 05a)",
+                    all(all(bad not in cache.read(f"src/js/{mod}") for bad in ("IDB_NAME", "LIVE_KEY", "STORAGE_LOCK_NAME", "SYNC_CHANNEL_NAME")) for mod in ("05b-note-repo.js", "05c-storage-engine.js", "07-timer.js"))
+                    and "storageScope.liveKey" in timer_js
+                    and "storageScope.devicePrefsKey" in cache.read("src/js/05a-storage-idb.js"),
+                ),
+                ("unidirectional events->actions boundary (0 storage/day writes in 15a/15b)", all(bad not in events_js for bad in ("storage.mutate", "storage.replaceAll", "noteRepo.save", "storage.saveNote", "ensureDay("))),
+                ("strict same-tab withStorageLock (no lockDepth bypass)", "lockDepth" not in cache.read("src/js/05a-storage-idb.js")),
+                ("no flat root state.<meta> or state.notes leaks", not re.search(r"\bstate\.notes\b", app_js) and not re.search(r"(?<!\.)\b(?:state|s)\??\.(?:version|seq|updatedAt|notesUpdatedAt|dayWindow|dayCutoffMin|focusMin|restMin|autoRest|timerEndBehavior|floorUnit|defaultRhythm|seasons|restActivities|restRatingPrompt|voice|frictionRules|activeGoalContextId|activeDomainId|lastBackupAt|intentText|posture|lastRestIdx|theme|grayscale|textScale|chime|railState|railModules|designCraft)\b", app_js)),
+                (
+                    "zero retired v1-v4 storage/calendar/WAL shims",
+                    not re.search(r"\bovertimeMin\b", app_js)
+                    and "evt.allDay" not in app_js
+                    and "plan-evt-allday" not in html_text
+                    and "storage.mutate(" not in app_js
+                    and "syncRestSelectionBounds" not in app_js
+                    and "DAYS_DEFERRED_HYDRATE_MS" not in app_js
+                    and all(dead not in app_js for dead in ("primaryGoalId", "activeTrackIds", "archivedLabel", "THEME_HINT_KEY", "viewUi", "saveDayReviewText", "JOURNAL_KEY", "NOTE_WAL_KEY", "FALLBACK_MAX_DAYS", "writeJournal", "writeNoteWal", "mode === 'fallback'", "ensureNotesHydrated")),
+                ),
+                ("CSPRNG 48-bit makeId + cursor streaming + windowed lowerBound/upperBound", "crypto.getRandomValues" in extract_js_function_body(app_js, "makeId") and "store.openCursor()" in app_js and "IDBKeyRange.lowerBound" in app_js and "IDBKeyRange.upperBound" in app_js),
+                ("v3 lifecycle seams wired (workspace:replaced + block:deleted + WORKSPACE_VIEWS)", "emitBlockLifecycle('workspace:replaced'" in app_js and "emitBlockLifecycle('block:deleted'" in app_js and "setWorkspaceReplacedListener:" in cache.read("src/js/05c-storage-engine.js") and "const WORKSPACE_VIEWS =" in app_js),
+            ],
         ),
         (
-            "Interactive Dayline Rhythm Canvas (Stream|List, Two-Tier Beads, Start-to-Now, 4px Energy Tide, Elapsed Shade, Micro-Texture & Rest Spacers)",
-            all(
-                f'id="{dom_id}"' in html_text
-                for dom_id in (
-                    "today-dayline-card", "btn-dayline-stream", "btn-dayline-list", "dayline-ribbon-host",
-                    "dayline-unscheduled-strip", "btn-dl-kind-pinned", "btn-dl-kind-bead",
-                    "dl-start-field", "dl-bucket-field", "dl-bucket-select", "dl-dur-presets",
-                    "btn-plan-sk-kind-pinned", "btn-plan-sk-kind-bead",
-                    "plan-sk-start-field", "plan-sk-bucket-field", "plan-sk-bucket-select", "plan-sk-dur-presets",
-                )
-            )
-            and all(
-                cls in temporal_css
-                for cls in (
-                    ".dl-elapsed-bg", ".dl-tide-bar", ".dl-tide-1", ".dl-tide-4",
-                    ".dl-rest-spacer", ".dl-rest-bridge", ".dl-unscheduled", ".dl-bead-pill",
-                    ".dl-rate-1", ".dl-rate-5", ".dl-dur-short", ".dl-dur-long",
-                    ".dl-midnight-line", ".dl-midnight-tag", ".dl-svg-span-20", ".dl-svg-span-24",
-                    ".dl-svg .dl-blk:focus-visible .dl-blk-body, .dl-svg .dl-blk.is-selected .dl-blk-body",
-                    ".dl-svg:is(:hover, :focus-within) .dl-pocket-outline",
-                )
-            )
-            and all(
-                fn in app_js
-                for fn in (
-                    "function getInscribedRestBlocks(", "function getUnscheduledBeads(", "function getCurrentDayBucket(",
-                    "function findAutoStartBead(", "function logRestBlock(", "function buildDaylineElapsedPath(",
-                    "function getEnergyTideClass(", "function buildDaylineUnscheduledStrip(",
-                    "function pinUnscheduledBlock(", "function removeRestBlock(",
-                    "function upsertPlannedBlock(", "function buildDaylineRenderContext(",
-                )
-            )
-            and "function bindDaylineDrag(" in events_js
-            and "dl-hatch-${++daylineHatchSeq}" in dayline_js
-            and "past ${spillMark}" in dayline_js
-            and "day.blocks.shift()" not in actions_focus_js,
+            "Interactive Dayline Rhythm Canvas, Timed Point Markers & Data Vault",
+            [
+                (
+                    "Dayline & Data Vault DOM IDs",
+                    all(
+                        f'id="{dom_id}"' in html_text
+                        for dom_id in (
+                            "today-dayline-card", "btn-dayline-stream", "btn-dayline-list", "dayline-ribbon-host",
+                            "btn-dayline-window", "btn-dayline-open-plan", "btn-dayline-legend", "dayline-legend-drawer",
+                            "dayline-unscheduled-strip", "data-modal", "btn-open-data", "data-paste-drawer",
+                        )
+                    ),
+                ),
+                ("retired #paste-backup-modal", "paste-backup-modal" not in html_text),
+                ("widened 7fr/5fr Focus bottom grid", "minmax(0, 7fr) minmax(0, 5fr)" in layout_css),
+                ("Dayline & point-marker CSS primitives", all(cls in temporal_css for cls in (".dl-elapsed-bg", ".dl-tide-bar", ".dl-rest-spacer", ".dl-hour-tick", ".dl-point-marker", ".dl-point-diamond", ".dl-key-btn", ".dl-legend-drawer", ".dl-svg-span-20", ".dl-svg-span-24"))),
+                ("non-destructive block array handling & drag wiring", "day.blocks.shift()" not in actions_focus_js and "function bindDaylineDrag(" in events_js),
+            ],
         ),
         (
-            "Goal & Track Lifecycle (5 States, Companion Tracks, Hairline Accents, Phases, Track Cycles, Warm Pause & Completed Archive)",
-            all(
-                f'id="{dom_id}"' in html_text
-                for dom_id in (
-                    "gm-status-badge", "gm-pause-panel", "gm-complete-panel", "gm-completion-plate",
-                    "gm-phases-section", "gm-delete-guard-note",
-                    "btn-gm-view-manage", "btn-gm-view-archive", "gm-archive-body", "gm-archive-gallery", "gm-archive-count",
-                    "gm-accent-picker", "btn-gm-companion", "gm-pause-summary", "btn-gm-open-last-note",
-                    "gm-cycles-section", "gm-cycles-list", "gm-cycle-form", "gm-cycle-close-panel",
-                )
-            )
-            and all(f".gm-state-badge.is-{st}" in modals_css for st in ("active", "planned", "paused", "completed", "retired"))
-            and "const GOAL_STATUS_META =" in app_js
-            and all(f"{st}: {{ key: '{st}', badgeClass: 'is-{st}', glyph:" in app_js for st in ("active", "planned", "paused", "completed", "retired"))
-            and "box-shadow: var(--card-depth);" in temporal_css
-            and "refStats.referencedBlocks > 0" in extract_js_function_body(app_js, "deleteSelectedGoal")
-            and "touchedDayKeys" not in extract_js_function_body(app_js, "deleteSelectedGoal")
-            and "function applyGoalActivationInState(" in app_js
-            and all(
-                fn in app_js
-                for fn in (
-                    "function getActiveFocusGoalIds(", "function getActiveTrackCycle(", "function computeCycleStats(",
-                    "function findLastTouchedDomainForGoal(", "function getCompletedArchivePlates(", "function getWarmPauseCuesForDate(",
-                    "function renderGoalCyclesSection(", "function setGoalManagerView(", "function setSelectedGoalAccent(",
-                    "function toggleCompanionTrack(", "function openGoalLastDomainNote(", "function resumeGoalFromPlan(",
-                    "function openTrackCycleEditor(", "function saveTrackCycle(", "function closeTrackCycle(",
-                )
-            )
-            and ".goal-card.is-companion" in focus_css
-            and ".dot[data-accent]" in focus_css
-            and 'id="gm-rail-bar"' in html_text
-            and "function confirmKindSwitchLoss(" in app_js
-            and all(cls in modals_css for cls in (".gm-accent-row", ".gm-accent-btn", ".gm-pause-banner"))
-            and all(cls in temporal_css for cls in (".gm-cycle-row", ".gm-archive-grid", ".plan-resume-card")),
+            "Goal & Track Lifecycle (5 States, Companion Tracks, Phases, Cycles & Completed Archive)",
+            [
+                (
+                    "Goal Manager lifecycle DOM IDs",
+                    all(
+                        f'id="{dom_id}"' in html_text
+                        for dom_id in (
+                            "gm-status-badge", "gm-pause-panel", "gm-complete-panel", "gm-completion-plate",
+                            "gm-phases-section", "gm-cycles-section", "gm-archive-gallery", "gm-accent-picker", "btn-gm-companion", "gm-rail-bar",
+                        )
+                    ),
+                ),
+                ("all 5 status badge modifiers", all(f".gm-state-badge.is-{st}" in modals_css for st in ("active", "planned", "paused", "completed", "retired"))),
+                ("soft-terminal history protection in deleteSelectedGoal()", "refStats.referencedBlocks > 0" in extract_js_function_body(app_js, "deleteSelectedGoal") and "touchedDayKeys" not in extract_js_function_body(app_js, "deleteSelectedGoal")),
+                ("companion & accent styling present", ".goal-card.is-companion" in focus_css and ".dot[data-accent]" in focus_css),
+            ],
         ),
         (
-            "Native Plan Calendar & Pure 04b-calendar.js Engine (Month|Week|Day|Horizon, RRULE/EXDATE, Overlap Lanes, Open Pockets & .ics)",
-            'id="nav-tab-plan"' in html_text
-            and 'id="main-view-plan"' in html_text
-            and html_text.index('id="nav-tab-plan"') < html_text.index('id="nav-tab-focus"') < html_text.index('id="nav-tab-insights"')
-            and 'id="nav-tab-focus" type="button" class="view-tab is-active"' in html_text
-            and "plan: {" in app_js
-            and "activeView: 'focus'" in app_js
-            and "rawView === 'plan'" in app_js
-            and all(
-                f'id="{dom_id}"' in html_text
-                for dom_id in (
-                    "plan-month-grid", "plan-editors-dock",
-                    "btn-plan-horizon", "plan-horizon-view", "plan-horizon-host", "plan-horizon-overlaps",
-                    "btn-plan-tools", "plan-tools-drawer", "plan-stamp-bar", "plan-horizon-span-bar", "btn-plan-ics-import", "btn-plan-ics-export",
-                    "input-plan-ics-file", "plan-ics-feeds",
-                    "plan-evt-repeat", "plan-evt-rec-interval", "plan-evt-rec-days", "plan-evt-rec-until",
-                )
-            )
-            and 'id="plan-month-grid" class="plan-month-grid" role="group"' in html_text
-            and '<option value="external">' in html_text
-            and all(
-                fn in app_js
-                for fn in (
-                    "function indexCalendarEventsByDate(", "function mountPlanEditorInActivePanel(",
-                    "function isLeapYear(", "function daysInCivilMonth(", "function addCivilMonthsClamped(",
-                    "function expandCalendarEventInRange(", "function expandCalendarRange(", "function packOverlapLanes(",
-                    "function computeOpenPockets(", "function parseIcsText(", "function buildIcsExport(",
-                    "function getImportedIcsFeeds(", "function detectHorizonDeadlineOverlaps(", "function renderPlanHorizonView(",
-                    "function setPlanHorizonMonths(", "function togglePlanTools(", "function setPlanStampMode(", "function fillOpenPocketWithBlocks(",
-                    "function skipCalendarEventOccurrence(", "function importIcsText(", "function removeIcsFeed(", "function exportPlanIcs(",
-                )
-            )
-            and "calendarId: evtId" in app_js
-            and "deletedCalendarId: evtId" in app_js
-            and "bulk: true" in cache.read("src/js/13d-actions-plan.js")
-            and "const floorMin = Math.min(cut, ctx.win.startMin);" in plan_js
-            and "planDelRestId" in plan_js
-            and "if (g.kind === 'track' && Array.isArray(g.cycles))" in plan_js
-            and "const civilStartDate = (cut > 0 && blk.plannedStartMin < cut)" in calendar_js
-            and "target.closest('[data-dl-pocket-start]')" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents")
-            and all(cls in temporal_css for cls in (".plan-studio-edge-btn", ".dl-pocket-hit", ".hz-svg", ".hz-season-bar", ".hz-overlap-banner", ".plan-stamp-btn", ".plan-pocket-row")),
+            "Native Plan Calendar & Pure 04b-calendar.js Engine (Single-Screen Month|Week + Stationary Day Sheet + Horizon Underneath, RRULE/EXDATE & .ics)",
+            [
+                ("tab order Plan < Focus < Insights with Focus default", html_text.index('id="nav-tab-plan"') < html_text.index('id="nav-tab-focus"') < html_text.index('id="nav-tab-insights"') and 'id="nav-tab-focus" type="button" class="view-tab is-active"' in html_text),
+                (
+                    "Plan continuum & .ics DOM IDs",
+                    all(
+                        f'id="{dom_id}"' in html_text
+                        for dom_id in (
+                            "main-view-plan", "plan-stage", "plan-month-grid", "plan-week-ledger", "plan-day-sheet",
+                            "plan-agenda-pane", "plan-hours-pane", "plan-editors-dock",
+                            "btn-plan-horizon-toggle", "plan-horizon-body", "plan-horizon-view", "plan-tools-drawer",
+                            "btn-plan-ics-import", "btn-plan-ics-export", "plan-ics-feeds",
+                            "btn-plan-evt-more", "plan-evt-more-panel",
+                            "plan-evt-goal", "plan-evt-repeat", "btn-plan-evt-mode-interval", "btn-plan-evt-mode-point", "btn-plan-evt-mode-allday",
+                        )
+                    ),
+                ),
+                ("yearly recurrence option exposed", '<option value="yearly">Yearly</option>' in html_text),
+                ("Plan timeline pocket click delegation wired", "target.closest('[data-dl-pocket-start]')" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents")),
+                ("Zero native replaceChildren/append boolean-coercion bugs across all JS modules", not any(find_native_dom_coercion_bugs(cache.read(p)) for p in js_files)),
+            ],
         ),
         (
-            "Notes & Daily Diary Drawer (100k/250KB/5000 caps, goal:*/diary:* keyspace)",
-            "const NOTE_MAX_CHARS = 100000;" in app_js
-            and "const NOTE_WAL_MAX_BYTES = 250000;" in app_js
-            and "const MAX_NOTES = 5000;" in app_js
-            and "else if (key.startsWith('goal:'))" in app_js
-            and 'id="tab-notes-diary"' in html_text
-            and 'id="notes-diary-bar"' in html_text
-            and "function openDiaryForDate(" in app_js
-            and "diaryNoteKey(" in app_js,
+            "Notes & Daily Diary Drawer (100k/5000 caps, goal:*/diary:* keyspace)",
+            [
+                ("note caps locked (100k / 5000)", "const NOTE_MAX_CHARS = 100000;" in app_js and "const MAX_NOTES = 5000;" in app_js),
+                ("diary tab & controls present", 'id="tab-notes-diary"' in html_text and 'id="notes-diary-bar"' in html_text),
+                ("goal:* & diary:* keyspace support", "key.startsWith('goal:')" in app_js and "diaryNoteKey(" in app_js),
+            ],
         ),
         (
-            "Insights Synergy & Behavioral Suite Hygiene (Planned-vs-Actual, Energy Tide, Multi-Track Attribution & Harness Contracts)",
-            ".ins-empty-title { font-weight: 600; color: var(--ink); }" in html_text
-            and ".qual-lbl { font: 500 0.71875rem var(--mono); color: var(--muted); width: 6.75rem; text-align: left; white-space: nowrap;" in html_text
-            and all(dead not in app_js for dead in ("blocksP50", "deltaPct", "totalRecoverySessions", "editKind"))
-            and 'id="btn-ins-open-plan"' in html_text
-            and 'id="ins-insp-tab-day"' not in html_text
-            and "function renderDayInspector(" not in app_js
-            and all(f'id="{dom_id}"' in html_text for dom_id in ("ins-plan-actual-card", "ins-pa-pill", "ins-pa-grid", "ins-pa-bar-wrap", "ins-pa-callout"))
-            and "plannedActual:" in analytics_js
-            and "ub.state === 'anchored'" in analytics_js
-            and "getActiveFocusGoalIds(s)" in analytics_js
-            and "getActiveFocusGoalIds(state)" in insights_js
-            and "function renderPlannedActualCard(" in app_js
-            and "data.energyTide?.hours" in charts_js
-            and "All-Time Tide" in html_text
-            and "By Day floor templates" not in charts_js
-            and ".ins-bar-fill.is-accent { background: var(--acc-ink); }" in insights_css
-            and ".pa-actual-bar.is-under { fill: var(--muted); }" in insights_css
-            and all(cls in insights_css for cls in (".swatch-tide", ".pa-svg", ".pa-planned-bar", ".pa-actual-bar"))
-            and len(suite_files) >= 4
-            and "VALID_HTML_IDS" in mjs_text
-            and "makeEl" in harness_line
-            and "withReadOnly" in harness_line
-            and all(
-                ("makeEl(" not in cache.read(p))
-                or ("makeEl" in cache.read(p).split("export function registerSuite")[1].splitlines()[0])
-                for p in suite_files
-            )
-            and all(
-                ("withReadOnly(" not in cache.read(p))
-                or ("withReadOnly" in cache.read(p).split("export function registerSuite")[1].splitlines()[0])
-                for p in suite_files
-            )
-            and "assert.deepEqual(EP." not in all_beh_text
-            and "deepEq(EP.TEXT_SCALES, [90, 95, 100, 110, 120]);" in all_beh_text,
+            "Insights Synergy & Behavioral Suite Hygiene",
+            [
+                ("zero retired Insights/DayInspector shims", all(d not in app_js for d in ("blocksP50", "deltaPct", "totalRecoverySessions", "editKind", "renderDayInspector")) and 'id="ins-insp-tab-day"' not in html_text),
+                ("Planned-vs-Actual & 90-Day Tide UI", all(f'id="{dom_id}"' in html_text for dom_id in ("btn-ins-open-plan", "ins-plan-actual-card", "ins-pa-grid")) and "90-Day Tide" in html_text and ".pa-svg" in insights_css),
+                ("fixed-track heatmap layout (no hover width/height jitter)", "minmax(0, auto)" not in insights_css and ".ins-heat-foot" in insights_css),
+                ("cached Intl formatting, Month/Week/Horizon reuse + minimap glide, memoized ICS/goal stats & O(7) track cadence", "dateFmtCache" in app_js and "planMonthCache" in app_js and "planWeekCache" in app_js and "planHorizonCache" in app_js and "syncHorizonViewportBand" in app_js and "icsFeedsCache" in app_js and "goalCompletionCache" in app_js and "lastClockTickSig" in app_js),
+                ("behavioral harness contracts", len(suite_files) >= 4 and "VALID_HTML_IDS" in mjs_text and "makeEl" in harness_line and "withReadOnly" in harness_line),
+                (
+                    "suite registerSuite destructuring parity (makeEl/withReadOnly/deepEq)",
+                    all(
+                        all(
+                            (f"{helper}(" not in cache.read(p))
+                            or (helper in cache.read(p).split("export function registerSuite")[1].splitlines()[0])
+                            for helper in ("makeEl", "withReadOnly", "deepEq")
+                        )
+                        for p in suite_files
+                    ),
+                ),
+                ("cross-realm deepEq discipline (no assert.deepEqual(EP.)", "assert.deepEqual(EP." not in all_beh_text),
+            ],
         ),
     ]
 
-    errors = [f"Domain QA FAIL: {label}" for label, ok in domain_invariants if not ok]
-    return errors, len(domain_invariants)
+    errors: list[str] = []
+    for label, subchecks in domain_groups:
+        failed = [sub_lbl for sub_lbl, ok in subchecks if not ok]
+        if failed:
+            errors.append(f"Domain QA FAIL [{label}]: {', '.join(failed)}")
+    return errors, len(domain_groups)
 
 
 KNOWN_GLOBAL_CAPS = frozenset({
-    "URL", "JSON", "SVG", "DOM", "HTML", "CSS", "CSV", "IDB", "WAL", "PWA", "ISO", "UTC", "BOM",
+    "URL", "JSON", "SVG", "DOM", "HTML", "CSS", "CSV", "IDB", "PWA", "ISO", "UTC", "BOM",
     "MAX_SAFE_INTEGER", "MIN_SAFE_INTEGER", "EPSILON", "NaN", "INPUT", "TEXTAREA", "SELECT",
     "BUTTON", "BODY", "DIV", "SPAN", "START", "PAUSE", "TOGGLE", "RESET", "FINISH",
     "TAKE_REST", "RETURN_TO_FOCUS", "TICK",
@@ -803,8 +887,6 @@ def check_math_invariants(app_js: str) -> list[str]:
         or round(compute_percentile_ref(sample, 0.75)) != 120
     ):
         errors.append("Reference percentile sanity check failed")
-    if "if (active14Mins.length >= 3)" not in app_js:
-        errors.append("Missing >=3 active day guard on 14-day usual range band")
     if "/^[=+\\-@\\t\\r]/" not in app_js:
         errors.append("Missing CSV formula neutralization regex")
     return errors
@@ -823,7 +905,7 @@ def run_full_qa(html_text: str | None = None, app_js_literals: str | None = None
     beh_errs, node_status, mjs_text, suites_text = check_node_behavioral(cache, suite_files)
     errors.extend(beh_errs)
 
-    schema_errs, modals_verified = check_schema_and_modals(html_text, app_js, mjs_text)
+    schema_errs, modals_verified = check_schema_and_modals(html_text, app_js, mjs_text, suites_text)
     errors.extend(schema_errs)
 
     del_errs, delegates_verified = check_event_delegation(html_text, app_js)

@@ -23,8 +23,8 @@ function appendXLabel(svg, cx, height, text) {
 
 function formatHeatDaySummary(d) {
   const showSleep = getRailModules(state).sleep;
-  const napText = !showSleep ? '' : ` · ${d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.voice).insCorrNapTaken)}`;
-  const recText = d.recoveryWins > 0 ? getVoiceCopy(state.voice).insHeatRec(d.recoveryWins) : '';
+  const napText = !showSleep ? '' : ` · ${d.napFree === null ? 'No log' : (d.napFree ? 'Nap-Free' : getVoiceCopy(state.config.voice).insCorrNapTaken)}`;
+  const recText = d.recoveryWins > 0 ? getVoiceCopy(state.config.voice).insHeatRec(d.recoveryWins) : '';
   const rateText = d.avgRating !== null ? ` · Focus ${d.avgRating}/5` : '';
   if (d.isRestDay) {
     const bonusBit = d.minutes > 0 ? ` (${formatDurationCompact(d.minutes)})` : '';
@@ -43,19 +43,19 @@ function formatBaselineDaySummary(d) {
   if (d.isRestDay) return `${formatDateNice(d.key, true)} · Rest Day${d.minutes > 0 ? ` (${formatDurationCompact(d.minutes)})` : ''}`;
   const u = d.floorUnit === 'minutes' ? 'minutes' : 'blocks';
   const doneVal = Number.isFinite(d.done) ? d.done : (u === 'minutes' ? d.minutes : d.blocks);
-  const st = d.floorMet ? 'Floor met' : (doneVal > 0 ? getVoiceCopy(state.voice).insBaselineBelow : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
+  const st = d.floorMet ? 'Floor met' : (doneVal > 0 ? getVoiceCopy(state.config.voice).insBaselineBelow : (d.minutes > 0 ? 'Partial focus' : 'No blocks'));
   const targetBit = u === 'minutes' ? `${formatFloorRatio(doneVal, d.floor, 'minutes')} floor` : `${d.blocks}/${d.floor} blocks`;
   return `${formatDateNice(d.key, true)} · ${formatDurationCompact(d.minutes)} · ${targetBit} (${st})`;
 }
 
-const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} ${getVoiceCopy(state.voice).insRhyReadoutRec} (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
+const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} ${getVoiceCopy(state.config.voice).insRhyReadoutRec} (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
 const formatWeekdayReadout = (w) => `${w.name} · avg ${formatDurationCompact(w.avgMinutes)}/d${w.configuredUnit === 'minutes' ? '' : ` (${w.avgBlocks} blk/d)`} · floor ${formatFloorTargetLabel(w.configuredFloor, w.configuredUnit)} · ${w.days}d logged`;
 
 let lastHeatmapMap = new Map();
 let lastBaselineMap = new Map();
 let lastHourMap = new Map();
 let lastWeekdayMap = new Map();
-let lastRecentReviews = [];
+let lastRecentHeadlines = [];
 let defaultBaselineReadout = '';
 let defaultRhythmReadout = '';
 
@@ -67,7 +67,7 @@ function renderHeatmapSvg(data) {
   const prevScroll = wrap.scrollLeft;
   const hadSvg = wrap.childElementCount > 0;
   lastHeatmapMap = new Map(days.map((d) => [d.key, d]));
-  lastRecentReviews = data.recentReviews;
+  lastRecentHeadlines = data.recentHeadlines;
   if (insightsUi.selectedHeatKey && !lastHeatmapMap.has(insightsUi.selectedHeatKey)) {
     insightsUi.selectedHeatKey = null;
   }
@@ -195,7 +195,7 @@ function renderTimeOfDaySvg(data) {
   const peakPill = byId('ins-peak-pill');
   const callout = byId('ins-tod-callout');
   const readout = byId('ins-tod-readout');
-  const startBucket = Math.floor(sanitizeDayCutoff(state.dayCutoffMin) / 120) % 12;
+  const startBucket = Math.floor(sanitizeDayCutoff(state.config.dayCutoffMin) / 120) % 12;
   const buckets = startBucket > 0
     ? [...data.hourBuckets.slice(startBucket), ...data.hourBuckets.slice(0, startBucket)]
     : data.hourBuckets;
@@ -226,7 +226,7 @@ function renderTimeOfDaySvg(data) {
     class: 'ins-svg',
     viewBox: `0 0 ${width} ${height}`,
     role: 'img',
-    'aria-label': getVoiceCopy(state.voice).insRhyAria
+    'aria-label': getVoiceCopy(state.config.voice).insRhyAria
   },
     svgEl('defs', null,
       svgEl('pattern', { id: 'pat-recovery', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
@@ -262,7 +262,7 @@ function renderTimeOfDaySvg(data) {
       const topOfFocus = padT + plotH - drawnFocusH;
       const yR = Math.max(padT, topOfFocus - drawnRecH);
       const hR = Math.max(2, topOfFocus - yR);
-      const recLbl = getVoiceCopy(state.voice).insRhyBarTip(b.span, b.recovery);
+      const recLbl = getVoiceCopy(state.config.voice).insRhyBarTip(b.span, b.recovery);
       svg.append(svgEl('rect', {
         x: x.toFixed(1), y: yR.toFixed(1), width: barW, height: hR.toFixed(1),
         rx: 2.5, role: 'button', tabindex: '-1', 'aria-label': recLbl,
@@ -287,7 +287,7 @@ function renderTimeOfDaySvg(data) {
   });
 
   wrap.replaceChildren(svg);
-  peakPill.textContent = peakFocus ? `Peak ${peakFocus.span}` : getVoiceCopy(state.voice).insRhyPeakRecOnly;
+  peakPill.textContent = peakFocus ? `Peak ${peakFocus.span}` : getVoiceCopy(state.config.voice).insRhyPeakRecOnly;
   readout.hidden = false;
   const defBucket = peakFocus || peakRecovery;
   defaultRhythmReadout = formatHourBucketReadout(defBucket);
@@ -304,7 +304,7 @@ function renderTimeOfDaySvg(data) {
     const pkHr = String(data.energyTide.peakHour).padStart(2, '0');
     notes.push(`All-time Energy Tide peaks around ${pkHr}:00.`);
   }
-  if (peakRecovery) notes.push(getVoiceCopy(state.voice).insRhyCalloutRec(peakRecovery.span, peakRecovery.recovery));
+  if (peakRecovery) notes.push(getVoiceCopy(state.config.voice).insRhyCalloutRec(peakRecovery.span, peakRecovery.recovery));
   callout.hidden = notes.length === 0;
   callout.className = 'ins-callout' + (peakRecovery ? '' : ' is-sage');
   callout.textContent = notes.join(' ');
@@ -546,7 +546,7 @@ function renderWeeklyBaseline(data) {
     callout.textContent = `No blocks logged yet this week (14-day usual: ${formatDurationCompact(usualBand.p25)}–${formatDurationCompact(usualBand.p75)}/active day). Start with a 10/5 Ignition block.`;
   } else {
     callout.className = 'ins-callout';
-    callout.textContent = getVoiceCopy(state.voice).insBaselineLighter(formatDurationCompact(usualBand.weekAvgMin), formatDurationCompact(usualBand.p25), formatDurationCompact(usualBand.p75));
+    callout.textContent = getVoiceCopy(state.config.voice).insBaselineLighter(formatDurationCompact(usualBand.weekAvgMin), formatDurationCompact(usualBand.p25), formatDurationCompact(usualBand.p75));
   }
 }
 
@@ -783,7 +783,7 @@ function renderPlannedActualCard(data) {
 function renderCorrelations(data) {
   byId('ins-corr-pill').textContent = `${data.engagedDays} active ${data.engagedDays === 1 ? 'day' : 'days'}`;
   const { napFree, napTaken, highFric, lowFric } = data.correlations;
-  const isMinUnit = sanitizeFloorUnit(state.floorUnit) === 'minutes';
+  const isMinUnit = sanitizeFloorUnit(state.config.floorUnit) === 'minutes';
   const fmtAvg = (st) => st.days > 0
     ? (isMinUnit ? formatDurationCompact(st.minutes / st.days) : (st.blocks / st.days).toFixed(1))
     : '—';
@@ -792,7 +792,7 @@ function renderCorrelations(data) {
     ? (isMinUnit ? `${(st.blocks / st.days).toFixed(1)} blk/d · ${st.days}d` : `${formatDurationCompact(st.minutes / st.days)}/d · ${st.days}d`)
     : emptyLbl;
 
-  const vc = getVoiceCopy(state.voice);
+  const vc = getVoiceCopy(state.config.voice);
   const ruleTotal = getFrictionRules(state).length;
   const highMin = getHighFrictionMin(state);
   let napNote = vc.insCorrNapEmpty;

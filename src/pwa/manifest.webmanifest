@@ -54,7 +54,7 @@
     {
       "name": "Plan & Calendar",
       "short_name": "Plan",
-      "description": "Open Month, Week, and Day Studio calendar view",
+      "description": "Open the unified Plan calendar, Day Sheet, and Horizon view",
       "url": "./?view=plan",
       "icons": [
         {

@@ -123,20 +123,102 @@ function parseBlockHour(block) {
   return null;
 }
 
+function isLeapYear(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
+}
+
+function daysInCivilMonth(year, month1To12) {
+  const m = clampInt(month1To12, 1, 12, 1);
+  if (m === 2) return isLeapYear(year) ? 29 : 28;
+  return (m === 4 || m === 6 || m === 9 || m === 11) ? 30 : 31;
+}
+
+function formatIsoParts(year, month, day) {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function parseIsoParts(iso) {
+  if (typeof iso !== 'string' || iso.length !== 10 || iso.charCodeAt(4) !== 45 || iso.charCodeAt(7) !== 45) return null;
+  let y = 0;
+  let m = 0;
+  let d = 0;
+  for (let i = 0; i < 10; i += 1) {
+    if (i === 4 || i === 7) continue;
+    const c = iso.charCodeAt(i) - 48;
+    if (c < 0 || c > 9) return null;
+    if (i < 4) y = y * 10 + c;
+    else if (i < 7) m = m * 10 + c;
+    else d = d * 10 + c;
+  }
+  if (m < 1 || m > 12 || d < 1 || d > daysInCivilMonth(y, m)) return null;
+  return { year: y, month: m, day: d };
+}
+
+function isValidIsoDate(iso) {
+  return parseIsoParts(iso) !== null;
+}
+
+function civilToDayNum(y, m, d) {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor((yy >= 0 ? yy : yy - 399) / 400);
+  const yoe = yy - era * 400;
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+function dayNumToIso(z) {
+  const zz = z + 719468;
+  const era = Math.floor((zz >= 0 ? zz : zz - 146096) / 146097);
+  const doe = zz - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp + (mp < 10 ? 3 : -9);
+  const y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+  return formatIsoParts(y, m, d);
+}
+
+function civilDayNumber(iso) {
+  const p = parseIsoParts(iso);
+  return p ? civilToDayNum(p.year, p.month, p.day) : null;
+}
+
+function getCivilWeekday(iso) {
+  const dn = civilDayNumber(iso);
+  return dn === null ? 0 : (((dn + 4) % 7) + 7) % 7;
+}
+
+function getMondayDayNum(dn) {
+  const jsDow = (((dn + 4) % 7) + 7) % 7;
+  return dn - ((jsDow + 6) % 7);
+}
+
 function dateKeyOffset(baseIso, deltaDays) {
-  const base = parseIsoDate(baseIso) || new Date();
-  return localDateKey(new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays));
+  const delta = Math.trunc(Number(deltaDays) || 0);
+  const dn = civilDayNumber(baseIso);
+  if (dn !== null) return dayNumToIso(dn + delta);
+  const now = new Date();
+  return localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta));
 }
 
 function daysBetweenIso(fromIso, toIso) {
-  const a = parseIsoDate(fromIso);
-  const b = parseIsoDate(toIso);
-  if (!a || !b) return null;
-  return Math.round((b - a) / 86400000);
+  const a = civilDayNumber(fromIso);
+  const b = civilDayNumber(toIso);
+  return (a !== null && b !== null) ? (b - a) : null;
 }
 
 function makeId(prefix) {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  let rand = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i += 1) rand += bytes[i].toString(16).padStart(2, '0');
+  } else {
+    rand = (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).slice(0, 12).padEnd(12, '0');
+  }
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
 function clampInt(val, min, max, fallback) {
@@ -176,26 +258,56 @@ function fromLogicalDayMin(logicalMin) {
 }
 
 function parseIsoDate(iso) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
+  const p = parseIsoParts(iso);
+  if (!p) return null;
   const dt = new Date(0);
-  dt.setFullYear(y, mo - 1, d);
+  dt.setFullYear(p.year, p.month - 1, p.day);
   dt.setHours(0, 0, 0, 0);
-  return (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) ? dt : null;
+  return dt;
 }
 
 const daysUntil = (iso, fromIso = localDateKey()) => daysBetweenIso(fromIso, iso);
 
+const dateFmtCache = new Map();
+function formatDateLocale(dt, cacheKey, options) {
+  if (!dt) return '';
+  if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
+    let fmt = dateFmtCache.get(cacheKey);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat(undefined, options);
+      dateFmtCache.set(cacheKey, fmt);
+    }
+    return fmt.format(dt);
+  }
+  return dt.toLocaleDateString(undefined, options);
+}
+
+let shortMonthNames = null;
+function getShortMonthName(month1To12) {
+  if (!shortMonthNames) {
+    shortMonthNames = Array.from({ length: 12 }, (_, i) =>
+      formatDateLocale(new Date(2026, i, 15), 'mo-short', { month: 'short' })
+    );
+  }
+  return shortMonthNames[clampInt(month1To12, 1, 12, 1) - 1] || '';
+}
+
+let shortWeekdayNames = null;
+function getShortWeekdayName(dow0To6) {
+  if (!shortWeekdayNames) {
+    shortWeekdayNames = Array.from({ length: 7 }, (_, i) =>
+      formatDateLocale(new Date(2026, 0, 4 + i), 'wd-short', { weekday: 'short' })
+    );
+  }
+  return shortWeekdayNames[clampInt(dow0To6, 0, 6, 0)] || '';
+}
+
 function formatDateNice(iso, withWeekday) {
   const dt = parseIsoDate(iso);
-  return dt
-    ? dt.toLocaleDateString(undefined, withWeekday
-        ? { weekday: 'short', month: 'short', day: 'numeric' }
-        : { month: 'short', day: 'numeric', year: 'numeric' })
-    : iso;
+  if (!dt) return iso;
+  return withWeekday
+    ? formatDateLocale(dt, 'nice-wd', { weekday: 'short', month: 'short', day: 'numeric' })
+    : formatDateLocale(dt, 'nice-ymd', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function formatClock(totalSec) {
@@ -249,7 +361,7 @@ function parseClockToMin(hhmm) {
 }
 
 function timestampToLocalDayMin(ts, dateKey, cutoffMin = 0) {
-  if (!Number.isFinite(ts) || ts <= 0 || !parseIsoDate(dateKey)) return null;
+  if (!Number.isFinite(ts) || ts <= 0 || !isValidIsoDate(dateKey)) return null;
   const dt = new Date(ts);
   const tsKey = localDateKey(dt);
   const cut = clampInt(cutoffMin, 0, MAX_DAY_CUTOFF_MIN, 0);

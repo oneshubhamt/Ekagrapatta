@@ -1,20 +1,22 @@
 /* =========================================================================
  * 2C. 7-DAY LEDGER & LONGITUDINAL INSIGHTS ENGINE
  * ========================================================================= */
-const countActiveFriction = (rec) => {
+const countActiveFriction = (rec, validRuleIds = null) => {
   let count = 0;
-  for (const v of Object.values(rec?.friction || {})) {
-    if (v) count += 1;
+  for (const [k, v] of Object.entries(rec?.friction || {})) {
+    if (v && (!validRuleIds || validRuleIds.has(k))) count += 1;
   }
   return count;
 };
 
 function buildLedgerDays(s, todayIso = localDateKey()) {
   const out = [];
-  const baseDt = parseIsoDate(todayIso) || new Date();
+  const baseDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
   for (let offset = 6; offset >= 0; offset -= 1) {
-    const dt = new Date(baseDt.getFullYear(), baseDt.getMonth(), baseDt.getDate() - offset);
-    const key = localDateKey(dt);
+    const dn = baseDn - offset;
+    const key = dayNumToIso(dn);
+    const parts = parseIsoParts(key);
+    const jsDow = (((dn + 4) % 7) + 7) % 7;
     const rec = s.days[key] || null;
     const sum = getDaySummary(rec);
     const rhythm = resolveDayRhythm(s, key, rec);
@@ -22,24 +24,24 @@ function buildLedgerDays(s, todayIso = localDateKey()) {
     const blocks = sum.blocks;
     out.push({
       key, isToday: offset === 0,
-      dow: dt.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2),
-      dayNum: dt.getDate(), blocks, floor: rhythm.floor, floorUnit: rhythm.unit,
+      dow: getShortWeekdayName(jsDow).slice(0, 2),
+      dayNum: parts ? parts.day : 0, blocks, floor: rhythm.floor, floorUnit: rhythm.unit,
       done: prog.done,
       focusMinutes: sum.focusMinutes,
       isRestDay: rhythm.isZeroRest,
       floorMet: Boolean(rec) && prog.met,
       hasActivity: blocks > 0 || sum.focusMinutes > 0,
       napFree: rec ? rec.napFree : (offset === 0),
-      recoveryWins: rec ? rec.recoveryWins : 0
+      recoveryWins: sum.recoveryWins
     });
   }
   return out;
 }
 
-function isDayEngaged(rec) {
+function isDayEngaged(rec, validRuleIds = null) {
   if (!rec) return false;
   const sum = getDaySummary(rec);
-  return sum.blocks > 0 || sum.focusMinutes > 0 || rec.recoveryWins > 0 || rec.napFree === false || countActiveFriction(rec) > 0 || Boolean(rec.review);
+  return sum.blocks > 0 || sum.focusMinutes > 0 || rec.napFree === false || countActiveFriction(rec, validRuleIds) > 0 || Boolean(rec.headline);
 }
 
 function computePercentile(sortedNums, p) {
@@ -57,16 +59,6 @@ function summarizeRatingBucket(bucket) {
     count: bucket.count,
     avg: bucket.count > 0 ? Math.round((bucket.sum / bucket.count) * 10) / 10 : null
   };
-}
-
-function avgSessionRating(sessions) {
-  if (!Array.isArray(sessions) || sessions.length === 0) return null;
-  let sum = 0;
-  let count = 0;
-  for (const sess of sessions) {
-    if (isValidRating(sess.rating)) { sum += sess.rating; count += 1; }
-  }
-  return count > 0 ? Math.round((sum / count) * 10) / 10 : null;
 }
 
 function isGapAllZeroRest(s, startIso, endIso) {
@@ -123,10 +115,13 @@ function computeFloorStreaks(s, allDayKeys, todayIso) {
 function buildHeatmapDays(s, todayIso, heatSpan) {
   const hSpan = heatSpan === 30 ? 30 : 90;
   const heatmapDays = [];
+  const baseDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
   let heatFloorsMet = 0;
   for (let off = hSpan - 1; off >= 0; off -= 1) {
-    const key = dateKeyOffset(todayIso, -off);
-    const dt = parseIsoDate(key);
+    const dn = baseDn - off;
+    const key = dayNumToIso(dn);
+    const parts = parseIsoParts(key);
+    const jsDow = (((dn + 4) % 7) + 7) % 7;
     const rec = s.days[key] || null;
     const sum = getDaySummary(rec);
     const rhythm = resolveDayRhythm(s, key, rec);
@@ -147,9 +142,9 @@ function buildHeatmapDays(s, todayIso, heatSpan) {
     }
     heatmapDays.push({
       key,
-      dow: (dt.getDay() + 6) % 7, // 0=Mon .. 6=Sun
-      monthShort: dt.toLocaleDateString(undefined, { month: 'short' }),
-      dayNum: dt.getDate(),
+      dow: (jsDow + 6) % 7, // 0=Mon .. 6=Sun
+      monthShort: parts ? getShortMonthName(parts.month) : '',
+      dayNum: parts ? parts.day : 0,
       isToday: off === 0,
       blocks,
       done: prog.done,
@@ -160,9 +155,9 @@ function buildHeatmapDays(s, todayIso, heatSpan) {
       floorMet,
       level,
       napFree: rec ? rec.napFree !== false : null,
-      recoveryWins: rec ? (rec.recoveryWins || 0) : 0,
-      avgRating: avgSessionRating(getInscribedFocusBlocks(rec)),
-      review: rec ? (rec.review || '') : ''
+      recoveryWins: sum.recoveryWins,
+      avgRating: sum.avgRating,
+      headline: rec ? (rec.headline || '') : ''
     });
   }
   return { hSpan, heatmapDays, heatFloorsMet };
@@ -170,12 +165,15 @@ function buildHeatmapDays(s, todayIso, heatSpan) {
 
 function buildWeeklyBaseline(s, todayIso) {
   const last14Days = [];
+  const baseDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
   const thisWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0, restDays: 0 };
   const prevWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0, restDays: 0 };
 
   for (let off = 13; off >= 0; off -= 1) {
-    const key = dateKeyOffset(todayIso, -off);
-    const dt = parseIsoDate(key);
+    const dn = baseDn - off;
+    const key = dayNumToIso(dn);
+    const parts = parseIsoParts(key);
+    const jsDow = (((dn + 4) % 7) + 7) % 7;
     const rec = s.days[key] || null;
     const sum = getDaySummary(rec);
     const rhythm = resolveDayRhythm(s, key, rec);
@@ -187,9 +185,9 @@ function buildWeeklyBaseline(s, todayIso) {
 
     last14Days.push({
       key,
-      dowShort: dt ? dt.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2) : '',
-      monthShort: dt ? dt.toLocaleDateString(undefined, { month: 'short' }) : '',
-      dayNum: dt ? dt.getDate() : 0,
+      dowShort: getShortWeekdayName(jsDow).slice(0, 2),
+      monthShort: parts ? getShortMonthName(parts.month) : '',
+      dayNum: parts ? parts.day : 0,
       isToday: off === 0,
       blocks,
       done: prog.done,
@@ -231,9 +229,12 @@ function buildDomainStaleness(s, allDayKeys, todayIso, activeGoal) {
   const lastTouchedByDomain = new Map();
   for (const k of allDayKeys) {
     if (k > todayIso) continue;
-    const blocks = getInscribedFocusBlocks(s.days[k]);
+    const blocks = s.days[k]?.blocks;
+    if (!Array.isArray(blocks)) continue;
     for (const blk of blocks) {
-      if (blk.domainId) lastTouchedByDomain.set(blk.domainId, k);
+      if (blk && blk.kind === 'focus' && blk.state === 'inscribed' && blk.domainId) {
+        lastTouchedByDomain.set(blk.domainId, k);
+      }
     }
   }
   return getActiveDomains(activeGoal).map((d) => {
@@ -257,8 +258,8 @@ function buildPeriodSynthesis(s, ctx) {
     bestQualityHour, qualCount, staleness
   } = ctx;
   const { thisWeek, prevWeek, deltaFloors } = weeklyRecap;
-  const isMinutesUnit = sanitizeFloorUnit(s.floorUnit) === 'minutes';
-  const vc = getVoiceCopy(s.voice);
+  const isMinutesUnit = sanitizeFloorUnit(s.config.floorUnit) === 'minutes';
+  const vc = getVoiceCopy(s.config.voice);
   const mods = getRailModules(s);
   const synthParts = [];
   let synthTone = 'neutral';
@@ -324,15 +325,49 @@ function buildPeriodSynthesis(s, ctx) {
   };
 }
 
+const sortedDayKeysCache = { stateRef: null, rev: -1, dayCount: -1, keys: [] };
+function getSortedDayKeys(s, daysRev, dayCount) {
+  if (sortedDayKeysCache.stateRef === s && sortedDayKeysCache.rev === daysRev && sortedDayKeysCache.dayCount === dayCount) {
+    return sortedDayKeysCache.keys;
+  }
+  const keys = Object.keys(s?.days || {}).filter((k) => isValidIsoDate(k)).sort();
+  sortedDayKeysCache.stateRef = s;
+  sortedDayKeysCache.rev = daysRev;
+  sortedDayKeysCache.dayCount = dayCount;
+  sortedDayKeysCache.keys = keys;
+  return keys;
+}
+
+const insightsCache = { stateRef: null, sig: '', value: null };
 function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
-  const allDayKeys = Object.keys(s.days).filter((k) => parseIsoDate(k)).sort();
+  const mods = getRailModules(s);
+  const dayCount = Object.keys(s?.days || {}).length;
+  const isLiveState = typeof state !== 'undefined' && s === state && typeof storage !== 'undefined';
+  const daysRev = isLiveState ? storage.getRev('days') : (s?.clock?.seq ?? -1);
+  const revToken = isLiveState
+    ? `${daysRev}:${storage.getRev('goals')}:${storage.getRev('config')}:${storage.getRev('workspace')}:${storage.getRev('device')}`
+    : `${s?.clock?.seq ?? -1}:${s?.clock?.updatedAt ?? 0}`;
+  const sig = `${revToken}|${rangeKey}|${todayIso}|${heatSpan === 30 ? 30 : 90}|${s?.config?.voice || 'calm'}|${s?.config?.dayCutoffMin ?? 0}|${s?.workspace?.activeGoalContextId || ''}|${s?.config?.floorUnit || 'blocks'}|${mods.posture ? 1 : 0}${mods.cues ? 1 : 0}${mods.sleep ? 1 : 0}|${dayCount}|${s?.goals?.length || 0}|${s?.config?.seasons?.length || 0}`;
+  if (insightsCache.stateRef === s && insightsCache.sig === sig && insightsCache.value) {
+    return insightsCache.value;
+  }
+  const allDayKeys = getSortedDayKeys(s, daysRev, dayCount);
   const earliestKey = allDayKeys.length > 0 ? allDayKeys[0] : todayIso;
   const spanDays = rangeKey === '7d' ? 7
     : rangeKey === '30d' ? 30
     : rangeKey === '90d' ? 90
     : Math.max(1, (daysBetweenIso(earliestKey, todayIso) ?? 0) + 1);
   const startKey = rangeKey === 'all' ? (earliestKey <= todayIso ? earliestKey : todayIso) : dateKeyOffset(todayIso, -(spanDays - 1));
-  const windowKeys = allDayKeys.filter((k) => k >= startKey && k <= todayIso);
+  let windowKeys;
+  if (rangeKey === 'all') {
+    windowKeys = allDayKeys.filter((k) => k >= startKey && k <= todayIso);
+  } else {
+    windowKeys = [];
+    for (let off = spanDays - 1; off >= 0; off -= 1) {
+      const k = dateKeyOffset(todayIso, -off);
+      if (k && s.days[k]) windowKeys.push(k);
+    }
+  }
 
   let totalMinutes = 0;
   let totalBlocks = 0;
@@ -372,6 +407,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
 
   const napFreeStat = { days: 0, blocks: 0, minutes: 0 };
   const napTakenStat = { days: 0, blocks: 0, minutes: 0 };
+  const activeFrictionRuleIds = new Set(getFrictionRules(s).map((r) => r.id));
   const highFricMin = getHighFrictionMin(s);
   const highFricStat = { days: 0, blocks: 0, minutes: 0 };
   const lowFricStat = { days: 0, blocks: 0, minutes: 0 };
@@ -396,9 +432,9 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     for (const d of g.domains) domainByKey.set(`${g.id}::${d.id}`, d);
   }
   const activeSeasonNow = findRhythmSeasonForDate(s, todayIso);
-  const curUnit = activeSeasonNow ? sanitizeFloorUnit(activeSeasonNow.unit) : sanitizeFloorUnit(s.floorUnit);
-  const curProfile = activeSeasonNow || s.defaultRhythm || createDefaultRhythmProfile(curUnit);
-  const curWeek = activeSeasonNow?.week || s.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK;
+  const curUnit = activeSeasonNow ? sanitizeFloorUnit(activeSeasonNow.unit) : sanitizeFloorUnit(s.config.floorUnit);
+  const curProfile = activeSeasonNow || s.config.defaultRhythm || createDefaultRhythmProfile(curUnit);
+  const curWeek = activeSeasonNow?.week || s.config.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK;
   const weekdayMap = new Map(WEEKDAYS.map((wd) => {
     const schedMode = DAY_MODES.includes(curWeek[wd.key]) ? curWeek[wd.key] : 'standard';
     const schedFloor = computeScheduledModeFloor(curProfile, curUnit, schedMode);
@@ -412,21 +448,22 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     }];
   }));
 
+  const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
   for (const k of windowKeys) {
     const rec = s.days[k];
     if (!rec) continue;
     const sum = getDaySummary(rec);
-    const engaged = isDayEngaged(rec);
+    const fricCount = countActiveFriction(rec, activeFrictionRuleIds);
     const dayBlocks = sum.blocks;
     const dayMins = sum.focusMinutes;
+    const engaged = dayBlocks > 0 || dayMins > 0 || rec.napFree === false || fricCount > 0 || Boolean(rec.headline);
     const dayRhythm = resolveDayRhythm(s, k, rec);
     const dayProg = getDayFloorProgress(sum, dayRhythm);
-    const fricCount = countActiveFriction(rec);
 
     totalMinutes += dayMins;
     totalBlocks += dayBlocks;
     totalStanding += sum.standingBlocks;
-    totalRecoveryWins += rec.recoveryWins || 0;
+    totalRecoveryWins += sum.recoveryWins;
 
     if (fricCount > 0) cuesActiveDays += 1;
 
@@ -444,8 +481,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       fricBucket.blocks += dayBlocks;
       fricBucket.minutes += dayMins;
 
-      const wdDt = parseIsoDate(k);
-      const wdEntry = wdDt ? weekdayMap.get(String(wdDt.getDay())) : null;
+      const wdEntry = isValidIsoDate(k) ? weekdayMap.get(String(getCivilWeekday(k))) : null;
       if (wdEntry) {
         wdEntry.days += 1;
         if (!dayRhythm.isZeroRest) wdEntry.targetDays += 1;
@@ -456,21 +492,21 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       }
     }
 
-    const cut = sanitizeDayCutoff(s?.dayCutoffMin);
-    if (k < todayIso && Array.isArray(rec.blocks)) {
-      for (const ub of rec.blocks) {
-        if (ub && ub.kind === 'focus' && ub.state === 'anchored') {
-          paSketchedPendingPast += 1;
-        }
+    if (!Array.isArray(rec.blocks) || rec.blocks.length === 0) continue;
+    const isPastDay = k < todayIso;
+    for (const blk of rec.blocks) {
+      if (!blk) continue;
+      if (blk.kind === 'rest' && blk.state === 'inscribed') {
+        restBlocksCount += 1;
+        restMinutesTotal += Math.max(0, Number(blk.actualMin) || 0);
+        continue;
       }
-    }
-    for (const rBlk of getInscribedRestBlocks(rec)) {
-      restBlocksCount += 1;
-      restMinutesTotal += Math.max(0, Number(rBlk.actualMin) || 0);
-    }
-
-    const dayBlocksList = getInscribedFocusBlocks(rec);
-    for (const blk of dayBlocksList) {
+      if (blk.kind !== 'focus') continue;
+      if (blk.state === 'anchored') {
+        if (isPastDay) paSketchedPendingPast += 1;
+        continue;
+      }
+      if (blk.state !== 'inscribed') continue;
       const mins = Math.max(0, Number(blk.actualMin) || 0);
       const pMin = Math.max(0, Number(blk.plannedMin) || 0);
       if (pMin > 0) {
@@ -478,7 +514,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
         paPlannedMinutes += pMin;
         paActualMinutes += mins;
       }
-      const otMin = Math.max(0, Number(blk.overtimeMin) || 0);
+      const otMin = (pMin > 0 && mins > pMin) ? (mins - pMin) : 0;
       if (otMin > 0) {
         paOvertimeCount += 1;
         paOvertimeMinutes += otMin;
@@ -624,18 +660,18 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     };
   });
 
-  const recentReviews = [];
-  for (let i = allDayKeys.length - 1; i >= 0 && recentReviews.length < 8; i -= 1) {
+  const recentHeadlines = [];
+  for (let i = allDayKeys.length - 1; i >= 0 && recentHeadlines.length < 8; i -= 1) {
     const k = allDayKeys[i];
     if (k > todayIso) continue;
     const rec = s.days[k];
-    if (!rec || !rec.review) continue;
+    if (!rec || !rec.headline) continue;
     const sum = getDaySummary(rec);
     const rhythm = resolveDayRhythm(s, k, rec);
     const prog = getDayFloorProgress(sum, rhythm);
-    recentReviews.push({
+    recentHeadlines.push({
       key: k,
-      review: rec.review,
+      headline: rec.headline,
       blocks: sum.blocks,
       done: prog.done,
       floor: rhythm.floor,
@@ -643,7 +679,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
       minutes: sum.focusMinutes,
       isRestDay: rhythm.isZeroRest,
       floorMet: prog.met,
-      avgRating: avgSessionRating(getInscribedFocusBlocks(rec))
+      avgRating: sum.avgRating
     });
   }
 
@@ -656,7 +692,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     bestQualityHour, qualCount, staleness
   });
 
-  return {
+  const result = {
     rangeKey,
     startKey,
     todayIso,
@@ -694,7 +730,7 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     usualBand,
     last14Days,
     weekdayProfile,
-    recentReviews,
+    recentHeadlines,
     focusQuality,
     plannedActual: {
       inscribedCount: paInscribedCount,
@@ -719,4 +755,8 @@ function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
     synthesis,
     activeGoal
   };
+  insightsCache.stateRef = s;
+  insightsCache.sig = sig;
+  insightsCache.value = result;
+  return result;
 }

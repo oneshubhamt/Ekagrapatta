@@ -1,5 +1,5 @@
 /* =========================================================================
- * 2B. CANONICAL SCHEMA v3 DEFAULTS, SANITIZATION, RHYTHM PROFILES & SEASONS
+ * 2B. CANONICAL SCHEMA v5 DEFAULTS, SANITIZATION, RHYTHM PROFILES & SEASONS
  * ========================================================================= */
 function defaultAccentForKind(kind) {
   return kind === 'track' ? 'slate' : 'sage';
@@ -12,16 +12,14 @@ function sanitizeAccentToken(raw, kind) {
 function sanitizePauseState(rawPause) {
   if (!rawPause || typeof rawPause !== 'object') return null;
   const pausedAt = clampInt(rawPause.pausedAt, 0, Number.MAX_SAFE_INTEGER, 0);
-  const resumeDate = parseIsoDate(rawPause.resumeDate) ? String(rawPause.resumeDate) : '';
+  const resumeDate = isValidIsoDate(rawPause.resumeDate) ? String(rawPause.resumeDate) : '';
   const note = typeof rawPause.note === 'string' ? rawPause.note.trim().slice(0, 160) : '';
   if (!pausedAt && !resumeDate && !note) return null;
   return { pausedAt: pausedAt || Date.now(), resumeDate, note };
 }
 
 function sanitizePattaSnapshot(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const closedAt = clampInt(raw.closedAt, 0, Number.MAX_SAFE_INTEGER, 0);
-  if (!closedAt) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const topDomains = Array.isArray(raw.topDomains)
     ? raw.topDomains.filter((d) => d && typeof d === 'object').slice(0, 8).map((d) => ({
         id: cleanSafeId(d.id, '', 'dom'),
@@ -33,7 +31,6 @@ function sanitizePattaSnapshot(raw) {
     ? clampInt(raw.peakHour, 0, 23, null)
     : null;
   return {
-    closedAt,
     totalMinutes: clampInt(raw.totalMinutes, 0, Number.MAX_SAFE_INTEGER, 0),
     totalBlocks: clampInt(raw.totalBlocks, 0, Number.MAX_SAFE_INTEGER, 0),
     activeDays: clampInt(raw.activeDays, 0, 100000, 0),
@@ -54,8 +51,8 @@ function sanitizeGoalPhases(rawPhases) {
     let id = cleanSafeId(p.id, '', 'phs');
     while (seen.has(id)) id = makeId('phs');
     seen.add(id);
-    const startDate = parseIsoDate(p.startDate) ? String(p.startDate) : '';
-    const rawEnd = parseIsoDate(p.endDate) ? String(p.endDate) : '';
+    const startDate = isValidIsoDate(p.startDate) ? String(p.startDate) : '';
+    const rawEnd = isValidIsoDate(p.endDate) ? String(p.endDate) : '';
     const endDate = (startDate && rawEnd && rawEnd < startDate) ? startDate : rawEnd;
     out.push({
       id,
@@ -79,8 +76,8 @@ function sanitizeTrackCycles(rawCycles) {
     let id = cleanSafeId(cy.id, '', 'cyc');
     while (seen.has(id)) id = makeId('cyc');
     seen.add(id);
-    const startDate = parseIsoDate(cy.startDate) ? String(cy.startDate) : '';
-    const rawEnd = parseIsoDate(cy.endDate) ? String(cy.endDate) : '';
+    const startDate = isValidIsoDate(cy.startDate) ? String(cy.startDate) : '';
+    const rawEnd = isValidIsoDate(cy.endDate) ? String(cy.endDate) : '';
     const endDate = (startDate && rawEnd && rawEnd < startDate) ? startDate : rawEnd;
     const status = cy.status === 'closed' ? 'closed' : 'active';
     out.push({
@@ -91,6 +88,7 @@ function sanitizeTrackCycles(rawCycles) {
       weeklyTargetDays: clampInt(cy.weeklyTargetDays, 1, 7, 4),
       weeklyTargetBlocks: clampInt(cy.weeklyTargetBlocks, 1, 112, 16),
       status,
+      closedAt: status === 'closed' ? clampInt(cy.closedAt, 0, Number.MAX_SAFE_INTEGER, null) : null,
       pattaSnapshot: status === 'closed' ? sanitizePattaSnapshot(cy.pattaSnapshot) : null
     });
   }
@@ -104,6 +102,7 @@ function cloneGoal(g) {
     name: g.name,
     accentToken: sanitizeAccentToken(g.accentToken, g.kind),
     status: GOAL_STATUSES.includes(g.status) ? g.status : 'planned',
+    sortOrder: clampInt(g.sortOrder, 0, 100000, 0),
     createdAt: clampInt(g.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
     startDate: g.startDate || '',
     targetDate: g.targetDate || '',
@@ -248,7 +247,7 @@ function sanitizeRhythmSeasons(rawSeasons, fallbackUnit = 'blocks') {
   for (const sn of rawSeasons.slice(0, MAX_RHYTHM_SEASONS)) {
     if (!sn || typeof sn !== 'object') continue;
     const name = String(sn.name || '').trim().slice(0, 48);
-    if (!name || !parseIsoDate(sn.startDate) || !parseIsoDate(sn.endDate)) continue;
+    if (!name || !isValidIsoDate(sn.startDate) || !isValidIsoDate(sn.endDate)) continue;
     const startDate = String(sn.startDate);
     const endDate = String(sn.endDate) < startDate ? startDate : String(sn.endDate);
     let id = cleanSafeId(sn.id, '', 'sea');
@@ -304,8 +303,7 @@ function createEmptyDay() {
     floorLocked: null,
     floorPinned: false,
     napFree: true,
-    recoveryWins: 0,
-    review: '',
+    headline: '',
     friction: {},
     blocks: [],
     updatedAt: 0
@@ -331,25 +329,44 @@ const initialTextScale = () => sanitizeTextScale(document.documentElement.getAtt
 function createDefaultState() {
   const goals = cloneGoals(STARTER_GOALS);
   return {
-    version: SCHEMA_VERSION, seq: 0, updatedAt: 0,
-    primaryGoalId: goals[0].id,
-    activeTrackIds: [],
-    activeGoalContextId: goals[0].id,
-    activeDomainId: goals[0].domains[0].id,
-    dayWindow: { ...DEFAULT_DAY_WINDOW },
-    dayCutoffMin: 0,
+    clock: { version: SCHEMA_VERSION, seq: 0, updatedAt: 0, notesUpdatedAt: 0 },
+    config: {
+      dayWindow: { ...DEFAULT_DAY_WINDOW },
+      dayCutoffMin: 0,
+      focusMin: 25,
+      restMin: 5,
+      autoRest: true,
+      timerEndBehavior: 'overtime',
+      floorUnit: 'blocks',
+      defaultRhythm: createDefaultRhythmProfile('blocks'),
+      seasons: [],
+      restActivities: null,
+      restRatingPrompt: true,
+      voice: 'calm',
+      frictionRules: null
+    },
+    workspace: {
+      activeGoalContextId: goals[0].id,
+      activeDomainId: goals[0].domains[0].id
+    },
+    local: {
+      lastBackupAt: 0,
+      intentText: '',
+      posture: goals[0].domains[0].defaultPosture,
+      lastRestIdx: 0
+    },
+    device: {
+      theme: initialTheme(),
+      grayscale: initialGrayscale(),
+      textScale: initialTextScale(),
+      chime: true,
+      railState: 'auto',
+      railModules: { posture: true, cues: true, sleep: true },
+      designCraft: { atmosphere: true, veil: true }
+    },
     goals,
-    focusMin: 25, restMin: 5, autoRest: true, timerEndBehavior: 'overtime',
-    floorUnit: 'blocks', defaultRhythm: createDefaultRhythmProfile('blocks'), seasons: [],
-    posture: goals[0].domains[0].defaultPosture, intentText: '',
-    theme: initialTheme(),
-    grayscale: initialGrayscale(), textScale: initialTextScale(), chime: true, lastRestIdx: 0, restActivities: null, restRatingPrompt: true,
-    voice: 'calm', frictionRules: null, lastBackupAt: 0,
-    railState: 'auto', railModules: { posture: true, cues: true, sleep: true },
-    designCraft: { atmosphere: true, veil: true },
     days: {},
-    calendar: {},
-    notes: {}
+    calendar: {}
   };
 }
 
@@ -375,68 +392,70 @@ function sanitizeDomain(raw, fallbackId, seenDomIds = null) {
   };
 }
 
-function sanitizeGoals(rawGoals, preferredPrimaryId, preferredTrackIds = [], preferredContextId = '') {
-  const seenGoalIds = new Set();
-  const seenDomIds = new Set();
-  const out = [];
-  if (Array.isArray(rawGoals)) {
-    for (const raw of rawGoals.slice(0, MAX_GOALS)) {
-      if (!raw || typeof raw !== 'object') continue;
-      const name = String(raw.name || '').trim().slice(0, 48);
-      if (!name) continue;
-      const kind = raw.kind === 'track' ? 'track' : 'goal';
-      let id = cleanSafeId(raw.id, '', kind);
-      while (seenGoalIds.has(id)) id = makeId(kind);
-      seenGoalIds.add(id);
-
-      const domains = [];
-      if (Array.isArray(raw.domains)) {
-        for (const dRaw of raw.domains.slice(0, MAX_DOMAINS_PER_GOAL)) {
-          const d = sanitizeDomain(dRaw, '', seenDomIds);
-          if (!d) continue;
-          domains.push(d);
-        }
-      }
-      if (!domains.some((d) => !d.archived)) {
-        let coreId = makeId('dom');
-        while (seenDomIds.has(coreId)) coreId = makeId('dom');
-        seenDomIds.add(coreId);
-        domains.unshift({ id: coreId, name: 'Core Focus', defaultPosture: 'seated', archived: false });
-      }
-
-      const status = GOAL_STATUSES.includes(raw.status) ? raw.status : 'planned';
-      const createdAt = clampInt(raw.createdAt, 0, Number.MAX_SAFE_INTEGER, 0);
-      const updatedAt = clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, createdAt);
-      const startDate = parseIsoDate(raw.startDate) ? String(raw.startDate) : '';
-      const targetDate = parseIsoDate(raw.targetDate) ? String(raw.targetDate) : '';
-      const isTerminal = status === 'completed' || status === 'retired';
-
-      out.push({
-        id,
-        kind,
-        name,
-        accentToken: sanitizeAccentToken(raw.accentToken, kind),
-        status,
-        createdAt,
-        startDate,
-        targetDate,
-        tentative: String(raw.tentative || '').trim().slice(0, 40),
-        pauseState: status === 'paused' ? sanitizePauseState(raw.pauseState) : null,
-        closedAt: isTerminal ? clampInt(raw.closedAt, 0, Number.MAX_SAFE_INTEGER, null) : null,
-        updatedAt,
-        phases: kind === 'goal' ? sanitizeGoalPhases(raw.phases) : [],
-        cycles: kind === 'track' ? sanitizeTrackCycles(raw.cycles) : [],
-        domains,
-        pattaSnapshot: (kind === 'goal' && status === 'completed') ? sanitizePattaSnapshot(raw.pattaSnapshot) : null
-      });
-    }
+function sanitizeGoal(raw, fallbackOrder = 0, seenGoalIds = null, seenDomIds = null) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || '').trim().slice(0, 48);
+  if (!name) return null;
+  const kind = raw.kind === 'track' ? 'track' : 'goal';
+  let id = cleanSafeId(raw.id, '', kind);
+  if (seenGoalIds) {
+    while (seenGoalIds.has(id)) id = makeId(kind);
+    seenGoalIds.add(id);
   }
 
-  const goals = out.length > 0 ? out : cloneGoals(STARTER_GOALS);
+  const domains = [];
+  if (Array.isArray(raw.domains)) {
+    for (const dRaw of raw.domains.slice(0, MAX_DOMAINS_PER_GOAL)) {
+      const d = sanitizeDomain(dRaw, '', seenDomIds);
+      if (!d) continue;
+      domains.push(d);
+    }
+  }
+  if (!domains.some((d) => !d.archived)) {
+    let coreId = makeId('dom');
+    if (seenDomIds) {
+      while (seenDomIds.has(coreId)) coreId = makeId('dom');
+      seenDomIds.add(coreId);
+    }
+    domains.unshift({ id: coreId, name: 'Core Focus', defaultPosture: 'seated', archived: false });
+  }
 
-  // Enforce v2 invariant: <= 1 active North Star Goal (primaryGoalId) + <= MAX_ACTIVE_TRACKS active Companion Tracks
+  const status = GOAL_STATUSES.includes(raw.status) ? raw.status : 'planned';
+  const createdAt = clampInt(raw.createdAt, 0, Number.MAX_SAFE_INTEGER, 0);
+  const updatedAt = clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, createdAt);
+  const startDate = isValidIsoDate(raw.startDate) ? String(raw.startDate) : '';
+  const targetDate = isValidIsoDate(raw.targetDate) ? String(raw.targetDate) : '';
+  const isTerminal = status === 'completed' || status === 'retired';
+
+  return {
+    id,
+    kind,
+    name,
+    accentToken: sanitizeAccentToken(raw.accentToken, kind),
+    status,
+    sortOrder: clampInt(raw.sortOrder, 0, 100000, fallbackOrder),
+    createdAt,
+    startDate,
+    targetDate,
+    tentative: String(raw.tentative || '').trim().slice(0, 40),
+    pauseState: status === 'paused' ? sanitizePauseState(raw.pauseState) : null,
+    closedAt: isTerminal ? clampInt(raw.closedAt, 0, Number.MAX_SAFE_INTEGER, null) : null,
+    updatedAt,
+    phases: kind === 'goal' ? sanitizeGoalPhases(raw.phases) : [],
+    cycles: kind === 'track' ? sanitizeTrackCycles(raw.cycles) : [],
+    domains,
+    pattaSnapshot: (kind === 'goal' && status === 'completed') ? sanitizePattaSnapshot(raw.pattaSnapshot) : null
+  };
+}
+
+function sortGoalsDeterministically(list) {
+  return list.sort((a, b) => (a.sortOrder - b.sortOrder) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id));
+}
+
+function normalizeGoalActiveInvariants(goals, preferredContextId = '') {
+  sortGoalsDeterministically(goals);
   const openGoals = goals.filter((g) => g.kind === 'goal' && g.status !== 'completed' && g.status !== 'retired');
-  let primaryGoal = openGoals.find((g) => g.id === preferredPrimaryId && g.status === 'active')
+  let primaryGoal = openGoals.find((g) => g.id === preferredContextId && g.status === 'active')
     || openGoals.find((g) => g.status === 'active')
     || null;
 
@@ -446,13 +465,9 @@ function sanitizeGoals(rawGoals, preferredPrimaryId, preferredTrackIds = [], pre
     }
   }
 
-  const prefTrackSet = new Set(Array.isArray(preferredTrackIds) ? preferredTrackIds : []);
   const activeTracks = [];
-  for (const g of goals) {
-    if (g.kind === 'track' && g.status === 'active' && prefTrackSet.has(g.id) && activeTracks.length < MAX_ACTIVE_TRACKS) {
-      activeTracks.push(g);
-    }
-  }
+  const preferredTrack = goals.find((g) => g.kind === 'track' && g.status === 'active' && g.id === preferredContextId);
+  if (preferredTrack) activeTracks.push(preferredTrack);
   for (const g of goals) {
     if (g.kind === 'track' && g.status === 'active' && !activeTracks.includes(g)) {
       if (activeTracks.length < MAX_ACTIVE_TRACKS) activeTracks.push(g);
@@ -461,8 +476,7 @@ function sanitizeGoals(rawGoals, preferredPrimaryId, preferredTrackIds = [], pre
   }
 
   if (!primaryGoal && activeTracks.length === 0) {
-    const fallback = openGoals.find((g) => g.id === preferredPrimaryId)
-      || openGoals.find((g) => g.id === preferredContextId)
+    const fallback = openGoals.find((g) => g.id === preferredContextId)
       || openGoals[0]
       || goals.find((g) => g.status !== 'completed' && g.status !== 'retired')
       || goals[0];
@@ -481,12 +495,22 @@ function sanitizeGoals(rawGoals, preferredPrimaryId, preferredTrackIds = [], pre
     ? preferredContextId
     : (primaryGoal ? primaryGoal.id : activeTracks[0].id);
 
-  return {
-    goals,
-    primaryGoalId: primaryGoal ? primaryGoal.id : null,
-    activeTrackIds: activeTracks.map((t) => t.id),
-    activeGoalContextId
-  };
+  return { goals, activeGoalContextId };
+}
+
+function sanitizeGoals(rawGoals, preferredContextId = '') {
+  const seenGoalIds = new Set();
+  const seenDomIds = new Set();
+  const out = [];
+  if (Array.isArray(rawGoals)) {
+    const slice = rawGoals.slice(0, MAX_GOALS);
+    for (let i = 0; i < slice.length; i += 1) {
+      const g = sanitizeGoal(slice[i], i, seenGoalIds, seenDomIds);
+      if (g) out.push(g);
+    }
+  }
+  const goals = out.length > 0 ? out : cloneGoals(STARTER_GOALS);
+  return normalizeGoalActiveInvariants(goals, preferredContextId);
 }
 
 function cloneFrictionRules(rules) {
@@ -511,8 +535,8 @@ function sanitizeFrictionRules(raw) {
 }
 
 function getFrictionRules(s = state) {
-  if (Array.isArray(s?.frictionRules) && s.frictionRules.length > 0) return s.frictionRules;
-  return s?.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES;
+  if (Array.isArray(s?.config?.frictionRules) && s.config.frictionRules.length > 0) return s.config.frictionRules;
+  return s?.config?.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES;
 }
 
 function getHighFrictionMin(s = state) {
@@ -543,8 +567,8 @@ function sanitizeRestActivities(raw) {
 }
 
 function getRestActivities(s = state) {
-  if (Array.isArray(s?.restActivities) && s.restActivities.length > 0) return s.restActivities;
-  const isDir = s?.voice === 'direct';
+  if (Array.isArray(s?.config?.restActivities) && s.config.restActivities.length > 0) return s.config.restActivities;
+  const isDir = s?.config?.voice === 'direct';
   return REST_ACTIVITIES.map((a) => ({
     id: a.id,
     title: (isDir && a.directTitle) ? a.directTitle : a.title,
@@ -570,7 +594,7 @@ function sanitizeRailModules(raw) {
 }
 
 function getRailModules(s = state) {
-  const m = s?.railModules;
+  const m = s?.device?.railModules;
   if (m && typeof m.posture === 'boolean' && typeof m.cues === 'boolean' && typeof m.sleep === 'boolean') return m;
   return sanitizeRailModules(m);
 }
@@ -583,7 +607,7 @@ function sanitizeDesignCraft(raw) {
 }
 
 function getDesignCraft(s = state) {
-  const c = s?.designCraft;
+  const c = s?.device?.designCraft;
   if (c && DESIGN_CRAFT_KEYS.every((k) => typeof c[k] === 'boolean')) return c;
   return sanitizeDesignCraft(c);
 }
@@ -595,9 +619,9 @@ function hasAnyRailModule(s = state) {
 
 function isRailExpanded(s = state) {
   if (!hasAnyRailModule(s)) return false;
-  if (s?.railState === 'open') return true;
-  if (s?.railState === 'collapsed') return false;
-  return s?.voice === 'direct';
+  if (s?.device?.railState === 'open') return true;
+  if (s?.device?.railState === 'collapsed') return false;
+  return s?.config?.voice === 'direct';
 }
 
 function sanitizeBlockRef(raw) {
@@ -616,12 +640,8 @@ function sanitizeBlock(raw, seenIds = null) {
     seenIds.add(id);
   }
   const kind = raw.kind === 'rest' ? 'rest' : 'focus';
-  const blkState = BLOCK_STATES.includes(raw.state) ? raw.state : 'inscribed';
-  const plannedMin = clampInt(raw.plannedMin, 1, 240, 25);
-  const bucket = BLOCK_BUCKETS.includes(raw.bucket) ? raw.bucket : (blkState === 'bead' ? 'anytime' : null);
-  const plannedStartMin = (raw.plannedStartMin !== null && raw.plannedStartMin !== undefined && raw.plannedStartMin !== '')
-    ? clampInt(raw.plannedStartMin, 0, 1439, null)
-    : null;
+  const blkState = kind === 'rest' ? 'inscribed' : (BLOCK_STATES.includes(raw.state) ? raw.state : 'inscribed');
+  const plannedMin = clampInt(raw.plannedMin, 1, 240, kind === 'rest' ? 5 : 25);
   const isInscribed = blkState === 'inscribed';
   const endAt = isInscribed ? clampInt(raw.endAt, 0, Number.MAX_SAFE_INTEGER, 0) || null : null;
   const actualMin = isInscribed ? clampInt(raw.actualMin, 1, 240, plannedMin) : null;
@@ -633,13 +653,31 @@ function sanitizeBlock(raw, seenIds = null) {
   const source = isInscribed
     ? (BLOCK_SOURCES.includes(raw.source) ? raw.source : 'timer')
     : null;
-  const rec = {
+  const intent = String(raw.intent || '').trim().slice(0, 100);
+  if (kind === 'rest') {
+    return {
+      id,
+      kind: 'rest',
+      state: 'inscribed',
+      intent,
+      plannedMin,
+      startAt,
+      endAt,
+      actualMin,
+      source: source || 'timer'
+    };
+  }
+  const bucket = BLOCK_BUCKETS.includes(raw.bucket) ? raw.bucket : (blkState === 'bead' ? 'anytime' : null);
+  const plannedStartMin = (raw.plannedStartMin !== null && raw.plannedStartMin !== undefined && raw.plannedStartMin !== '')
+    ? clampInt(raw.plannedStartMin, 0, 1439, null)
+    : null;
+  return {
     id,
-    kind,
+    kind: 'focus',
     state: blkState,
     goalId: String(raw.goalId || '').slice(0, 48),
     domainId: String(raw.domainId || '').slice(0, 48),
-    intent: String(raw.intent || '').trim().slice(0, 100),
+    intent,
     posture: raw.posture === 'standing' ? 'standing' : 'seated',
     bucket: blkState === 'bead' ? (bucket || 'anytime') : bucket,
     plannedStartMin,
@@ -647,15 +685,10 @@ function sanitizeBlock(raw, seenIds = null) {
     startAt,
     endAt,
     actualMin,
-    overtimeMin: isInscribed ? clampInt(raw.overtimeMin, 0, 240, 0) : 0,
     source,
     rating: (isInscribed && isValidRating(raw.rating)) ? raw.rating : null,
     ref: sanitizeBlockRef(raw.ref)
   };
-  if (typeof raw.archivedLabel === 'string' && raw.archivedLabel.trim()) {
-    rec.archivedLabel = raw.archivedLabel.trim().slice(0, 96);
-  }
-  return rec;
 }
 
 function sanitizeDay(raw) {
@@ -685,8 +718,7 @@ function sanitizeDay(raw) {
     floorLocked,
     floorPinned: Boolean(raw.floorPinned && floorLocked !== null),
     napFree: typeof raw.napFree === 'boolean' ? raw.napFree : true,
-    recoveryWins: clampInt(raw.recoveryWins, 0, 50, 0),
-    review: typeof raw.review === 'string' ? raw.review.trim().slice(0, 300) : '',
+    headline: typeof raw.headline === 'string' ? raw.headline.trim().slice(0, 300) : '',
     friction,
     blocks,
     updatedAt: clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0)
@@ -695,19 +727,19 @@ function sanitizeDay(raw) {
 
 function sanitizeRecurrence(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const freq = (raw.freq === 'daily' || raw.freq === 'weekly' || raw.freq === 'monthly') ? raw.freq : null;
+  const freq = (raw.freq === 'daily' || raw.freq === 'weekly' || raw.freq === 'monthly' || raw.freq === 'yearly') ? raw.freq : null;
   if (!freq) return null;
   const byWeekday = Array.isArray(raw.byWeekday)
     ? Array.from(new Set(raw.byWeekday.map((n) => clampInt(n, 0, 6, -1)).filter((n) => n >= 0 && n <= 6))).sort((a, b) => a - b)
     : [];
   const exDates = Array.isArray(raw.exDates)
-    ? Array.from(new Set(raw.exDates.filter((d) => Boolean(parseIsoDate(d))).map(String))).slice(0, 200)
+    ? Array.from(new Set(raw.exDates.filter((d) => isValidIsoDate(d)).map(String))).slice(0, 200)
     : [];
   return {
     freq,
     interval: clampInt(raw.interval, 1, 12, 1),
     byWeekday,
-    until: parseIsoDate(raw.until) ? String(raw.until) : '',
+    until: isValidIsoDate(raw.until) ? String(raw.until) : '',
     exDates
   };
 }
@@ -715,19 +747,23 @@ function sanitizeRecurrence(raw) {
 function sanitizeCalendarEvent(raw, seenIds = null) {
   if (!raw || typeof raw !== 'object') return null;
   const title = String(raw.title || '').trim().slice(0, 80);
-  if (!title || !parseIsoDate(raw.startDate)) return null;
+  if (!title || !isValidIsoDate(raw.startDate)) return null;
   let id = cleanSafeId(raw.id, '', 'evt');
   if (seenIds) {
     while (seenIds.has(id)) id = makeId('evt');
     seenIds.add(id);
   }
   const startDate = String(raw.startDate);
-  const rawEndDate = parseIsoDate(raw.endDate) ? String(raw.endDate) : startDate;
-  const endDate = rawEndDate < startDate ? startDate : rawEndDate;
-  const allDay = Boolean(raw.allDay);
+  const timeMode = CALENDAR_TIME_MODES.includes(raw.timeMode) ? raw.timeMode : 'interval';
+  const rawEndDate = isValidIsoDate(raw.endDate) ? String(raw.endDate) : startDate;
+  const endDate = timeMode === 'point'
+    ? startDate
+    : (rawEndDate < startDate ? startDate : rawEndDate);
   let startMin = null;
   let endMin = null;
-  if (!allDay) {
+  if (timeMode === 'point') {
+    startMin = clampInt(raw.startMin, 0, 1439, 540);
+  } else if (timeMode === 'interval') {
     startMin = clampInt(raw.startMin, 0, 1439, 540);
     const minEnd = startDate === endDate ? Math.min(1440, startMin + 1) : 1;
     endMin = clampInt(raw.endMin, minEnd, 1440, Math.min(1440, startMin + 60));
@@ -737,7 +773,7 @@ function sanitizeCalendarEvent(raw, seenIds = null) {
     id,
     title,
     kind: CALENDAR_EVENT_KINDS.includes(raw.kind) ? raw.kind : 'anchor',
-    allDay,
+    timeMode,
     startDate,
     endDate,
     startMin,
@@ -751,16 +787,36 @@ function sanitizeCalendarEvent(raw, seenIds = null) {
   };
 }
 
+function rankCalendarEvent(evt, todayKey = localDateKey()) {
+  const localBoost = evt.source !== 'ics' ? 4 : 0;
+  const activeBoost = (evt.recurrence || evt.endDate >= todayKey) ? 2 : 0;
+  const goalBoost = evt.goalId ? 1 : 0;
+  return localBoost + activeBoost + goalBoost;
+}
+
+function compareCalendarEventPriority(a, b, todayKey = localDateKey()) {
+  return (rankCalendarEvent(b, todayKey) - rankCalendarEvent(a, todayKey))
+    || b.endDate.localeCompare(a.endDate)
+    || (b.updatedAt - a.updatedAt)
+    || a.id.localeCompare(b.id);
+}
+
 function sanitizeCalendar(rawCalendar) {
   const out = {};
   if (!rawCalendar || typeof rawCalendar !== 'object') return out;
   const items = Array.isArray(rawCalendar) ? rawCalendar : Object.values(rawCalendar);
   const seen = new Set();
+  const cleaned = [];
   for (const raw of items) {
-    if (seen.size >= MAX_CALENDAR_EVENTS) break;
     const clean = sanitizeCalendarEvent(raw, seen);
-    if (clean) out[clean.id] = clean;
+    if (clean) cleaned.push(clean);
   }
+  if (cleaned.length > MAX_CALENDAR_EVENTS) {
+    const todayKey = localDateKey();
+    cleaned.sort((a, b) => compareCalendarEventPriority(a, b, todayKey));
+    cleaned.length = MAX_CALENDAR_EVENTS;
+  }
+  for (const evt of cleaned) out[evt.id] = evt;
   return out;
 }
 
@@ -769,27 +825,18 @@ function isValidNoteKey(key) {
   return str === SCRATCH_KEY
     || /^domain:[a-zA-Z0-9_-]{1,48}$/.test(str)
     || /^goal:[a-zA-Z0-9_-]{1,48}$/.test(str)
-    || (/^diary:\d{4}-\d{2}-\d{2}$/.test(str) && Boolean(parseIsoDate(str.slice(6))));
+    || (str.startsWith('diary:') && isValidIsoDate(str.slice(6)));
 }
 
 function sanitizeNote(key, raw) {
   if (!isValidNoteKey(key) || !raw || typeof raw !== 'object') return null;
   const body = typeof raw.body === 'string' ? raw.body.slice(0, NOTE_MAX_CHARS) : '';
-  if (!body) return null;
-  const rec = {
+  if (!body.trim()) return null;
+  return {
     key,
     body,
     updatedAt: clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, Date.now())
   };
-  if (key.startsWith('domain:')) {
-    rec.domainId = key.slice(7);
-    if (typeof raw.goalId === 'string' && raw.goalId) rec.goalId = raw.goalId.slice(0, 48);
-  } else if (key.startsWith('goal:')) {
-    rec.goalId = key.slice(5);
-  } else if (key.startsWith('diary:')) {
-    rec.date = key.slice(6);
-  }
-  return rec;
 }
 
 function sanitizeNotes(rawNotes) {
@@ -798,79 +845,127 @@ function sanitizeNotes(rawNotes) {
   const entries = Array.isArray(rawNotes)
     ? rawNotes.map((r) => [r?.key, r])
     : Object.entries(rawNotes);
-  let count = 0;
+  const deduped = new Map();
   for (const [k, v] of entries) {
-    if (count >= MAX_NOTES) break;
     const clean = sanitizeNote(k, v);
-    if (clean) {
-      if (!out[clean.key]) count += 1;
-      out[clean.key] = clean;
-    }
+    if (clean) deduped.set(clean.key, clean);
   }
+  const kept = Array.from(deduped.values());
+  if (kept.length > MAX_NOTES) {
+    kept.sort((a, b) => (b.updatedAt - a.updatedAt) || a.key.localeCompare(b.key));
+    kept.length = MAX_NOTES;
+  }
+  for (const rec of kept) out[rec.key] = rec;
   return out;
+}
+
+function sanitizeDevicePrefs(raw, fallback = null) {
+  const base = fallback || {
+    theme: initialTheme(),
+    grayscale: initialGrayscale(),
+    textScale: initialTextScale(),
+    chime: true,
+    railState: 'auto',
+    railModules: { posture: true, cues: true, sleep: true },
+    designCraft: { atmosphere: true, veil: true }
+  };
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    theme: src.theme === 'dark' ? 'dark' : (src.theme === 'light' ? 'light' : base.theme),
+    grayscale: typeof src.grayscale === 'boolean' ? src.grayscale : Boolean(base.grayscale),
+    textScale: src.textScale !== undefined ? sanitizeTextScale(src.textScale) : sanitizeTextScale(base.textScale),
+    chime: typeof src.chime === 'boolean' ? src.chime : Boolean(base.chime),
+    railState: src.railState !== undefined ? sanitizeRailState(src.railState) : sanitizeRailState(base.railState),
+    railModules: src.railModules !== undefined ? sanitizeRailModules(src.railModules) : sanitizeRailModules(base.railModules),
+    designCraft: src.designCraft !== undefined ? sanitizeDesignCraft(src.designCraft) : sanitizeDesignCraft(base.designCraft)
+  };
+}
+
+function sanitizeConfigMeta(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const floorUnit = sanitizeFloorUnit(src.floorUnit);
+  const dayCutoffMin = sanitizeDayCutoff(src.dayCutoffMin);
+  return {
+    dayWindow: sanitizeDayWindow(src.dayWindow, dayCutoffMin),
+    dayCutoffMin,
+    focusMin: clampInt(src.focusMin, 1, 180, 25),
+    restMin: clampInt(src.restMin, 1, 60, 5),
+    autoRest: typeof src.autoRest === 'boolean' ? src.autoRest : true,
+    timerEndBehavior: sanitizeTimerEndBehavior(src.timerEndBehavior),
+    floorUnit,
+    defaultRhythm: sanitizeRhythmProfile(src.defaultRhythm, floorUnit, false),
+    seasons: sanitizeRhythmSeasons(src.seasons, floorUnit),
+    restActivities: sanitizeRestActivities(src.restActivities),
+    restRatingPrompt: typeof src.restRatingPrompt === 'boolean' ? src.restRatingPrompt : true,
+    voice: src.voice === 'direct' ? 'direct' : 'calm',
+    frictionRules: sanitizeFrictionRules(src.frictionRules)
+  };
+}
+
+function sanitizeWorkspaceMeta(raw, goals) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const contextGoal = goals.find((g) => g.id === src.activeGoalContextId && g.status === 'active')
+    || goals.find((g) => g.kind === 'goal' && g.status === 'active')
+    || goals.find((g) => g.status === 'active')
+    || goals[0];
+  const activeDomains = contextGoal.domains.filter((d) => !d.archived);
+  const chosenDomain = activeDomains.find((d) => d.id === src.activeDomainId) || activeDomains[0];
+  return {
+    activeGoalContextId: contextGoal.id,
+    activeDomainId: chosenDomain.id
+  };
+}
+
+function sanitizeLocalMeta(raw, restActivities = null, defaultPosture = 'seated') {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const restLen = Array.isArray(restActivities) && restActivities.length > 0 ? restActivities.length : REST_ACTIVITIES.length;
+  const fallbackPosture = defaultPosture === 'standing' ? 'standing' : 'seated';
+  return {
+    lastBackupAt: clampInt(src.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    intentText: typeof src.intentText === 'string' ? src.intentText.slice(0, 100) : '',
+    posture: src.posture === 'standing' ? 'standing' : (src.posture === 'seated' ? 'seated' : fallbackPosture),
+    lastRestIdx: clampInt(src.lastRestIdx, 0, restLen - 1, 0)
+  };
+}
+
+function sanitizeClockMeta(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    version: SCHEMA_VERSION,
+    seq: clampInt(src.seq, 0, Number.MAX_SAFE_INTEGER, 0),
+    updatedAt: clampInt(src.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    notesUpdatedAt: clampInt(src.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0)
+  };
 }
 
 function sanitizeState(raw) {
   const def = createDefaultState();
   if (!raw || typeof raw !== 'object') return def;
 
-  const { goals, primaryGoalId, activeTrackIds, activeGoalContextId } = sanitizeGoals(
-    raw.goals,
-    raw.primaryGoalId,
-    raw.activeTrackIds,
-    raw.activeGoalContextId
-  );
-  const contextGoal = goals.find((g) => g.id === activeGoalContextId) || goals[0];
-  const activeDomains = contextGoal.domains.filter((d) => !d.archived);
-  const chosenDomain = activeDomains.find((d) => d.id === raw.activeDomainId) || activeDomains[0];
-
-  const floorUnit = sanitizeFloorUnit(raw.floorUnit);
-  const defaultRhythm = sanitizeRhythmProfile(raw.defaultRhythm, floorUnit, false);
-  const seasons = sanitizeRhythmSeasons(raw.seasons, floorUnit);
-  const restActivities = sanitizeRestActivities(raw.restActivities);
-  const restLen = restActivities ? restActivities.length : REST_ACTIVITIES.length;
+  const rawWs = (raw.workspace && typeof raw.workspace === 'object') ? raw.workspace : {};
+  const { goals, activeGoalContextId } = sanitizeGoals(raw.goals, rawWs.activeGoalContextId);
+  const clock = sanitizeClockMeta(raw.clock);
+  const config = sanitizeConfigMeta(raw.config);
+  const workspace = sanitizeWorkspaceMeta({ ...rawWs, activeGoalContextId }, goals);
+  const ctxGoal = goals.find((g) => g.id === workspace.activeGoalContextId) || goals[0];
+  const ctxDom = ctxGoal.domains.find((d) => d.id === workspace.activeDomainId) || ctxGoal.domains[0];
+  const local = sanitizeLocalMeta(raw.local, config.restActivities, ctxDom?.defaultPosture || 'seated');
+  const device = sanitizeDevicePrefs(raw.device, def.device);
   const days = {};
   if (raw.days && typeof raw.days === 'object') {
     for (const [k, v] of Object.entries(raw.days)) {
-      if (parseIsoDate(k)) days[k] = sanitizeDay(v);
+      if (isValidIsoDate(k)) days[k] = sanitizeDay(v);
     }
   }
 
   return {
-    version: SCHEMA_VERSION,
-    seq: clampInt(raw.seq, 0, Number.MAX_SAFE_INTEGER, 0),
-    updatedAt: clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
-    primaryGoalId,
-    activeTrackIds,
-    activeGoalContextId,
-    activeDomainId: chosenDomain.id,
-    dayWindow: sanitizeDayWindow(raw.dayWindow, raw.dayCutoffMin),
-    dayCutoffMin: sanitizeDayCutoff(raw.dayCutoffMin),
+    clock,
+    config,
+    workspace,
+    local,
+    device,
     goals,
-    focusMin: clampInt(raw.focusMin, 1, 180, def.focusMin),
-    restMin: clampInt(raw.restMin, 1, 60, def.restMin),
-    autoRest: typeof raw.autoRest === 'boolean' ? raw.autoRest : def.autoRest,
-    timerEndBehavior: sanitizeTimerEndBehavior(raw.timerEndBehavior),
-    floorUnit,
-    defaultRhythm,
-    seasons,
-    posture: raw.posture === 'standing' ? 'standing' : (raw.posture === 'seated' ? 'seated' : chosenDomain.defaultPosture),
-    intentText: typeof raw.intentText === 'string' ? raw.intentText.slice(0, 100) : '',
-    theme: raw.theme === 'dark' ? 'dark' : (raw.theme === 'light' ? 'light' : def.theme),
-    grayscale: Boolean(raw.grayscale),
-    textScale: sanitizeTextScale(raw.textScale),
-    chime: typeof raw.chime === 'boolean' ? raw.chime : def.chime,
-    lastRestIdx: clampInt(raw.lastRestIdx, 0, restLen - 1, 0),
-    restActivities,
-    restRatingPrompt: typeof raw.restRatingPrompt === 'boolean' ? raw.restRatingPrompt : def.restRatingPrompt,
-    voice: raw.voice === 'direct' ? 'direct' : 'calm',
-    frictionRules: sanitizeFrictionRules(raw.frictionRules),
-    lastBackupAt: clampInt(raw.lastBackupAt, 0, Number.MAX_SAFE_INTEGER, 0),
-    railState: sanitizeRailState(raw.railState),
-    railModules: sanitizeRailModules(raw.railModules),
-    designCraft: sanitizeDesignCraft(raw.designCraft),
     days,
-    calendar: sanitizeCalendar(raw.calendar),
-    notes: sanitizeNotes(raw.notes)
+    calendar: sanitizeCalendar(raw.calendar)
   };
 }
