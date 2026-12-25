@@ -2,8 +2,8 @@
  * Ekagra Patta — Behavioral Suite: Schema v5, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
-  test("1. Version lock: APP_VERSION='a110', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a110');
+  test("1. Version lock: APP_VERSION='a111', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a111');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 5);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -965,6 +965,33 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       } finally {
         EP.noteRepo.setCommitListener(null);
       }
+
+      // Pre-index MAX_NOTES enforcement reserves slots for edits to existing disk keys and drops brand-new over-cap drafts
+      idbStores.notes.clear();
+      idbStores.notes.set('scratch', { key: 'scratch', body: 'Existing scratch on disk', updatedAt: now });
+      for (let i = 1; i < EP.MAX_NOTES; i += 1) {
+        const dk = `domain:cap_d_${i}`;
+        idbStores.notes.set(dk, { key: dk, body: `Body ${i}`, updatedAt: now - i });
+      }
+      await EP.storage.hydrate();
+      assert.equal(EP.noteRepo.isIndexHydrated(), false);
+      const droppedNotes = [];
+      EP.noteRepo.setCommitListener((keys, ok) => { if (!ok) droppedNotes.push(...keys); });
+      try {
+        EP.noteRepo.save('scratch', 'Updated pre-index scratch', false);
+        EP.noteRepo.save('diary:2026-12-29', 'Over-cap brand new note', false);
+        await EP.noteRepo.ensureIndex();
+        assert.equal(idbStores.notes.get('scratch')?.body, 'Updated pre-index scratch');
+        assert.equal(idbStores.notes.has('diary:2026-12-29'), false);
+        assert.equal(droppedNotes.includes('diary:2026-12-29'), true);
+        assert.equal(EP.noteRepo.listKeys().length, EP.MAX_NOTES);
+      } finally {
+        EP.noteRepo.setCommitListener(null);
+      }
+      idbStores.notes.clear();
+      idbStores.notes.set('scratch', { key: 'scratch', body: 'Preserved IDB note', updatedAt: now });
+      await EP.storage.hydrate();
+      await EP.noteRepo.ensureIndex();
 
       flags.failNextNoteTx = true;
       EP.noteRepo.save('scratch', 'Retry me cleanly', false);

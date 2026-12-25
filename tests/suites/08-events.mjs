@@ -1888,6 +1888,175 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.closeModal('recovery-modal');
     });
 
+    // Rapid applyThemeSurface() cancels prior theme-switching rAF and cleans up cleanly
+    const origRaf24 = ctx.requestAnimationFrame;
+    const origCancelRaf24 = ctx.cancelAnimationFrame;
+    const themeRafs24 = [];
+    const cancelledRafs24 = [];
+    let rafSeq24 = 700;
+    ctx.requestAnimationFrame = (fn) => { const id = ++rafSeq24; themeRafs24.push({ id, fn }); return id; };
+    ctx.cancelAnimationFrame = (id) => { cancelledRafs24.push(id); };
+    try {
+      EP.applyThemeSurface('dark', false, 100);
+      assert.equal(ctx.document.documentElement.classList.contains('theme-switching'), true);
+      EP.applyThemeSurface('dark', true, 100);
+      assert.equal(cancelledRafs24.includes(themeRafs24[0].id), true);
+      themeRafs24[themeRafs24.length - 1].fn();
+      assert.equal(ctx.document.documentElement.classList.contains('theme-switching'), false);
+    } finally {
+      ctx.requestAnimationFrame = origRaf24;
+      ctx.cancelAnimationFrame = origCancelRaf24;
+      EP.applyThemeSurface('light', false, 100);
+    }
+
+    // 25) va111: Dynamic behavior polish across Plan rollover, focused Diary, Plan editor timer safety, iPadOS wake audio/order, inline-editor remote sync, modal rollover & off-view Focus guards
+    // 25a) openPlanSketchEditor() survives midnight rollover without wiping sketchFormOpen & applies Today's default slot to Today bead edits
+    EP.setWorkspaceView('plan');
+    EP.setPlanMode('month');
+    EP.setActiveDateKey(yestKey);
+    assert.equal(EP.openPlanSketchEditor(), true);
+    assert.equal(EP.planUi.sketchFormOpen, true);
+    assert.equal(EP.planUi.selectedDateKey, todayKey);
+    assert.equal(EP.getActiveDateKey(), todayKey);
+    EP.closePlanSketchEditor();
+
+    const beadDay25 = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
+    beadDay25.blocks.push({
+      id: 'blk_bead_edit_25', kind: 'focus', state: 'bead',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      intent: 'Bead edit slot check', posture: 'seated', bucket: 'evening',
+      plannedStartMin: null, plannedMin: 30,
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
+    });
+    assert.equal(EP.openPlanSketchEditor(null, todayKey, 'blk_bead_edit_25'), true);
+    assert.equal(getMockEl('plan-sk-start-time').value, EP.formatMinAsClock(EP.getDefaultSketchStartMin()));
+    EP.closePlanSketchEditor();
+
+    // 25b) Midnight rollover pins focused Daily Diary textarea to yesterday instead of wiping in-flight typing
+    EP.setWorkspaceView('focus');
+    EP.openNotesDrawer('diary');
+    const noteTa25 = getMockEl('notes-textarea');
+    EP.setActiveDateKey(yestKey);
+    EP.notesUi.diaryDateKey = null;
+    EP.renderNotesDrawer(true);
+    assert.equal(noteTa25.dataset.noteKey, `diary:${yestKey}`);
+    ctx.document.activeElement = noteTa25;
+    noteTa25.value = 'Writing across midnight';
+    assert.equal(EP.checkMidnightRollover(), true);
+    assert.equal(EP.notesUi.diaryDateKey, yestKey);
+    assert.equal(noteTa25.dataset.noteKey, `diary:${yestKey}`);
+    assert.equal(noteTa25.value, 'Writing across midnight');
+    assert.equal(getMockEl('btn-notes-diary-today').hidden, false);
+    ctx.document.activeElement = null;
+    EP.closeModal('notes-drawer');
+    // Unfocused rollover clears diaryDateKey back to null cleanly
+    EP.notesUi.diaryDateKey = yestKey;
+    EP.setActiveDateKey(yestKey);
+    assert.equal(EP.checkMidnightRollover(), true);
+    assert.equal(EP.notesUi.diaryDateKey, null);
+
+    // 25c) Off-view Focus timer START/overtime TICK/PAUSE/RESET preserve open Plan inline editor & lazily mark 'focus' dirty
+    EP.setWorkspaceView('plan');
+    EP.setPlanMode('month');
+    EP.selectPlanDate(todayKey, false);
+    assert.equal(EP.openCalendarEventEditor(null, todayKey), true);
+    assert.equal(EP.planUi.eventFormOpen, true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.planUi.eventFormOpen, true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    // Enter overtime off-view via TICK without mutating hidden Focus DOM synchronously
+    EP.shellUi.dirtyViews.clear();
+    EP.timer.accumulatedMs = EP.timer.targetSec * 1000 + 2000;
+    EP.tickTimer();
+    assert.equal(EP.timer.status, 'overtime');
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.planUi.eventFormOpen, true);
+    EP.pauseTimer();
+    assert.equal(EP.planUi.eventFormOpen, true);
+    EP.resetTimer({ resetPhase: true });
+    EP.closeCalendarEventEditor();
+
+    // 25d) iPadOS wake & synchronous pointerup warm 'interrupted' AudioContext and settle timer before Dayline pulse
+    const origAudioCtx25 = ctx.window.AudioContext;
+    let wakeResume25 = 0;
+    let wakeMockCtx25 = null;
+    ctx.window.AudioContext = function MockWakeAudioCtx() {
+      this.state = 'interrupted';
+      this.currentTime = 0;
+      this.destination = {};
+      this.resume = () => {
+        wakeResume25 += 1;
+        this.state = 'running';
+        return { then: (cb) => { cb(); return { catch: () => {} }; }, catch: () => {} };
+      };
+      this.createOscillator = () => ({ type: '', frequency: { setValueAtTime: () => {} }, connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} });
+      this.createGain = () => ({ gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: () => {}, disconnect: () => {} });
+      wakeMockCtx25 = this;
+    };
+    try {
+      EP.setWorkspaceView('focus');
+      EP.getState().device.chime = true;
+      EP.setTimerEndBehavior('overtime');
+      assert.equal(EP.dispatchTimer('START'), true);
+      if (wakeMockCtx25) wakeMockCtx25.state = 'interrupted';
+      wakeResume25 = 0;
+      EP.stopCalendarGuard();
+      ctx.document.hidden = false;
+      ctx.window.dispatchEvent({ type: 'pageshow' });
+      assert.ok(wakeResume25 >= 1);
+      assert.equal(wakeMockCtx25.state, 'running');
+      // Synchronous pointerup gesture also warms 'interrupted' AudioContext without waiting for setTimeout
+      wakeMockCtx25.state = 'interrupted';
+      wakeResume25 = 0;
+      ctx.document.dispatchEvent({ type: 'pointerup', target: ctx.document.body });
+      assert.equal(wakeResume25, 1);
+      assert.equal(wakeMockCtx25.state, 'running');
+      EP.resetTimer({ resetPhase: true });
+    } finally {
+      if (wakeMockCtx25) wakeMockCtx25.state = 'closed';
+      ctx.window.AudioContext = origAudioCtx25;
+    }
+
+    // 25e) maybeApplyRemoteSync() defers for open inline Focus/Plan editors & flushes on close (explicit + centralized reset)
+    EP.setWorkspaceView('focus');
+    assert.equal(EP.openDaylineComposer(), true);
+    void EP.maybeApplyRemoteSync({ kind: 'state' });
+    assert.equal(EP.hasPendingRemoteSync(), true);
+    EP.closeDaylineComposer();
+    assert.equal(EP.hasPendingRemoteSync(), false);
+
+    EP.setWorkspaceView('plan');
+    assert.equal(EP.openCalendarEventEditor(null, todayKey), true);
+    void EP.maybeApplyRemoteSync({ kind: 'state' });
+    assert.equal(EP.hasPendingRemoteSync(), true);
+    EP.closeCalendarEventEditor();
+    assert.equal(EP.hasPendingRemoteSync(), false);
+
+    // 25f) openModal() & openNotesDrawer() roll over stale activeDateKey before rendering; off-view Focus guards mark 'focus' dirty lazily
+    EP.setActiveDateKey(yestKey);
+    EP.openSettingsModal('prefs');
+    assert.equal(EP.getActiveDateKey(), todayKey);
+    EP.closeModal('settings-modal');
+
+    EP.setActiveDateKey(yestKey);
+    EP.openNotesDrawer('diary');
+    assert.equal(EP.getActiveDateKey(), todayKey);
+    assert.equal(getMockEl('notes-textarea').dataset.noteKey, `diary:${todayKey}`);
+    EP.closeModal('notes-drawer');
+
+    EP.setWorkspaceView('plan');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.adjustFloor(1), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.resetTodayFloorPin(), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.toggleNapFree(), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.toggleNapFree();
+
     EP.setWorkspaceView('focus');
   });
 }

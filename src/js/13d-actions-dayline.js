@@ -5,8 +5,7 @@ function setDaylineMode(nextMode) {
   const clean = nextMode === 'list' ? 'list' : 'stream';
   if (focusUi.daylineMode === clean) return false;
   focusUi.daylineMode = clean;
-  focusUi.daylineComposerOpen = false;
-  focusUi.daylineEditId = null;
+  resetFocusDaylineComposer();
   renderSessionLog();
   return true;
 }
@@ -70,8 +69,10 @@ function openDaylineComposer(startMin = null, editBlockId = null, initialKind = 
 }
 
 function closeDaylineComposer() {
+  const hadComposer = focusUi.daylineComposerOpen;
   resetFocusDaylineComposer();
   renderTodayDayline();
+  if (hadComposer) flushPendingRemoteSync();
 }
 
 function upsertPlannedBlock({ dateKey, kindMode = 'anchored', bucket = 'anytime', startRaw, durRaw, intentRaw, editId = null, startFocusId = null, durFocusId = null }) {
@@ -168,7 +169,7 @@ function deletePlannedBlock(dateKey, blockId) {
     }
   }
   if (focusUi.daylineSelectedId === blockId) focusUi.daylineSelectedId = null;
-  if (focusUi.daylineEditId === blockId) { focusUi.daylineComposerOpen = false; focusUi.daylineEditId = null; }
+  if (focusUi.daylineEditId === blockId) resetFocusDaylineComposer();
   if (planUi.selectedBlockId === blockId) planUi.selectedBlockId = null;
   return true;
 }
@@ -240,13 +241,12 @@ function saveDaylineSketch() {
     durFocusId: 'dl-duration-min'
   });
   if (!res) return false;
-  focusUi.daylineComposerOpen = false;
-  focusUi.daylineEditId = null;
-  focusUi.daylineDraftKind = 'anchored';
+  resetFocusDaylineComposer();
   focusUi.daylineSelectedId = res.savedId;
   renderSessionLog();
   renderFloorAndStats();
   invalidateViews(['plan']);
+  flushPendingRemoteSync();
   showToast(res.isBead
     ? (editId ? `Updated unscheduled item (${getBucketLabel(res.bucket)}).` : `Added ${res.durMin}m unscheduled item (${getBucketLabel(res.bucket)}).`)
     : (editId ? `Updated planned block (${formatPlannedStartLabel(res.snappedStart)}).` : `Planned ${res.durMin}m at ${formatPlannedStartLabel(res.snappedStart)}.`));

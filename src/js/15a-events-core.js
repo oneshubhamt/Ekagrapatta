@@ -333,7 +333,9 @@ function wireGoalManagerEvents() {
 
 function bindDurationInput(id, isFocus) {
   const inp = byId(id);
-  const apply = (val) => isFocus ? setDurations(val, state.config.restMin) : setDurations(state.config.focusMin, val);
+  const apply = (val) => isFocus
+    ? setDurations(val, state.config.restMin)
+    : setDurations(state.config.focusMin, val, { preserveStaged: true });
   inp.addEventListener('change', () => {
     const raw = inp.value.trim();
     apply(raw === '' ? NaN : raw);
@@ -903,6 +905,9 @@ function wireGlobalLifecycleEvents() {
       staleWakeTimerId = null;
     }
   };
+  const warmRunningChimeAudio = () => {
+    if (!document.hidden && isTimerRunning() && state.device.chime) ensureAudioCtx();
+  };
   const handleAppResume = () => {
     if (document.hidden) return;
     const now = Date.now();
@@ -910,9 +915,13 @@ function wireGlobalLifecycleEvents() {
     lastResumeAt = now;
     clearStaleWakeTimer();
     startCalendarGuard(true);
-    runCalendarGuardNow({ isResume: true });
-    if (isTimerRunning()) ensureTimerInterval(true);
+    checkMidnightRollover();
+    if (isTimerRunning()) {
+      warmRunningChimeAudio();
+      ensureTimerInterval(true);
+    }
     tickTimer();
+    runCalendarGuardNow({ isResume: true });
     void storage.flushPending();
     if (isTimerRunning()) void acquireWakeLock(isTimerRunning);
     else flushPendingRemoteSync();
@@ -936,7 +945,9 @@ function wireGlobalLifecycleEvents() {
   document.addEventListener('resume', handleAppResume);
 
   const maybeWakeStaleGuard = () => {
-    if (!document.hidden && !isDaylineDragActive() && isCalendarGuardStale(45000)) handleAppResume();
+    if (document.hidden) return;
+    warmRunningChimeAudio();
+    if (!isDaylineDragActive() && isCalendarGuardStale(45000)) handleAppResume();
   };
   const scheduleStaleGuardWake = () => {
     if (document.hidden || isDaylineDragActive() || !isCalendarGuardStale(45000) || staleWakeTimerId !== null) return;
@@ -945,9 +956,13 @@ function wireGlobalLifecycleEvents() {
       maybeWakeStaleGuard();
     }, 0);
   };
+  const onPointerUpWake = () => {
+    warmRunningChimeAudio();
+    scheduleStaleGuardWake();
+  };
   document.addEventListener('click', maybeWakeStaleGuard, { passive: true });
   document.addEventListener('keydown', maybeWakeStaleGuard, { passive: true });
-  document.addEventListener('pointerup', scheduleStaleGuardWake, { passive: true });
+  document.addEventListener('pointerup', onPointerUpWake, { passive: true });
   document.addEventListener('pointercancel', scheduleStaleGuardWake, { passive: true });
   document.addEventListener('scroll', scheduleStaleGuardWake, { capture: true, passive: true });
 

@@ -472,8 +472,7 @@ function wireDaylineEvents() {
     lastBeadTapAt = now;
     clearSessionDeleteArm();
     focusUi.daylineSelectedId = focusUi.daylineSelectedId === id ? null : id;
-    focusUi.daylineComposerOpen = false;
-    focusUi.daylineEditId = null;
+    resetFocusDaylineComposer();
     renderTodayDayline();
   });
   onClick('btn-dayline-window', () => openSettingsModal('prefs', '#settings-day-start'));
@@ -528,8 +527,7 @@ function wireDaylineEvents() {
       lastRibbonTapAt = isPlannedBlk ? now : 0;
       clearSessionDeleteArm();
       focusUi.daylineSelectedId = focusUi.daylineSelectedId === id ? null : id;
-      focusUi.daylineComposerOpen = false;
-      focusUi.daylineEditId = null;
+      resetFocusDaylineComposer();
       renderTodayDayline();
       return;
     }

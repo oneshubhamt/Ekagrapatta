@@ -1079,6 +1079,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(tzEvt.startDate, EP.localDateKey(utcDt));
     assert.equal(tzEvt.startMin, utcDt.getHours() * 60 + utcDt.getMinutes());
 
+    // Extreme YEARLY COUNT clamps to valid 4-digit ISO year (9999-12-31) instead of dropping until
+    const farYrIcs = EP.parseIcsText([
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:yr9999', 'SUMMARY:Far Horizon',
+      'DTSTART;VALUE=DATE:90000315', 'DTEND;VALUE=DATE:90000316',
+      'RRULE:FREQ=YEARLY;INTERVAL=12;COUNT=500', 'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n'), 'va110.ics');
+    assert.equal(farYrIcs.events[0].recurrence.until, '9999-12-31');
+
     resetPlanToFocus();
   });
 }

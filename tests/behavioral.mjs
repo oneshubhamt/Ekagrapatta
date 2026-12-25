@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va110 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * Ekagra Patta va111 — Zero-Dependency Behavioral Test Harness (Node 18+)
  * -----------------------------------------------------------------------
  * Loads the compiled dist/pwa/index.html app script inside an isolated vm context
  * with a lightweight DOM tree / selector / event-bubbling mock and executes
@@ -103,7 +103,7 @@ const coreCode = appScript.slice(0, bootIdx) + `
     WORKSPACE_VIEWS, invalidateViews, renderVoiceCopy, renderHeaderControls, renderStorageStatus, renderClockTick,
     renderAll,
     // 13a..13d actions
-    ensureWritable, closeModal, openNotesDrawer, setNotesTab, toggleNotesSearch, setDiaryDate, shiftDiaryDate, openDiaryForDate,
+    ensureWritable, hasPendingRemoteSync, maybeApplyRemoteSync, closeModal, openNotesDrawer, setNotesTab, toggleNotesSearch, setDiaryDate, shiftDiaryDate, openDiaryForDate,
     saveActiveNoteDraft, insertScratchStamp, moveScratchToActiveDomain, exportCurrentNoteMd, exportAllNotesMd, buildAllNotesMarkdown, toggleTheme, toggleGrayscale, toggleChime,
     setAutoRest, setIntentText, toggleFrictionRule, toggleNapFree, saveDayHeadlineText,
     setFocusMode, setSessionRating, openManualLogModal, saveManualLog, selectDomain, setPosture,

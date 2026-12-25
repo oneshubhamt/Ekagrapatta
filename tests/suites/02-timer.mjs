@@ -883,6 +883,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.stepRest(1), true);
     assert.equal(EP.timer.activeBlockId, 'blk_keep_on_rest_step');
     assert.equal(EP.timer.overrideFocusMin, 45);
+    // Clamped stepRest at min bound (1) must also preserve staged Focus block
+    EP.setDurations(25, 1, { preserveStaged: true });
+    assert.equal(EP.stepRest(-1), false);
+    assert.equal(EP.timer.activeBlockId, 'blk_keep_on_rest_step');
+    assert.equal(EP.timer.overrideFocusMin, 45);
+    // Explicit Focus+Rest preset (25/5 when config is 25/1) must detach staged Focus block
+    assert.equal(EP.setDurations(25, 5), true);
+    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.timer.overrideFocusMin, null);
     EP.resetTimer({ resetPhase: true });
 
     const cappedRestBlocks = Array.from({ length: EP.MAX_BLOCKS_PER_DAY }, (_, i) => ({

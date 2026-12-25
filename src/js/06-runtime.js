@@ -21,6 +21,7 @@ const runtimeHooks = {
   onMidnightInvalidate: null,
   onCalendarGuardTick: null,
   onResetNotesSearch: null,
+  onInlineEditorClosed: null,
   syncNav: null,
   isNavVtSuppressed: null
 };
@@ -31,6 +32,7 @@ function registerRuntimeHooks(partial) {
   if (typeof partial.onMidnightInvalidate === 'function') runtimeHooks.onMidnightInvalidate = partial.onMidnightInvalidate;
   if (typeof partial.onCalendarGuardTick === 'function') runtimeHooks.onCalendarGuardTick = partial.onCalendarGuardTick;
   if (typeof partial.onResetNotesSearch === 'function') runtimeHooks.onResetNotesSearch = partial.onResetNotesSearch;
+  if (typeof partial.onInlineEditorClosed === 'function') runtimeHooks.onInlineEditorClosed = partial.onInlineEditorClosed;
   if (typeof partial.syncNav === 'function') runtimeHooks.syncNav = partial.syncNav;
   if (typeof partial.isNavVtSuppressed === 'function') runtimeHooks.isNavVtSuppressed = partial.isNavVtSuppressed;
 }
@@ -204,16 +206,29 @@ function resetGmSubpanels() {
   gm.closingCycleId = null;
 }
 
+let inlineEditorFlushQueued = false;
+function scheduleInlineEditorRemoteFlush() {
+  if (inlineEditorFlushQueued || !runtimeHooks.onInlineEditorClosed) return;
+  inlineEditorFlushQueued = true;
+  Promise.resolve().then(() => {
+    inlineEditorFlushQueued = false;
+    if (runtimeHooks.onInlineEditorClosed) runtimeHooks.onInlineEditorClosed();
+  });
+}
+
 function resetPlanEventFormState() {
+  const wasOpen = planUi.eventFormOpen;
   planUi.eventFormOpen = false;
   planUi.evtMoreOpen = false;
   planUi.editingEventId = null;
   planUi.evtDraftGoalId = null;
   planUi.evtDraftTimeMode = 'interval';
   planUi.evtRecWeekdays = [];
+  if (wasOpen) scheduleInlineEditorRemoteFlush();
 }
 
 function resetPlanSketchFormState(resetDraftStyle = false) {
+  const wasOpen = planUi.sketchFormOpen;
   planUi.sketchFormOpen = false;
   planUi.editingBlockId = null;
   planUi.sketchDraftStartMin = null;
@@ -221,6 +236,7 @@ function resetPlanSketchFormState(resetDraftStyle = false) {
     planUi.sketchDraftKind = 'anchored';
     planUi.sketchDraftBucket = 'anytime';
   }
+  if (wasOpen) scheduleInlineEditorRemoteFlush();
 }
 
 function resetPlanTransientUi() {
@@ -233,12 +249,14 @@ function resetPlanTransientUi() {
 }
 
 function resetFocusDaylineComposer() {
+  const wasOpen = focusUi.daylineComposerOpen;
   focusUi.daylineComposerOpen = false;
   focusUi.daylineEditId = null;
   focusUi.daylineDraftStartMin = null;
   focusUi.daylineDraftMin = null;
   focusUi.daylineDraftKind = 'anchored';
   focusUi.daylineDraftBucket = 'anytime';
+  if (wasOpen) scheduleInlineEditorRemoteFlush();
 }
 
 function clearSessionDeleteArm() {
@@ -261,8 +279,16 @@ function armSessionDelete(rowKey, onExpire, delayMs = 4000) {
   }, delayMs);
 }
 
-function resetEphemeralUiForMidnight() {
-  notesUi.diaryDateKey = null;
+function resetEphemeralUiForMidnight(preserveActiveDiary = true) {
+  const drawer = byId('notes-drawer');
+  const noteTa = byId('notes-textarea');
+  const activeDiaryKey = (preserveActiveDiary && drawer && !drawer.hidden && notesUi.tab === 'diary' && document.activeElement === noteTa)
+    ? (noteTa?.dataset?.noteKey || '')
+    : '';
+  const pinnedDiaryDate = activeDiaryKey.startsWith('diary:') ? activeDiaryKey.slice(6) : '';
+  notesUi.diaryDateKey = (pinnedDiaryDate && isValidIsoDate(pinnedDiaryDate) && pinnedDiaryDate !== activeDateKey)
+    ? pinnedDiaryDate
+    : null;
   mlUi.dateKey = null;
   insightsUi.selectedHeatKey = null;
   insightsUi.pinnedBaseKey = null;
@@ -278,7 +304,8 @@ function resetEphemeralUiForMidnight() {
 
 function resetEphemeralUiForBackup() {
   clearPendingMidnightInvalidate();
-  resetEphemeralUiForMidnight();
+  inlineEditorFlushQueued = false;
+  resetEphemeralUiForMidnight(false);
   shellUi.focusMode = false;
   shellUi.dirtyViews.clear();
   notesUi.pinnedDomainId = null;

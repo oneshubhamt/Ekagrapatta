@@ -5,6 +5,7 @@ const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'da
 const getOpenModal = () => MODAL_IDS.map(byId).find((m) => m && !m.hidden) || null;
 
 function openModal(id, focusSelector, onBeforeFocus) {
+  checkMidnightRollover();
   const modal = byId(id);
   const alreadyOpen = !modal.hidden;
   let replacedModal = false;
@@ -78,6 +79,7 @@ function saveActiveNoteDraft(rawBody) {
 }
 
 function openNotesDrawer(tab, dateKey = null, pinnedDomainId = null) {
+  checkMidnightRollover();
   if (tab === 'scratch' || tab === 'domain' || tab === 'diary') notesUi.tab = tab;
   if (isValidIsoDate(dateKey)) notesUi.diaryDateKey = dateKey === activeDateKey ? null : dateKey;
   notesUi.pinnedDomainId = (notesUi.tab === 'domain' && pinnedDomainId) ? pinnedDomainId : null;
@@ -354,7 +356,8 @@ async function maybeApplyRemoteSync(hint = null) {
   const activeEl = document.activeElement;
   const tag = activeEl?.tagName || '';
   const isEditable = activeEl instanceof HTMLElement && activeEl.isContentEditable;
-  if (document.hidden || isTimerRunning() || getOpenModal() || isEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+  const hasInlineEditor = Boolean(focusUi.daylineComposerOpen || planUi.eventFormOpen || planUi.sketchFormOpen);
+  if (document.hidden || isTimerRunning() || getOpenModal() || hasInlineEditor || isEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     remoteSyncPending = true;
     return false;
   }
@@ -433,7 +436,7 @@ function toggleFrictionRule(ruleId, checked) {
     if (next && getFrictionRules(state).every((r) => Boolean(day.friction[r.id]))) focusUi.frictionExpanded = false;
     invalidateViews(['insights']);
   }
-  renderGuardrails();
+  syncFocusIfActive(renderGuardrails);
   return ok;
 }
 
@@ -441,8 +444,7 @@ function toggleNapFree() {
   const key = getActiveDateKey();
   const next = !getDayReadOnly(state, key).napFree;
   if (!storage.mutateDay(key, () => { ensureDay(state, key).napFree = next; }, { immediate: true })) return false;
-  renderGuardrails();
-  renderLedger();
+  syncFocusIfActive(() => { renderGuardrails(); renderLedger(); });
   invalidateViews(['plan', 'insights']);
   return true;
 }
@@ -462,13 +464,9 @@ function saveDayHeadlineText(key, rawVal, immediate = false, skipPlanRender = fa
 }
 
 function openRecoveryModal() {
-  const readOnly = storage.getMode() === 'readonly';
-  document.querySelectorAll('.recovery-check').forEach((cb) => { cb.checked = false; cb.disabled = readOnly; });
-  const intentInp = byId('input-recovery-intent');
-  intentInp.value = '';
-  intentInp.readOnly = readOnly;
-  byId('btn-launch-10m').disabled = readOnly;
-  byId('btn-launch-15m').disabled = readOnly;
+  document.querySelectorAll('.recovery-check').forEach((cb) => { cb.checked = false; });
+  byId('input-recovery-intent').value = '';
+  syncRecoveryModalReadOnly();
   openModal('recovery-modal');
 }
 
@@ -707,8 +705,7 @@ function adjustFloor(delta) {
     day.floorLocked = { value: nextFloor, unit };
     day.floorPinned = true;
   }, { immediate: true })) return false;
-  renderFloorAndStats();
-  renderLedger();
+  syncFocusIfActive(() => { renderFloorAndStats(); renderLedger(); });
   invalidateViews(['plan', 'insights']);
   return true;
 }
@@ -729,13 +726,13 @@ function resetTodayFloorPin() {
     }
   }, { immediate: true });
   if (!ok) return false;
-  renderFloorAndStats();
-  renderLedger();
+  syncFocusIfActive(() => { renderFloorAndStats(); renderLedger(); });
   invalidateViews(['plan', 'insights']);
   showToast("Reset today's floor back to your schedule.");
   return true;
 }
 
+registerRuntimeHooks({ onInlineEditorClosed: flushPendingRemoteSync });
 registerTimerHooks({
   closeModal,
   ensureWritable,

@@ -478,6 +478,7 @@ function setDateDayMode(dateKey, nextMode) {
 
 function openCalendarEventEditor(evtId = null, dateKey = null, opts = {}) {
   if (!ensureWritable()) return false;
+  checkMidnightRollover();
   const selKey = isValidIsoDate(dateKey) ? dateKey : getPlanSelectedKey();
   const existing = evtId ? (state.calendar?.[evtId] || null) : null;
   if (evtId && !existing) return false;
@@ -546,7 +547,10 @@ function closeCalendarEventEditor() {
   const wasOpen = planUi.eventFormOpen;
   resetPlanEventFormState();
   invalidateViews(['plan']);
-  if (wasOpen) syncAppNav('pop-if-match');
+  if (wasOpen) {
+    flushPendingRemoteSync();
+    syncAppNav('pop-if-match');
+  }
 }
 
 function saveCalendarEvent() {
@@ -618,6 +622,7 @@ function saveCalendarEvent() {
     planUi.cursorDateKey = rawStartDate;
   }
   invalidateViews(['plan', 'focus']);
+  flushPendingRemoteSync();
   syncAppNav('pop-if-match');
   showToast(editId ? `Updated "${title}".` : `Added "${title}" to calendar.`);
   return true;
@@ -660,8 +665,13 @@ function deleteCalendarEvent(evtId) {
 
 function openPlanSketchEditor(startMin = null, dateKey = null, editBlockId = null) {
   if (!ensureWritable()) return false;
+  checkMidnightRollover();
+  const todayKey = activeDateKey;
   const hadEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
   const selKey = isValidIsoDate(dateKey) ? dateKey : getPlanSelectedKey();
+  const defaultStart = selKey === todayKey
+    ? getDefaultSketchStartMin()
+    : Math.max(540, sanitizeDayWindow(state.config.dayWindow, state.config.dayCutoffMin).dayStartMin);
   if (editBlockId) {
     if (isBlockLiveActive(editBlockId)) {
       showToast('Finish or reset the active timer before editing this block.');
@@ -675,7 +685,7 @@ function openPlanSketchEditor(startMin = null, dateKey = null, editBlockId = nul
     planUi.editingBlockId = existing.id;
     planUi.sketchDraftKind = existing.state === 'bead' ? 'bead' : 'anchored';
     planUi.sketchDraftBucket = BLOCK_BUCKETS.includes(existing.bucket) ? existing.bucket : 'anytime';
-    planUi.sketchDraftStartMin = Number.isInteger(existing.plannedStartMin) ? existing.plannedStartMin : 540;
+    planUi.sketchDraftStartMin = Number.isInteger(existing.plannedStartMin) ? existing.plannedStartMin : defaultStart;
     byId('plan-sk-duration').value = String(clampInt(existing.plannedMin, 5, 180, 25));
     byId('plan-sk-intent').value = existing.intent || '';
     invalidateViews(['plan']);
@@ -690,10 +700,6 @@ function openPlanSketchEditor(startMin = null, dateKey = null, editBlockId = nul
   planUi.editingBlockId = null;
   planUi.sketchDraftKind = 'anchored';
   planUi.sketchDraftBucket = 'anytime';
-  const todayKey = getActiveDateKey();
-  const defaultStart = selKey === todayKey
-    ? getDefaultSketchStartMin()
-    : Math.max(540, sanitizeDayWindow(state.config.dayWindow, state.config.dayCutoffMin).dayStartMin);
   planUi.sketchDraftStartMin = Number.isInteger(startMin) ? clampInt(startMin, 0, 1435, defaultStart) : defaultStart;
   byId('plan-sk-duration').value = String(clampInt(state.config.focusMin, 5, 180, 25));
   byId('plan-sk-intent').value = '';
@@ -708,7 +714,10 @@ function closePlanSketchEditor() {
   const wasOpen = planUi.sketchFormOpen;
   resetPlanSketchFormState();
   invalidateViews(['plan']);
-  if (wasOpen) syncAppNav('pop-if-match');
+  if (wasOpen) {
+    flushPendingRemoteSync();
+    syncAppNav('pop-if-match');
+  }
 }
 
 function savePlanSketch() {
@@ -732,6 +741,7 @@ function savePlanSketch() {
   resetPlanSketchFormState(true);
   planUi.selectedBlockId = res.savedId;
   invalidateViews(key < activeDateKey ? ['plan', 'focus', 'insights'] : ['plan', 'focus']);
+  flushPendingRemoteSync();
   syncAppNav('pop-if-match');
   showToast(res.isBead
     ? (editId ? `Updated unscheduled item (${getBucketLabel(res.bucket)}).` : `Added ${res.durMin}m unscheduled item on ${formatDateNice(key, false)} (${getBucketLabel(res.bucket)}).`)

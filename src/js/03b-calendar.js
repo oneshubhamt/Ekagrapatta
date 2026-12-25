@@ -318,15 +318,21 @@ function parseIcsProperty(line) {
   return { name, params, value };
 }
 
+const icsTzFmtCache = new Map();
 function convertIcsTzidToLocal(y, mo, d, hh, mm, ss, tzid) {
   const cleanTz = String(tzid || '').replace(/^"|"$/g, '').trim();
   if (!cleanTz) return null;
   try {
-    const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: cleanTz, hour12: false,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit'
-    });
+    let fmt = icsTzFmtCache.get(cleanTz);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: cleanTz, hour12: false,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+      if (icsTzFmtCache.size >= 32) icsTzFmtCache.clear();
+      icsTzFmtCache.set(cleanTz, fmt);
+    }
     const wallUtc = Date.UTC(y, mo - 1, d, hh, mm, ss);
     const offsetAt = (ms) => {
       const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
@@ -383,7 +389,8 @@ function deriveUntilFromCount(startDate, rule, count) {
   const n = clampInt(count, 1, 500, 0);
   if (!n || !parseIsoParts(startDate) || !rule) return '';
   if (rule.freq === 'yearly') {
-    return addCivilMonthsClamped(startDate, (n - 1) * rule.interval * 12);
+    const until = addCivilMonthsClamped(startDate, (n - 1) * rule.interval * 12);
+    return isValidIsoDate(until) ? until : '9999-12-31';
   }
   const probeDays = rule.freq === 'monthly'
     ? n * rule.interval * 32 + 32
