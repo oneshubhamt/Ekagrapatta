@@ -2,6 +2,15 @@
 
 Notable changes to **Ekagra Patta** are recorded here alongside current-state specifications in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_AND_STORAGE.md`](docs/DATA_AND_STORAGE.md).
 
+## va110 (`epva110`, `SCHEMA_VERSION = 5`) — Visual Screenshot Polish & Tear-Free Theme Switching
+
+4 targeted cosmetic fixes caught during real-browser `va109` screenshot inspection (`SCHEMA_VERSION = 5` / `IDB_VERSION = 5` unchanged):
+
+- **Unscheduled bead short labels (`11d-render-plan-sheet.js`):** Replaced `.slice(0, 4)` (`○ Even`) with explicit `{ morning: 'Morn', afternoon: 'Aftn', evening: 'Eve', anytime: 'Any' }` labels.
+- **Passed-row subtitle visibility (`11d-render-plan-sheet.js`):** Promoted `'Earlier'` ahead of goal name (`25m · Earlier · Primary Goal`) so the cue never truncates off on `360px` screens.
+- **Wrapped `.plan-day-meta` spacing (`11d-render-plan-sheet.js`, `07b-temporal.css`):** Grouped actuals (`floor · minutes`) and scheduled counts (`planned · events`) with `gap: 2px 12px` so wrapped lines never start with an orphaned leading `·`.
+- **Tear-free instant theme switching (`02-base.css`, `12-render-shell.js`):** Added single-frame `html.theme-switching` transition suppression inside `applyThemeSurface()` when toggling Day/Night or Grayscale so cards, headers, and text flip atomically without mixed fade lag.
+
 ## va109 (`epva109`, `SCHEMA_VERSION = 5`) — `va54→va108` Regression & Polish Pass
 
 Targeted remediation pass addressing every actionable item from the `va54` → `va81` → `va108` differential regression audit (`SCHEMA_VERSION = 5` / `IDB_VERSION = 5` unchanged):

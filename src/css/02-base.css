@@ -41,6 +41,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; margin: 0; cursor: pointer; flex-shrink: 0; }
 input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
+html.theme-switching, html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }

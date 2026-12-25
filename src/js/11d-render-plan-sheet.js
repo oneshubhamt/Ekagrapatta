@@ -98,13 +98,14 @@ function buildPlanStreamRow(item, dateKey, isToday, readOnly, nowMin = null) {
     const cut = sanitizeDayCutoff(state.config.dayCutoffMin);
     const curMin = Number.isFinite(nowMin) ? nowMin : getNowLocalMin(Date.now(), cut);
     const passed = isToday && !isBead && !live && isPlannedSketchPassed(blk, dateKey, activeDateKey, curMin, cut);
-    const timeLbl = isBead ? `○ ${getBucketLabel(blk.bucket).slice(0, 4)}` : item.timeLbl;
+    const shortBuckets = { morning: 'Morn', afternoon: 'Aftn', evening: 'Eve', anytime: 'Any' };
+    const timeLbl = isBead ? `○ ${shortBuckets[blk.bucket] || 'Any'}` : item.timeLbl;
     return el('div', { className: 'plan-stream-row is-planned' + (isSel ? ' is-selected' : '') + (passed ? ' is-passed' : ''), dataset: { accent: labels.accentToken } },
       el('div', { className: 'plan-stream-main' },
         el('span', { className: 'plan-stream-time mono' }, timeLbl),
         el('div', { className: 'plan-stream-copy' },
           el('div', { className: 'plan-item-title', title: headline }, headline),
-          el('div', { className: 'plan-item-sub mono' }, `${blk.plannedMin}m · ${isBead ? getBucketLabel(blk.bucket) : 'Planned'} · ${labels.goalName}${passed ? ' · earlier' : ''}`)
+          el('div', { className: 'plan-item-sub mono' }, `${blk.plannedMin}m · ${isBead ? getBucketLabel(blk.bucket) : (passed ? 'Earlier' : 'Planned')} · ${labels.goalName}`)
         ),
         live
           ? el('span', { className: 'tag-pill tag-domain' }, 'Active')
@@ -231,12 +232,16 @@ function renderPlanDaySheet(dateKey, mode, opts = {}) {
       : (floor === 0
           ? `${DAY_MODE_META[dayMode]?.label || 'Light'} · 0 floor`
           : `${formatFloorRatio(proj.floorDone, floor, unit)} floor`);
+    const actualText = (unit !== 'minutes' && sum.focusMinutes > 0)
+      ? `${floorText} · ${formatDurationCompact(sum.focusMinutes)}`
+      : floorText;
+    const schedParts = [];
+    if (plannedCount > 0) schedParts.push(`${plannedCount} planned`);
+    if (proj.events.length > 0) schedParts.push(`${proj.events.length} ${proj.events.length === 1 ? 'event' : 'events'}`);
     const metaNodes = [
-      el('span', { className: met ? 'plan-day-meta-met' : '' }, floorText)
+      el('span', { className: met ? 'plan-day-meta-met' : '' }, actualText)
     ];
-    if (unit !== 'minutes' && sum.focusMinutes > 0) metaNodes.push(el('span', null, `· ${formatDurationCompact(sum.focusMinutes)}`));
-    if (plannedCount > 0) metaNodes.push(el('span', null, `· ${plannedCount} planned`));
-    if (proj.events.length > 0) metaNodes.push(el('span', null, `· ${proj.events.length} ${proj.events.length === 1 ? 'event' : 'events'}`));
+    if (schedParts.length > 0) metaNodes.push(el('span', null, schedParts.join(' · ')));
 
     byId('plan-sheet-head').replaceChildren(
       el('div', { className: 'min-w-0 flex-1' },

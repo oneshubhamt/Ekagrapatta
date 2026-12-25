@@ -6,11 +6,21 @@ function applyThemeSurface(theme, grayscale = false, textScale = 100) {
   const gray = Boolean(grayscale);
   const scale = sanitizeTextScale(textScale);
   const rootEl = document.documentElement;
+  const themeChanged = (rootEl.getAttribute('data-theme') === 'dark') !== dark || rootEl.classList.contains('grayscale-mode') !== gray;
+  if (themeChanged) rootEl.classList.add('theme-switching');
   if (dark) rootEl.setAttribute('data-theme', 'dark');
   else rootEl.removeAttribute('data-theme');
   rootEl.classList.toggle('grayscale-mode', gray);
   if (scale !== 100) rootEl.setAttribute('data-text-scale', String(scale));
   else rootEl.removeAttribute('data-text-scale');
+  if (themeChanged) {
+    if (typeof rootEl.offsetHeight === 'number') void rootEl.offsetHeight;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => rootEl.classList.remove('theme-switching'));
+    } else {
+      rootEl.classList.remove('theme-switching');
+    }
+  }
   byId('meta-theme-color')?.setAttribute('content', dark ? '#131514' : '#F6F5F1');
   byId('meta-apple-bar')?.setAttribute('content', dark ? 'black' : 'default');
 }

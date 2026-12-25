@@ -525,7 +525,7 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
   background: var(--sage-soft); border: 1px solid var(--sage-line); color: var(--sage-ink);
 }
 .plan-day-meta {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 2px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px;
   font-size: 0.71875rem; color: var(--muted);
 }
 .plan-day-meta-met { color: var(--sage-ink); font-weight: 600; }

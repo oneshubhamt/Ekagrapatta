@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va109 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Ekagra Patta va110 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -315,9 +315,9 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "computeInsights" not in mjs_text
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
-        or "va109" not in mjs_text
+        or "va110" not in mjs_text
     ):
-        errors.append("tests/behavioral.mjs missing expected assertions or dist/pwa/index.html (va109) target")
+        errors.append("tests/behavioral.mjs missing expected assertions or dist/pwa/index.html (va110) target")
 
     if shutil.which("node"):
         r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
@@ -792,7 +792,7 @@ def check_domain_invariants(
             [
                 ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v5.device" in head_html and "data-text-scale" in head_html),
                 ("text scale bounds CSS", 'html[data-text-scale="90"]' in html_text and 'html[data-text-scale="120"]' in html_text),
-                ("no legacy footer/offline version badge", "Ekagra Patta va109 · Offline" not in html_text),
+                ("no legacy footer/offline version badge", "Ekagra Patta va110 · Offline" not in html_text),
                 ("zero retired floor v1/v2 identifiers", all(d not in app_js for d in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))),
                 (
                     "key rhythm & dayline settings DOM IDs",
