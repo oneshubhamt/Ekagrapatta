@@ -4,14 +4,14 @@
 function renderRecentReflections() {
   const body = byId('ins-reflections-body');
   const titleEl = byId('ins-reflections-title');
-  titleEl.textContent = `Recent Reflections (${lastRecentHeadlines.length})`;
-  if (lastRecentHeadlines.length === 0) {
+  titleEl.textContent = `Recent Reflections (${insightsChartCache.recentHeadlines.length})`;
+  if (insightsChartCache.recentHeadlines.length === 0) {
     body.replaceChildren(
       el('div', { className: 'ins-empty' }, 'No 1-line Day Headlines written yet. Add one at the bottom of Today\'s Dayline in Focus or on any day in Plan.')
     );
     return;
   }
-  body.replaceChildren(...lastRecentHeadlines.map((r) =>
+  body.replaceChildren(...insightsChartCache.recentHeadlines.map((r) =>
     el('button', {
       type: 'button',
       className: 'ref-row col',
@@ -29,7 +29,7 @@ function renderRecentReflections() {
 }
 
 function updateHeatmapSelection(key) {
-  const d = lastHeatmapMap.get(key);
+  const d = insightsChartCache.heatmapMap.get(key);
   if (!d) return;
   byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
   byId('btn-ins-open-plan').dataset.openPlanDate = key;
@@ -123,6 +123,7 @@ function renderHeatmapCard(data) {
   setActiveTab('ins-heat-90', data.heatSpan === 90, 'aria-pressed');
   byId('ins-heat-summary').textContent = `${data.heatFloorsMet}/${data.heatSpan} floors`;
   renderHeatmapSvg(data);
+  renderRecentReflections();
 }
 
 function renderRhythmCard(data) {
@@ -247,6 +248,8 @@ function renderInsightsView() {
     stalePill.className = 'count-pill count-pill-sage';
   }
 
+  const readOnly = storage.getMode() === 'readonly';
+  const activeDomId = state.workspace.activeDomainId;
   byId('ins-stale-list').replaceChildren(...data.staleness.map((d) => {
     const recency = d.isUnstarted
       ? 'Not started yet'
@@ -262,6 +265,7 @@ function renderInsightsView() {
       el('button', {
         type: 'button',
         className: d.isStale ? 'btn-terra-soft btn-xs' : 'btn-xs',
+        disabled: readOnly && d.id !== activeDomId,
         dataset: { insFocusDomain: d.id }
       }, 'Focus')
     );

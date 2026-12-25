@@ -14,7 +14,9 @@ function createNoteRepo(ctx) {
     emitNotice,
     hasUncommittedCore,
     getLastBroadcastSeq,
-    broadcastCommit
+    broadcastCommit,
+    getNotesUpdatedAt,
+    setNotesUpdatedAt
   } = ctx;
 
   let noteIndexHydrated = false;
@@ -106,8 +108,20 @@ function createNoteRepo(ctx) {
     if (notePending.size === 0) return true;
     if (noteInFlightBusy) return false;
 
-    noteInFlightBusy = true;
     const startEpoch = noteEpoch;
+    if (pendingReplaceNotes !== null) {
+      const coreOk = await flushCorePendingUnlocked();
+      if (startEpoch !== noteEpoch) return false;
+      if (!coreOk || pendingReplaceNotes !== null) {
+        noteWriteFailed = true;
+        setStatus('Storage: IndexedDB Note Save Retry Queued', true);
+        if (onNoteCommitted) onNoteCommitted(Array.from(notePending), false);
+        return false;
+      }
+      if (!isHydrated() || getMode() !== 'idb' || !noteIndexHydrated || notePending.size === 0) return true;
+    }
+
+    noteInFlightBusy = true;
     let activeDb = null;
     try {
       activeDb = await transport.ensureDb();
@@ -134,9 +148,12 @@ function createNoteRepo(ctx) {
     });
 
     const maxOpTs = ops.reduce((m, op) => Math.max(m, Number(op.rec?.updatedAt) || 0), 0);
-    const minNotesUpdatedAt = Math.max(Date.now(), maxOpTs, (Number(state.clock.notesUpdatedAt) || 0) + 1);
+    const minNotesUpdatedAt = Math.max(Date.now(), maxOpTs, (Number(getNotesUpdatedAt()) || 0) + 1);
     try {
-      const committedNotesTs = await transport.commitNotesIdb(activeDb, ops, minNotesUpdatedAt, getLastBroadcastSeq());
+      const committedNotesTs = await transport.runWithDbRetry(
+        (conn) => transport.commitNotesIdb(conn, ops, minNotesUpdatedAt, getLastBroadcastSeq()),
+        activeDb
+      );
       noteInFlight.clear();
       noteInFlightBusy = false;
 
@@ -145,7 +162,7 @@ function createNoteRepo(ctx) {
         return false;
       }
 
-      state.clock.notesUpdatedAt = Math.max(Number(state.clock.notesUpdatedAt) || 0, committedNotesTs);
+      setNotesUpdatedAt(Math.max(Number(getNotesUpdatedAt()) || 0, committedNotesTs));
       noteWriteFailed = false;
       for (const k of keys) {
         if (!noteCache.has(k) && !notePending.has(k) && noteIndexHydrated) loadedNoteKeys.delete(k);
@@ -178,8 +195,7 @@ function createNoteRepo(ctx) {
     }
     const startEpoch = noteEpoch;
     try {
-      const opened = await transport.ensureDb();
-      const keys = await transport.readNoteKeysIdb(opened);
+      const keys = await transport.runWithDbRetry((conn) => transport.readNoteKeysIdb(conn));
       if (startEpoch !== noteEpoch || noteIndexHydrated) return true;
 
       const diskKeySet = new Set(keys);
@@ -187,6 +203,7 @@ function createNoteRepo(ctx) {
       for (const k of keys) {
         if (!notePending.has(k) && !noteInFlight.has(k)) noteKeysIndex.add(k);
       }
+      const absentPreIndexDeletes = [];
       if (pendingPreIndexDeletes.size > 0) {
         for (const k of pendingPreIndexDeletes) {
           if (diskKeySet.has(k)) {
@@ -194,6 +211,8 @@ function createNoteRepo(ctx) {
             noteCache.delete(k);
             loadedNoteKeys.add(k);
             notePending.add(k);
+          } else {
+            absentPreIndexDeletes.push(k);
           }
         }
         pendingPreIndexDeletes.clear();
@@ -203,6 +222,9 @@ function createNoteRepo(ctx) {
         else noteKeysIndex.delete(k);
       }
       noteIndexHydrated = true;
+      if (absentPreIndexDeletes.length > 0 && onNoteCommitted) {
+        onNoteCommitted(absentPreIndexDeletes, true);
+      }
 
       if (notePending.size > 0) await flushNotesNowUnlocked();
       if (onNoteIndexChange) onNoteIndexChange();
@@ -256,7 +278,7 @@ function createNoteRepo(ctx) {
     setCachedNote(key, hasContent ? { key, body: cleanBody, updatedAt: now } : null);
 
     if (curMode !== 'idb') {
-      state.clock.notesUpdatedAt = Math.max(now, (Number(state.clock.notesUpdatedAt) || 0) + 1);
+      setNotesUpdatedAt(Math.max(now, (Number(getNotesUpdatedAt()) || 0) + 1));
       if (onNoteCommitted) onNoteCommitted([key], true);
       return true;
     }
@@ -345,8 +367,7 @@ function createNoteRepo(ctx) {
     }
     const startEpoch = noteEpoch;
     try {
-      const opened = await transport.ensureDb();
-      const raw = await transport.readNoteIdb(opened, key);
+      const raw = await transport.runWithDbRetry((conn) => transport.readNoteIdb(conn, key));
       if (startEpoch !== noteEpoch || isNoteLoaded(key)) return getCachedNote(key);
       const clean = raw ? sanitizeNote(key, raw) : null;
       setCachedNote(key, clean);
@@ -403,15 +424,18 @@ function createNoteRepo(ctx) {
       if (pendingReplaceNotes !== null) {
         for (const row of pendingReplaceNotes) {
           if (shouldContinue && !shouldContinue()) return [];
-          if (!dirtyKeys.has(row.key)) pushIfMatch(row.key, row);
+          if (!dirtyKeys.has(row.key) && !pendingPreIndexDeletes.has(row.key)) pushIfMatch(row.key, row);
         }
       } else {
-        const opened = await transport.ensureDb();
-        if (shouldContinue && !shouldContinue()) return [];
-        await transport.iterateNotesIdb(opened, (row) => {
-          if (dirtyKeys.has(row.key)) return;
-          pushIfMatch(row.key, row);
-        }, shouldContinue);
+        const baseHitsLen = hits.length;
+        await transport.runWithDbRetry(async (conn) => {
+          hits.length = baseHitsLen;
+          if (shouldContinue && !shouldContinue()) return;
+          await transport.iterateNotesIdb(conn, (row) => {
+            if (dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) return;
+            pushIfMatch(row.key, row);
+          }, shouldContinue);
+        });
       }
     }
     if (shouldContinue && !shouldContinue()) return [];
@@ -437,16 +461,18 @@ function createNoteRepo(ctx) {
     const dirtyKeys = new Set([...notePending, ...noteInFlight]);
     if (pendingReplaceNotes !== null) {
       for (const row of pendingReplaceNotes) {
-        if (dirtyKeys.has(row.key)) continue;
+        if (dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) continue;
         const clean = sanitizeNote(row.key, row);
         if (clean) out[clean.key] = clean;
       }
     } else {
-      const opened = await transport.ensureDb();
-      await transport.iterateNotesIdb(opened, (row) => {
-        if (dirtyKeys.has(row.key)) return;
-        const clean = sanitizeNote(row.key, row);
-        if (clean) out[clean.key] = clean;
+      await transport.runWithDbRetry(async (conn) => {
+        for (const k of Object.keys(out)) delete out[k];
+        await transport.iterateNotesIdb(conn, (row) => {
+          if (dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) return;
+          const clean = sanitizeNote(row.key, row);
+          if (clean) out[clean.key] = clean;
+        });
       });
     }
     for (const k of dirtyKeys) {
@@ -455,23 +481,38 @@ function createNoteRepo(ctx) {
       if (clean) out[clean.key] = clean;
       else delete out[k];
     }
+    for (const k of pendingPreIndexDeletes) delete out[k];
     return out;
   }
   const exportAllNotes = () => transport.withStorageLock(() => exportAllNotesUnlocked());
 
   async function reconcileRemoteFullNotes(opened) {
     let notesChanged = false;
+    let activeDb = opened || null;
     if (noteIndexHydrated) {
-      const freshKeys = await transport.readNoteKeysIdb(opened).catch(() => null);
-      if (freshKeys) {
-        if (freshKeys.length !== noteKeysIndex.size || freshKeys.some((k) => !noteKeysIndex.has(k))) notesChanged = true;
-        noteKeysIndex.clear();
-        for (const k of freshKeys) noteKeysIndex.add(k);
-      }
+      try {
+        const freshKeys = await transport.runWithDbRetry((conn) => {
+          activeDb = conn;
+          return transport.readNoteKeysIdb(conn);
+        }, activeDb);
+        if (freshKeys) {
+          if (freshKeys.length !== noteKeysIndex.size || freshKeys.some((k) => !noteKeysIndex.has(k))) notesChanged = true;
+          noteKeysIndex.clear();
+          for (const k of freshKeys) noteKeysIndex.add(k);
+        }
+      } catch (_err) { /* keep existing note index on transient read failure */ }
     }
     for (const k of Array.from(noteCache.keys())) {
       const prev = noteCache.get(k);
-      const raw = await transport.readNoteIdb(opened, k).catch(() => null);
+      let raw;
+      try {
+        raw = await transport.runWithDbRetry((conn) => {
+          activeDb = conn;
+          return transport.readNoteIdb(conn, k);
+        }, activeDb);
+      } catch (_err) {
+        continue;
+      }
       const clean = raw ? sanitizeNote(k, raw) : null;
       if (clean) {
         if (!prev || prev.updatedAt !== clean.updatedAt || prev.body !== clean.body) {
@@ -504,7 +545,7 @@ function createNoteRepo(ctx) {
     search: searchNotes,
     exportAll: exportAllNotes,
     reset: resetNotesStore,
-    isPending: (k) => notePending.has(k) || noteInFlight.has(k),
+    isPending: (k) => notePending.has(k) || noteInFlight.has(k) || pendingPreIndexDeletes.has(k),
     isWriteFailed: () => noteWriteFailed,
     setCommitListener: (fn) => { onNoteCommitted = fn; },
     setChangeListener: (fn) => { onNoteIndexChange = fn; }

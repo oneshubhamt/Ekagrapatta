@@ -243,19 +243,27 @@ function renderNotesDrawer(syncTextarea = true) {
   if (isDomain) {
     const sel = byId('notes-domain-select');
     const orderedGoals = orderedGoalsList();
-    const groups = [];
+    const groupSpecs = [];
+    const sigParts = [];
     for (const g of orderedGoals) {
-      const domOpts = g.domains.filter((d) => !d.archived || d.id === target.domain.id || noteRepo.hasKey(domainNoteKey(d.id))).map((d) => {
+      const domItems = g.domains.filter((d) => !d.archived || d.id === target.domain.id || noteRepo.hasKey(domainNoteKey(d.id))).map((d) => {
         const hasNote = noteRepo.hasKey(domainNoteKey(d.id));
         const label = `${d.name}${d.archived ? ' [Archived]' : ''}${hasNote ? ' •' : ''}`;
-        return el('option', { value: d.id }, label);
+        return { id: d.id, label };
       });
-      if (domOpts.length === 0) continue;
+      if (domItems.length === 0) continue;
       const grpLabel = `${g.name}${g.status === 'active' ? ' (Active)' : (g.status === 'completed' ? ' (Completed)' : (g.status === 'retired' ? ' (Retired)' : ''))}`;
-      groups.push(el('optgroup', { label: grpLabel }, ...domOpts));
+      groupSpecs.push({ grpLabel, domItems });
+      sigParts.push(`${grpLabel}=[${domItems.map((d) => `${d.id}:${d.label}`).join(',')}]`);
     }
-    sel.replaceChildren(...groups);
-    sel.value = target.domain.id;
+    const domSig = sigParts.join('|');
+    if (sel.childElementCount === 0 || (document.activeElement !== sel && sel.dataset.domSig !== domSig)) {
+      sel.replaceChildren(...groupSpecs.map(({ grpLabel, domItems }) =>
+        el('optgroup', { label: grpLabel }, ...domItems.map((d) => el('option', { value: d.id }, d.label)))
+      ));
+      sel.dataset.domSig = domSig;
+    }
+    if (sel.value !== target.domain.id) sel.value = target.domain.id;
   }
 
   const ta = byId('notes-textarea');
@@ -271,7 +279,9 @@ function renderNotesDrawer(syncTextarea = true) {
             : getVoiceCopy(state.config.voice).domainNotePlaceholder(target.domain.name)));
   if (syncTextarea) {
     const nextBody = noteLoading ? '' : (noteRepo.getCached(target.key)?.body || '');
-    if (ta.value !== nextBody) ta.value = nextBody;
+    const sameFocusedKey = document.activeElement === ta && ta.dataset.noteKey === target.key && !noteLoading;
+    if (!sameFocusedKey && ta.value !== nextBody) ta.value = nextBody;
+    ta.dataset.noteKey = noteLoading ? '' : target.key;
   }
   if (noteLoading) {
     void noteRepo.load(target.key);
@@ -285,3 +295,5 @@ function renderNotesDrawer(syncTextarea = true) {
   renderNotesStatus();
   renderClockTick();
 }
+
+registerRuntimeHooks({ onResetNotesSearch: resetNotesSearch });

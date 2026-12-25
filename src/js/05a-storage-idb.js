@@ -92,7 +92,7 @@ function readDevicePrefs() {
   }
 }
 
-function writeDevicePrefs(prefs = extractDevicePrefs(state)) {
+function writeDevicePrefs(prefs) {
   const payload = JSON.stringify(sanitizeDevicePrefs(prefs));
   if (lsGet(storageScope.devicePrefsKey) === payload) return true;
   return lsSet(storageScope.devicePrefsKey, payload);
@@ -269,14 +269,35 @@ function createIdbTransport(scope = storageScope) {
     const name = err?.name;
     if (name === 'InvalidStateError' || name === 'TransactionInactiveError') {
       closeDbSafe(conn);
+      return true;
+    }
+    return false;
+  }
+
+  async function runWithDbRetry(fn, initialDb = null) {
+    const conn = initialDb || await ensureDb();
+    try {
+      return await fn(conn);
+    } catch (err) {
+      if (!resetDbIfClosed(conn, err)) throw err;
+      const fresh = await ensureDb();
+      try {
+        return await fn(fresh);
+      } catch (retryErr) {
+        resetDbIfClosed(fresh, retryErr);
+        throw retryErr;
+      }
     }
   }
 
   function openDb() {
     return new Promise((resolve, reject) => {
-      if (typeof window.indexedDB === 'undefined') return reject(new Error('No IndexedDB'));
+      const idb = typeof globalThis !== 'undefined'
+        ? globalThis.indexedDB
+        : (typeof window !== 'undefined' ? window.indexedDB : null);
+      if (!idb) return reject(new Error('No IndexedDB'));
       let req;
-      try { req = window.indexedDB.open(scope.dbName, scope.dbVersion); } catch (e) { return reject(e); }
+      try { req = idb.open(scope.dbName, scope.dbVersion); } catch (e) { return reject(e); }
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains(STORE_META)) d.createObjectStore(STORE_META, { keyPath: 'key' });
@@ -382,8 +403,8 @@ function createIdbTransport(scope = storageScope) {
       let fallbackReq = null;
       if (typeof store.openCursor === 'function') {
         const req = store.openCursor();
-        req.onsuccess = (ev) => {
-          const cursor = ev?.target?.result || req.result;
+        req.onsuccess = () => {
+          const cursor = req.result;
           if (!cursor || (shouldContinue && !shouldContinue())) return;
           const row = cursor.value;
           if (row && typeof row.key === 'string') onRecord(row);
@@ -597,6 +618,7 @@ function createIdbTransport(scope = storageScope) {
     withStorageLock,
     closeDbSafe,
     resetDbIfClosed,
+    runWithDbRetry,
     ensureDb,
     readIdbCore,
     readOlderDaysIdb,

@@ -88,11 +88,16 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(g2.status, 'planned');
       assert.equal(g2.pauseState, null);
 
-      // Pause active goal g0 switches active context safely to another open goal/track
+      // Pause active goal g0 switches active context safely to another open goal/track and refreshes an open Dayline composer
+      assert.equal(EP.openDaylineComposer(600), true);
+      assert.ok(getMockEl('dl-composer-context').textContent.includes(g0.name));
       EP.gm.selectedGoalId = g0.id;
       assert.equal(EP.pauseSelectedGoal(resumeIso, 'Short breather'), true);
       assert.equal(g0.status, 'paused');
       assert.notEqual(EP.getState().workspace.activeGoalContextId, g0.id);
+      const nextCtxGoal = EP.getState().goals.find((item) => item.id === EP.getState().workspace.activeGoalContextId);
+      assert.ok(getMockEl('dl-composer-context').textContent.includes(nextCtxGoal.name));
+      EP.closeDaylineComposer();
 
       // Complete g0 freezes pattaSnapshot computed directly from days (45+10=55m, 1 full block, 1 active day)
       assert.equal(EP.completeSelectedGoal('Solid cycle complete.'), true);

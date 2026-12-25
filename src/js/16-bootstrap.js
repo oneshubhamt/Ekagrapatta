@@ -12,9 +12,19 @@ storage.hydrate().then(async () => {
   checkMidnightRollover();
   if (!isTimerRunning() && isTimerIdle() && !isRecoveryMode()) {
     syncIdleTimerFromState(false);
-    if (!(await restoreLiveTimerIfUnowned())) syncTimerClock();
+    try {
+      if (!(await restoreLiveTimerIfUnowned())) syncTimerClock();
+    } catch (_err) {
+      syncTimerClock();
+    }
   }
   renderAll();
-  if (pendingLaunch) applyLaunchParams(pendingLaunch);
-  initAppNavigation();
+  try {
+    if (pendingLaunch) applyLaunchParams(pendingLaunch);
+  } catch (_err) { /* ignore malformed launch params */ }
+  try {
+    initAppNavigation();
+  } catch (_err) { /* keep app interactive if browser history API rejects */ }
+}).catch((_err) => {
+  try { renderAll(); } catch (_renderErr) { /* best-effort recovery */ }
 });

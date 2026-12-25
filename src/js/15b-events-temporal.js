@@ -10,7 +10,7 @@ function wireInsightsEvents() {
   onClick('plan-live-pill', () => setWorkspaceView('focus'));
 
   onClick('ins-range-tabs', (ev) => {
-    const btn = ev.target.closest('[data-ins-range]');
+    const btn = closestFromEvent(ev, '[data-ins-range]');
     if (!btn || btn.dataset.insRange === insightsUi.range) return;
     insightsUi.range = btn.dataset.insRange;
     insightsUi.pinnedRhythmKey = null;
@@ -31,7 +31,7 @@ function wireInsightsEvents() {
     refreshInsightsCard(renderDomainAllocCard);
   });
   onClick('ins-domain-bars', (ev) => {
-    if (ev.target.closest('[data-ins-switch-all]')) {
+    if (closestFromEvent(ev, '[data-ins-switch-all]')) {
       insightsUi.domainScope = 'all';
       refreshInsightsCard(renderDomainAllocCard);
     }
@@ -41,7 +41,7 @@ function wireInsightsEvents() {
     openPlanForDate(key, 'day');
   });
   onClick('ins-reflections-body', (ev) => {
-    const jump = ev.target.closest('[data-open-plan-date]');
+    const jump = closestFromEvent(ev, '[data-open-plan-date]');
     if (jump) openPlanForDate(jump.dataset.openPlanDate, 'day');
   });
   onClick('ins-rhy-hour', () => {
@@ -59,7 +59,8 @@ function wireInsightsEvents() {
   const wireLinearChart = ({ wrapId, readoutId, selector, resolveHit, resolveDefault, onPin }) => {
     const wrap = byId(wrapId);
     const syncBar = (ev, pin = false) => {
-      const res = resolveHit(ev.target);
+      const target = eventEl(ev);
+      const res = target ? resolveHit(target) : null;
       if (!res) return;
       if (pin) onPin(res.key);
       byId(readoutId).textContent = res.text;
@@ -70,7 +71,7 @@ function wireInsightsEvents() {
       if (txt) byId(readoutId).textContent = txt;
     };
     wrap.addEventListener('click', (ev) => {
-      const bar = ev.target.closest(selector);
+      const bar = closestFromEvent(ev, selector);
       if (!bar) return;
       const bars = Array.from(wrap.querySelectorAll(selector));
       setRovingFocus(bars, bars.indexOf(bar), false);
@@ -81,7 +82,7 @@ function wireInsightsEvents() {
     wrap.addEventListener('mouseleave', restoreReadout);
     wrap.addEventListener('focusout', restoreReadout);
     wrap.addEventListener('keydown', (ev) => {
-      const item = ev.target.closest(selector);
+      const item = closestFromEvent(ev, selector);
       if (!item) return;
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
@@ -104,8 +105,8 @@ function wireInsightsEvents() {
   };
 
   const formatBaseReadout = (key) => {
-    const d = lastBaselineMap.get(key);
-    return d ? formatBaselineDaySummary(d) : null;
+    const d = insightsChartCache.baselineMap.get(key);
+    return (d && d.minutes > 0) ? formatBaselineDaySummary(d) : null;
   };
   wireLinearChart({
     wrapId: 'ins-baseline-wrap',
@@ -117,7 +118,7 @@ function wireInsightsEvents() {
       const text = formatBaseReadout(bar.dataset.baseKey);
       return text ? { key: bar.dataset.baseKey, text } : null;
     },
-    resolveDefault: () => (insightsUi.pinnedBaseKey && formatBaseReadout(insightsUi.pinnedBaseKey)) || defaultBaselineReadout,
+    resolveDefault: () => (insightsUi.pinnedBaseKey && formatBaseReadout(insightsUi.pinnedBaseKey)) || insightsChartCache.defaultBaselineReadout,
     onPin: (key) => { insightsUi.pinnedBaseKey = key; }
   });
 
@@ -128,24 +129,24 @@ function wireInsightsEvents() {
     resolveHit: (target) => {
       const hBar = target.closest('[data-tod-idx]');
       if (hBar) {
-        const b = lastHourMap.get(hBar.dataset.todIdx);
+        const b = insightsChartCache.hourMap.get(hBar.dataset.todIdx);
         return b ? { key: hBar.dataset.todIdx, text: formatHourBucketReadout(b) } : null;
       }
       const wBar = target.closest('[data-wd-key]');
       if (wBar) {
-        const w = lastWeekdayMap.get(wBar.dataset.wdKey);
+        const w = insightsChartCache.weekdayMap.get(wBar.dataset.wdKey);
         return w ? { key: wBar.dataset.wdKey, text: formatWeekdayReadout(w) } : null;
       }
       return null;
     },
     resolveDefault: () => {
       if (insightsUi.pinnedRhythmKey) {
-        const b = lastHourMap.get(insightsUi.pinnedRhythmKey);
-        const w = lastWeekdayMap.get(insightsUi.pinnedRhythmKey);
-        if (insightsUi.rhythmTab === 'hour' && b) return formatHourBucketReadout(b);
-        if (insightsUi.rhythmTab === 'weekday' && w) return formatWeekdayReadout(w);
+        const b = insightsChartCache.hourMap.get(insightsUi.pinnedRhythmKey);
+        const w = insightsChartCache.weekdayMap.get(insightsUi.pinnedRhythmKey);
+        if (insightsUi.rhythmTab === 'hour' && b && (b.focus + b.recovery) > 0) return formatHourBucketReadout(b);
+        if (insightsUi.rhythmTab === 'weekday' && w && w.avgMinutes > 0) return formatWeekdayReadout(w);
       }
-      return defaultRhythmReadout;
+      return insightsChartCache.defaultRhythmReadout;
     },
     onPin: (key) => { insightsUi.pinnedRhythmKey = key; }
   });
@@ -166,16 +167,16 @@ function wireInsightsEvents() {
   };
   const restoreHeatReadout = (ev) => {
     if (ev?.type === 'focusout' && ev.relatedTarget && byId('ins-heatmap-wrap').contains(ev.relatedTarget)) return;
-    const picked = (insightsUi.selectedHeatKey && lastHeatmapMap.get(insightsUi.selectedHeatKey))
-      || lastHeatmapMap.get(activeDateKey);
+    const picked = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.get(insightsUi.selectedHeatKey))
+      || insightsChartCache.heatmapMap.get(activeDateKey);
     if (picked) byId('ins-heat-readout').textContent = formatHeatDaySummary(picked);
   };
   onClick('ins-heatmap-wrap', (ev) => {
-    const cell = ev.target.closest('[data-heat-key]');
+    const cell = closestFromEvent(ev, '[data-heat-key]');
     if (cell) selectHeatCell(cell);
   });
   byId('ins-heatmap-wrap').addEventListener('keydown', (ev) => {
-    const cell = ev.target.closest('[data-heat-key]');
+    const cell = closestFromEvent(ev, '[data-heat-key]');
     if (!cell) return;
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault();
@@ -198,11 +199,11 @@ function wireInsightsEvents() {
     }
   });
   const previewHeatCell = (ev) => {
-    const cell = ev.target.closest('[data-heat-key]');
+    const cell = closestFromEvent(ev, '[data-heat-key]');
     if (!cell) return;
     const lbl = cell.getAttribute('aria-label');
     if (lbl) { byId('ins-heat-readout').textContent = lbl; return; }
-    const d = lastHeatmapMap.get(cell.dataset.heatKey);
+    const d = insightsChartCache.heatmapMap.get(cell.dataset.heatKey);
     if (d) byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
   };
   byId('ins-heatmap-wrap').addEventListener('mouseover', previewHeatCell);
@@ -210,8 +211,10 @@ function wireInsightsEvents() {
   byId('ins-heatmap-wrap').addEventListener('mouseleave', restoreHeatReadout);
   byId('ins-heatmap-wrap').addEventListener('focusout', restoreHeatReadout);
   onClick('ins-stale-list', (ev) => {
-    const btn = ev.target.closest('[data-ins-focus-domain]');
-    if (!btn || !selectDomain(btn.dataset.insFocusDomain)) return;
+    const btn = closestFromEvent(ev, '[data-ins-focus-domain]');
+    if (!btn || btn.disabled) return;
+    if (btn.dataset.insFocusDomain === state.workspace.activeDomainId) { setWorkspaceView('focus'); return; }
+    if (!selectDomain(btn.dataset.insFocusDomain)) return;
     setWorkspaceView('focus');
     showToast(`Switched to ${getActiveDomain().name}.`);
   });
@@ -249,11 +252,39 @@ function bindDaylineDrag({ hostEl, vertical = false, getDateKeyFn, onMoveFn, onR
     if (!vertical && d.standTick) d.standTick.setAttribute('x', (d.origCoord + d.origSize - 6).toFixed(1));
   };
 
+  const finishDrag = (ev) => {
+    if (!dragState || ev.pointerId !== dragState.pointerId) return;
+    const d = dragState;
+    const cancelled = ev.type !== 'pointerup';
+    dragState = null;
+    setDaylineDragActive(false);
+    d.gEl.classList.remove('is-dragging');
+    d.gEl.removeAttribute('transform');
+    if (d.readoutEl && d.moved) d.readoutEl.textContent = d.origReadout;
+    if (d.moved) {
+      if (typeof hostEl.releasePointerCapture === 'function') {
+        try { hostEl.releasePointerCapture(d.pointerId); } catch (_err) { /* ignore */ }
+      }
+      let committed = false;
+      if (!cancelled) {
+        committed = d.kind === 'resize'
+          ? Boolean(onResizeFn(d.blockId, d.lastVal, d.dateKey))
+          : Boolean(onMoveFn(d.blockId, d.lastVal, d.dateKey));
+      }
+      if (!committed && d.kind === 'resize') revertResizeVisuals(d);
+      hostEl.dataset.suppressClick = '1';
+      setTimeout(() => { delete hostEl.dataset.suppressClick; }, 60);
+    }
+  };
+
   hostEl.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0 || storage.getMode() === 'readonly') return;
-    const resizeEl = ev.target.closest('[data-dl-resize-id]');
-    const blkEl = ev.target.closest('[data-dl-block-id]');
-    const svg = ev.target.closest('svg');
+    if (dragState && dragState.moved) return;
+    const target = eventEl(ev);
+    if (!target) return;
+    const resizeEl = target.closest('[data-dl-resize-id]');
+    const blkEl = target.closest('[data-dl-block-id]');
+    const svg = target.closest('svg');
     if (!svg || svg.classList.contains('dl-svg-inspector')) return;
     if (vertical !== svg.classList.contains('dl-svg-studio')) return;
     const id = resizeEl ? resizeEl.getAttribute('data-dl-resize-id') : (blkEl ? blkEl.getAttribute('data-dl-block-id') : '');
@@ -283,11 +314,24 @@ function bindDaylineDrag({ hostEl, vertical = false, getDateKeyFn, onMoveFn, onR
 
   hostEl.addEventListener('pointermove', (ev) => {
     if (!dragState || ev.pointerId !== dragState.pointerId) return;
+    if (
+      !hostEl.contains(dragState.svg)
+      || !hostEl.contains(dragState.gEl)
+      || dragState.svg.isConnected === false
+      || dragState.gEl.isConnected === false
+    ) {
+      finishDrag({ type: 'pointercancel', pointerId: ev.pointerId });
+      return;
+    }
+    if (ev.pointerType === 'mouse' && ev.buttons === 0) {
+      finishDrag({ type: 'pointercancel', pointerId: ev.pointerId });
+      return;
+    }
     const deltaPx = (vertical ? ev.clientY : ev.clientX) - dragState.startPos;
     if (!dragState.moved && Math.abs(deltaPx) < 5) return;
     if (!dragState.moved) {
       dragState.moved = true;
-      daylineDragActive = true;
+      setDaylineDragActive(true);
       dragState.metrics = readDragMetrics(dragState.svg);
       dragState.maxEndLimit = 1440 + sanitizeDayCutoff(state.config.dayCutoffMin);
       dragState.gEl.classList.add('is-dragging');
@@ -330,32 +374,35 @@ function bindDaylineDrag({ hostEl, vertical = false, getDateKeyFn, onMoveFn, onR
     }
   });
 
-  const finishDrag = (ev) => {
-    if (!dragState || ev.pointerId !== dragState.pointerId) return;
-    const d = dragState;
-    const cancelled = ev.type === 'pointercancel';
-    dragState = null;
-    daylineDragActive = false;
-    d.gEl.classList.remove('is-dragging');
-    d.gEl.removeAttribute('transform');
-    if (d.readoutEl && d.moved) d.readoutEl.textContent = d.origReadout;
-    if (d.moved) {
-      let committed = false;
-      if (!cancelled) {
-        committed = d.kind === 'resize'
-          ? Boolean(onResizeFn(d.blockId, d.lastVal, d.dateKey))
-          : Boolean(onMoveFn(d.blockId, d.lastVal, d.dateKey));
-      }
-      if (!committed && d.kind === 'resize') revertResizeVisuals(d);
-      hostEl.dataset.suppressClick = '1';
-      setTimeout(() => { delete hostEl.dataset.suppressClick; }, 60);
-    }
-  };
   hostEl.addEventListener('pointerup', finishDrag);
   hostEl.addEventListener('pointercancel', finishDrag);
+  hostEl.addEventListener('lostpointercapture', finishDrag);
+}
+
+function tryHandlePocketClick(target, dateKey) {
+  if (!target) return false;
+  const pocket = target.closest('[data-dl-pocket-start]');
+  if (!pocket) return false;
+  const pStart = Number(pocket.getAttribute('data-dl-pocket-start'));
+  const pEnd = Number(pocket.getAttribute('data-dl-pocket-end'));
+  if (Number.isFinite(pStart) && Number.isFinite(pEnd)) fillOpenPocketWithBlocks(dateKey, pStart, pEnd);
+  return true;
+}
+
+function bindSvgKeyActivate(hostEl, handler) {
+  hostEl.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const target = eventEl(ev);
+    if (!target) return;
+    if (!target.closest('[data-dl-point-id]') && !target.closest('[data-dl-block-id]') && !target.closest('[data-dl-slot-min]') && !target.closest('[data-dl-pocket-start]')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    handler(target);
+  });
 }
 
 function wireDaylineEvents() {
+  deferredDaylinePulseId = null;
   onClick('btn-dayline-stream', () => setDaylineMode('stream'));
   onClick('btn-dayline-list', () => setDaylineMode('list'));
 
@@ -365,7 +412,7 @@ function wireDaylineEvents() {
   });
   onClick('btn-dl-kind-pinned', () => setDaylineComposerKind('anchored'));
   onClick('btn-dl-kind-bead', () => setDaylineComposerKind('bead'));
-  byId('dl-bucket-select').addEventListener('change', (ev) => { focusUi.daylineDraftBucket = ev.target.value; });
+  onChange('dl-bucket-select', (sel) => { focusUi.daylineDraftBucket = sel.value; });
   onClick('btn-dl-composer-close', closeDaylineComposer);
   onClick('btn-dl-composer-save', saveDaylineSketch);
   ['dl-start-time', 'dl-duration-min', 'dl-intent-input'].forEach((id) => {
@@ -375,49 +422,42 @@ function wireDaylineEvents() {
   });
 
   const handlePlanActions = (ev) => {
-    const loadBtn = ev.target.closest('[data-dl-load-id]');
+    const target = eventEl(ev);
+    if (!target) return false;
+    const loadBtn = target.closest('[data-dl-load-id]');
     if (loadBtn) { loadPlannedBlockIntoFocus(loadBtn.dataset.dlLoadId); return true; }
-    const pinBtn = ev.target.closest('[data-dl-pin-id]');
+    const pinBtn = target.closest('[data-dl-pin-id]');
     if (pinBtn) { pinUnscheduledBlock(getActiveDateKey(), pinBtn.dataset.dlPinId); return true; }
-    const delRestBtn = ev.target.closest('[data-dl-del-rest-id]');
+    const delRestBtn = target.closest('[data-dl-del-rest-id]');
     if (delRestBtn) { removeRestBlock(getActiveDateKey(), delRestBtn.dataset.dlDelRestId); return true; }
-    const shiftBtn = ev.target.closest('[data-dl-shift-id]');
+    const shiftBtn = target.closest('[data-dl-shift-id]');
     if (shiftBtn) { shiftPassedSketchForward(shiftBtn.dataset.dlShiftId); return true; }
-    const nudgeBtn = ev.target.closest('[data-dl-nudge-id]');
+    const nudgeBtn = target.closest('[data-dl-nudge-id]');
     if (nudgeBtn) { nudgePlannedBlock(nudgeBtn.dataset.dlNudgeId, Number(nudgeBtn.dataset.dlNudgeDelta)); return true; }
-    const editBtn = ev.target.closest('[data-dl-edit-plan-id]');
+    const editBtn = target.closest('[data-dl-edit-plan-id]');
     if (editBtn) { openDaylineComposer(null, editBtn.dataset.dlEditPlanId); return true; }
-    const delBtn = ev.target.closest('[data-dl-del-plan-id]');
+    const delBtn = target.closest('[data-dl-del-plan-id]');
     if (delBtn) { removePlannedBlock(delBtn.dataset.dlDelPlanId); return true; }
     return false;
   };
 
   const handleSelectionBarClick = (ev) => {
     if (handlePlanActions(ev)) return;
-    if (ev.target.closest('[data-dl-sel-close]')) {
+    const target = eventEl(ev);
+    if (!target) return;
+    if (target.closest('[data-dl-sel-close]')) {
       focusUi.daylineSelectedId = null;
-      focusUi.confirmDeleteSessionKey = null;
+      clearSessionDeleteArm();
       renderTodayDayline();
       return;
     }
-    const pickBtn = ev.target.closest('[data-pick-session-rating]');
-    if (pickBtn) {
-      const idx = Number(pickBtn.dataset.sessionIdx);
-      const val = Number(pickBtn.dataset.pickSessionRating);
-      if (Number.isInteger(idx) && idx >= 0) setSessionRating(idx, val);
-      return;
-    }
-    const delSessBtn = ev.target.closest('[data-del-session-idx]');
-    if (delSessBtn) {
-      const idx = Number(delSessBtn.dataset.delSessionIdx);
-      if (Number.isInteger(idx) && idx >= 0) handleSessionDeleteClick(idx, delSessBtn.dataset.delSessionKey || '');
-    }
+    handleSessionRatingOrDeleteClick(target);
   };
 
   let lastBeadTapId = '';
   let lastBeadTapAt = 0;
   onClick('dayline-unscheduled-strip', (ev) => {
-    const pill = ev.target.closest('[data-dl-bead-id]');
+    const pill = closestFromEvent(ev, '[data-dl-bead-id]');
     if (!pill) return;
     const id = pill.dataset.dlBeadId;
     if (!id) return;
@@ -430,7 +470,7 @@ function wireDaylineEvents() {
     }
     lastBeadTapId = id;
     lastBeadTapAt = now;
-    focusUi.confirmDeleteSessionKey = null;
+    clearSessionDeleteArm();
     focusUi.daylineSelectedId = focusUi.daylineSelectedId === id ? null : id;
     focusUi.daylineComposerOpen = false;
     focusUi.daylineEditId = null;
@@ -448,18 +488,19 @@ function wireDaylineEvents() {
 
   const ribbonHost = byId('dayline-ribbon-host');
   bindDaylineDrag({
-    hostEl: ribbonHost, vertical: false, getDateKeyFn: getActiveDateKey,
+    hostEl: ribbonHost, vertical: false,
+    getDateKeyFn: (svg) => svg?.getAttribute('data-dl-date') || activeDateKey,
     onMoveFn: movePlannedBlock, onResizeFn: resizePlannedBlock,
     getReadoutEl: () => byId('dayline-window-note')
   });
   onClick('dl-dur-presets', (ev) => {
-    const chip = ev.target.closest('[data-dl-dur-preset]');
+    const chip = closestFromEvent(ev, '[data-dl-dur-preset]');
     if (!chip || chip.disabled) return;
     byId('dl-duration-min').value = chip.dataset.dlDurPreset;
     syncDurPresetChips('dl-dur-presets', 'dl-dur-preset', chip.dataset.dlDurPreset, storage.getMode() === 'readonly');
   });
-  byId('dl-duration-min').addEventListener('input', (ev) => {
-    syncDurPresetChips('dl-dur-presets', 'dl-dur-preset', ev.target.value, storage.getMode() === 'readonly');
+  onInput('dl-duration-min', (inp) => {
+    syncDurPresetChips('dl-dur-presets', 'dl-dur-preset', inp.value, storage.getMode() === 'readonly');
   });
   let lastRibbonTapId = '';
   let lastRibbonTapAt = 0;
@@ -485,20 +526,14 @@ function wireDaylineEvents() {
       }
       lastRibbonTapId = isPlannedBlk ? id : '';
       lastRibbonTapAt = isPlannedBlk ? now : 0;
-      focusUi.confirmDeleteSessionKey = null;
+      clearSessionDeleteArm();
       focusUi.daylineSelectedId = focusUi.daylineSelectedId === id ? null : id;
       focusUi.daylineComposerOpen = false;
       focusUi.daylineEditId = null;
       renderTodayDayline();
       return;
     }
-    const pocketEl = target.closest('[data-dl-pocket-start]');
-    if (pocketEl) {
-      const pStart = Number(pocketEl.getAttribute('data-dl-pocket-start'));
-      const pEnd = Number(pocketEl.getAttribute('data-dl-pocket-end'));
-      if (Number.isFinite(pStart) && Number.isFinite(pEnd)) fillOpenPocketWithBlocks(getActiveDateKey(), pStart, pEnd);
-      return;
-    }
+    if (tryHandlePocketClick(target, getActiveDateKey())) return;
     const slotEl = target.closest('[data-dl-slot-min]');
     if (slotEl) {
       const startMin = Number(slotEl.getAttribute('data-dl-slot-min'));
@@ -508,19 +543,18 @@ function wireDaylineEvents() {
 
   onClick('dayline-ribbon-host', (ev) => {
     if (ribbonHost.dataset.suppressClick === '1') return;
-    activateRibbonTarget(ev.target, true);
+    const target = eventEl(ev);
+    if (target) activateRibbonTarget(target, true);
   });
-  ribbonHost.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (!ev.target.closest('[data-dl-point-id]') && !ev.target.closest('[data-dl-block-id]') && !ev.target.closest('[data-dl-slot-min]') && !ev.target.closest('[data-dl-pocket-start]')) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    activateRibbonTarget(ev.target);
-  });
+  bindSvgKeyActivate(ribbonHost, activateRibbonTarget);
 
-  byId('today-dayline-card').addEventListener('focusout', () => {
-    setTimeout(() => renderDaylinePulse(false), 0);
-  });
+  byId('today-dayline-card').addEventListener('focusout', scheduleDeferredDaylinePulse);
+}
+
+let deferredDaylinePulseId = null;
+function scheduleDeferredDaylinePulse() {
+  if (deferredDaylinePulseId !== null) return;
+  deferredDaylinePulseId = setTimeout(() => { deferredDaylinePulseId = null; renderDaylinePulse(false); }, 0);
 }
 
 let planHeadlineDirtyKey = null;
@@ -537,6 +571,8 @@ function syncPlanHeadlineCommitted() {
 }
 
 function wirePlanEvents() {
+  planHeadlineDirtyKey = null;
+  storage.onStateCommit('plan-headline', syncPlanHeadlineCommitted);
   const openRhythmSeasonsInSettings = () => openSettingsModal('prefs', '#btn-toggle-settings-seasons');
   onClick('btn-plan-month', () => setPlanMode('month'));
   onClick('btn-plan-week', () => setPlanMode('week'));
@@ -545,29 +581,30 @@ function wirePlanEvents() {
   onClick('btn-plan-tools-season', openRhythmSeasonsInSettings);
   onClick('btn-plan-horizon-season', openRhythmSeasonsInSettings);
   for (const id of ['plan-month-view', 'plan-week-view']) {
-    byId(id).addEventListener('animationend', (ev) => {
-      if (ev.target === ev.currentTarget) ev.currentTarget.classList.remove('is-plan-expand', 'is-plan-collapse');
+    const node = byId(id);
+    node.addEventListener('animationend', (ev) => {
+      if (ev.target === node) node.classList.remove('is-plan-expand', 'is-plan-collapse');
     });
   }
   onClick('btn-plan-prev', () => shiftPlanPeriod(-1));
   onClick('btn-plan-today', jumpPlanToday);
   onClick('btn-plan-next', () => shiftPlanPeriod(1));
   onClick('plan-stamp-bar', (ev) => {
-    const btn = ev.target.closest('[data-plan-stamp-pick]');
+    const btn = closestFromEvent(ev, '[data-plan-stamp-pick]');
     if (btn) setPlanStampMode(btn.dataset.planStampPick);
   });
   onClick('plan-horizon-span-bar', (ev) => {
-    const btn = ev.target.closest('[data-hz-months]');
+    const btn = closestFromEvent(ev, '[data-hz-months]');
     if (btn) setPlanHorizonMonths(Number(btn.dataset.hzMonths));
   });
   onClick('btn-plan-ics-import', () => { if (ensureWritable()) byId('input-plan-ics-file').click(); });
-  byId('input-plan-ics-file').addEventListener('change', (ev) => {
-    importPlanIcsFile(ev.target.files?.[0]);
-    ev.target.value = '';
+  onChange('input-plan-ics-file', (inp) => {
+    importPlanIcsFile(inp.files?.[0]);
+    inp.value = '';
   });
   onClick('btn-plan-ics-export', exportPlanIcs);
   onClick('plan-ics-feeds', (ev) => {
-    const chip = ev.target.closest('[data-plan-remove-feed]');
+    const chip = closestFromEvent(ev, '[data-plan-remove-feed]');
     if (chip && chip.dataset.planRemoveFeed) removeIcsFeed(chip.dataset.planRemoveFeed);
   });
 
@@ -602,19 +639,24 @@ function wirePlanEvents() {
     }
     return false;
   };
-  onClick('plan-horizon-host', (ev) => { activateHorizonTarget(ev.target); });
+  onClick('plan-horizon-host', (ev) => {
+    const target = eventEl(ev);
+    if (target) activateHorizonTarget(target);
+  });
   byId('plan-horizon-host').addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (!ev.target.closest('[data-hz-open-goal]') && !ev.target.closest('[data-hz-open-seasons]') && !ev.target.closest('[data-hz-open-month]') && !ev.target.closest('[data-hz-open-date]')) return;
+    const target = eventEl(ev);
+    if (!target) return;
+    if (!target.closest('[data-hz-open-goal]') && !target.closest('[data-hz-open-seasons]') && !target.closest('[data-hz-open-month]') && !target.closest('[data-hz-open-date]')) return;
     ev.preventDefault();
-    activateHorizonTarget(ev.target);
+    activateHorizonTarget(target);
   });
 
   onClick('plan-studio-window', () => openSettingsModal('prefs', '#settings-day-start'));
   onClick('btn-plan-studio-earlier', () => expandPlanStudioWindow('earlier'));
   onClick('btn-plan-studio-later', () => expandPlanStudioWindow('later'));
   onClick('plan-month-grid', (ev) => {
-    const cell = ev.target.closest('[data-plan-select-date]');
+    const cell = closestFromEvent(ev, '[data-plan-select-date]');
     if (!cell) return;
     const dk = cell.dataset.planSelectDate;
     if (planUi.stampMode) setDateDayMode(dk, planUi.stampMode);
@@ -626,6 +668,11 @@ function wirePlanEvents() {
   let lastWeekScrollLeft = -1;
   const applyWeekScrollSync = () => {
     weekScrollRafId = null;
+    if (weekLedgerEl.dataset.weekScrollReset === '1') {
+      delete weekLedgerEl.dataset.weekScrollReset;
+      lastWeekScrollLeft = -1;
+      return;
+    }
     const targetLeft = lastWeekScrollLeft;
     if (targetLeft < 0) return;
     weekLedgerEl.querySelectorAll('.dl-svg-scroll').forEach((node) => {
@@ -633,8 +680,8 @@ function wirePlanEvents() {
     });
   };
   weekLedgerEl.addEventListener('scroll', (ev) => {
-    const scroller = ev.target;
-    if (!scroller?.classList?.contains('dl-svg-scroll')) return;
+    const scroller = eventEl(ev);
+    if (!scroller || !scroller.classList.contains('dl-svg-scroll')) return;
     if (weekLedgerEl.dataset.weekScrollReset === '1') {
       delete weekLedgerEl.dataset.weekScrollReset;
       lastWeekScrollLeft = -1;
@@ -649,13 +696,14 @@ function wirePlanEvents() {
     }
   }, true);
 
-  bindDaylineDrag({
-    hostEl: weekLedgerEl, vertical: false,
-    getDateKeyFn: (svg) => svg?.getAttribute('data-dl-date') || getPlanSelectedKey(),
+  const getPlanSvgDateKey = (svg) => svg?.getAttribute('data-dl-date') || getPlanSelectedKey();
+  const bindPlanDrag = (hostEl, vertical, getReadoutEl) => bindDaylineDrag({
+    hostEl, vertical, getDateKeyFn: getPlanSvgDateKey,
     onMoveFn: (id, val, dk) => movePlanDateBlock(dk, id, val),
     onResizeFn: (id, val, dk) => resizePlanDateBlock(dk, id, val),
-    getReadoutEl: (svg) => svg?.closest?.('.plan-week-row')?.querySelector?.('[data-plan-week-sub]') || null
+    getReadoutEl
   });
+  bindPlanDrag(weekLedgerEl, false, (svg) => svg?.closest?.('.plan-week-row')?.querySelector?.('[data-plan-week-sub]') || null);
   const activateWeekTarget = (target) => {
     const openBtn = target.closest('[data-plan-open-studio]');
     if (openBtn) {
@@ -671,21 +719,16 @@ function wirePlanEvents() {
       const id = ptEl.getAttribute('data-dl-point-id');
       if (id) {
         if (storage.getMode() !== 'readonly') {
-          selectPlanDate(rowDate, false);
-          openCalendarEventEditor(id, rowDate);
+          const hadEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
+          selectPlanDate(rowDate, false, { skipNavSync: true });
+          openCalendarEventEditor(id, rowDate, { hadEditor });
         } else {
           inspectDaylinePointMarker(id, false);
         }
       }
       return true;
     }
-    const pocket = target.closest('[data-dl-pocket-start]');
-    if (pocket) {
-      const pStart = Number(pocket.getAttribute('data-dl-pocket-start'));
-      const pEnd = Number(pocket.getAttribute('data-dl-pocket-end'));
-      if (Number.isFinite(pStart) && Number.isFinite(pEnd)) fillOpenPocketWithBlocks(rowDate, pStart, pEnd);
-      return true;
-    }
+    if (tryHandlePocketClick(target, rowDate)) return true;
     const slot = target.closest('[data-dl-slot-min]');
     if (slot) {
       const startMin = Number(slot.getAttribute('data-dl-slot-min'));
@@ -702,15 +745,10 @@ function wirePlanEvents() {
   };
   onClick('plan-week-ledger', (ev) => {
     if (weekLedgerEl.dataset.suppressClick === '1') return;
-    activateWeekTarget(ev.target);
+    const target = eventEl(ev);
+    if (target) activateWeekTarget(target);
   });
-  weekLedgerEl.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (!ev.target.closest('[data-dl-point-id]') && !ev.target.closest('[data-dl-slot-min]') && !ev.target.closest('[data-dl-block-id]') && !ev.target.closest('[data-dl-pocket-start]')) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    activateWeekTarget(ev.target);
-  });
+  bindSvgKeyActivate(weekLedgerEl, activateWeekTarget);
 
   const activatePlanTimelineTarget = (target) => {
     const ptEl = target.closest('[data-dl-point-id]');
@@ -719,13 +757,7 @@ function wirePlanEvents() {
       if (id) inspectDaylinePointMarker(id, true, getPlanSelectedKey());
       return true;
     }
-    const pocket = target.closest('[data-dl-pocket-start]');
-    if (pocket) {
-      const pStart = Number(pocket.getAttribute('data-dl-pocket-start'));
-      const pEnd = Number(pocket.getAttribute('data-dl-pocket-end'));
-      if (Number.isFinite(pStart) && Number.isFinite(pEnd)) fillOpenPocketWithBlocks(getPlanSelectedKey(), pStart, pEnd);
-      return true;
-    }
+    if (tryHandlePocketClick(target, getPlanSelectedKey())) return true;
     const slot = target.closest('[data-dl-slot-min]');
     if (slot) {
       const startMin = Number(slot.getAttribute('data-dl-slot-min'));
@@ -741,9 +773,8 @@ function wirePlanEvents() {
       if (!id) return false;
       const closedEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
       resetPlanEventFormState();
-      planUi.sketchFormOpen = false;
-      planUi.editingBlockId = null;
-      planUi.sketchDraftStartMin = null;
+      resetPlanSketchFormState();
+      clearSessionDeleteArm();
       planUi.selectedBlockId = planUi.selectedBlockId === id ? null : id;
       renderPlanView();
       if (closedEditor) syncAppNav('pop-if-match');
@@ -757,30 +788,15 @@ function wirePlanEvents() {
 
   const daySheet = byId('plan-day-sheet');
   const agendaPane = byId('plan-agenda-pane');
-  bindDaylineDrag({
-    hostEl: agendaPane, vertical: false, getDateKeyFn: getPlanSelectedKey,
-    onMoveFn: (id, val, dk) => movePlanDateBlock(dk, id, val),
-    onResizeFn: (id, val, dk) => resizePlanDateBlock(dk, id, val),
-    getReadoutEl: () => agendaPane.querySelector('[data-plan-ribbon-note]')
-  });
+  bindPlanDrag(agendaPane, false, () => agendaPane.querySelector('[data-plan-ribbon-note]'));
   const studioHost = byId('plan-studio-host');
-  bindDaylineDrag({
-    hostEl: studioHost, vertical: true, getDateKeyFn: getPlanSelectedKey,
-    onMoveFn: (id, val, dk) => movePlanDateBlock(dk, id, val),
-    onResizeFn: (id, val, dk) => resizePlanDateBlock(dk, id, val),
-    getReadoutEl: () => byId('plan-studio-window')
-  });
+  bindPlanDrag(studioHost, true, () => byId('plan-studio-window'));
   onClick('plan-studio-host', (ev) => {
     if (studioHost.dataset.suppressClick === '1') return;
-    if (activatePlanTimelineTarget(ev.target)) ev.stopPropagation();
+    const target = eventEl(ev);
+    if (target && activatePlanTimelineTarget(target)) ev.stopPropagation();
   });
-  studioHost.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (!ev.target.closest('[data-dl-point-id]') && !ev.target.closest('[data-dl-slot-min]') && !ev.target.closest('[data-dl-block-id]') && !ev.target.closest('[data-dl-pocket-start]')) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    activatePlanTimelineTarget(ev.target);
-  });
+  bindSvgKeyActivate(studioHost, activatePlanTimelineTarget);
 
   const savePlanSheetHeadline = (inp, immediate) => {
     if (!inp || storage.getMode() === 'readonly') return;
@@ -798,55 +814,72 @@ function wirePlanEvents() {
       if (st) st.textContent = prevVal ? 'Saved' : '';
     }
   };
+  const syncPlanHeadlineDateAfterBlur = (inp) => {
+    const prevDk = inp?.dataset?.planHeadlineDate;
+    savePlanSheetHeadline(inp, true);
+    const targetKey = getPlanSelectedKey();
+    if (!prevDk || prevDk === targetKey || targetKey > activeDateKey) return;
+    const nextVal = state.days[targetKey]?.headline || '';
+    inp.dataset.planHeadlineDate = targetKey;
+    inp.setAttribute('aria-label', `1-Line Day Headline for ${targetKey}`);
+    inp.value = nextVal;
+    const st = byId('plan-sheet-foot')?.querySelector?.('[data-plan-headline-status]');
+    if (st) st.textContent = nextVal ? 'Saved' : '';
+  };
 
   onClick('plan-day-sheet', (ev) => {
-    if (ev.target.closest('.plan-form')) return;
-    if (agendaPane.dataset.suppressClick === '1') return;
-    if (ev.target.closest('#plan-agenda-pane') && activatePlanTimelineTarget(ev.target)) return;
+    const target = eventEl(ev);
+    if (!target || target.closest('.plan-form')) return;
+    if (target.closest('#plan-agenda-pane')) {
+      if (agendaPane.dataset.suppressClick === '1') return;
+      if (activatePlanTimelineTarget(target)) return;
+    }
 
-    const tabBtn = ev.target.closest('[data-plan-day-tab]');
+    const tabBtn = target.closest('[data-plan-day-tab]');
     if (tabBtn) { setPlanDayTab(tabBtn.dataset.planDayTab); return; }
-    const toggleRhy = ev.target.closest('[data-plan-toggle-rhythm]');
+    const toggleRhy = target.closest('[data-plan-toggle-rhythm]');
     if (toggleRhy) { togglePlanRhythmPicker(); return; }
-    const modeBtn = ev.target.closest('[data-plan-day-mode]');
+    const modeBtn = target.closest('[data-plan-day-mode]');
     if (modeBtn) {
       planUi.rhythmOpen = false;
       setDateDayMode(modeBtn.dataset.planDate, modeBtn.dataset.planDayMode);
       return;
     }
-    const addEvt = ev.target.closest('[data-plan-add-event]');
+    const addEvt = target.closest('[data-plan-add-event]');
     if (addEvt) { openCalendarEventEditor(null, addEvt.dataset.planAddEvent); return; }
-    const editEvt = ev.target.closest('[data-plan-edit-event]');
+    const editEvt = target.closest('[data-plan-edit-event]');
     if (editEvt) { openCalendarEventEditor(editEvt.dataset.planEditEvent); return; }
-    const skipOcc = ev.target.closest('[data-plan-skip-occ-evt]');
+    const skipOcc = target.closest('[data-plan-skip-occ-evt]');
     if (skipOcc) { skipCalendarEventOccurrence(skipOcc.dataset.planSkipOccEvt, skipOcc.dataset.planSkipOccDate); return; }
-    const delEvt = ev.target.closest('[data-plan-delete-event]');
+    const delEvt = target.closest('[data-plan-delete-event]');
     if (delEvt) { deleteCalendarEvent(delEvt.dataset.planDeleteEvent); return; }
-    const fillPk = ev.target.closest('[data-plan-fill-pocket-start]');
+    const fillPk = target.closest('[data-plan-fill-pocket-start]');
     if (fillPk) {
       fillOpenPocketWithBlocks(fillPk.dataset.planDate, Number(fillPk.dataset.planFillPocketStart), Number(fillPk.dataset.planFillPocketEnd));
       return;
     }
-    const addSk = ev.target.closest('[data-plan-add-sketch]');
+    const addSk = target.closest('[data-plan-add-sketch]');
     if (addSk) { openPlanSketchEditor(null, addSk.dataset.planAddSketch); return; }
-    const editBlk = ev.target.closest('[data-plan-edit-block-id]');
+    const editBlk = target.closest('[data-plan-edit-block-id]');
     if (editBlk) { openPlanSketchEditor(null, editBlk.dataset.planDate, editBlk.dataset.planEditBlockId); return; }
-    const loadBtn = ev.target.closest('[data-plan-load-focus]');
+    const loadBtn = target.closest('[data-plan-load-focus]');
     if (loadBtn) { loadPlannedBlockIntoFocus(loadBtn.dataset.planLoadFocus, { switchToFocus: true }); return; }
-    const pinBtn = ev.target.closest('[data-plan-pin-block-id]');
+    const shiftBlk = target.closest('[data-plan-shift-block-id]');
+    if (shiftBlk) { shiftPassedSketchForward(shiftBlk.dataset.planShiftBlockId); return; }
+    const pinBtn = target.closest('[data-plan-pin-block-id]');
     if (pinBtn) { pinUnscheduledBlock(pinBtn.dataset.planDate, pinBtn.dataset.planPinBlockId); return; }
-    const delBlk = ev.target.closest('[data-plan-del-block-id]');
+    const delBlk = target.closest('[data-plan-del-block-id]');
     if (delBlk) { removePlanDateBlock(delBlk.dataset.planDate, delBlk.dataset.planDelBlockId); return; }
-    const delRest = ev.target.closest('[data-plan-del-rest-id]');
+    const delRest = target.closest('[data-plan-del-rest-id]');
     if (delRest) { removeRestBlock(delRest.dataset.planDate, delRest.dataset.planDelRestId); return; }
-    const rateBtn = ev.target.closest('[data-plan-rate-val]');
+    const rateBtn = target.closest('[data-plan-rate-val]');
     if (rateBtn) {
       const idx = Number(rateBtn.dataset.planRateIdx);
       const val = Number(rateBtn.dataset.planRateVal);
       if (Number.isInteger(idx) && idx >= 0) setSessionRating(idx, val, rateBtn.dataset.planRateDate);
       return;
     }
-    const delSess = ev.target.closest('[data-plan-del-sess-idx]');
+    const delSess = target.closest('[data-plan-del-sess-idx]');
     if (delSess) {
       const idx = Number(delSess.dataset.planDelSessIdx);
       if (Number.isInteger(idx) && idx >= 0) {
@@ -854,67 +887,61 @@ function wirePlanEvents() {
       }
       return;
     }
-    const logDate = ev.target.closest('[data-plan-log-date]');
+    const logDate = target.closest('[data-plan-log-date]');
     if (logDate) { openManualLogModal(logDate.dataset.planLogDate); return; }
-    const resGoal = ev.target.closest('[data-plan-resume-goal]');
+    const resGoal = target.closest('[data-plan-resume-goal]');
     if (resGoal) { resumeGoalFromPlan(resGoal.dataset.planResumeGoal); return; }
-    const resNote = ev.target.closest('[data-plan-resume-note]');
+    const resNote = target.closest('[data-plan-resume-note]');
     if (resNote) { openGoalLastDomainNote(resNote.dataset.planResumeNote); return; }
-    const manGoal = ev.target.closest('[data-plan-manage-goal]');
+    const manGoal = target.closest('[data-plan-manage-goal]');
     if (manGoal) { openGoalManager(false, manGoal.dataset.planManageGoal); return; }
-    const openDiary = ev.target.closest('[data-plan-open-diary]');
+    const openDiary = target.closest('[data-plan-open-diary]');
     if (openDiary) { openDiaryForDate(openDiary.dataset.planOpenDiary); return; }
-    const selRow = ev.target.closest('[data-plan-select-block]');
-    if (selRow && !ev.target.closest('button')) {
-      const id = selRow.dataset.planSelectBlock;
-      if (id) {
-        planUi.selectedBlockId = planUi.selectedBlockId === id ? null : id;
-        renderPlanView();
-      }
+    const selRow = target.closest('[data-plan-select-block]');
+    if (selRow && !target.closest('button') && selRow.dataset.planSelectBlock) {
+      clearSessionDeleteArm();
+      planUi.selectedBlockId = planUi.selectedBlockId === selRow.dataset.planSelectBlock ? null : selRow.dataset.planSelectBlock;
+      renderPlanView();
     }
   });
 
   daySheet.addEventListener('keydown', (ev) => {
-    if (ev.target.closest('.plan-form')) return;
-    if ((ev.key === 'Enter' || ev.key === ' ') && (ev.target.closest('[data-dl-point-id]') || ev.target.closest('[data-dl-slot-min]') || ev.target.closest('[data-dl-block-id]') || ev.target.closest('[data-dl-pocket-start]'))) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      activatePlanTimelineTarget(ev.target);
-      return;
+    const target = eventEl(ev);
+    if (!target || target.closest('.plan-form')) return;
+    if ((ev.key === 'Enter' || ev.key === ' ') && (target.closest('[data-dl-point-id]') || target.closest('[data-dl-slot-min]') || target.closest('[data-dl-block-id]') || target.closest('[data-dl-pocket-start]'))) {
+      ev.preventDefault(); ev.stopPropagation(); activatePlanTimelineTarget(target); return;
     }
-    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target?.dataset?.planSelectBlock) {
+    const selRow = target.closest('[data-plan-select-block]');
+    if ((ev.key === 'Enter' || ev.key === ' ') && selRow && target === selRow && selRow.dataset.planSelectBlock) {
       ev.preventDefault();
-      const id = ev.target.dataset.planSelectBlock;
-      planUi.selectedBlockId = planUi.selectedBlockId === id ? null : id;
-      renderPlanView();
-      return;
+      clearSessionDeleteArm();
+      planUi.selectedBlockId = planUi.selectedBlockId === selRow.dataset.planSelectBlock ? null : selRow.dataset.planSelectBlock;
+      renderPlanView(); return;
     }
     if (ev.key !== 'Enter') return;
-    const inp = ev.target.closest('[data-plan-headline-date]');
+    const inp = target.closest('[data-plan-headline-date]');
     if (!inp) return;
-    ev.preventDefault();
-    savePlanSheetHeadline(inp, true);
-    inp.blur();
+    ev.preventDefault(); syncPlanHeadlineDateAfterBlur(inp); inp.blur();
   });
 
   const sheetFoot = byId('plan-sheet-foot');
   sheetFoot.addEventListener('input', (ev) => {
-    const inp = ev.target.closest?.('[data-plan-headline-date]');
+    const inp = closestFromEvent(ev, '[data-plan-headline-date]');
     if (inp) savePlanSheetHeadline(inp, false);
   });
   sheetFoot.addEventListener('focusout', (ev) => {
-    const inp = ev.target.closest?.('[data-plan-headline-date]');
-    if (inp) savePlanSheetHeadline(inp, true);
+    const inp = closestFromEvent(ev, '[data-plan-headline-date]');
+    if (inp) syncPlanHeadlineDateAfterBlur(inp);
   });
 
   onClick('plan-sk-dur-presets', (ev) => {
-    const chip = ev.target.closest('[data-plan-dur-preset]');
+    const chip = closestFromEvent(ev, '[data-plan-dur-preset]');
     if (!chip || chip.disabled) return;
     byId('plan-sk-duration').value = chip.dataset.planDurPreset;
     syncDurPresetChips('plan-sk-dur-presets', 'plan-dur-preset', chip.dataset.planDurPreset, storage.getMode() === 'readonly');
   });
-  byId('plan-sk-duration').addEventListener('input', (ev) => {
-    syncDurPresetChips('plan-sk-dur-presets', 'plan-dur-preset', ev.target.value, storage.getMode() === 'readonly');
+  onInput('plan-sk-duration', (inp) => {
+    syncDurPresetChips('plan-sk-dur-presets', 'plan-dur-preset', inp.value, storage.getMode() === 'readonly');
   });
 
   onClick('btn-plan-evt-mode-interval', () => setPlanEventTimeMode('interval'));
@@ -922,8 +949,10 @@ function wirePlanEvents() {
   onClick('btn-plan-evt-mode-allday', () => setPlanEventTimeMode('allDay'));
   onClick('btn-plan-evt-more', () => togglePlanEvtMore());
   byId('plan-evt-repeat').addEventListener('change', () => { renderPlanEditors(getPlanSelectedKey()); });
+  byId('plan-evt-goal').addEventListener('change', syncPlanEventMeta);
+  byId('plan-evt-end-date').addEventListener('change', syncPlanEventMeta);
   onClick('plan-evt-rec-days', (ev) => {
-    const btn = ev.target.closest('[data-plan-rec-dow]');
+    const btn = closestFromEvent(ev, '[data-plan-rec-dow]');
     if (!btn || btn.disabled) return;
     const dow = Number(btn.dataset.planRecDow);
     if (!Number.isInteger(dow) || dow < 0 || dow > 6) return;
@@ -937,6 +966,7 @@ function wirePlanEvents() {
     const st = byId('plan-evt-start-date').value;
     const en = byId('plan-evt-end-date');
     if (st && (planUi.evtDraftTimeMode === 'point' || !en.value || en.value < st)) en.value = st;
+    syncPlanEventMeta();
   });
   byId('plan-evt-start-time').addEventListener('change', () => {
     if (planUi.evtDraftTimeMode !== 'interval' || byId('plan-evt-start-date').value !== byId('plan-evt-end-date').value) return;
@@ -951,10 +981,18 @@ function wirePlanEvents() {
   });
   onClick('btn-plan-sk-kind-pinned', () => setPlanSketchKind('anchored'));
   onClick('btn-plan-sk-kind-bead', () => setPlanSketchKind('bead'));
-  byId('plan-sk-bucket-select').addEventListener('change', (ev) => { planUi.sketchDraftBucket = ev.target.value; });
+  onChange('plan-sk-bucket-select', (sel) => { planUi.sketchDraftBucket = sel.value; });
   onClick('btn-plan-sk-cancel', closePlanSketchEditor);
   onClick('btn-plan-sk-save', savePlanSketch);
   ['plan-sk-start-time', 'plan-sk-duration', 'plan-sk-intent'].forEach((id) => {
     byId(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); savePlanSketch(); } });
   });
+  byId('main-view-plan').addEventListener('focusout', scheduleDeferredDaylinePulse);
+}
+
+function wireEvents() {
+  wireInsightsEvents();
+  wirePlanEvents();
+  wireCoreEvents();
+  wireDaylineEvents();
 }

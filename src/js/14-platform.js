@@ -1,70 +1,6 @@
 /* =========================================================================
- * 7. BROWSER PLATFORM SERVICES (WAKE LOCK, WEB AUDIO, NAVIGATION API & PWA)
+ * 7. BROWSER PLATFORM ORCHESTRATION (LAUNCH PARAMS, NAVIGATION API & PWA)
  * ========================================================================= */
-let wakeLock = null;
-let wakeLockPending = false;
-async function acquireWakeLock() {
-  if (!isTimerRunning() || document.hidden || wakeLock || wakeLockPending || !navigator.wakeLock?.request) return;
-  wakeLockPending = true;
-  try {
-    const sentinel = await navigator.wakeLock.request('screen');
-    if (!isTimerRunning() || document.hidden || wakeLock) {
-      sentinel.release().catch(() => {});
-      return;
-    }
-    wakeLock = sentinel;
-    sentinel.addEventListener('release', () => {
-      if (wakeLock === sentinel) wakeLock = null;
-    });
-  } catch (_err) {
-    /* ignore */
-  } finally {
-    wakeLockPending = false;
-  }
-}
-function releaseWakeLock() {
-  if (!wakeLock) return;
-  const ref = wakeLock;
-  wakeLock = null;
-  ref.release().catch(() => {});
-}
-
-let audioCtx = null;
-function ensureAudioCtx() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') {
-      const p = audioCtx.resume();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    }
-    return audioCtx;
-  } catch (_err) { return null; }
-}
-function playChime(kind) {
-  if (!state.device.chime) return;
-  try {
-    const ctx = ensureAudioCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    (kind === 'focus-done' ? [523.25, 659.25] : [440]).forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.22);
-      gain.gain.setValueAtTime(0.0001, now + i * 0.22);
-      gain.gain.exponentialRampToValueAtTime(0.13, now + i * 0.22 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 1.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
-      osc.start(now + i * 0.22);
-      osc.stop(now + i * 0.22 + 1.3);
-    });
-  } catch (_err) { /* ignore */ }
-}
-
 function readLaunchParams(searchStr = window.location?.search || '') {
   if (!searchStr) return null;
   const params = new URLSearchParams(searchStr);
@@ -230,6 +166,7 @@ function initPwa() {
     void swReg.update().catch(() => {});
   };
   document.addEventListener('visibilitychange', () => checkSwUpdate(false));
+  window.addEventListener('pageshow', () => checkSwUpdate(false));
   window.addEventListener('online', () => checkSwUpdate(true));
 
   navigator.serviceWorker.register(getSwScriptUrl('./sw.js'), { updateViaCache: 'none' }).then((reg) => {
@@ -323,16 +260,21 @@ function navSnapshotsEqual(a, b) {
     && (a.gmView || null) === (b.gmView || null);
 }
 
-function canPopPlanLayerToBase(curState, prevState, snap) {
+function canPopLayerToBase(curState, prevState, snap) {
   if (!isNavSnapshot(curState) || !isNavSnapshot(prevState) || !isNavSnapshot(snap)) return false;
-  if (curState.view !== 'plan' || prevState.view !== 'plan' || snap.view !== 'plan') return false;
-  if (curState.modal || prevState.modal || snap.modal) return false;
+  if (curState.view !== prevState.view || prevState.view !== snap.view) return false;
   if (Boolean(prevState.focusMode) !== Boolean(snap.focusMode)) return false;
+  if (curState.modal === 'notes-drawer' && prevState.modal === 'notes-drawer' && snap.modal === 'notes-drawer') {
+    const closedNotesSearch = Boolean(curState.notesSearch && !prevState.notesSearch && !snap.notesSearch);
+    return closedNotesSearch;
+  }
+  if (curState.view !== 'plan' || curState.modal || prevState.modal || snap.modal) return false;
   if (prevState.planMode !== snap.planMode || prevState.planDayTab !== snap.planDayTab) return false;
   if ((prevState.planEditor || null) !== (snap.planEditor || null)) return false;
   const closedEditor = Boolean(curState.planEditor && !snap.planEditor);
   const closedWeek = Boolean(curState.planMode === 'week' && snap.planMode === 'month');
-  return closedEditor || closedWeek;
+  const closedHours = Boolean(curState.planDayTab === 'hours' && snap.planDayTab === 'agenda');
+  return closedEditor || closedWeek || closedHours;
 }
 
 function applyNavSnapshot(snap, opts = {}) {
@@ -342,6 +284,7 @@ function applyNavSnapshot(snap, opts = {}) {
   appNavFlushScheduled = false;
   if (opts.hasUAVisualTransition) appNavSuppressVt = true;
   try {
+    checkMidnightRollover();
     const targetModal = MODAL_IDS.includes(snap.modal) ? snap.modal : null;
     for (const id of MODAL_IDS) {
       if (id !== targetModal && !byId(id).hidden) {
@@ -351,6 +294,7 @@ function applyNavSnapshot(snap, opts = {}) {
 
     const nextView = Object.prototype.hasOwnProperty.call(WORKSPACE_VIEWS, snap.view) ? snap.view : 'focus';
     const nextFocusMode = nextView === 'focus' && Boolean(snap.focusMode);
+    let willOpenPlanEditor = false;
 
     if (nextView === 'plan') {
       const cleanMode = snap.planMode === 'week' ? 'week' : 'month';
@@ -363,25 +307,33 @@ function applyNavSnapshot(snap, opts = {}) {
       planUi.cursorDateKey = cleanCursor;
       planUi.rhythmOpen = false;
       if (snap.planEditor !== 'event' && planUi.eventFormOpen) resetPlanEventFormState();
-      if (snap.planEditor !== 'sketch' && planUi.sketchFormOpen) {
-        planUi.sketchFormOpen = false;
-        planUi.editingBlockId = null;
-        planUi.sketchDraftStartMin = null;
-      }
-      shellUi.dirtyViews.add('plan');
+      if (snap.planEditor !== 'sketch' && planUi.sketchFormOpen) resetPlanSketchFormState();
+      willOpenPlanEditor = storage.getMode() !== 'readonly' && (
+        (snap.planEditor === 'event' && !planUi.eventFormOpen)
+        || (snap.planEditor === 'sketch' && !planUi.sketchFormOpen)
+      );
+      if (!willOpenPlanEditor) invalidateViews(['plan']);
     } else if (planUi.eventFormOpen || planUi.sketchFormOpen) {
       resetPlanTransientUi();
     }
 
-    if (shellUi.activeView !== nextView) {
-      setWorkspaceView(nextView);
-    } else if (nextView === 'plan') {
-      renderPlanView();
-    }
+    const openRestoredPlanEditor = () => {
+      const opened = snap.planEditor === 'event'
+        ? openCalendarEventEditor(null, planUi.selectedDateKey)
+        : openPlanSketchEditor(null, planUi.selectedDateKey);
+      if (!opened) invalidateViews(['plan']);
+      return opened;
+    };
 
-    if (nextView === 'plan' && storage.getMode() !== 'readonly') {
-      if (snap.planEditor === 'event' && !planUi.eventFormOpen) openCalendarEventEditor(null, planUi.selectedDateKey);
-      else if (snap.planEditor === 'sketch' && !planUi.sketchFormOpen) openPlanSketchEditor(null, planUi.selectedDateKey);
+    if (shellUi.activeView !== nextView) {
+      const opened = willOpenPlanEditor ? openRestoredPlanEditor() : false;
+      const focusRestoredEditor = opened ? () => {
+        byId(snap.planEditor === 'event' ? 'plan-event-editor' : 'plan-sketch-editor')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        byId(snap.planEditor === 'event' ? 'plan-evt-title' : 'plan-sk-intent')?.focus();
+      } : null;
+      setWorkspaceView(nextView, focusRestoredEditor);
+    } else if (willOpenPlanEditor) {
+      openRestoredPlanEditor();
     }
 
     if (shellUi.focusMode !== nextFocusMode) {
@@ -434,33 +386,51 @@ function applyNavSnapshot(snap, opts = {}) {
   }
 }
 
+function classifyNavTransition(intent, curSnap, prevSnap, nextSnap) {
+  if (isNavSnapshot(curSnap) && navSnapshotsEqual(curSnap, nextSnap)) {
+    return { action: 'noop', dateSyncedPop: false };
+  }
+  const closedModal = Boolean(isNavSnapshot(curSnap) && curSnap.modal && !nextSnap.modal);
+  const exactPrevMatch = isNavSnapshot(prevSnap) && navSnapshotsEqual(prevSnap, nextSnap);
+  const dateSyncedPop = !exactPrevMatch && intent === 'pop-if-match' && canPopLayerToBase(curSnap, prevSnap, nextSnap);
+  if (((intent === 'pop-if-match' || closedModal) && exactPrevMatch) || dateSyncedPop) {
+    return { action: 'pop', dateSyncedPop };
+  }
+  if (intent === 'replace' || intent === 'pop-if-match' || closedModal) {
+    return { action: 'replace', dateSyncedPop: false };
+  }
+  return { action: 'push', dateSyncedPop: false };
+}
+
 function flushAppNav() {
   appNavFlushScheduled = false;
+  if (!appNavReady || appNavApplying || !appNavPendingIntent) {
+    appNavPendingIntent = null;
+    return false;
+  }
+  const nav = getNavigationApi();
+  if (!nav && appNavSilentPopIdx !== null) return false;
   const intent = appNavPendingIntent;
   appNavPendingIntent = null;
-  if (!appNavReady || appNavApplying || !intent) return false;
   const snap = captureNavSnapshot();
-  const nav = getNavigationApi();
   if (nav) {
     const cur = nav.currentEntry;
     const curState = cur?.getState?.();
-    if (isNavSnapshot(curState) && navSnapshotsEqual(curState, snap)) return false;
     const entries = typeof nav.entries === 'function' ? nav.entries() : [];
     const prev = (cur && cur.index > 0) ? entries[cur.index - 1] : null;
     const prevState = prev?.getState?.();
-    const closedModal = Boolean(isNavSnapshot(curState) && curState.modal && !snap.modal);
-    const exactPrevMatch = isNavSnapshot(prevState) && navSnapshotsEqual(prevState, snap);
-    const dateSyncedPop = !exactPrevMatch && intent === 'pop-if-match' && canPopPlanLayerToBase(curState, prevState, snap);
-    if (((intent === 'pop-if-match' || closedModal) && exactPrevMatch) || dateSyncedPop) {
+    const decision = classifyNavTransition(intent, curState, prevState, snap);
+    if (decision.action === 'noop') return false;
+    if (decision.action === 'pop') {
       try {
-        const info = dateSyncedPop ? { epSource: 'silent-pop', epUpdateState: snap } : { epSource: 'silent-pop' };
+        const info = decision.dateSyncedPop ? { epSource: 'silent-pop', epUpdateState: snap } : { epSource: 'silent-pop' };
         const res = nav.back({ info });
         res?.committed?.catch?.(() => {});
         res?.finished?.catch?.(() => {});
         return true;
       } catch (_err) { /* fall through to updateCurrentEntry */ }
     }
-    if (intent === 'replace' || intent === 'pop-if-match' || closedModal) {
+    if (decision.action === 'replace' || decision.action === 'pop') {
       try {
         nav.updateCurrentEntry({ state: snap });
         return true;
@@ -476,25 +446,26 @@ function flushAppNav() {
   }
 
   const curRec = appNavFallbackIdx >= 0 ? appNavFallbackStack[appNavFallbackIdx] : null;
-  if (curRec && navSnapshotsEqual(curRec.snap, snap)) return false;
   const prevRec = appNavFallbackIdx > 0 ? appNavFallbackStack[appNavFallbackIdx - 1] : null;
-  const closedModal = Boolean(curRec?.snap?.modal && !snap.modal);
-  const exactPrevMatch = Boolean(prevRec && navSnapshotsEqual(prevRec.snap, snap));
-  const dateSyncedPop = !exactPrevMatch && intent === 'pop-if-match' && canPopPlanLayerToBase(curRec?.snap, prevRec?.snap, snap);
-  if ((((intent === 'pop-if-match' || closedModal) && exactPrevMatch) || dateSyncedPop) && typeof window.history?.back === 'function') {
+  const decision = classifyNavTransition(intent, curRec?.snap, prevRec?.snap, snap);
+  if (decision.action === 'noop') return false;
+  if (decision.action === 'pop' && prevRec && typeof window.history?.back === 'function') {
+    const savedPrevRec = prevRec;
     appNavSilentPopIdx = prevRec.idx;
-    appNavSilentPopState = dateSyncedPop ? snap : null;
+    appNavSilentPopState = decision.dateSyncedPop ? snap : null;
     appNavFallbackIdx -= 1;
+    if (decision.dateSyncedPop) appNavFallbackStack[appNavFallbackIdx] = { idx: prevRec.idx, snap };
     try {
       window.history.back();
       return true;
     } catch (_err) {
       appNavSilentPopIdx = null;
       appNavSilentPopState = null;
+      if (decision.dateSyncedPop) appNavFallbackStack[appNavFallbackIdx] = savedPrevRec;
       appNavFallbackIdx += 1;
     }
   }
-  if (intent === 'replace' || intent === 'pop-if-match' || closedModal || appNavFallbackIdx < 0) {
+  if (decision.action === 'replace' || decision.action === 'pop' || appNavFallbackIdx < 0) {
     const idx = curRec ? curRec.idx : ++appNavFallbackSeq;
     const rec = { idx, snap };
     if (appNavFallbackIdx < 0) {
@@ -514,7 +485,7 @@ function flushAppNav() {
   return true;
 }
 
-function syncAppNav(intent = 'push') {
+function syncAppNavImpl(intent = 'push') {
   if (!appNavReady || appNavApplying) return;
   const rank = { replace: 1, 'pop-if-match': 2, push: 3 };
   if (!appNavPendingIntent || (rank[intent] || 0) >= (rank[appNavPendingIntent] || 0)) {
@@ -598,6 +569,10 @@ function initAppNavigation() {
         if (idx >= 0) appNavFallbackStack[idx] = { idx: st.__epIdx, snap: nextSnap };
         try { window.history?.replaceState?.({ ...nextSnap, __epIdx: st.__epIdx }, ''); } catch (_err) { /* ignore */ }
       }
+      if (appNavPendingIntent && !appNavFlushScheduled) {
+        appNavFlushScheduled = true;
+        Promise.resolve().then(flushAppNav);
+      }
       return;
     }
     appNavSilentPopIdx = null;
@@ -611,3 +586,8 @@ function initAppNavigation() {
   appNavReady = true;
   return 'history';
 }
+
+registerRuntimeHooks({
+  syncNav: syncAppNavImpl,
+  isNavVtSuppressed: () => appNavSuppressVt
+});

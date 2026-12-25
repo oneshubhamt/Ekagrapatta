@@ -570,6 +570,7 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
   transition: background-color var(--dur-fast) var(--ease-craft), border-color var(--dur-fast) var(--ease-craft);
 }
 .plan-stream-row.is-planned { border-style: dashed; border-left-style: solid; background: var(--surface); }
+.plan-stream-row.is-passed { opacity: 0.72; border-style: dotted; border-left-style: solid; }
 .plan-stream-row.is-rest { border-left-color: var(--line-strong); background: var(--sage-wash); }
 .plan-stream-row.is-clickable { cursor: pointer; }
 .plan-stream-row.is-clickable:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

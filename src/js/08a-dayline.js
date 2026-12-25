@@ -5,6 +5,27 @@ let lastDaylinePulseKey = '';
 let lastPlanPulseKey = '';
 let daylineDragActive = false;
 let daylineHatchSeq = 0;
+let planPulseHandler = null;
+let focusListPulseHandler = null;
+
+function markDaylinePulseRendered(nowMs = Date.now()) {
+  lastDaylinePulseKey = buildDaylinePulseKey(nowMs);
+}
+
+function markPlanPulseRendered(nowMs = Date.now()) {
+  lastPlanPulseKey = buildDaylinePulseKey(nowMs);
+}
+
+function isDaylineDragActive() { return daylineDragActive; }
+function setDaylineDragActive(active) { daylineDragActive = Boolean(active); }
+
+function registerPlanPulseHandler(fn) {
+  planPulseHandler = typeof fn === 'function' ? fn : null;
+}
+
+function registerFocusListPulseHandler(fn) {
+  focusListPulseHandler = typeof fn === 'function' ? fn : null;
+}
 const DL_TIDE_CLASSES = ['', 'dl-tide-1', 'dl-tide-2', 'dl-tide-3', 'dl-tide-4'];
 const DL_RATE_CLASSES = ['', 'dl-rate-1', 'dl-rate-2', 'dl-rate-3', 'dl-rate-4', 'dl-rate-5'];
 
@@ -394,8 +415,8 @@ function renderDaylineSvg(opts = {}) {
   if (interactive && dateKey >= todayKey) {
     const pockets = Array.isArray(opts.pockets) ? opts.pockets : computeOpenPockets(dateKey, proj.day, eventSpans, win, {
       cutoffMin: cut,
-      focusMin: state.config.focusMin,
-      restMin: state.config.restMin,
+      focusMin: s.config.focusMin,
+      restMin: s.config.restMin,
       liveSeg,
       spillover,
       minStartMin: showNow ? Math.ceil(nowMin / 5) * 5 : win.startMin
@@ -524,7 +545,7 @@ function renderDaylineSvg(opts = {}) {
   }
 
   if (liveSeg) {
-    const b = clampSpan(toPos(liveSeg.startMin), (liveSeg.endMin - liveSeg.startMin) * pxPerMin, vertical ? 18 : 10);
+    const b = clampSpan(toPos(liveSeg.startMin), (liveSeg.endMin - liveSeg.startMin) * pxPerMin, vertical ? 18 : 12);
     const dom = findDomainById(liveSeg.goalId, liveSeg.domainId, s);
     const headline = liveSeg.intent || dom?.name || 'Focus';
     svg.append(buildDaylineSvgBlock({
@@ -720,6 +741,27 @@ function buildDaylineSelectionBar(proj, dateKey, todayKey, nowMin, readOnly = fa
   );
 }
 
+function syncBlockComposerFields(ids, isBead, draftBucket, readOnly) {
+  const btnAnc = byId(ids.pinnedBtnId);
+  const btnBead = byId(ids.beadBtnId);
+  btnAnc.classList.toggle('is-active', !isBead);
+  btnAnc.setAttribute('aria-pressed', String(!isBead));
+  btnAnc.disabled = readOnly;
+  btnBead.classList.toggle('is-active', isBead);
+  btnBead.setAttribute('aria-pressed', String(isBead));
+  btnBead.disabled = readOnly;
+  byId(ids.startFieldId).hidden = isBead;
+  byId(ids.bucketFieldId).hidden = !isBead;
+  const bucketSel = byId(ids.bucketSelId);
+  bucketSel.disabled = readOnly;
+  bucketSel.value = BLOCK_BUCKETS.includes(draftBucket) ? draftBucket : 'anytime';
+  const startIn = byId(ids.startInputId);
+  const durIn = byId(ids.durInputId);
+  const intIn = byId(ids.intentInputId);
+  startIn.readOnly = durIn.readOnly = intIn.readOnly = readOnly;
+  return { startIn, durIn, intIn };
+}
+
 function renderDaylineComposer() {
   const comp = byId('dayline-composer');
   const planBtn = byId('btn-dayline-plan');
@@ -736,25 +778,16 @@ function renderDaylineComposer() {
   byId('btn-dl-composer-save').textContent = isEdit ? 'Save Changes' : (isBead ? 'Add Unscheduled' : 'Add Planned Block');
   byId('btn-dl-composer-save').disabled = readOnly;
 
-  const btnAnc = byId('btn-dl-kind-pinned');
-  const btnBead = byId('btn-dl-kind-bead');
-  btnAnc.classList.toggle('is-active', !isBead);
-  btnAnc.setAttribute('aria-pressed', String(!isBead));
-  btnAnc.disabled = readOnly;
-  btnBead.classList.toggle('is-active', isBead);
-  btnBead.setAttribute('aria-pressed', String(isBead));
-  btnBead.disabled = readOnly;
-
-  byId('dl-start-field').hidden = isBead;
-  byId('dl-bucket-field').hidden = !isBead;
-  const bucketSel = byId('dl-bucket-select');
-  bucketSel.disabled = readOnly;
-  bucketSel.value = BLOCK_BUCKETS.includes(focusUi.daylineDraftBucket) ? focusUi.daylineDraftBucket : 'anytime';
-
-  const startIn = byId('dl-start-time');
-  const durIn = byId('dl-duration-min');
-  const intIn = byId('dl-intent-input');
-  startIn.readOnly = durIn.readOnly = intIn.readOnly = readOnly;
+  const { startIn, durIn } = syncBlockComposerFields({
+    pinnedBtnId: 'btn-dl-kind-pinned',
+    beadBtnId: 'btn-dl-kind-bead',
+    startFieldId: 'dl-start-field',
+    bucketFieldId: 'dl-bucket-field',
+    bucketSelId: 'dl-bucket-select',
+    startInputId: 'dl-start-time',
+    durInputId: 'dl-duration-min',
+    intentInputId: 'dl-intent-input'
+  }, isBead, focusUi.daylineDraftBucket, readOnly);
 
   const g = getActiveGoal();
   const d = getActiveDomain();
@@ -772,11 +805,31 @@ function renderDaylineComposer() {
   byId('dl-composer-context').textContent = isEdit ? 'Adjust time, duration, or intent' : `Will use ${g.name} · ${d.name}`;
 }
 
-function renderTodayDayline(projOverride = null) {
+function syncDaylineRibbonScroll(scrollEl, stateEl, centerKey, win, nowMin, centerOnNow = true, prevScrollLeft = 0) {
+  if (!scrollEl || !stateEl) return;
+  const sameKey = stateEl.dataset.dlCenteredKey === centerKey;
+  if (sameKey && prevScrollLeft > 0) {
+    if (scrollEl.scrollLeft !== prevScrollLeft) scrollEl.scrollLeft = prevScrollLeft;
+    return;
+  }
+  const laidOut = scrollEl.scrollWidth > 0 && scrollEl.clientWidth > 0;
+  if (sameKey && stateEl.dataset.dlCenteredAligned === '1') return;
+  stateEl.dataset.dlCenteredKey = centerKey;
+  stateEl.dataset.dlCenteredAligned = laidOut ? '1' : '0';
+  if (centerOnNow && scrollEl.scrollWidth > scrollEl.clientWidth && win.endMin > win.startMin) {
+    const ratio = Math.max(0, Math.min(1, (nowMin - win.startMin) / (win.endMin - win.startMin)));
+    scrollEl.scrollLeft = Math.max(0, Math.round(ratio * scrollEl.scrollWidth - scrollEl.clientWidth / 2));
+  } else {
+    scrollEl.scrollLeft = 0;
+  }
+}
+
+function renderTodayDayline(projOverride = null, opts = {}) {
   const proj = projOverride || getDayProjection(state, activeDateKey);
   const isStream = focusUi.daylineMode === 'stream';
   const readOnly = storage.getMode() === 'readonly';
-
+  const pulseOnly = Boolean(opts?.pulseOnly);
+  const wakeNonInput = Boolean(opts?.wakeNonInput);
   setActiveTab('btn-dayline-stream', isStream);
   setActiveTab('btn-dayline-list', !isStream);
   byId('dayline-stream-panel').hidden = !isStream;
@@ -787,26 +840,21 @@ function renderTodayDayline(projOverride = null) {
   if (!isStream) return;
 
   const ctx = buildDaylineRenderContext(activeDateKey, proj, state);
+  let anyDeferred = false;
+  const deferSection = (node) => { const d = pulseOnly && shouldDeferDomRefresh(node, wakeNonInput); if (d) anyDeferred = true; return d; };
   const ribbonHost = byId('dayline-ribbon-host');
-  ribbonHost.replaceChildren(renderDaylineSvg({
-    stateRef: state, dateKey: activeDateKey, projection: proj, density: 'ribbon',
-    interactive: !readOnly, selectedId: focusUi.daylineSelectedId, ...ctx
-  }));
-  const centerKey = `${activeDateKey}|${ctx.win.startMin}|${ctx.win.endMin}`;
-  if (ribbonHost.dataset.dlCenteredKey !== centerKey) {
-    ribbonHost.dataset.dlCenteredKey = centerKey;
-    if (ribbonHost.scrollWidth > ribbonHost.clientWidth && ctx.win.endMin > ctx.win.startMin) {
-      const ratio = Math.max(0, Math.min(1, (ctx.nowMin - ctx.win.startMin) / (ctx.win.endMin - ctx.win.startMin)));
-      ribbonHost.scrollLeft = Math.max(0, Math.round(ratio * ribbonHost.scrollWidth - ribbonHost.clientWidth / 2));
-    } else {
-      ribbonHost.scrollLeft = 0;
-    }
+  if (!deferSection(ribbonHost)) {
+    const centerKey = `${activeDateKey}|${ctx.win.startMin}|${ctx.win.endMin}`;
+    const prevLeft = ribbonHost.dataset.dlCenteredKey === centerKey ? ribbonHost.scrollLeft : 0;
+    ribbonHost.replaceChildren(renderDaylineSvg({
+      stateRef: state, dateKey: activeDateKey, projection: proj, density: 'ribbon',
+      interactive: !readOnly, selectedId: focusUi.daylineSelectedId, ...ctx
+    }));
+    syncDaylineRibbonScroll(ribbonHost, ribbonHost, centerKey, ctx.win, ctx.nowMin, true, prevLeft);
   }
-  const doneCnt = proj.inscribedBlocks.length;
-  const planCnt = proj.plannedBlocks.length;
   const footParts = [];
-  if (doneCnt > 0) footParts.push(`${doneCnt} done`);
-  if (planCnt > 0) footParts.push(`${planCnt} planned`);
+  if (proj.inscribedBlocks.length > 0) footParts.push(`${proj.inscribedBlocks.length} done`);
+  if (proj.plannedBlocks.length > 0) footParts.push(`${proj.plannedBlocks.length} planned`);
   byId('dayline-window-note').textContent = readOnly
     ? (footParts.length > 0 ? `${footParts.join(' · ')} · read-only` : 'Read-only')
     : (footParts.length > 0 ? `${footParts.join(' · ')} · tap hour to plan` : 'Tap an hour to plan');
@@ -815,69 +863,65 @@ function renderTodayDayline(projOverride = null) {
   const legBtn = byId('btn-dayline-legend');
   const legDrawer = byId('dayline-legend-drawer');
   const legOpen = Boolean(focusUi.daylineLegendOpen);
-  if (legBtn) {
-    legBtn.setAttribute('aria-expanded', String(legOpen));
-    legBtn.classList.toggle('is-on', legOpen);
-  }
+  if (legBtn) { legBtn.setAttribute('aria-expanded', String(legOpen)); legBtn.classList.toggle('is-on', legOpen); }
   if (legDrawer) legDrawer.hidden = !legOpen;
 
   const unschedEl = byId('dayline-unscheduled-strip');
-  const unschedContent = buildDaylineUnscheduledStrip(proj.unscheduledBlocks, focusUi.daylineSelectedId, readOnly);
-  unschedEl.hidden = !unschedContent;
-  if (unschedContent) unschedEl.replaceChildren(...unschedContent);
-
-  const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b) => isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
-  const passedEl = byId('dayline-passed-strip');
-  const passedContent = buildDaylinePassedStrip(passed, readOnly);
-  passedEl.hidden = !passedContent;
-  if (passedContent) passedEl.replaceChildren(...passedContent);
-
-  const selBar = byId('dayline-selection-bar');
-  const selNode = buildDaylineSelectionBar(proj, activeDateKey, ctx.todayKey, ctx.nowMin, readOnly);
-  if (!selNode && focusUi.daylineSelectedId) focusUi.daylineSelectedId = null;
-  selBar.hidden = !selNode;
-  if (selNode) {
-    const selBlk = proj.inscribedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
-      || proj.plannedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
-      || (proj.restBlocks || []).find((b) => b.id === focusUi.daylineSelectedId);
-    selBar.setAttribute('data-accent', selBlk && selBlk.kind === 'focus' ? resolveBlockLabels(selBlk).accentToken : 'sage');
-    selBar.replaceChildren(selNode);
+  if (!deferSection(unschedEl)) {
+    const unschedContent = buildDaylineUnscheduledStrip(proj.unscheduledBlocks, focusUi.daylineSelectedId, readOnly);
+    unschedEl.hidden = !unschedContent;
+    if (unschedContent) unschedEl.replaceChildren(...unschedContent);
   }
-  renderDaylineComposer();
-  lastDaylinePulseKey = buildDaylinePulseKey(ctx.nowMs);
+  const passedEl = byId('dayline-passed-strip');
+  if (!deferSection(passedEl)) {
+    const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b) => isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
+    const passedContent = buildDaylinePassedStrip(passed, readOnly);
+    passedEl.hidden = !passedContent;
+    if (passedContent) passedEl.replaceChildren(...passedContent);
+  }
+  const selBar = byId('dayline-selection-bar');
+  if (!deferSection(selBar)) {
+    const selNode = buildDaylineSelectionBar(proj, activeDateKey, ctx.todayKey, ctx.nowMin, readOnly);
+    if (!selNode && focusUi.daylineSelectedId) focusUi.daylineSelectedId = null;
+    selBar.hidden = !selNode;
+    if (selNode) {
+      const selBlk = proj.inscribedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
+        || proj.plannedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
+        || (proj.restBlocks || []).find((b) => b.id === focusUi.daylineSelectedId);
+      selBar.setAttribute('data-accent', selBlk && selBlk.kind === 'focus' ? resolveBlockLabels(selBlk).accentToken : 'sage');
+      selBar.replaceChildren(selNode);
+    }
+  }
+  if (!deferSection(byId('dayline-composer'))) renderDaylineComposer();
+  if (!anyDeferred) lastDaylinePulseKey = buildDaylinePulseKey(ctx.nowMs);
 }
 
 function buildDaylinePulseKey(nowMs = Date.now()) {
-  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.workspace.activeDomainId}|${state.local.intentText}`;
+  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.workspace.activeDomainId}|${state.local.posture}|${state.local.intentText}`;
 }
 
-function isPlanShowingTodayDayline() {
-  if (planUi.mode === 'week') return getWeekDates(getPlanCursorKey()).includes(activeDateKey);
-  return getPlanSelectedKey() === activeDateKey;
-}
-
-function renderDaylinePulse(force = false) {
+function renderDaylinePulse(force = false, opts = {}) {
   if (daylineDragActive) return;
   const nowMs = Date.now();
   const nextKey = buildDaylinePulseKey(nowMs);
+  const wakeNonInput = Boolean(opts?.wakeNonInput);
   if (shellUi.activeView === 'focus') {
-    if (focusUi.daylineMode !== 'stream') return;
-    if (!force) {
-      const card = byId('today-dayline-card');
-      if (card && document.activeElement && card.contains?.(document.activeElement)) return;
+    if (focusUi.daylineMode === 'stream') {
+      if (!force && nextKey === lastDaylinePulseKey) return;
+      renderTodayDayline(null, { pulseOnly: !force, wakeNonInput });
+      return;
     }
-    if (!force && nextKey === lastDaylinePulseKey) return;
-    renderTodayDayline();
+    if (focusUi.daylineMode === 'list' && focusListPulseHandler) {
+      if (!force && shouldDeferDomRefresh(byId('session-log-list'), wakeNonInput)) return;
+      if (!force && nextKey === lastDaylinePulseKey) return;
+      const hasPinnedPlan = (state.days[activeDateKey]?.blocks || []).some((b) => b && b.state === 'anchored');
+      if (force || hasPinnedPlan) focusListPulseHandler();
+      else markDaylinePulseRendered(nowMs);
+    }
     return;
   }
-  if (shellUi.activeView === 'plan') {
-    if (!isPlanShowingTodayDayline() || planUi.eventFormOpen || planUi.sketchFormOpen) return;
-    if (!force) {
-      const planView = byId('main-view-plan');
-      if (planView && document.activeElement && planView.contains?.(document.activeElement)) return;
-      if (nextKey === lastPlanPulseKey) return;
-    }
-    renderPlanView();
+  if (shellUi.activeView === 'plan' && planPulseHandler) {
+    planPulseHandler(force, nextKey, lastPlanPulseKey, wakeNonInput);
   }
 }
 
@@ -950,3 +994,6 @@ function buildListPlannedRows(plannedBlocks, todayKey, nowMin, readOnly = false)
   }
   return rows;
 }
+
+registerRuntimeHooks({ onCalendarGuardTick: (isResume) => renderDaylinePulse(false, { wakeNonInput: Boolean(isResume) }) });
+registerTimerHooks({ renderDaylinePulse, renderTodayDayline });

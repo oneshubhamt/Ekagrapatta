@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: Native Calendar, Plan View & Daily Diary
  */
-export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockEl }) {
+export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockEl, makeEl }) {
   function resetPlanUiState() {
     EP.planUi.mode = 'month';
     EP.planUi.dayTab = 'agenda';
@@ -103,6 +103,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.setDateDayMode(tomorrowKey, 'standard'), true);
 
     assert.equal(EP.setDateDayMode(todayKey, 'rest'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.setWorkspaceView('focus');
     assert.equal(getMockEl('floor-label').textContent, 'Rest Day · 0 Floor');
     assert.equal(getMockEl('btn-floor-inc').disabled, true);
     assert.equal(EP.adjustFloor(1), false);
@@ -144,6 +146,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     evt.timeMode = 'interval';
     evt.endMin = 1440;
     const goalSelEl = getMockEl('plan-evt-goal');
+    goalSelEl.replaceChildren();
+    delete goalSelEl.dataset.planEvtGoalSig;
     const origReplace = goalSelEl.replaceChildren;
     let validOpts = new Set(['']);
     let strictVal = '';
@@ -299,6 +303,38 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(subMinEvt.endMin, 731);
     assert.equal(EP.deleteCalendarEvent(ptEvt.id), true);
     assert.equal(EP.planUi.evtDraftTimeMode, 'interval');
+
+    // Single-pass RFC 5545 unescape preserves literal backslashes before n/,/; without double-unescaping
+    const escIcs = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:esc-single-pass@test', 'SUMMARY:C:\\\\notes\\, part\\; 1\\nLine2', `DTSTART:${ptDateBasic}T140000`, `DTEND:${ptDateBasic}T150000`, 'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+    const parsedEsc = EP.parseIcsText(escIcs, 'escape.ics');
+    assert.equal(parsedEsc.events.length, 1);
+    assert.equal(parsedEsc.events[0].title, 'C:\\notes, part; 1\nLine2');
+    EP.getState().calendar[parsedEsc.events[0].id] = parsedEsc.events[0];
+    const rtIcs = EP.buildIcsExport(EP.getState(), { includePlanned: false, includeMilestones: false }).ics;
+    const reparsedEsc = EP.parseIcsText(rtIcs, 'rt.ics');
+    assert.equal(reparsedEsc.events.find((e) => e.externalUid === 'esc-single-pass@test')?.title, 'C:\\notes, part; 1\nLine2');
+    delete EP.getState().calendar[parsedEsc.events[0].id];
+
+    // Quote-aware parseIcsProperty() keeps semicolons inside quoted parameter values intact
+    const quotedParamIcs = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:quoted-param@test',
+      ';VALUE=DATE:20261226',
+      'SUMMARY;ALTREP="https://example.invalid/a;b":Quoted Param Event',
+      `DTSTART;TZID="UTC;Custom";VALUE=DATE:${ptDateBasic}`,
+      `DTEND;VALUE=DATE:${EP.dateKeyOffset(tomorrowKey, 1).replace(/-/g, '')}`,
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+    const parsedQuoted = EP.parseIcsText(quotedParamIcs, 'quoted.ics');
+    assert.equal(parsedQuoted.events.length, 1);
+    assert.equal(parsedQuoted.events[0].title, 'Quoted Param Event');
+    assert.equal(parsedQuoted.events[0].timeMode, 'allDay');
+    assert.equal(parsedQuoted.events[0].startDate, tomorrowKey);
 
     assert.equal(EP.deleteCalendarEvent(evt.id), true);
     assert.equal(Object.keys(EP.getState().calendar).length, 0);
@@ -853,10 +889,24 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(getMockEl('plan-horizon-view').hidden, false);
     assert.equal(getMockEl('plan-horizon-body').hidden, false);
     assert.equal(getMockEl('plan-horizon-overlaps').hidden, false);
-    assert.equal(getMockEl('plan-horizon-span-bar').hidden, false);
+    const hzSpanBar = getMockEl('plan-horizon-span-bar');
+    assert.equal(hzSpanBar.hidden, false);
+    const hzBtns = [3, 6, 12].map((m) => {
+      const b = makeEl('', 'BUTTON');
+      b.dataset.hzMonths = String(m);
+      return b;
+    });
+    hzSpanBar.replaceChildren(...hzBtns);
     assert.equal(EP.getHorizonSpanRange(todayKey, 3).months.length, 3);
     assert.equal(EP.setPlanHorizonMonths(12), true);
     assert.equal(EP.planUi.horizonMonths, 12);
+    assert.equal(hzBtns[0].classList.contains('is-active'), false);
+    assert.equal(hzBtns[1].classList.contains('is-active'), false);
+    assert.equal(hzBtns[2].classList.contains('is-active'), true);
+    assert.equal(hzBtns[2].getAttribute('aria-pressed'), 'true');
+    assert.equal(EP.setPlanHorizonMonths(3), true);
+    assert.equal(hzBtns[0].classList.contains('is-active'), true);
+    assert.equal(hzBtns[2].classList.contains('is-active'), false);
     assert.equal(EP.togglePlanHorizon(false), false);
     assert.equal(getMockEl('plan-horizon-body').hidden, true);
     assert.equal(EP.togglePlanHorizon(true), true);
@@ -870,7 +920,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.ok(hzHost52.querySelector('[data-hz-open-date]'));
     assert.equal(EP.shiftPlanPeriod(1), true);
 
-    // Collapsible Plan Tools drawer + 1-tap Stamp Mode toggles cleanly
+    // Collapsible Plan Tools drawer + 1-tap Stamp Mode toggles cleanly (and tooltip is always set)
+    assert.ok(getMockEl('btn-plan-tools').title.includes('stamp bar'));
     assert.equal(getMockEl('plan-tools-drawer').hidden, true);
     assert.equal(EP.togglePlanTools(), true);
     assert.equal(getMockEl('plan-tools-drawer').hidden, false);
@@ -914,6 +965,103 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.skipCalendarEventOccurrence(updatedRecEvt.id, tomorrowKey), true);
     assert.equal(updatedRecEvt.recurrence.exDates.includes(tomorrowKey), true);
     assert.equal(EP.expandCalendarEventInRange(updatedRecEvt, tomorrowKey, tomorrowKey).length, 0);
+
+    // Closing Event Editor clears evtRecWeekdays; #plan-evt-goal preserves DOM across mode/more toggles; Today + Block defaults to next 15m slot
+    assert.equal(EP.openCalendarEventEditor(updatedRecEvt.id, tomorrowKey), true);
+    const evtGoalOpt0 = getMockEl('plan-evt-goal').children[0];
+    assert.ok(evtGoalOpt0);
+    assert.equal(EP.setPlanEventTimeMode('point'), true);
+    EP.togglePlanEvtMore(true);
+    assert.equal(getMockEl('plan-evt-goal').children[0], evtGoalOpt0);
+    assert.ok(EP.planUi.evtRecWeekdays.length > 0);
+    EP.closeCalendarEventEditor();
+    assert.equal(EP.planUi.evtRecWeekdays.length, 0);
+
+    const defTodayMin = EP.getDefaultSketchStartMin();
+    const defTodayClock = `${String(Math.floor(defTodayMin / 60)).padStart(2, '0')}:${String(defTodayMin % 60).padStart(2, '0')}`;
+    assert.equal(EP.openPlanSketchEditor(null, todayKey), true);
+    assert.equal(getMockEl('plan-sk-start-time').value, defTodayClock);
+    EP.closePlanSketchEditor();
+    assert.equal(EP.openPlanSketchEditor(null, tomorrowKey), true);
+    assert.equal(getMockEl('plan-sk-start-time').value, '09:00');
+    EP.closePlanSketchEditor();
+
+    EP.planUi.selectedBlockId = 'blk_dangling_studio';
+    assert.equal(EP.setPlanDayTab('hours'), true);
+    assert.equal(EP.planUi.selectedBlockId, null);
+
+    EP.setWorkspaceView('focus');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setPlanDayTab('agenda'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.togglePlanHorizon(false), false);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setPlanHorizonMonths(12), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.togglePlanTools(true), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.togglePlanRhythmPicker(true), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setPlanStampMode('light'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+
+    // Off-view Plan editor open/close marks 'plan' dirty without mutating hidden editor DOM, and missing/live editBlockId returns false
+    EP.setWorkspaceView('focus');
+    EP.planUi.eventFormOpen = false;
+    EP.planUi.sketchFormOpen = false;
+    getMockEl('plan-event-editor').hidden = true;
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.openCalendarEventEditor(null, tomorrowKey), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(getMockEl('plan-event-editor').hidden, true);
+    EP.shellUi.dirtyViews.clear();
+    EP.closeCalendarEventEditor();
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.openCalendarEventEditor('evt_missing_plan_edit', tomorrowKey), false);
+    assert.equal(EP.planUi.eventFormOpen, false);
+    assert.equal(EP.openPlanSketchEditor(null, tomorrowKey, 'blk_missing_plan_edit'), false);
+    assert.equal(EP.planUi.sketchFormOpen, false);
+    const livePlanDay = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
+    livePlanDay.blocks.push({
+      id: 'blk_live_plan_edit', kind: 'focus', state: 'anchored',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      intent: 'Live plan guard', posture: 'seated', plannedStartMin: 600, plannedMin: 25
+    });
+    EP.stageTimerForBlock('blk_live_plan_edit', 25);
+    EP.dispatchTimer('START');
+    assert.equal(EP.openPlanSketchEditor(null, todayKey, 'blk_live_plan_edit'), false);
+    assert.equal(EP.planUi.sketchFormOpen, false);
+    EP.resetTimer({ resetPhase: true });
+
+    // renderPlanView() Month older-day hydration probe checks actual first visible cell (2026-03-31 -> grid starts 2026-02-23, 36 days earlier)
+    const origGetMode7 = EP.storage.getMode;
+    const origAllHyd7 = EP.storage.isAllDaysHydrated;
+    const origCutoff7 = EP.storage.getDaysWindowCutoff;
+    const origEnsureAll7 = EP.storage.ensureAllDaysHydrated;
+    let olderHydCalls7 = 0;
+    EP.storage.getMode = () => 'idb';
+    EP.storage.isAllDaysHydrated = () => false;
+    EP.storage.getDaysWindowCutoff = () => '2026-02-23';
+    EP.storage.ensureAllDaysHydrated = () => { olderHydCalls7 += 1; return Promise.resolve(true); };
+    try {
+      EP.setWorkspaceView('plan');
+      EP.planUi.mode = 'month';
+      EP.planUi.cursorDateKey = '2026-03-31';
+      EP.planUi.selectedDateKey = '2026-03-31';
+      EP.renderPlanView();
+      assert.equal(olderHydCalls7, 1);
+    } finally {
+      EP.storage.getMode = origGetMode7;
+      EP.storage.isAllDaysHydrated = origAllHyd7;
+      EP.storage.getDaysWindowCutoff = origCutoff7;
+      EP.storage.ensureAllDaysHydrated = origEnsureAll7;
+    }
+
     resetPlanToFocus();
   });
 }

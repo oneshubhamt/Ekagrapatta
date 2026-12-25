@@ -322,9 +322,9 @@ function sanitizeTextScale(raw) {
   return best;
 }
 
-const initialTheme = () => document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-const initialGrayscale = () => document.documentElement.classList.contains('grayscale-mode');
-const initialTextScale = () => sanitizeTextScale(document.documentElement.getAttribute('data-text-scale') || 100);
+const initialTheme = () => (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-theme') === 'dark') ? 'dark' : 'light';
+const initialGrayscale = () => Boolean(typeof document !== 'undefined' && document.documentElement?.classList?.contains('grayscale-mode'));
+const initialTextScale = () => sanitizeTextScale((typeof document !== 'undefined' && document.documentElement?.getAttribute('data-text-scale')) || 100);
 
 function createDefaultState() {
   const goals = cloneGoals(STARTER_GOALS);
@@ -534,12 +534,12 @@ function sanitizeFrictionRules(raw) {
   return out.length > 0 ? out : null;
 }
 
-function getFrictionRules(s = state) {
+function getFrictionRules(s) {
   if (Array.isArray(s?.config?.frictionRules) && s.config.frictionRules.length > 0) return s.config.frictionRules;
   return s?.config?.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES;
 }
 
-function getHighFrictionMin(s = state) {
+function getHighFrictionMin(s) {
   const len = getFrictionRules(s).length;
   return Math.max(1, Math.ceil(len * 0.7));
 }
@@ -566,7 +566,7 @@ function sanitizeRestActivities(raw) {
   return out.length > 0 ? out : null;
 }
 
-function getRestActivities(s = state) {
+function getRestActivities(s) {
   if (Array.isArray(s?.config?.restActivities) && s.config.restActivities.length > 0) return s.config.restActivities;
   const isDir = s?.config?.voice === 'direct';
   return REST_ACTIVITIES.map((a) => ({
@@ -593,7 +593,7 @@ function sanitizeRailModules(raw) {
   };
 }
 
-function getRailModules(s = state) {
+function getRailModules(s) {
   const m = s?.device?.railModules;
   if (m && typeof m.posture === 'boolean' && typeof m.cues === 'boolean' && typeof m.sleep === 'boolean') return m;
   return sanitizeRailModules(m);
@@ -606,18 +606,18 @@ function sanitizeDesignCraft(raw) {
   return out;
 }
 
-function getDesignCraft(s = state) {
+function getDesignCraft(s) {
   const c = s?.device?.designCraft;
   if (c && DESIGN_CRAFT_KEYS.every((k) => typeof c[k] === 'boolean')) return c;
   return sanitizeDesignCraft(c);
 }
 
-function hasAnyRailModule(s = state) {
+function hasAnyRailModule(s) {
   const m = getRailModules(s);
   return m.posture || m.cues || m.sleep;
 }
 
-function isRailExpanded(s = state) {
+function isRailExpanded(s) {
   if (!hasAnyRailModule(s)) return false;
   if (s?.device?.railState === 'open') return true;
   if (s?.device?.railState === 'collapsed') return false;
@@ -801,7 +801,7 @@ function compareCalendarEventPriority(a, b, todayKey = localDateKey()) {
     || a.id.localeCompare(b.id);
 }
 
-function sanitizeCalendar(rawCalendar) {
+function sanitizeCalendar(rawCalendar, cutoffMin = 0) {
   const out = {};
   if (!rawCalendar || typeof rawCalendar !== 'object') return out;
   const items = Array.isArray(rawCalendar) ? rawCalendar : Object.values(rawCalendar);
@@ -812,7 +812,7 @@ function sanitizeCalendar(rawCalendar) {
     if (clean) cleaned.push(clean);
   }
   if (cleaned.length > MAX_CALENDAR_EVENTS) {
-    const todayKey = localDateKey();
+    const todayKey = getLogicalDateKey(new Date(), cutoffMin);
     cleaned.sort((a, b) => compareCalendarEventPriority(a, b, todayKey));
     cleaned.length = MAX_CALENDAR_EVENTS;
   }
@@ -966,6 +966,35 @@ function sanitizeState(raw) {
     device,
     goals,
     days,
-    calendar: sanitizeCalendar(raw.calendar)
+    calendar: sanitizeCalendar(raw.calendar, config.dayCutoffMin)
   };
+}
+
+const isGoalTerminal = (g) => Boolean(g && (g.status === 'completed' || g.status === 'retired'));
+
+function getBlockDayInterval(blk, dateKey, cutoffMin = 0) {
+  if (!blk || (blk.kind !== 'focus' && blk.kind !== 'rest') || !isValidIsoDate(dateKey)) return null;
+  const cut = sanitizeDayCutoff(cutoffMin);
+  const maxEnd = 1440 + cut;
+  if (blk.state === 'inscribed') {
+    const dur = Math.max(1, Number(blk.actualMin) || 1);
+    const endTs = (Number.isFinite(blk.endAt) && blk.endAt > 0) ? blk.endAt : null;
+    const startTs = (Number.isFinite(blk.startAt) && blk.startAt > 0)
+      ? blk.startAt
+      : (endTs !== null ? endTs - dur * 60000 : null);
+    if (startTs === null) return null;
+    const rawStart = timestampToLocalDayMin(startTs, dateKey, cut);
+    const rawEnd = endTs !== null ? timestampToLocalDayMin(endTs, dateKey, cut) : (rawStart !== null ? rawStart + dur : null);
+    if (rawStart === null || rawEnd === null) return null;
+    const startMin = Math.max(0, Math.min(maxEnd - 1, rawStart));
+    const endMin = Math.max(startMin + 1, Math.min(maxEnd, rawEnd));
+    return { startMin, endMin };
+  }
+  if (blk.state === 'anchored' && Number.isInteger(blk.plannedStartMin)) {
+    const startMin = Math.max(0, Math.min(maxEnd - 1, toLogicalDayMin(blk.plannedStartMin, cut)));
+    const dur = Math.max(1, Number(blk.plannedMin) || 25);
+    const endMin = Math.min(maxEnd, startMin + dur);
+    return { startMin, endMin };
+  }
+  return null;
 }

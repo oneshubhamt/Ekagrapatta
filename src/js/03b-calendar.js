@@ -282,32 +282,36 @@ function escapeIcsText(val) {
 }
 
 function unescapeIcsText(val) {
-  return String(val || '')
-    .replace(/\\n/gi, '\n')
-    .replace(/\\,/g, ',')
-    .replace(/\\;/g, ';')
-    .replace(/\\\\/g, '\\');
+  return String(val || '').replace(/\\([\\,;nN])/g, (_m, ch) => ((ch === 'n' || ch === 'N') ? '\n' : ch));
 }
 
 function parseIcsProperty(line) {
   let quoted = false;
   let colonIdx = -1;
+  const headParts = [];
+  let partStart = 0;
   for (let i = 0; i < line.length; i += 1) {
     const ch = line[i];
     if (ch === '"') quoted = !quoted;
-    else if (ch === ':' && !quoted) { colonIdx = i; break; }
+    else if (!quoted && ch === ';') {
+      headParts.push(line.slice(partStart, i));
+      partStart = i + 1;
+    } else if (!quoted && ch === ':') {
+      colonIdx = i;
+      headParts.push(line.slice(partStart, i));
+      break;
+    }
   }
-  if (colonIdx <= 0) return null;
-  const head = line.slice(0, colonIdx);
+  if (colonIdx <= 0 || headParts.length === 0) return null;
   const value = line.slice(colonIdx + 1);
-  const parts = head.split(';');
-  const name = parts[0].trim().toUpperCase();
+  const name = headParts[0].trim().toUpperCase();
+  if (!name) return null;
   const params = {};
-  for (let i = 1; i < parts.length; i += 1) {
-    const eq = parts[i].indexOf('=');
+  for (let i = 1; i < headParts.length; i += 1) {
+    const eq = headParts[i].indexOf('=');
     if (eq > 0) {
-      const k = parts[i].slice(0, eq).trim().toUpperCase();
-      const v = parts[i].slice(eq + 1).trim().replace(/^"|"$/g, '');
+      const k = headParts[i].slice(0, eq).trim().toUpperCase();
+      const v = headParts[i].slice(eq + 1).trim().replace(/^"|"$/g, '');
       params[k] = v;
     }
   }
@@ -715,15 +719,16 @@ function buildIcsExport(s = state, opts = {}) {
   return { ics: `${folded.join('\r\n')}\r\n`, count: exportedCount };
 }
 
-const icsFeedsCache = { stateRef: null, calRef: null, rev: -1, value: [] };
+const icsFeedsCache = { stateRef: null, calRef: null, rev: '', count: -1, value: [] };
 function getImportedIcsFeeds(s = state) {
   const cal = s?.calendar || null;
-  const isLive = typeof state !== 'undefined' && s === state && typeof storage !== 'undefined';
-  const rev = isLive ? storage.getRev('calendar') : (s?.clock?.seq ?? -1);
+  const calCount = cal ? Object.keys(cal).length : 0;
+  const rev = getCacheRevToken(s, 'calendar');
   if (
     icsFeedsCache.stateRef === s
     && icsFeedsCache.calRef === cal
     && icsFeedsCache.rev === rev
+    && icsFeedsCache.count === calCount
   ) {
     return icsFeedsCache.value;
   }
@@ -741,6 +746,7 @@ function getImportedIcsFeeds(s = state) {
   icsFeedsCache.stateRef = s;
   icsFeedsCache.calRef = cal;
   icsFeedsCache.rev = rev;
+  icsFeedsCache.count = calCount;
   icsFeedsCache.value = out;
   return out;
 }

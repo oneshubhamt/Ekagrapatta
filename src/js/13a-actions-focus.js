@@ -5,8 +5,18 @@ const MODAL_IDS = ['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'da
 const getOpenModal = () => MODAL_IDS.map(byId).find((m) => m && !m.hidden) || null;
 
 function openModal(id, focusSelector, onBeforeFocus) {
-  lastFocusedModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const modal = byId(id);
+  const alreadyOpen = !modal.hidden;
+  let replacedModal = false;
+  for (const otherId of MODAL_IDS) {
+    if (otherId !== id && !byId(otherId)?.hidden) {
+      closeModal(otherId, { skipNavSync: true, skipFocusRestore: true });
+      replacedModal = true;
+    }
+  }
+  if (!alreadyOpen && !replacedModal) {
+    setLastFocusedModalTrigger(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  }
   modal.hidden = false;
   document.body.classList.add('modal-open');
   if (typeof onBeforeFocus === 'function') onBeforeFocus();
@@ -15,7 +25,7 @@ function openModal(id, focusSelector, onBeforeFocus) {
     ? preferred
     : getVisibleFocusables(modal)[0];
   target?.focus();
-  syncAppNav('push');
+  syncAppNav((replacedModal || alreadyOpen) ? 'replace' : 'push');
 }
 
 function renderDayViews() {
@@ -34,7 +44,9 @@ function closeModal(id, opts = {}) {
   if (id === 'settings-modal') { settingsUi.editingRuleId = null; settingsUi.editingRestId = null; settingsUi.ritualsOpen = false; settingsUi.cuesOpen = false; settingsUi.seasonsOpen = false; settingsUi.seasonFormOpen = false; settingsUi.editingSeasonId = null; }
   if (id === 'goal-manager-modal') { resetGmSubpanels(); gm.renamingDomainId = null; gm.confirmDeleteId = null; }
   if (id === 'manual-log-modal') { mlUi.dateKey = null; }
+  if (id === 'data-modal') { dataUi.pasteOpen = false; }
   if (id === 'notes-drawer') {
+    delete byId('notes-textarea').dataset.noteKey;
     resetNotesSearch();
     renderNotesSearch();
     const btn = byId('btn-open-notes');
@@ -43,10 +55,12 @@ function closeModal(id, opts = {}) {
   }
   if (!getOpenModal()) {
     document.body.classList.remove('modal-open');
-    if (remoteSyncPending) void maybeApplyRemoteSync();
+    if (remoteSyncPending && !opts.skipFocusRestore) void maybeApplyRemoteSync();
   }
-  lastFocusedModalTrigger?.focus();
-  lastFocusedModalTrigger = null;
+  if (!opts.skipFocusRestore) {
+    getLastFocusedModalTrigger()?.focus();
+    setLastFocusedModalTrigger(null);
+  }
   if (!opts.skipNavSync) syncAppNav('pop-if-match');
 }
 
@@ -205,20 +219,27 @@ async function moveScratchToActiveDomain() {
   const moveBtn = byId('btn-notes-move');
   movingScratch = true;
   if (moveBtn) moveBtn.disabled = true;
+  ta.readOnly = true;
   try {
     await noteRepo.load(destKey);
     if (storage.getMode() === 'idb' && !noteRepo.isLoaded(destKey)) {
       showToast('Could not load target Domain Note — try again.');
       return;
     }
+    if ((noteRepo.getCached(SCRATCH_KEY)?.body || '') !== fullText) {
+      showToast('Scratchpad changed while loading — try moving again.');
+      return;
+    }
     const res = appendToActiveDomainNote(chunk, { goal, dom, destKey });
     if (!res.ok) return;
     if (!noteRepo.save(res.destKey, res.appended, false)) return;
     noteRepo.save(SCRATCH_KEY, remaining, true);
+    delete ta.dataset.noteKey;
     renderNotesDrawer(true);
     showToast(`Appended to ${res.domName} Note.`);
   } finally {
     movingScratch = false;
+    ta.readOnly = storage.getMode() === 'readonly' || (storage.getMode() === 'idb' && !noteRepo.isLoaded(getEffectiveNoteTarget().key));
     renderNotesStatus();
   }
 }
@@ -227,7 +248,7 @@ async function exportCurrentNoteMd() {
   const target = getEffectiveNoteTarget();
   const rec = await noteRepo.load(target.key);
   if (!rec || !rec.body.trim()) return;
-  const dateKey = localDateKey();
+  const dateKey = getActiveDateKey();
   const title = target.key === SCRATCH_KEY
     ? 'Ekagra Patta Scratchpad'
     : (target.dateKey
@@ -243,7 +264,7 @@ async function exportCurrentNoteMd() {
   showToast(`Exported ${fname}`);
 }
 
-function buildAllNotesMarkdown(s = state, dateKey = localDateKey(), notesMap = null) {
+function buildAllNotesMarkdown(s = state, dateKey = getActiveDateKey(), notesMap = null) {
   const notes = notesMap !== null
     ? notesMap
     : (s === state
@@ -306,7 +327,7 @@ async function exportAllNotesMd() {
     showToast('Could not read notes — Markdown export cancelled.');
     return false;
   }
-  const dateKey = localDateKey();
+  const dateKey = getActiveDateKey();
   const fname = `ekagrapatta-all-notes-${dateKey}.md`;
   downloadFile(fname, buildAllNotesMarkdown(state, dateKey, allNotes), 'text/markdown;charset=utf-8');
   showToast(`Exported ${fname}`);
@@ -318,14 +339,22 @@ let remoteSyncPending = false;
 let remoteSyncHint = null;
 let remoteSyncMulti = false;
 let remoteSyncSawReplaceAll = false;
+function hasPendingRemoteSync() {
+  return remoteSyncPending;
+}
+function flushPendingRemoteSync() {
+  if (remoteSyncPending) void maybeApplyRemoteSync();
+}
 async function maybeApplyRemoteSync(hint = null) {
   if (hint) {
     if (hint.changed?.replaceAll) remoteSyncSawReplaceAll = true;
     if (remoteSyncPending) remoteSyncMulti = true;
     else remoteSyncHint = hint;
   }
-  const tag = document.activeElement?.tagName || '';
-  if (document.hidden || isTimerRunning() || getOpenModal() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+  const activeEl = document.activeElement;
+  const tag = activeEl?.tagName || '';
+  const isEditable = activeEl instanceof HTMLElement && activeEl.isContentEditable;
+  if (document.hidden || isTimerRunning() || getOpenModal() || isEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     remoteSyncPending = true;
     return false;
   }
@@ -387,6 +416,7 @@ function setIntentText(rawVal, immediate = true) {
   const val = String(rawVal || '').slice(0, 100);
   if (!storage.mutateLocal(() => { state.local.intentText = val; })) return false;
   syncActiveFocusContext(true, !immediate);
+  if (isTimerRunning()) invalidateViews(['plan']);
   return true;
 }
 
@@ -440,6 +470,7 @@ function openRecoveryModal() {
 
 
 function setFocusMode(next) {
+  checkMidnightRollover();
   const on = Boolean(next);
   const needsFocusView = on && shellUi.activeView !== 'focus';
   if (!needsFocusView && on === shellUi.focusMode) return;
@@ -476,10 +507,12 @@ function setSessionRating(idx, nextVal, dayKeyOverride = null) {
     if (blk) blk.rating = finalRating;
   }, { immediate: true });
   focusUi.ratingSessionKey = null;
-  if (key === activeDateKey) {
+  const isToday = key === activeDateKey;
+  const affectsRest = key === getRestRatingDayKey();
+  if (isToday || affectsRest) {
     if (shellUi.activeView === 'focus') {
       renderRestView();
-      renderSessionLog();
+      if (isToday) renderSessionLog();
     } else {
       invalidateViews(['focus']);
     }
@@ -557,8 +590,7 @@ function saveManualLog() {
   });
   if (!logged) return;
   closeModal('manual-log-modal');
-  if (shellUi.activeView === 'focus') renderDayViews();
-  else invalidateViews(['focus']);
+  syncFocusIfActive(renderDayViews);
   showToast(targetKey === todayKey
     ? `Logged ${logged}m ${dom.name} session.`
     : `Logged ${logged}m ${dom.name} on ${formatDateNice(targetKey, false)}.`);
@@ -575,25 +607,40 @@ function selectDomain(domainId) {
   }, { local: true })) return false;
   const clearedStage = clearStagedPlannedBlock(goal.id, dom.id);
   syncActiveFocusContext();
-  renderDomainAndIntent();
-  if (clearedStage) renderClockTick();
-  renderStageChrome();
-  renderGuardrails();
-  renderRestView();
+  syncFocusIfActive(() => {
+    renderDomainAndIntent();
+    if (clearedStage) renderClockTick();
+    renderStageChrome();
+    renderGuardrails();
+    renderRestView();
+    if (focusUi.daylineComposerOpen) renderDaylineComposer();
+  });
+  invalidateViews(['plan']);
   renderNotesDrawer();
-  if (focusUi.daylineComposerOpen) renderDaylineComposer();
   return true;
 }
 
 function setPosture(next) {
   if (!storage.mutateLocal(() => { state.local.posture = next; })) return false;
-  if (isTimerRunning()) writeLiveTimer();
-  renderGuardrails();
+  if (isTimerRunning()) {
+    writeLiveTimer();
+    if (shellUi.activeView === 'focus') renderDaylinePulse(true);
+    invalidateViews(['plan']);
+  }
+  syncFocusIfActive(renderGuardrails);
   return true;
 }
 
-let deleteArmTimer = null;
 function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
+  const refreshArmSurface = () => {
+    if (shellUi.activeView === 'plan') renderPlanView();
+    else if (shellUi.activeView === 'focus') renderSessionLog();
+    else invalidateViews(['focus', 'plan']);
+  };
+  if (!ensureWritable()) {
+    if (focusUi.confirmDeleteSessionKey) { clearSessionDeleteArm(); refreshArmSurface(); }
+    return;
+  }
   const todayKey = getActiveDateKey();
   const key = (dayKeyOverride && isValidIsoDate(dayKeyOverride)) ? dayKeyOverride : todayKey;
   const day = state.days[key];
@@ -601,29 +648,14 @@ function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
   const target = inscribed[idx];
   if (!target) return;
 
-  const refreshArmSurface = () => {
-    if (shellUi.activeView === 'plan') renderPlanView();
-    else renderSessionLog();
-  };
-
   if (focusUi.confirmDeleteSessionKey !== rowKey) {
-    focusUi.confirmDeleteSessionKey = rowKey;
-    if (deleteArmTimer) clearTimeout(deleteArmTimer);
-    deleteArmTimer = setTimeout(() => {
-      deleteArmTimer = null;
-      if (focusUi.confirmDeleteSessionKey === rowKey) {
-        focusUi.confirmDeleteSessionKey = null;
-        refreshArmSurface();
-      }
-    }, 4000);
+    armSessionDelete(rowKey, refreshArmSurface, 4000);
     refreshArmSurface();
     return;
   }
 
-  if (deleteArmTimer) { clearTimeout(deleteArmTimer); deleteArmTimer = null; }
-  focusUi.confirmDeleteSessionKey = null;
+  clearSessionDeleteArm();
   focusUi.ratingSessionKey = null;
-  if (!ensureWritable()) { refreshArmSurface(); return; }
   const targetId = target.id;
   let removed = null;
   storage.mutateDay(key, () => {
@@ -638,8 +670,7 @@ function handleSessionDeleteClick(idx, rowKey, dayKeyOverride = null) {
 
   if (planUi.selectedBlockId === targetId) planUi.selectedBlockId = null;
   if (focusUi.daylineSelectedId === targetId) focusUi.daylineSelectedId = null;
-  if (shellUi.activeView === 'focus') renderDayViews();
-  else invalidateViews(['focus']);
+  syncFocusIfActive(renderDayViews);
   if (removed) {
     emitBlockLifecycle('block:deleted', { dateKey: key, block: removed });
     showToast(key === todayKey
@@ -699,3 +730,10 @@ function resetTodayFloorPin() {
   showToast("Reset today's floor back to your schedule.");
   return true;
 }
+
+registerTimerHooks({
+  closeModal,
+  ensureWritable,
+  maybeApplyRemoteSync,
+  isRemoteSyncPending: hasPendingRemoteSync
+});

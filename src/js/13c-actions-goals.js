@@ -47,9 +47,7 @@ function setSelectedGoalAccent(token) {
     if (tgt) { tgt.accentToken = token; tgt.updatedAt = Date.now(); }
   }, { goalId, immediate: true })) return false;
   renderGoalManager(false);
-  renderGoalStrip();
-  renderStageChrome();
-  renderSessionLog();
+  syncFocusIfActive(() => { renderGoalStrip(); renderStageChrome(); renderSessionLog(); });
   invalidateViews(['plan', 'insights']);
   return true;
 }
@@ -65,7 +63,6 @@ function openGoalLastDomainNote(goalId) {
     showToast('No domain note available for this item.');
     return false;
   }
-  if (!byId('goal-manager-modal').hidden) closeModal('goal-manager-modal');
   openNotesDrawer('domain', null, lastDom.id);
   return true;
 }
@@ -112,7 +109,7 @@ function addDomainToSelectedGoal() {
   }, { goalId, immediate: true });
   inp.value = '';
   renderGoalManager(false);
-  renderDomainAndIntent();
+  syncFocusIfActive(renderDomainAndIntent);
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
   showToast(`Added domain "${name}".`);
@@ -150,10 +147,7 @@ function saveDomainRename(domainId) {
   if (goalId === state.workspace.activeGoalContextId && domainId === state.workspace.activeDomainId) syncActiveFocusContext();
   gm.renamingDomainId = null;
   renderGoalManager(false);
-  renderDomainAndIntent();
-  renderStageChrome();
-  renderRestView();
-  renderSessionLog();
+  syncFocusIfActive(() => { renderDomainAndIntent(); renderStageChrome(); renderRestView(); renderSessionLog(); });
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
   focusDomainRenameBtn(domainId);
@@ -194,7 +188,7 @@ function createGoalFromModal() {
   gm.creating = false;
   gm.selectedGoalId = created.id;
   renderGoalManager();
-  renderGoalStrip();
+  syncFocusIfActive(renderGoalStrip);
   invalidateViews(['plan']);
   showToast(`Created ${gm.newKind === 'track' ? 'Track' : 'Goal'} "${name}" (Planned).`);
   return true;
@@ -248,18 +242,8 @@ function setSelectedGoalKind(kind) {
       }
     }
   }, { workspace: true, local: true, goalIds: changedIds, immediate: true })) return false;
-  const clearedStage = clearStagedPlannedBlock(state.workspace.activeGoalContextId, state.workspace.activeDomainId);
-  syncActiveFocusContext();
   resetGmSubpanels();
-  renderGoalManager(false);
-  renderGoalStrip();
-  if (clearedStage) renderClockTick();
-  renderStageChrome();
-  renderDomainAndIntent();
-  renderGuardrails();
-  renderNotesDrawer();
-  renderSessionLog();
-  invalidateViews(['plan', 'insights']);
+  renderAfterGoalLifecycleChange(true, true);
   return true;
 }
 
@@ -286,9 +270,7 @@ function saveSelectedGoalDetails() {
     tgt.updatedAt = Date.now();
   }, { goalId, immediate: true })) return false;
   renderGoalManager();
-  renderGoalStrip();
-  renderStageChrome();
-  renderSessionLog();
+  syncFocusIfActive(() => { renderGoalStrip(); renderStageChrome(); renderSessionLog(); });
   invalidateViews(['plan', 'insights']);
   showToast('Saved details.');
   return true;
@@ -311,9 +293,7 @@ function archiveSelectedGoal() {
       tgt.updatedAt = now;
     }
   }, { goalId, immediate: true })) return false;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan', 'insights']);
+  refreshGoalUi(['plan', 'insights']);
   showToast(`Retired "${g.name}".`);
   return true;
 }
@@ -340,9 +320,7 @@ function restoreSelectedGoal() {
       tgt.updatedAt = Date.now();
     }
   }, { goalId, immediate: true })) return false;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan', 'insights']);
+  refreshGoalUi(['plan', 'insights']);
   showToast(`Restored "${g.name}" to Paused.`);
   return true;
 }
@@ -371,9 +349,7 @@ function toggleCompanionTrack(goalId) {
     }
   }, { goalIds: dirtyGoalIds, immediate: true });
   if (!ok) return false;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan', 'insights']);
+  refreshGoalUi(['plan', 'insights']);
   if (wasActive) showToast(`Removed "${g.name}" from active companions (Paused).`);
   else showToast(evictedName
     ? `Added "${g.name}" as Companion Track (paused "${evictedName}" — max ${MAX_ACTIVE_TRACKS}).`
@@ -385,13 +361,9 @@ function toggleGoalPausePanel() {
   if (!ensureWritable()) return false;
   const g = findGoalById(gm.selectedGoalId);
   if (!g || isGoalTerminal(g)) return false;
-  gm.pauseOpen = !gm.pauseOpen;
-  gm.completeOpen = false;
-  gm.phaseFormOpen = false;
-  gm.editingPhaseId = null;
-  gm.cycleFormOpen = false;
-  gm.editingCycleId = null;
-  gm.closingCycleId = null;
+  const nextOpen = !gm.pauseOpen;
+  resetGmSubpanels();
+  gm.pauseOpen = nextOpen;
   if (gm.pauseOpen) {
     byId('gm-pause-resume-date').value = g.pauseState?.resumeDate || '';
     byId('gm-pause-note').value = g.pauseState?.note || '';
@@ -458,17 +430,46 @@ function handoffActiveGoalContextInState(fallbackId, now, dirtyGoalIds) {
   }
 }
 
-function renderAfterGoalLifecycleChange(wasContext) {
+function refreshGoalUi(scopes = ['plan']) {
+  renderGoalManager(false);
+  syncFocusIfActive(renderGoalStrip);
+  invalidateViews(scopes);
+}
+
+function buildPattaSnapshot(stats, reflection) {
+  return {
+    totalMinutes: stats.totalMinutes,
+    totalBlocks: stats.totalBlocks,
+    activeDays: stats.activeDays,
+    peakHour: stats.peakHour,
+    topDomains: stats.topDomains.map((d) => ({ ...d })),
+    reflection
+  };
+}
+
+function findActiveCycleForSelectedTrack(cycleId) {
+  const g = findGoalById(gm.selectedGoalId);
+  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return null;
+  const cy = (g.cycles || []).find((item) => item.id === cycleId && item.status === 'active');
+  return cy ? { goal: g, cycle: cy } : null;
+}
+
+function renderAfterGoalLifecycleChange(wasContext, forceSessionLog = false) {
+  let clearedStage = false;
+  let detachedLive = false;
   if (wasContext) {
-    const clearedStage = clearStagedPlannedBlock(state.workspace.activeGoalContextId, state.workspace.activeDomainId);
+    clearedStage = clearStagedPlannedBlock(state.workspace.activeGoalContextId, state.workspace.activeDomainId);
+    detachedLive = detachActiveBlockIfGoalMismatch(state.workspace.activeGoalContextId);
     syncActiveFocusContext();
-    if (clearedStage) renderClockTick();
   }
   renderGoalManager(false);
-  renderGoalStrip();
-  renderStageChrome();
-  renderDomainAndIntent();
-  renderGuardrails();
+  syncFocusIfActive(() => {
+    renderGoalStrip();
+    if (clearedStage) renderClockTick();
+    renderStageChrome(); renderDomainAndIntent(); renderGuardrails();
+    if (forceSessionLog || detachedLive) renderSessionLog();
+    else if (wasContext && focusUi.daylineComposerOpen) renderDaylineComposer();
+  });
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
 }
@@ -518,9 +519,7 @@ function setSelectedGoalPlanned() {
     tgt.updatedAt = Date.now();
   }, { goalId, immediate: true })) return false;
   gm.pauseOpen = false;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan', 'insights']);
+  refreshGoalUi(['plan', 'insights']);
   showToast(`Moved "${g.name}" to Planned.`);
   return true;
 }
@@ -529,13 +528,9 @@ function toggleGoalCompletePanel() {
   if (!ensureWritable()) return false;
   const g = findGoalById(gm.selectedGoalId);
   if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
-  gm.completeOpen = !gm.completeOpen;
-  gm.pauseOpen = false;
-  gm.phaseFormOpen = false;
-  gm.editingPhaseId = null;
-  gm.cycleFormOpen = false;
-  gm.editingCycleId = null;
-  gm.closingCycleId = null;
+  const nextOpen = !gm.completeOpen;
+  resetGmSubpanels();
+  gm.completeOpen = nextOpen;
   if (gm.completeOpen) byId('gm-complete-reflection').value = '';
   renderGoalManager(false);
   if (gm.completeOpen) byId('gm-complete-reflection')?.focus();
@@ -566,14 +561,7 @@ function completeSelectedGoal(reflectionOverride = null) {
     tgt.pauseState = null;
     tgt.closedAt = now;
     tgt.updatedAt = now;
-    tgt.pattaSnapshot = {
-      totalMinutes: stats.totalMinutes,
-      totalBlocks: stats.totalBlocks,
-      activeDays: stats.activeDays,
-      peakHour: stats.peakHour,
-      topDomains: stats.topDomains.map((d) => ({ ...d })),
-      reflection
-    };
+    tgt.pattaSnapshot = buildPattaSnapshot(stats, reflection);
     if (isContext && fallback) handoffActiveGoalContextInState(fallback.id, now, dirtyGoalIds);
   }, { workspace: isContext, local: isContext, goalIds: dirtyGoalIds, immediate: true })) return false;
 
@@ -589,31 +577,20 @@ function openGoalPhaseEditor(phaseId = null) {
   const g = findGoalById(gm.selectedGoalId);
   if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
   const phases = Array.isArray(g.phases) ? g.phases : [];
-  if (!phaseId && phases.length >= MAX_PHASES_PER_GOAL) {
+  const existing = phaseId ? phases.find((p) => p.id === phaseId) : null;
+  if (phaseId && !existing) return false;
+  if (!existing && phases.length >= MAX_PHASES_PER_GOAL) {
     showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`);
     return false;
   }
   gm.pauseOpen = false;
   gm.completeOpen = false;
   gm.phaseFormOpen = true;
-  if (phaseId) {
-    const existing = phases.find((p) => p.id === phaseId);
-    if (existing) {
-      gm.editingPhaseId = existing.id;
-      byId('gm-phase-name').value = existing.name;
-      byId('gm-phase-start').value = existing.startDate || '';
-      byId('gm-phase-end').value = existing.endDate || '';
-      byId('gm-phase-note').value = existing.focusNote || '';
-      renderGoalManager(false);
-      byId('gm-phase-name')?.focus();
-      return true;
-    }
-  }
-  gm.editingPhaseId = null;
-  byId('gm-phase-name').value = '';
-  byId('gm-phase-start').value = '';
-  byId('gm-phase-end').value = '';
-  byId('gm-phase-note').value = '';
+  gm.editingPhaseId = existing ? existing.id : null;
+  byId('gm-phase-name').value = existing ? existing.name : '';
+  byId('gm-phase-start').value = existing ? (existing.startDate || '') : '';
+  byId('gm-phase-end').value = existing ? (existing.endDate || '') : '';
+  byId('gm-phase-note').value = existing ? (existing.focusNote || '') : '';
   renderGoalManager(false);
   byId('gm-phase-name')?.focus();
   return true;
@@ -677,9 +654,7 @@ function saveGoalPhase() {
 
   gm.phaseFormOpen = false;
   gm.editingPhaseId = null;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan']);
+  refreshGoalUi(['plan']);
   showToast(editId ? `Updated phase "${name}".` : `Added phase "${name}".`);
   return true;
 }
@@ -711,7 +686,7 @@ function openTrackCycleEditor(cycleId = null) {
   } else {
     gm.editingCycleId = null;
     byId('gm-cycle-name').value = '';
-    byId('gm-cycle-start').value = activeDateKey;
+    byId('gm-cycle-start').value = getActiveDateKey();
     byId('gm-cycle-end').value = '';
     byId('gm-cycle-target-days').value = '4';
     byId('gm-cycle-target-blocks').value = '12';
@@ -778,21 +753,17 @@ function saveTrackCycle() {
   }, { goalId, immediate: true }) || !saved) return false;
   gm.cycleFormOpen = false;
   gm.editingCycleId = null;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan']);
+  refreshGoalUi(['plan']);
   showToast(editId ? `Updated cycle "${name}".` : `Added cycle "${name}".`);
   return true;
 }
 
 function openCloseTrackCyclePanel(cycleId) {
   if (!ensureWritable()) return false;
-  const g = findGoalById(gm.selectedGoalId);
-  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
-  const cy = (g.cycles || []).find((item) => item.id === cycleId && item.status === 'active');
-  if (!cy) return false;
+  const hit = findActiveCycleForSelectedTrack(cycleId);
+  if (!hit) return false;
   resetGmSubpanels();
-  gm.closingCycleId = cy.id;
+  gm.closingCycleId = hit.cycle.id;
   byId('gm-cycle-close-reflection').value = '';
   renderGoalManager(false);
   byId('gm-cycle-close-reflection')?.focus();
@@ -802,12 +773,12 @@ function openCloseTrackCyclePanel(cycleId) {
 function closeTrackCycle(cycleId, reflectionOverride = null) {
   if (!ensureWritable()) return false;
   if (!ensureFullHistoryReady('Loading full history before closing cycle — try again in a moment.')) return false;
-  const g = findGoalById(gm.selectedGoalId);
-  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
-  const cy = (g.cycles || []).find((item) => item.id === cycleId && item.status === 'active');
-  if (!cy) return false;
+  const hit = findActiveCycleForSelectedTrack(cycleId);
+  if (!hit) return false;
+  const { goal: g, cycle: cy } = hit;
+  const todayKey = getActiveDateKey();
   const reflection = String(reflectionOverride !== null ? reflectionOverride : byId('gm-cycle-close-reflection').value).trim().slice(0, 500);
-  const stats = computeCycleStats(state, g, cy, activeDateKey);
+  const stats = computeCycleStats(state, g, cy, todayKey);
   const goalId = g.id;
   let closedName = '';
   if (!storage.mutateGoals(() => {
@@ -818,69 +789,51 @@ function closeTrackCycle(cycleId, reflectionOverride = null) {
     tgtCy.status = 'closed';
     tgtCy.closedAt = now;
     if (!tgtCy.endDate) {
-      tgtCy.endDate = (tgtCy.startDate && activeDateKey < tgtCy.startDate) ? tgtCy.startDate : activeDateKey;
+      tgtCy.endDate = (tgtCy.startDate && todayKey < tgtCy.startDate) ? tgtCy.startDate : todayKey;
     }
-    tgtCy.pattaSnapshot = {
-      totalMinutes: stats.totalMinutes,
-      totalBlocks: stats.totalBlocks,
-      activeDays: stats.activeDays,
-      peakHour: stats.peakHour,
-      topDomains: stats.topDomains.map((d) => ({ ...d })),
-      reflection
-    };
+    tgtCy.pattaSnapshot = buildPattaSnapshot(stats, reflection);
     tgt.updatedAt = now;
     closedName = tgtCy.name;
   }, { goalId, immediate: true }) || !closedName) return false;
   gm.closingCycleId = null;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan']);
+  refreshGoalUi(['plan']);
   showToast(`Closed cycle "${closedName}" — snapshot archived.`);
   return true;
 }
 
-function deleteTrackCycle(cycleId) {
-  if (!ensureWritable()) return false;
+function removeSelectedGoalSubitem(expectedKind, itemId) {
+  if (!ensureWritable()) return '';
   const g = findGoalById(gm.selectedGoalId);
-  if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
+  if (!g || g.kind !== expectedKind || isGoalTerminal(g)) return '';
   const goalId = g.id;
   let removedName = '';
-  if (!storage.mutateGoals(() => {
+  const ok = storage.mutateGoals(() => {
     const tgt = findGoalById(goalId);
-    if (!tgt || !Array.isArray(tgt.cycles)) return;
-    const pos = tgt.cycles.findIndex((c) => c.id === cycleId);
+    const list = tgt ? (expectedKind === 'track' ? tgt.cycles : tgt.phases) : null;
+    if (!Array.isArray(list)) return;
+    const pos = list.findIndex((item) => item.id === itemId);
     if (pos < 0) return;
-    removedName = tgt.cycles.splice(pos, 1)[0].name;
+    removedName = list.splice(pos, 1)[0].name;
     tgt.updatedAt = Date.now();
-  }, { goalId, immediate: true }) || !removedName) return false;
+  }, { goalId, immediate: true });
+  return ok ? removedName : '';
+}
+
+function deleteTrackCycle(cycleId) {
+  const removedName = removeSelectedGoalSubitem('track', cycleId);
+  if (!removedName) return false;
   if (gm.editingCycleId === cycleId) { gm.cycleFormOpen = false; gm.editingCycleId = null; }
   if (gm.closingCycleId === cycleId) gm.closingCycleId = null;
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan']);
+  refreshGoalUi(['plan']);
   showToast(`Removed cycle "${removedName}".`);
   return true;
 }
 
 function deleteGoalPhase(phaseId) {
-  if (!ensureWritable()) return false;
-  const g = findGoalById(gm.selectedGoalId);
-  if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
-  const goalId = g.id;
-  let removedName = '';
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt || !Array.isArray(tgt.phases)) return;
-    const pos = tgt.phases.findIndex((p) => p.id === phaseId);
-    if (pos < 0) return;
-    removedName = tgt.phases.splice(pos, 1)[0].name;
-    tgt.updatedAt = Date.now();
-  }, { goalId, immediate: true }) || !removedName) return false;
-
+  const removedName = removeSelectedGoalSubitem('goal', phaseId);
+  if (!removedName) return false;
   if (gm.editingPhaseId === phaseId) { gm.phaseFormOpen = false; gm.editingPhaseId = null; }
-  renderGoalManager(false);
-  renderGoalStrip();
-  invalidateViews(['plan']);
+  refreshGoalUi(['plan']);
   showToast(`Removed phase "${removedName}".`);
   return true;
 }
@@ -921,7 +874,7 @@ function deleteSelectedGoal() {
   noteRepo.deleteMany(orphanNoteKeys);
   gm.selectedGoalId = getActiveGoal().id;
   renderGoalManager(true);
-  renderGoalStrip();
+  syncFocusIfActive(renderGoalStrip);
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
   showToast(`Deleted "${name}".`);
@@ -933,19 +886,23 @@ function toggleDomainPosture(goalId, domId) {
   const dom = findDomainById(goalId, domId);
   if (!dom) return false;
   const nextPosture = dom.defaultPosture === 'standing' ? 'seated' : 'standing';
+  const isActiveDom = goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId;
   if (!storage.mutateGoals(() => {
     const tgtGoal = findGoalById(goalId);
     const tgt = tgtGoal ? tgtGoal.domains.find((d) => d.id === domId) : null;
     if (!tgt) return;
     tgt.defaultPosture = nextPosture;
     tgtGoal.updatedAt = Date.now();
-    if (goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId) state.local.posture = nextPosture;
-  }, { local: goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId, goalId, immediate: true })) return false;
-  if (isTimerRunning() && goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId) writeLiveTimer();
+    if (isActiveDom) state.local.posture = nextPosture;
+  }, { local: isActiveDom, goalId, immediate: true })) return false;
+  const liveActive = isTimerRunning() && isActiveDom;
+  if (liveActive) {
+    writeLiveTimer();
+    if (shellUi.activeView === 'focus') renderDaylinePulse(true);
+  }
   renderGoalManager(false);
-  renderDomainAndIntent();
-  renderStageChrome();
-  renderGuardrails();
+  syncFocusIfActive(() => { renderDomainAndIntent(); renderStageChrome(); renderGuardrails(); });
+  invalidateViews(liveActive ? ['insights', 'plan'] : ['insights']);
   return true;
 }
 
@@ -964,11 +921,17 @@ function archiveDomain(goalId, domId) {
     tgtGoal.updatedAt = Date.now();
     syncActiveDomainPosture(tgtGoal);
   }, { workspace: wasActiveDom, local: wasActiveDom, goalId, immediate: true })) return false;
-  if (wasActiveDom) syncActiveFocusContext();
+  let clearedStage = false;
+  if (wasActiveDom) {
+    clearedStage = clearStagedPlannedBlock(goalId, state.workspace.activeDomainId);
+    syncActiveFocusContext();
+  }
   renderGoalManager(false);
-  renderDomainAndIntent();
-  renderStageChrome();
-  renderRestView();
+  syncFocusIfActive(() => {
+    if (clearedStage) renderClockTick();
+    if (wasActiveDom) { renderGuardrails(); if (focusUi.daylineComposerOpen) renderDaylineComposer(); }
+    renderDomainAndIntent(); renderStageChrome(); renderRestView();
+  });
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
   showToast(`Archived domain "${domName}".`);
@@ -986,7 +949,7 @@ function restoreDomain(goalId, domId) {
     if (tgtDom) { tgtDom.archived = false; tgtGoal.updatedAt = Date.now(); }
   }, { goalId, immediate: true })) return false;
   renderGoalManager(false);
-  renderDomainAndIntent();
+  syncFocusIfActive(renderDomainAndIntent);
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
   showToast(`Restored domain "${domName}".`);
@@ -1011,15 +974,16 @@ function activateGoal(goalId, scrollIntoView = false) {
   }, { local: true, goalIds: dirtyGoalIds, immediate: true })) return false;
 
   const clearedStage = clearStagedPlannedBlock(target.id, nextDom?.id || null);
+  const detachedLive = detachActiveBlockIfGoalMismatch(target.id);
   syncActiveFocusContext();
-  renderGoalStrip(scrollIntoView);
-  if (clearedStage) renderClockTick();
-  renderStageChrome();
-  renderDomainAndIntent();
-  renderGuardrails();
-  renderRestView();
+  syncFocusIfActive(() => {
+    renderGoalStrip(scrollIntoView);
+    if (clearedStage) renderClockTick();
+    renderStageChrome(); renderDomainAndIntent(); renderGuardrails(); renderRestView();
+    if (detachedLive) renderSessionLog();
+    else if (focusUi.daylineComposerOpen) renderDaylineComposer();
+  });
   renderNotesDrawer();
-  if (focusUi.daylineComposerOpen) renderDaylineComposer();
   invalidateViews(['plan', 'insights']);
   return true;
 }

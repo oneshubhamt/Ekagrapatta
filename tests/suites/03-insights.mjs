@@ -352,6 +352,24 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.ok(getMockEl('ins-tod-callout').textContent.includes('Energy Tide peaks around 09:00'));
     assert.equal(getMockEl('ins-goal-callout').className, 'ins-callout is-sage');
 
+    // Stale pinned keys pointing at zero-activity days/buckets/weekdays are pruned cleanly back to default readouts
+    const emptyDayKey = EP.dateKeyOffset(todayKey, -5);
+    EP.insightsUi.pinnedBaseKey = emptyDayKey;
+    EP.insightsUi.pinnedRhythmKey = '0'; // 00:00–02:00 bucket has 0 focus & 0 recovery
+    EP.insightsUi.rhythmTab = 'hour';
+    EP.renderInsightsView();
+    assert.equal(EP.insightsUi.pinnedBaseKey, null);
+    assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+    assert.ok(getMockEl('ins-tod-readout').textContent.includes('08:00–10:00') || getMockEl('ins-tod-readout').textContent.includes('10:00–12:00'));
+    EP.insightsUi.rhythmTab = 'weekday';
+    const zeroWd = ins.weekdayProfile.find((w) => w.avgMinutes === 0);
+    if (zeroWd) {
+      EP.insightsUi.pinnedRhythmKey = zeroWd.key;
+      EP.renderInsightsView();
+      assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+    }
+    EP.insightsUi.rhythmTab = 'hour';
+
     EP.setWorkspaceView('focus');
     EP.setState(EP.createDefaultState());
     EP.renderAll();

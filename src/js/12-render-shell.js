@@ -13,15 +13,11 @@ function applyThemeSurface(theme, grayscale = false, textScale = 100) {
   else rootEl.removeAttribute('data-text-scale');
   byId('meta-theme-color')?.setAttribute('content', dark ? '#131514' : '#F6F5F1');
   byId('meta-apple-bar')?.setAttribute('content', dark ? 'black' : 'default');
-  if (storage.getMode() !== 'readonly') {
-    const basePrefs = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(state));
-    writeDevicePrefs({ ...basePrefs, theme: dark ? 'dark' : 'light', grayscale: gray, textScale: scale });
-  }
 }
 
 let activeViewTransition = false;
 function canUseViewTransition() {
-  if (activeViewTransition || appNavSuppressVt || document.hidden || document.body.classList.contains('modal-open')) return false;
+  if (activeViewTransition || isAppNavVtSuppressed() || document.hidden || document.body.classList.contains('modal-open')) return false;
   if (typeof document.startViewTransition !== 'function') return false;
   if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
   return true;
@@ -99,7 +95,8 @@ function syncWorkspaceDom(activeKey) {
   }
 }
 
-function setWorkspaceView(nextView) {
+function setWorkspaceView(nextView, onAfterDom = null) {
+  checkMidnightRollover();
   const v = Object.prototype.hasOwnProperty.call(WORKSPACE_VIEWS, nextView) ? nextView : 'focus';
   const targetCfg = WORKSPACE_VIEWS[v];
   const changed = shellUi.activeView !== v;
@@ -114,6 +111,7 @@ function setWorkspaceView(nextView) {
     renderFocusMode();
     if (shellUi.dirtyViews.has(v)) targetCfg.render();
     renderClockTick();
+    if (typeof onAfterDom === 'function') onAfterDom();
   };
   if (changed) runViewTransition(applyDom, 'view');
   else applyDom();
@@ -202,7 +200,11 @@ function renderVoiceCopy() {
     const node = byId(id);
     const val = pick(vc);
     if (target === 'aria-label') node.setAttribute('aria-label', val);
-    else if (target) node[target] = val;
+    else if (target === 'title') node.title = val;
+    else if (target === 'placeholder') {
+      if ('placeholder' in node) node.placeholder = val;
+      else node.setAttribute('placeholder', val);
+    }
     else node.textContent = val;
   }
   byId('groggy-label').textContent = byId('groggy-rescue').hidden ? `${vc.drowsyShow} ▾` : 'Hide ▴';
@@ -221,6 +223,7 @@ function invalidateViews(scopes = ['all']) {
   const list = Array.isArray(scopes) ? scopes : [scopes];
   const set = new Set(list);
   const all = set.has('all');
+  if (all) clearPendingMidnightInvalidate();
 
   if (all || set.has('shell')) {
     renderVoiceCopy();
@@ -240,6 +243,11 @@ function invalidateViews(scopes = ['all']) {
 
   if (all || set.has('modals')) renderOpenModals();
   if (all || set.has('notes')) renderNotesDrawer();
+}
+
+function syncFocusIfActive(renderFn) {
+  if (shellUi.activeView === 'focus') renderFn();
+  else invalidateViews(['focus']);
 }
 
 function renderAll() {
@@ -271,3 +279,6 @@ onBlockEvent((type) => {
   if (type === 'workspace:replaced') return;
   invalidateViews(['plan', 'insights']);
 });
+
+registerRuntimeHooks({ onMidnightInvalidate: () => invalidateViews(['all']) });
+registerTimerHooks({ invalidateViews, syncFocusIfActive, runViewTransition, setWorkspaceView });

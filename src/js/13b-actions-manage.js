@@ -57,7 +57,7 @@ function setRailState(nextState) {
   if (state.device.railState === rs) return;
   if (!ensureWritable()) return;
   storage.mutateDevice(() => { state.device.railState = rs; });
-  renderGuardrails();
+  syncFocusIfActive(renderGuardrails);
   renderSettingsModal();
 }
 
@@ -67,7 +67,7 @@ function toggleRailExpanded() {
   const next = isRailExpanded(state) ? 'collapsed' : 'open';
   storage.mutateDevice(() => { state.device.railState = next; });
   runViewTransition(() => {
-    renderGuardrails();
+    syncFocusIfActive(renderGuardrails);
     renderSettingsModal();
   }, 'layout');
 }
@@ -93,7 +93,7 @@ function setRestRatingPrompt(enabled) {
   const next = Boolean(enabled);
   if (state.config.restRatingPrompt === next) return false;
   storage.mutateConfig(() => { state.config.restRatingPrompt = next; }, { immediate: true });
-  renderRestView();
+  syncFocusIfActive(renderRestView);
   renderSettingsModal();
   return true;
 }
@@ -190,7 +190,7 @@ function cycleDefaultWeekdayMode(dowKey) {
   const nextMode = DAY_MODE_CYCLE[(DAY_MODE_CYCLE.indexOf(cur) + 1) % DAY_MODE_CYCLE.length];
   storage.mutateConfig(() => {
     state.config.defaultRhythm = sanitizeRhythmProfile({
-      ...state.defaultRhythm,
+      ...state.config.defaultRhythm,
       week: { ...(state.config.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK), [dowKey]: nextMode }
     }, state.config.floorUnit, false);
   }, { immediate: true });
@@ -202,7 +202,7 @@ function resetDefaultWeekRhythm() {
   if (!ensureWritable()) return false;
   storage.mutateConfig(() => {
     state.config.defaultRhythm = sanitizeRhythmProfile({
-      ...state.defaultRhythm,
+      ...state.config.defaultRhythm,
       week: { ...DEFAULT_RHYTHM_WEEK }
     }, state.config.floorUnit, false);
   }, { immediate: true });
@@ -223,6 +223,7 @@ function loadSeasonDraftFromProfile(unit, prof) {
 function openRhythmSeasonForm(editId = null) {
   if (!ensureWritable()) return false;
   const existing = editId ? (state.config.seasons || []).find((sn) => sn.id === editId) : null;
+  if (editId && !existing) return false;
   if (!existing && (state.config.seasons || []).length >= MAX_RHYTHM_SEASONS) {
     showToast(`Limit of ${MAX_RHYTHM_SEASONS} rhythm seasons reached.`);
     return false;
@@ -249,7 +250,7 @@ function openRhythmSeasonForm(editId = null) {
     byId('season-start-input').value = defaultStart;
     byId('season-end-input').value = dateKeyOffset(defaultStart, 29);
     byId('season-note-input').value = '';
-    loadSeasonDraftFromProfile(state.config.floorUnit, { ...state.defaultRhythm, week: null });
+    loadSeasonDraftFromProfile(state.config.floorUnit, { ...state.config.defaultRhythm, week: null });
   }
   renderSettingsModal();
   byId('season-name-input')?.focus();
@@ -258,7 +259,7 @@ function openRhythmSeasonForm(editId = null) {
 
 function cloneCurrentRhythmIntoSeasonForm() {
   if (!ensureWritable()) return false;
-  loadSeasonDraftFromProfile(state.config.floorUnit, { ...state.defaultRhythm, week: settingsUi.seasonDraftCustomWeek ? state.config.defaultRhythm.week : null });
+  loadSeasonDraftFromProfile(state.config.floorUnit, { ...state.config.defaultRhythm, week: settingsUi.seasonDraftCustomWeek ? state.config.defaultRhythm.week : null });
   renderSettingsModal();
   showToast('Pre-filled season floors from your current rhythm.');
   return true;
@@ -422,8 +423,7 @@ function setDayRhythm(opts = {}) {
   }, { immediate: true });
   planUi.studioPadBeforeMin = 0;
   planUi.studioPadAfterMin = 0;
-  checkMidnightRollover();
-  invalidateViews(['all']);
+  if (!checkMidnightRollover()) invalidateViews(['all']);
   return true;
 }
 
@@ -473,8 +473,7 @@ function setDesignCraft(key, enabled) {
   });
   applyDesignCraft();
   syncActiveFocusContext(false);
-  renderStageChrome();
-  renderRestView();
+  syncFocusIfActive(() => { renderStageChrome(); renderRestView(); });
   renderSettingsModal();
   return true;
 }
@@ -536,22 +535,25 @@ function focusMovedRowControl(listId, moveAttr, dirAttr, editAttr, id, dir) {
   (tgt || listEl.querySelector(`[${editAttr}="${id}"]`))?.focus();
 }
 
+function commitRestActivitiesUpdate(nextActivities, preferredActiveId, toastMsg) {
+  storage.mutateConfig(() => {
+    state.config.restActivities = nextActivities;
+    const nextIdx = resolveRestSelectionIdx(preferredActiveId);
+    state.local.lastRestIdx = nextIdx;
+    setTimerSelectedRestIdx(nextIdx);
+  }, { local: true, immediate: true });
+  syncFocusIfActive(renderRestView);
+  renderSettingsModal();
+  if (toastMsg) showToast(toastMsg);
+  return true;
+}
+
 function mutateRestActivities(updater, toastMsg) {
   if (!ensureWritable()) return false;
   const curList = getRestActivities(state);
   const activeId = curList[clampInt(timer.selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
-  storage.mutateConfig(() => {
-    const base = cloneRestActivities(getRestActivities(state));
-    const next = updater(base);
-    state.config.restActivities = sanitizeRestActivities(next);
-    const nextIdx = resolveRestSelectionIdx(activeId);
-    state.local.lastRestIdx = nextIdx;
-    setTimerSelectedRestIdx(nextIdx);
-  }, { local: true, immediate: true });
-  renderRestView();
-  renderSettingsModal();
-  if (toastMsg) showToast(toastMsg);
-  return true;
+  const next = sanitizeRestActivities(updater(cloneRestActivities(curList)));
+  return commitRestActivitiesUpdate(next, activeId, toastMsg);
 }
 
 function addRestRitualFromSettings() {
@@ -591,46 +593,36 @@ function deleteRestActivity(id) {
   const curList = getRestActivities(state);
   if (curList.length <= 1) return false;
   const activeId = curList[clampInt(timer.selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
-  const next = cloneRestActivities(curList).filter((r) => r.id !== id);
-  storage.mutateConfig(() => {
-    state.config.restActivities = sanitizeRestActivities(next);
-    const nextIdx = resolveRestSelectionIdx(activeId === id ? null : activeId);
-    state.local.lastRestIdx = nextIdx;
-    setTimerSelectedRestIdx(nextIdx);
-  }, { local: true, immediate: true });
-  renderRestView();
-  renderSettingsModal();
-  showToast('Removed rest ritual.');
-  return true;
+  const next = sanitizeRestActivities(cloneRestActivities(curList).filter((r) => r.id !== id));
+  return commitRestActivitiesUpdate(next, activeId === id ? null : activeId, 'Removed rest ritual.');
 }
 
 function resetRestActivitiesToDefault() {
   if (!ensureWritable()) return false;
   settingsUi.editingRestId = null;
+  return commitRestActivitiesUpdate(null, null, 'Rest rituals linked to active voice default.');
+}
+
+function commitFrictionRulesUpdate(nextRules, effectiveRules, toastMsg) {
+  const todayKey = getActiveDateKey();
+  const orphanKeys = effectiveRules
+    ? findTodayOrphanFrictionKeys(todayKey, new Set(effectiveRules.map((r) => r.id)))
+    : [];
   storage.mutateConfig(() => {
-    state.config.restActivities = null;
-    const nextIdx = resolveRestSelectionIdx();
-    state.local.lastRestIdx = nextIdx;
-    setTimerSelectedRestIdx(nextIdx);
-  }, { local: true, immediate: true });
-  renderRestView();
+    state.config.frictionRules = nextRules;
+    orphanKeys.forEach((k) => { delete state.days[todayKey].friction[k]; });
+  }, { dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true });
+  syncFocusIfActive(renderGuardrails);
   renderSettingsModal();
-  showToast('Rest rituals linked to active voice default.');
+  invalidateViews(['plan', 'insights']);
+  if (toastMsg) showToast(toastMsg);
   return true;
 }
 
 function mutateFrictionRules(updater, toastMsg) {
   if (!ensureWritable()) return false;
-  storage.mutateConfig(() => {
-    const base = cloneFrictionRules(getFrictionRules(state));
-    const next = updater(base);
-    state.config.frictionRules = sanitizeFrictionRules(next);
-  }, { immediate: true });
-  renderGuardrails();
-  renderSettingsModal();
-  invalidateViews(['plan', 'insights']);
-  if (toastMsg) showToast(toastMsg);
-  return true;
+  const next = sanitizeFrictionRules(updater(cloneFrictionRules(getFrictionRules(state))));
+  return commitFrictionRulesUpdate(next, null, toastMsg);
 }
 
 function addCueItemFromSettings() {
@@ -660,19 +652,10 @@ function saveCueEdit(id) {
 
 function deleteFrictionRule(id) {
   if (!ensureWritable()) return false;
-  if (getFrictionRules(state).length <= 1) return false;
-  const todayKey = getActiveDateKey();
-  const next = cloneFrictionRules(getFrictionRules(state)).filter((r) => r.id !== id);
-  const orphanKeys = findTodayOrphanFrictionKeys(todayKey, new Set(next.map((r) => r.id)));
-  storage.mutateConfig(() => {
-    state.config.frictionRules = sanitizeFrictionRules(next);
-    orphanKeys.forEach((k) => { delete state.days[todayKey].friction[k]; });
-  }, { dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true });
-  renderGuardrails();
-  renderSettingsModal();
-  invalidateViews(['plan', 'insights']);
-  showToast('Removed checklist item.');
-  return true;
+  const cur = getFrictionRules(state);
+  if (cur.length <= 1) return false;
+  const next = cloneFrictionRules(cur).filter((r) => r.id !== id);
+  return commitFrictionRulesUpdate(sanitizeFrictionRules(next), next, 'Removed checklist item.');
 }
 
 function applyFrictionPreset(preset) {
@@ -683,20 +666,10 @@ function applyFrictionPreset(preset) {
     ? null
     : cloneFrictionRules(preset === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES);
   const effectiveRules = nextRules || (state.config.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES);
-  const todayKey = getActiveDateKey();
-  const orphanKeys = findTodayOrphanFrictionKeys(todayKey, new Set(effectiveRules.map((r) => r.id)));
-  storage.mutateConfig(() => {
-    state.config.frictionRules = nextRules;
-    orphanKeys.forEach((k) => { delete state.days[todayKey].friction[k]; });
-  }, { dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true });
-  renderGuardrails();
-  renderSettingsModal();
-  invalidateViews(['plan', 'insights']);
   const msg = preset === 'default'
     ? 'Checklist linked to active voice default.'
     : (preset === 'direct' ? 'Loaded Bed-Rule Guardrails (7).' : 'Loaded Calm Workspace Cues (7).');
-  showToast(msg);
-  return true;
+  return commitFrictionRulesUpdate(nextRules, effectiveRules, msg);
 }
 
 function openDataModal(openPaste = false) {
@@ -709,8 +682,8 @@ function openDataModal(openPaste = false) {
 }
 
 function toggleDataPasteDrawer(forceState = null) {
-  if (!ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return false;
   const next = typeof forceState === 'boolean' ? forceState : !dataUi.pasteOpen;
+  if (next && !ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return false;
   dataUi.pasteOpen = next;
   if (next) byId('input-paste-backup').value = '';
   renderDataModal();
@@ -777,7 +750,7 @@ async function exportCsv() {
     return false;
   }
   const { csv, count } = buildCsvExport(state);
-  const fname = `ekagrapatta-v${APP_VERSION}-sessions-${localDateKey()}.csv`;
+  const fname = `ekagrapatta-v${APP_VERSION}-sessions-${getActiveDateKey()}.csv`;
   downloadFile(fname, csv, 'text/csv;charset=utf-8');
   showToast(`Exported CSV (${count} ${count === 1 ? 'row' : 'rows'}).`);
   return true;
@@ -838,7 +811,7 @@ async function exportBackup() {
   const snapTs = Date.now();
   recordBackupTimestamp(snapTs);
   const payload = buildBackupPayload(state, snapTs, allNotes);
-  downloadFile(`ekagrapatta-v${APP_VERSION}-backup-${localDateKey()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+  downloadFile(`ekagrapatta-v${APP_VERSION}-backup-${getActiveDateKey()}.json`, JSON.stringify(payload, null, 2), 'application/json');
   showToast('Backup JSON exported (includes Goals, Settings, Days, Calendar & Notes).');
   return true;
 }

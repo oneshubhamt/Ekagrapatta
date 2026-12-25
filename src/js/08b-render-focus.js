@@ -327,7 +327,9 @@ function syncPosturePill() {
   const vc = getVoiceCopy(state.config.voice);
   const focusActive = shellUi.focusMode && shellUi.activeView === 'focus';
   const showPill = mods.posture && (!isRailExpanded(state) || focusActive);
-  byId('btn-posture-pill').hidden = !showPill;
+  const pill = byId('btn-posture-pill');
+  pill.hidden = !showPill;
+  pill.disabled = storage.getMode() === 'readonly';
   byId('posture-live-text').textContent = state.local.posture === 'standing' ? vc.postureStandingLive : vc.postureSeatedLive;
 }
 
@@ -345,19 +347,6 @@ function renderFocusMode() {
   syncSessionVeil();
 }
 
-function buildRatingPills(selected, datasetKey, extraDataset = {}, disabled = false) {
-  return [1, 2, 3, 4, 5].map((n) => {
-    const isSel = selected === n;
-    return el('button', {
-      type: 'button',
-      className: 'rating-pill' + (isSel ? ' is-active' : ''),
-      disabled: Boolean(disabled),
-      dataset: { [datasetKey]: String(n), ...extraDataset },
-      'aria-pressed': String(isSel),
-      title: isSel ? `Rated ${n}/5 (tap to clear)` : `Rate focus quality ${n} of 5`
-    }, String(n));
-  });
-}
 
 function renderDurationNote() {
   byId('duration-note').textContent = (isTimerIdle() && !isRecoveryMode())
@@ -379,16 +368,18 @@ function renderDurations() {
   rIn.readOnly = readOnly;
   if (document.activeElement !== fIn) fIn.value = String(state.config.focusMin);
   if (document.activeElement !== rIn) rIn.value = String(state.config.restMin);
-  byId('btn-focus-dec').disabled = state.config.focusMin <= 1;
-  byId('btn-focus-inc').disabled = state.config.focusMin >= 180;
-  byId('btn-rest-dec').disabled = state.config.restMin <= 1;
-  byId('btn-rest-inc').disabled = state.config.restMin >= 60;
+  byId('btn-focus-dec').disabled = readOnly || state.config.focusMin <= 1;
+  byId('btn-focus-inc').disabled = readOnly || state.config.focusMin >= 180;
+  byId('btn-rest-dec').disabled = readOnly || state.config.restMin <= 1;
+  byId('btn-rest-inc').disabled = readOnly || state.config.restMin >= 60;
   const autoRestEl = byId('chk-auto-rest');
   autoRestEl.checked = state.config.autoRest;
   autoRestEl.disabled = readOnly;
   const isAutoEnd = sanitizeTimerEndBehavior(state.config.timerEndBehavior) === 'auto';
   setActiveTab('btn-end-overtime', !isAutoEnd, 'aria-pressed');
   setActiveTab('btn-end-auto', isAutoEnd, 'aria-pressed');
+  byId('btn-end-overtime').disabled = readOnly;
+  byId('btn-end-auto').disabled = readOnly;
 
   const matched = PRESETS.find((p) => p.focus === state.config.focusMin && p.rest === state.config.restMin);
   const presetLabel = (p) => (state.config.voice === 'direct' && p.directLabel) ? p.directLabel : p.label;
@@ -398,6 +389,7 @@ function renderDurations() {
     el('button', {
       type: 'button',
       className: 'preset-btn' + (matched && matched.id === p.id ? ' is-active' : ''),
+      disabled: readOnly,
       dataset: { presetFocus: String(p.focus), presetRest: String(p.rest) }
     }, presetLabel(p))
   ));
@@ -747,8 +739,10 @@ function renderSessionLog() {
   byId('btn-open-manual-log').disabled = readOnly;
   const headInp = byId('input-day-headline');
   headInp.readOnly = readOnly;
-  if (document.activeElement !== headInp) headInp.value = day.headline || '';
-  byId('day-headline-status').textContent = day.headline ? 'Saved' : '';
+  if (document.activeElement !== headInp) {
+    headInp.value = day.headline || '';
+    byId('day-headline-status').textContent = day.headline ? 'Saved' : '';
+  }
 
   renderTodayDayline(proj);
   if (focusUi.daylineMode === 'stream') return;
@@ -762,6 +756,7 @@ function renderSessionLog() {
       )
     );
     byId('session-log-list').replaceChildren(...listNodes);
+    markDaylinePulseRendered();
     return;
   }
   if (listNodes.length > 0) listNodes.push(el('span', { className: 'dl-list-section-lbl' }, `Completed (${inscribed.length})`));
@@ -829,6 +824,7 @@ function renderSessionLog() {
     );
   });
   byId('session-log-list').replaceChildren(...listNodes, ...completedRows);
+  markDaylinePulseRendered();
 }
 
 function renderLedger() {
@@ -869,3 +865,15 @@ function renderLedger() {
     ? 'Rest week · 7 rest'
     : (restCount > 0 ? `${metCount}/${targetDays} floors · ${restCount} rest` : `${metCount}/7 floors`);
 }
+
+registerFocusListPulseHandler(() => renderSessionLog());
+registerTimerHooks({
+  renderClockTick,
+  renderDomainAndIntent,
+  renderDurations,
+  renderGuardrails,
+  renderRestView,
+  renderStageChrome,
+  syncFocusDoneButton,
+  syncIntentPin
+});

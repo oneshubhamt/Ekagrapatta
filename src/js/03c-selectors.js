@@ -199,12 +199,11 @@ function isDayRecordPristine(day) {
   return true;
 }
 
-const energyTideCache = { stateRef: null, rev: -1, dayCount: -1, todayIso: '', value: null };
+const energyTideCache = { stateRef: null, rev: '', dayCount: -1, todayIso: '', value: null };
 function computeEnergyTide(s, todayIso = localDateKey()) {
   const daysObj = s?.days || {};
   const dayCount = Object.keys(daysObj).length;
-  const isLiveState = typeof state !== 'undefined' && s === state && typeof storage !== 'undefined';
-  const rev = isLiveState ? storage.getRev('days') : (s?.clock?.seq ?? -1);
+  const rev = getCacheRevToken(s, 'days');
   if (
     energyTideCache.stateRef === s
     && energyTideCache.rev === rev
@@ -252,7 +251,6 @@ function computeEnergyTide(s, todayIso = localDateKey()) {
 }
 
 // Domain & Goal lookup helpers (goal.status === 'active' is the sole source of truth)
-const isGoalTerminal = (g) => Boolean(g && (g.status === 'completed' || g.status === 'retired'));
 const getPrimaryGoal = (s = state) => s.goals.find((g) => g.kind === 'goal' && g.status === 'active') || null;
 const getActiveGoal = (s = state) => s.goals.find((g) => g.id === s.workspace.activeGoalContextId)
   || getPrimaryGoal(s)
@@ -282,31 +280,13 @@ const getActiveDomain = (s = state) => {
   const open = getActiveDomains(g);
   return open.find((d) => d.id === s.workspace.activeDomainId) || open[0];
 };
-const findGoalById = (id, s = state) => s.goals.find((g) => g.id === id) || null;
-const findDomainById = (goalId, domainId, s = state) => {
-  const g = findGoalById(goalId, s);
-  return g ? (g.domains.find((d) => d.id === domainId) || null) : null;
-};
+
 function findDomainContext(domainId, s = state) {
   for (const g of s.goals) {
     const d = g.domains.find((item) => item.id === domainId);
     if (d) return { goal: g, domain: d };
   }
   return null;
-}
-function resolveBlockLabels(blk, s = state, goalMap = null, domainMap = null) {
-  const liveGoal = blk.goalId ? (goalMap ? goalMap.get(blk.goalId) : findGoalById(blk.goalId, s)) : null;
-  const liveDom = (blk.goalId && blk.domainId)
-    ? (domainMap ? domainMap.get(`${blk.goalId}::${blk.domainId}`) : findDomainById(blk.goalId, blk.domainId, s))
-    : null;
-  return {
-    liveGoal: liveGoal || null,
-    goalName: liveGoal ? liveGoal.name : 'Focus',
-    goalKind: liveGoal ? liveGoal.kind : 'goal',
-    goalStatus: liveGoal ? liveGoal.status : 'retired',
-    accentToken: liveGoal ? sanitizeAccentToken(liveGoal.accentToken, liveGoal.kind) : 'sage',
-    domainName: liveDom ? liveDom.name : 'Core Focus'
-  };
 }
 const domainNoteKey = (domainId) => `domain:${domainId}`;
 const goalNoteKey = (goalId) => `goal:${goalId}`;
@@ -439,38 +419,12 @@ function buildWorkspaceSnapshot(s, dateKey = localDateKey(), opts = {}) {
   };
   if (includePrivateText) {
     snap.notesCount = s === state
-      ? noteRepo.listKeys().length
+      ? getLiveNoteKeyCount(s)
       : (opts?.notes ? Object.values(opts.notes).filter((n) => n && n.body && n.body.trim()).length : 0);
   }
   return snap;
 }
 
-function getBlockDayInterval(blk, dateKey, cutoffMin = 0) {
-  if (!blk || (blk.kind !== 'focus' && blk.kind !== 'rest') || !isValidIsoDate(dateKey)) return null;
-  const cut = sanitizeDayCutoff(cutoffMin);
-  const maxEnd = 1440 + cut;
-  if (blk.state === 'inscribed') {
-    const dur = Math.max(1, Number(blk.actualMin) || 1);
-    const endTs = (Number.isFinite(blk.endAt) && blk.endAt > 0) ? blk.endAt : null;
-    const startTs = (Number.isFinite(blk.startAt) && blk.startAt > 0)
-      ? blk.startAt
-      : (endTs !== null ? endTs - dur * 60000 : null);
-    if (startTs === null) return null;
-    const rawStart = timestampToLocalDayMin(startTs, dateKey, cut);
-    const rawEnd = endTs !== null ? timestampToLocalDayMin(endTs, dateKey, cut) : (rawStart !== null ? rawStart + dur : null);
-    if (rawStart === null || rawEnd === null) return null;
-    const startMin = Math.max(0, Math.min(maxEnd - 1, rawStart));
-    const endMin = Math.max(startMin + 1, Math.min(maxEnd, rawEnd));
-    return { startMin, endMin };
-  }
-  if (blk.state === 'anchored' && Number.isInteger(blk.plannedStartMin)) {
-    const startMin = Math.max(0, Math.min(maxEnd - 1, toLogicalDayMin(blk.plannedStartMin, cut)));
-    const dur = Math.max(1, Number(blk.plannedMin) || 25);
-    const endMin = Math.min(maxEnd, startMin + dur);
-    return { startMin, endMin };
-  }
-  return null;
-}
 
 function getCrossMidnightSpillover(s, dateKey) {
   const dayDt = parseIsoDate(dateKey);
@@ -607,7 +561,54 @@ function getGoalStatusMeta(status) {
   return GOAL_STATUS_META[status] || GOAL_STATUS_META.planned;
 }
 
-const goalCompletionCache = { stateRef: null, daysRef: null, daysRev: -1, goalsRev: -1, dayCount: -1, byGoal: new Map() };
+function createBlockAgg(domains) {
+  return {
+    domNames: new Map((domains || []).map((d) => [d.id, d.name])),
+    domMins: new Map(),
+    hourMins: new Array(24).fill(0),
+    activeDayKeys: new Set(),
+    totalMinutes: 0,
+    totalBlocks: 0
+  };
+}
+
+function recordAggBlock(agg, dateKey, blk) {
+  const mins = Math.max(0, Number(blk.actualMin) || 0);
+  agg.totalMinutes += mins;
+  if (blk.source !== 'partial') agg.totalBlocks += 1;
+  agg.activeDayKeys.add(dateKey);
+  const hr = parseBlockHour(blk);
+  if (hr !== null) agg.hourMins[hr] += mins;
+  if (blk.domainId) agg.domMins.set(blk.domainId, (agg.domMins.get(blk.domainId) || 0) + mins);
+}
+
+function finalizeBlockAgg(agg) {
+  let peakHour = null;
+  for (let h = 0; h < 24; h += 1) {
+    if (agg.hourMins[h] > 0 && (peakHour === null || agg.hourMins[h] > agg.hourMins[peakHour])) peakHour = h;
+  }
+  const topDomains = Array.from(agg.domMins.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([id, minutes]) => ({ id, name: agg.domNames.get(id) || 'Core Focus', minutes }));
+  return {
+    totalMinutes: agg.totalMinutes,
+    totalBlocks: agg.totalBlocks,
+    activeDays: agg.activeDayKeys.size,
+    peakHour,
+    topDomains
+  };
+}
+
+function resolveCycleWeekWindow(cycle, todayIso) {
+  const startBound = isValidIsoDate(cycle.startDate) ? cycle.startDate : '';
+  const endBound = isValidIsoDate(cycle.endDate) ? cycle.endDate : '';
+  const todayDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
+  const wkStartDn = getMondayDayNum(todayDn);
+  return { startBound, endBound, wkStartDn, wkStart: dayNumToIso(wkStartDn), wkEnd: dayNumToIso(wkStartDn + 6) };
+}
+
+const goalCompletionCache = { stateRef: null, daysRef: null, rev: '', dayCount: -1, byGoal: new Map() };
 
 function computeGoalCompletionStats(s, goal) {
   if (!goal || !goal.id) {
@@ -615,20 +616,16 @@ function computeGoalCompletionStats(s, goal) {
   }
   const daysObj = s?.days || {};
   const dayCount = Object.keys(daysObj).length;
-  const isLiveState = typeof state !== 'undefined' && s === state && typeof storage !== 'undefined';
-  const daysRev = isLiveState ? storage.getRev('days') : (s?.clock?.seq ?? -1);
-  const goalsRev = isLiveState ? storage.getRev('goals') : (s?.clock?.seq ?? -1);
+  const rev = getCacheRevToken(s, ['days', 'goals']);
   if (
     goalCompletionCache.stateRef !== s
     || goalCompletionCache.daysRef !== daysObj
-    || goalCompletionCache.daysRev !== daysRev
-    || goalCompletionCache.goalsRev !== goalsRev
+    || goalCompletionCache.rev !== rev
     || goalCompletionCache.dayCount !== dayCount
   ) {
     goalCompletionCache.stateRef = s;
     goalCompletionCache.daysRef = daysObj;
-    goalCompletionCache.daysRev = daysRev;
-    goalCompletionCache.goalsRev = goalsRev;
+    goalCompletionCache.rev = rev;
     goalCompletionCache.dayCount = dayCount;
     goalCompletionCache.byGoal.clear();
   }
@@ -637,13 +634,8 @@ function computeGoalCompletionStats(s, goal) {
   const cached = goalCompletionCache.byGoal.get(goalId);
   if (cached && cached.domSig === domSig) return cached.stats;
 
-  const domNames = new Map((goal.domains || []).map((d) => [d.id, d.name]));
-  const domMins = new Map();
-  const hourMins = new Array(24).fill(0);
-  const activeDayKeys = new Set();
+  const agg = createBlockAgg(goal.domains);
   const referencedDomainIds = new Set();
-  let totalMinutes = 0;
-  let totalBlocks = 0;
   let referencedBlocks = 0;
 
   for (const [dateKey, day] of Object.entries(daysObj)) {
@@ -653,32 +645,12 @@ function computeGoalCompletionStats(s, goal) {
       referencedBlocks += 1;
       if (blk.domainId) referencedDomainIds.add(blk.domainId);
       if (blk.kind !== 'focus' || blk.state !== 'inscribed') continue;
-      const mins = Math.max(0, Number(blk.actualMin) || 0);
-      totalMinutes += mins;
-      if (blk.source !== 'partial') totalBlocks += 1;
-      activeDayKeys.add(dateKey);
-      const hr = parseBlockHour(blk);
-      if (hr !== null) hourMins[hr] += mins;
-      if (blk.domainId) domMins.set(blk.domainId, (domMins.get(blk.domainId) || 0) + mins);
+      recordAggBlock(agg, dateKey, blk);
     }
   }
 
-  let peakHour = null;
-  for (let h = 0; h < 24; h += 1) {
-    if (hourMins[h] > 0 && (peakHour === null || hourMins[h] > hourMins[peakHour])) peakHour = h;
-  }
-
-  const topDomains = Array.from(domMins.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([id, minutes]) => ({ id, name: domNames.get(id) || 'Core Focus', minutes }));
-
   const stats = {
-    totalMinutes,
-    totalBlocks,
-    activeDays: activeDayKeys.size,
-    peakHour,
-    topDomains,
+    ...finalizeBlockAgg(agg),
     referencedBlocks,
     referencedDomainIds
   };
@@ -695,10 +667,7 @@ function countTrackWeekDays(s, trackId, cycle, todayIso = activeDateKey) {
   if (!trackId || !cycle) return 0;
   const daysObj = s?.days;
   if (!daysObj) return 0;
-  const startBound = isValidIsoDate(cycle.startDate) ? cycle.startDate : '';
-  const endBound = isValidIsoDate(cycle.endDate) ? cycle.endDate : '';
-  const todayDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
-  const wkStartDn = getMondayDayNum(todayDn);
+  const { startBound, endBound, wkStartDn } = resolveCycleWeekWindow(cycle, todayIso);
   let weekDays = 0;
   for (let i = 0; i < 7; i += 1) {
     const dk = dayNumToIso(wkStartDn + i);
@@ -720,20 +689,9 @@ function computeCycleStats(s, track, cycle, todayIso = activeDateKey) {
   if (!track || !track.id || !cycle) {
     return { totalMinutes: 0, totalBlocks: 0, activeDays: 0, peakHour: null, topDomains: [], weekDays: 0, weekBlocks: 0 };
   }
-  const startBound = isValidIsoDate(cycle.startDate) ? cycle.startDate : '';
-  const endBound = isValidIsoDate(cycle.endDate) ? cycle.endDate : '';
-  const todayDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
-  const wkStartDn = getMondayDayNum(todayDn);
-  const wkStart = dayNumToIso(wkStartDn);
-  const wkEnd = dayNumToIso(wkStartDn + 6);
-
-  const domNames = new Map((track.domains || []).map((d) => [d.id, d.name]));
-  const domMins = new Map();
-  const hourMins = new Array(24).fill(0);
-  const activeDayKeys = new Set();
+  const { startBound, endBound, wkStart, wkEnd } = resolveCycleWeekWindow(cycle, todayIso);
+  const agg = createBlockAgg(track.domains);
   const weekDayKeys = new Set();
-  let totalMinutes = 0;
-  let totalBlocks = 0;
   let weekBlocks = 0;
 
   for (const [dateKey, day] of Object.entries(s?.days || {})) {
@@ -743,36 +701,16 @@ function computeCycleStats(s, track, cycle, todayIso = activeDateKey) {
     if (!inCycle && !inWeek) continue;
     for (const blk of day.blocks) {
       if (!blk || blk.goalId !== track.id || blk.kind !== 'focus' || blk.state !== 'inscribed') continue;
-      const mins = Math.max(0, Number(blk.actualMin) || 0);
-      if (inCycle) {
-        totalMinutes += mins;
-        if (blk.source !== 'partial') totalBlocks += 1;
-        activeDayKeys.add(dateKey);
-        const hr = parseBlockHour(blk);
-        if (hr !== null) hourMins[hr] += mins;
-        if (blk.domainId) domMins.set(blk.domainId, (domMins.get(blk.domainId) || 0) + mins);
-      }
+      if (inCycle) recordAggBlock(agg, dateKey, blk);
       if (inWeek) {
         weekDayKeys.add(dateKey);
         if (blk.source !== 'partial') weekBlocks += 1;
       }
     }
   }
-  let peakHour = null;
-  for (let h = 0; h < 24; h += 1) {
-    if (hourMins[h] > 0 && (peakHour === null || hourMins[h] > hourMins[peakHour])) peakHour = h;
-  }
-  const topDomains = Array.from(domMins.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([id, minutes]) => ({ id, name: domNames.get(id) || 'Core Focus', minutes }));
 
   return {
-    totalMinutes,
-    totalBlocks,
-    activeDays: activeDayKeys.size,
-    peakHour,
-    topDomains,
+    ...finalizeBlockAgg(agg),
     weekDays: weekDayKeys.size,
     weekBlocks
   };
@@ -800,7 +738,7 @@ function findLastTouchedDomainForGoal(s, goal) {
     }
   }
   if (bestDomId) return domById.get(bestDomId) || null;
-  const hasDomNote = (d) => (s === state ? noteRepo.hasKey(domainNoteKey(d.id)) : false);
+  const hasDomNote = (d) => hasLiveNoteKey(s, domainNoteKey(d.id));
   const withNote = goal.domains.find((d) => !d.archived && hasDomNote(d))
     || goal.domains.find((d) => hasDomNote(d));
   if (withNote) return withNote;

@@ -1,68 +1,9 @@
 /* =========================================================================
- * 2A. PURE UTILITIES, SAFE DOM/SVG BUILDERS & STORAGE WRAPPERS
+ * 2A. PURE UTILITIES, CIVIL DATE MATH, FORMATTERS & STORAGE WRAPPERS (DOM-FREE)
  * ========================================================================= */
-const byId = (id) => document.getElementById(id);
-const onClick = (id, fn) => byId(id).addEventListener('click', fn);
-function getVisibleFocusables(root) {
-  if (!root) return [];
-  return Array.from(root.querySelectorAll('button, input, textarea, select'))
-    .filter((n) => !n.disabled && !n.hidden && n.offsetParent !== null);
-}
-function setActiveTab(elOrId, active, ariaAttr = 'aria-selected') {
-  const node = typeof elOrId === 'string' ? byId(elOrId) : elOrId;
-  if (!node) return;
-  node.classList.toggle('is-active', active);
-  node.setAttribute(ariaAttr, String(active));
-  if (ariaAttr === 'aria-selected') node.setAttribute('tabindex', active ? '0' : '-1');
-}
-function setRovingFocus(items, targetIdx, focusTarget = true) {
-  if (!items || items.length === 0) return null;
-  const clamped = Math.max(0, Math.min(items.length - 1, targetIdx));
-  items.forEach((n, i) => n.setAttribute('tabindex', i === clamped ? '0' : '-1'));
-  if (focusTarget) items[clamped].focus();
-  return items[clamped];
-}
-function downloadFile(filename, content, mime) {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
-  const a = el('a', { href: url, download: filename });
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_err) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (_err) { return false; } };
 const lsDel = (k) => { try { localStorage.removeItem(k); } catch (_err) { /* ignore */ } };
-
-function el(tag, props, ...children) {
-  const node = document.createElement(tag);
-  if (props) {
-    for (const [k, v] of Object.entries(props)) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === 'className') node.className = v;
-      else if (k === 'dataset') Object.assign(node.dataset, v);
-      else if (k in node && !k.includes('-')) node[k] = v;
-      else node.setAttribute(k, String(v));
-    }
-  }
-  for (const child of children) {
-    if (child !== null && child !== undefined && child !== false) node.append(child);
-  }
-  return node;
-}
-
-function svgEl(tag, attrs, ...children) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v !== null && v !== undefined && v !== false) node.setAttribute(k, String(v));
-    }
-  }
-  for (const child of children) {
-    if (child !== null && child !== undefined && child !== false) node.append(child);
-  }
-  return node;
-}
 
 function formatDurationCompact(totalMin) {
   const mins = Math.max(0, Math.round(Number(totalMin) || 0));
@@ -389,24 +330,7 @@ function slugifyName(str) {
 }
 
 function formatCsvCell(value) {
-  let str = String(value == null ? '' : value);
+  let str = String(value === null || value === undefined ? '' : value);
   if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
   return `"${str.replace(/"/g, '""')}"`;
-}
-
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch (_err) { /* fall back to textarea copy */ }
-  }
-  const ta = el('textarea', { value: text, readOnly: true, 'aria-hidden': 'true', className: 'sr-copy-buf' });
-  document.body.appendChild(ta);
-  ta.focus();
-  ta.select();
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch (_err) { ok = false; }
-  ta.remove();
-  return ok;
 }

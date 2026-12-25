@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va81 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
+Ekagra Patta va108 — Full Codebase & Behavioral QA Suite (Zero Dependencies)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -28,12 +28,12 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "src"
-DIST_HTML = ROOT / "dist" / "epva81.html"
+DIST_HTML = ROOT / "dist" / "pwa" / "index.html"
 BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from build import strip_js_literals  # noqa: E402
+from build import strip_js_comments, strip_js_literals  # noqa: E402
 
 
 def hex_to_rgb(h: str) -> tuple[int, int, int]:
@@ -314,9 +314,10 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "assert." not in suites_text
         or "computeInsights" not in mjs_text
         or "__EKAGRA__" not in mjs_text
-        or "epva81.html" not in mjs_text
+        or "'pwa', 'index.html'" not in mjs_text
+        or "va108" not in mjs_text
     ):
-        errors.append("tests/behavioral.mjs missing expected assertions or epva81 target")
+        errors.append("tests/behavioral.mjs missing expected assertions or dist/pwa/index.html (va108) target")
 
     if shutil.which("node"):
         r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
@@ -330,16 +331,16 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
 
 # Non-exported architectural entrypoints verified alongside every __EKAGRA__ export
 STRUCTURAL_DIST_FUNCTIONS = (
-    "createStorageScope", "createIdbTransport", "createNoteRepo", "createStorageEngine", "renderStorageStatus",
+    "registerStoreHooks", "getStoreRevForState", "registerRuntimeHooks", "registerTimerHooks", "registerPlanPulseHandler", "registerFocusListPulseHandler", "markDaylinePulseRendered", "shouldDeferDomRefresh", "runCalendarGuardNow", "isCalendarGuardStale", "buildRatingPills", "acquireWakeLock", "playChime", "resetPlanEventFormState", "resetPlanSketchFormState", "resetPlanTransientUi", "resetFocusDaylineComposer", "syncTimerUiAndRemote", "ensureTimerInterval", "syncBlockComposerFields", "resolvePlanStudioWindow", "hasPendingRemoteSync", "flushPendingRemoteSync", "commitRestActivitiesUpdate", "commitFrictionRulesUpdate", "createBlockAgg", "recordAggBlock", "finalizeBlockAgg", "resolveCycleWeekWindow", "buildPattaSnapshot", "findActiveCycleForSelectedTrack", "refreshGoalUi", "removeSelectedGoalSubitem", "inspectCivilDay", "horizonDateToX", "syncFocusHeadlineCommitted", "handleSessionRatingOrDeleteClick", "tryHandlePocketClick", "bindSvgKeyActivate", "createStorageScope", "createIdbTransport", "createNoteRepo", "createStorageEngine", "renderStorageStatus",
     "extractMetaClock", "extractMetaConfig", "extractMetaWorkspace", "extractMetaLocal", "extractDevicePrefs",
     "extractBlock", "extractDay", "sanitizeGoal", "sanitizeClockMeta", "sanitizeConfigMeta", "sanitizeWorkspaceMeta", "sanitizeLocalMeta",
     "sanitizeDevicePrefs", "sanitizeBlockRef", "rankCalendarEvent", "compareCalendarEventPriority", "sanitizeCalendar", "sanitizeCalendarEvent", "resolveRestSelectionIdx", "setTimerSelectedRestIdx",
-    "resolveBlockLabels", "emitBlockLifecycle", "renderFocusWorkspace", "syncWorkspaceDom",
-    "resetEphemeralUiForMidnight", "resetEphemeralUiForBackup", "maybeApplyRemoteSync",
-    "writeLiveTimer", "stageTimerForBlock", "syncStagedPlannedBlockDuration", "clearStagedPlannedBlock", "getLiveFocusTimelineSegment",
-    "renderTodayDayline", "renderDaylinePulse", "formatPlannedStartLabel", "computeGoalCompletionStats", "countTrackWeekDays", "flushActiveFocusContext", "buildCompletionPlate",
+    "getCacheRevToken", "resolveBlockLabels", "emitBlockLifecycle", "renderFocusWorkspace", "syncWorkspaceDom", "syncManualLogControls", "syncFocusIfActive", "replaceRhythmGridPreservingFocus", "scheduleDeferredDaylinePulse",
+    "clearSessionDeleteArm", "armSessionDelete", "scheduleChimeTones", "classifyNavTransition", "resetEphemeralUiForMidnight", "resetEphemeralUiForBackup", "maybeApplyRemoteSync",
+    "writeLiveTimer", "stageTimerForBlock", "syncStagedPlannedBlockDuration", "clearStagedPlannedBlock", "detachActiveBlockIfGoalMismatch", "invalidateWithTransition", "flushMidnightInvalidate", "getLiveFocusTimelineSegment",
+    "isDaylineDragActive", "syncDaylineRibbonScroll", "renderTodayDayline", "renderDaylinePulse", "scheduleNextMinuteGuard", "formatPlannedStartLabel", "computeGoalCompletionStats", "countTrackWeekDays", "flushActiveFocusContext", "buildCompletionPlate",
     "renderGoalPhasesSection", "renderGoalCyclesSection", "renderPlanDaySheet", "renderPlanMonthView", "renderPlanWeekView",
-    "renderPlanHoursStudio", "renderDaylineAxisSvg", "renderPlanHorizonView", "renderPlanEditors", "renderDomainAllocCard", "renderHeatmapCard", "renderRhythmCard", "formatDateLocale", "isValidIsoDate", "computePercentile", "computeFloorStreaks",
+    "buildPlanWeekBaseSig", "pulsePlanWeekTodayRow", "pulsePlanMonthAgendaRibbonOnly", "renderPlanHoursStudio", "renderDaylineAxisSvg", "renderPlanHorizonView", "syncPlanEventMeta", "renderPlanEditors", "renderDomainAllocCard", "renderHeatmapCard", "renderRhythmCard", "formatDateLocale", "isValidIsoDate", "computePercentile", "computeFloorStreaks",
     "buildHeatmapDays", "buildWeeklyBaseline", "buildDomainStaleness", "buildPeriodSynthesis", "renderPlannedActualCard",
     "wireInsightsEvents", "wireGlobalLifecycleEvents", "initAppNavigation", "teardownAppNavigation", "captureNavSnapshot", "applyNavSnapshot", "syncAppNav", "flushAppNav", "exportCsv", "copyBackupJson", "triggerBackupImportFile",
 )
@@ -440,7 +441,7 @@ def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str, suites_t
 
 def check_event_delegation(html_text: str, app_js: str) -> tuple[list[str], int]:
     errors: list[str] = []
-    consumed_attrs = set(re.findall(r"closest\(\s*['\"]\[(data-[a-z0-9-]+)\]['\"]\s*\)", app_js))
+    consumed_attrs = set(re.findall(r"(?:closest\(\s*|closestFromEvent\(\s*[a-zA-Z_$][\w$]*\s*,\s*)['\"]\[(data-[a-z0-9-]+)\]['\"]\s*\)", app_js))
     produced_html = set(re.findall(r"\b(data-[a-z0-9-]+)=", html_text))
     produced_js_kebab: set[str] = set()
     for blk in re.findall(r"dataset:\s*\{([^}]+)\}", app_js):
@@ -590,6 +591,97 @@ def check_wcag_matrix(cache: SourceCache) -> tuple[list[str], int, float]:
     return errors, wcag_checks, round(min_ratio, 2)
 
 
+
+
+def check_module_dag_and_encapsulation(cache: SourceCache, js_files: list[Path]) -> tuple[list[str], int, int, int]:
+    """Verify 0 circular module dependencies (Tarjan SCC), 0 upward filename-order edges, and 0 cross-file let/var writes."""
+    mod_stripped: dict[str, str] = {}
+    decl_owner: dict[str, str] = {}
+    let_decls: list[tuple[str, str]] = []
+
+    for p in js_files:
+        raw = cache.read(p)
+        stripped = strip_js_comments(raw)
+        mod_stripped[p.name] = stripped
+        depth = 0
+        for line in stripped.splitlines():
+            if depth == 0:
+                m = re.match(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(", line)
+                if m:
+                    decl_owner[m.group(1)] = p.name
+                else:
+                    m2 = re.match(r"^\s*(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b", line)
+                    if m2:
+                        decl_owner[m2.group(2)] = p.name
+                        if m2.group(1) in ("let", "var"):
+                            let_decls.append((p.name, m2.group(2)))
+            depth += line.count("{") - line.count("}")
+
+    cross_writes: list[str] = []
+    for owner, sym in let_decls:
+        pat = re.compile(rf"(?<![.\w$])\b{re.escape(sym)}\s*(?:=(?!=)|\+=|-=|\+\+|--)")
+        for other, scode in mod_stripped.items():
+            if other != owner and pat.search(scode):
+                cross_writes.append(f"{other} writes {sym} (owned by {owner})")
+
+    mod_order = {p.name: idx for idx, p in enumerate(js_files)}
+    edges: dict[str, set[str]] = {p.name: set() for p in js_files}
+    upward_edges: list[str] = []
+    for name, scode in mod_stripped.items():
+        clean = strip_js_literals(scode)
+        clean_no_spread = clean.replace("...", "   ")
+        clean_no_prop = re.sub(r"\.\s*[A-Za-z_$][A-Za-z0-9_$]*", "", clean_no_spread)
+        clean_no_keys = re.sub(r"(?<![\w$])([A-Za-z_$][A-Za-z0-9_$]*)\s*:(?!:)", ":", clean_no_prop)
+        for tok in set(re.findall(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b", clean_no_keys)):
+            owner = decl_owner.get(tok)
+            if owner and owner != name:
+                edges[name].add(owner)
+                if mod_order[name] < mod_order[owner]:
+                    upward_edges.append(f"{name} -> {owner} ({tok})")
+
+    idx_ctr = [0]
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    index: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    sccs: list[list[str]] = []
+
+    def strongconnect(v: str) -> None:
+        index[v] = lowlink[v] = idx_ctr[0]
+        idx_ctr[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in sorted(edges[v]):
+            if w not in index:
+                strongconnect(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], index[w])
+        if lowlink[v] == index[v]:
+            comp: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1:
+                sccs.append(sorted(comp))
+
+    for v in sorted(edges):
+        if v not in index:
+            strongconnect(v)
+
+    errors: list[str] = []
+    if sccs:
+        errors.append(f"Circular module dependency SCC(s) detected: {sccs}")
+    if upward_edges:
+        errors.append(f"Upward filename-order dependency edge(s) detected: {sorted(upward_edges)}")
+    if cross_writes:
+        errors.append(f"Cross-file top-level let/var write(s) detected: {cross_writes}")
+    return errors, len(sccs), len(upward_edges), len(cross_writes)
+
+
 def check_domain_invariants(
     cache: SourceCache,
     html_text: str,
@@ -608,8 +700,8 @@ def check_domain_invariants(
     tokens_css = cache.read("src/css/01-tokens.css")
     timer_js = cache.read("src/js/07-timer.js")
     dayline_js = cache.read("src/js/08a-dayline.js")
-    calendar_js = cache.read("src/js/04b-calendar.js")
-    actions_focus_js = cache.read("src/js/13a-actions-focus.js") + "\n" + cache.read("src/js/13d-actions-plan.js")
+    calendar_js = cache.read("src/js/03b-calendar.js")
+    actions_focus_js = cache.read("src/js/13a-actions-focus.js") + "\n" + cache.read("src/js/13d-actions-dayline.js") + "\n" + cache.read("src/js/13e-actions-plan.js")
     events_js = cache.read("src/js/15a-events-core.js") + "\n" + cache.read("src/js/15b-events-temporal.js")
     boot_js = cache.read("src/js/16-bootstrap.js")
     js_files = sorted((SRC_DIR / "js").glob("*.js"))
@@ -641,7 +733,18 @@ def check_domain_invariants(
                         re.I,
                     ),
                 ),
-                ("inline SVG data-URI favicon", '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_text),
+                (
+                    "PWA manifest & icon links in <head>",
+                    all(
+                        lnk in html_text
+                        for lnk in (
+                            '<link rel="manifest" href="./manifest.webmanifest">',
+                            '<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">',
+                            '<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">',
+                            '<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">',
+                        )
+                    ),
+                ),
                 (
                     "zero raw hex/rgb/hsl colors outside 01-tokens.css",
                     not any(
@@ -689,7 +792,7 @@ def check_domain_invariants(
             [
                 ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v5.device" in head_html and "data-text-scale" in head_html),
                 ("text scale bounds CSS", 'html[data-text-scale="90"]' in html_text and 'html[data-text-scale="120"]' in html_text),
-                ("no legacy footer/offline version badge", "Ekagra Patta va81 · Offline" not in html_text),
+                ("no legacy footer/offline version badge", "Ekagra Patta va108 · Offline" not in html_text),
                 ("zero retired floor v1/v2 identifiers", all(d not in app_js for d in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))),
                 (
                     "key rhythm & dayline settings DOM IDs",
@@ -705,7 +808,7 @@ def check_domain_invariants(
                     ),
                 ),
                 ("bootstrap reads device prefs before first render", boot_js.find("readDevicePrefs()") < boot_js.find("renderAll()")),
-                ("applyThemeSurface respects readonly", "storage.getMode() !== 'readonly'" in extract_js_function_body(app_js, "applyThemeSurface")),
+                ("renderer layer (08..12) is 100% persistence-free & mutateDevice guards readonly", all(all(bad not in cache.read(p) for bad in ("writeDevicePrefs(", "writeLiveTimer(", "storage.mutate", "storage.replaceAll", "noteRepo.save")) for p in js_files if p.name.startswith(("08", "09", "10", "11", "12"))) and "isReadOnlyMode()" in extract_js_function_body(app_js, "mutateDevice")),
             ],
         ),
         (
@@ -726,12 +829,15 @@ def check_domain_invariants(
         (
             "Schema v5 Data Topology, Modular Storage (05a/05b/05c), Parameterized StorageScope & Layer Boundaries",
             [
-                ("27 JS / 9 CSS module count & retired 05-storage.js", len(js_files) == 27 and len(css_files) == 9 and not (SRC_DIR / "js" / "05-storage.js").exists()),
+                ("33 JS / 9 CSS strictly top-down acyclic module count & retired monoliths", len(js_files) == 33 and len(css_files) == 9 and all(not (SRC_DIR / "js" / old).exists() for old in ("02-utils.js", "03b-selectors.js", "04b-calendar.js", "05-storage.js", "08-render-focus.js", "09-render-modals.js", "11c-render-plan.js", "13d-actions-plan.js"))),
+                ("0 circular Tarjan SCCs, 0 upward filename-order edges & 0 cross-file let writes", len(check_module_dag_and_encapsulation(cache, js_files)[0]) == 0),
                 ("Schema v5 / IDB v5 constants & timeMode enum", "const SCHEMA_VERSION = 5;" in app_js and "const IDB_VERSION = 5;" in app_js and "const CALENDAR_TIME_MODES = ['interval', 'point', 'allDay'];" in app_js),
                 ("0 dead IDB secondary indexes & non-destructive openDb()", "createIndex(" not in app_js and "deleteObjectStore" not in extract_js_function_body(app_js, "openDb")),
                 (
-                    "0 DOM calls across storage modules 05a/05b/05c",
-                    all(all(bad not in cache.read(f"src/js/{mod}") for bad in ("byId(", "showToast(", "document.")) for mod in ("05a-storage-idb.js", "05b-note-repo.js", "05c-storage-engine.js")),
+                    "0 DOM calls across pure/store/storage modules 02a/03a/05a/05b/05c & globalThis-safe openDb()",
+                    all(all(bad not in cache.read(f"src/js/{mod}") for bad in ("byId(", "showToast(", "document.")) for mod in ("02a-utils-pure.js", "03a-store.js", "05a-storage-idb.js", "05b-note-repo.js", "05c-storage-engine.js"))
+                    and "window.indexedDB.open" not in cache.read("src/js/05a-storage-idb.js")
+                    and "globalThis.indexedDB" in extract_js_function_body(cache.read("src/js/05a-storage-idb.js"), "openDb"),
                 ),
                 (
                     "StorageScope parameterization (no hardcoded profile constants outside 05a)",
@@ -741,7 +847,7 @@ def check_domain_invariants(
                 ),
                 ("unidirectional events->actions boundary (0 storage/day writes in 15a/15b)", all(bad not in events_js for bad in ("storage.mutate", "storage.replaceAll", "noteRepo.save", "storage.saveNote", "ensureDay("))),
                 ("strict same-tab withStorageLock (no lockDepth bypass)", "lockDepth" not in cache.read("src/js/05a-storage-idb.js")),
-                ("no flat root state.<meta> or state.notes leaks", not re.search(r"\bstate\.notes\b", app_js) and not re.search(r"(?<!\.)\b(?:state|s)\??\.(?:version|seq|updatedAt|notesUpdatedAt|dayWindow|dayCutoffMin|focusMin|restMin|autoRest|timerEndBehavior|floorUnit|defaultRhythm|seasons|restActivities|restRatingPrompt|voice|frictionRules|activeGoalContextId|activeDomainId|lastBackupAt|intentText|posture|lastRestIdx|theme|grayscale|textScale|chime|railState|railModules|designCraft)\b", app_js)),
+                ("no flat root state.<meta> or state.notes leaks (spread-safe)", not re.search(r"(?:(?<!\.)|(?<=\.\.\.))\bstate\.notes\b", app_js) and not re.search(r"(?:(?<!\.)|(?<=\.\.\.))\b(?:state|s)\??\.(?:version|seq|updatedAt|notesUpdatedAt|dayWindow|dayCutoffMin|focusMin|restMin|autoRest|timerEndBehavior|floorUnit|defaultRhythm|seasons|restActivities|restRatingPrompt|voice|frictionRules|activeGoalContextId|activeDomainId|lastBackupAt|intentText|posture|lastRestIdx|theme|grayscale|textScale|chime|railState|railModules|designCraft)\b", app_js)),
                 (
                     "zero retired v1-v4 storage/calendar/WAL shims",
                     not re.search(r"\bovertimeMin\b", app_js)
@@ -795,7 +901,7 @@ def check_domain_invariants(
             ],
         ),
         (
-            "Native Plan Calendar & Pure 04b-calendar.js Engine (Single-Screen Month|Week + Stationary Day Sheet + Horizon Underneath, RRULE/EXDATE & .ics)",
+            "Native Plan Calendar & Pure 03b-calendar.js Engine (Single-Screen Month|Week + Stationary Day Sheet + Horizon Underneath, RRULE/EXDATE & .ics)",
             [
                 ("tab order Plan < Focus < Insights with Focus default", html_text.index('id="nav-tab-plan"') < html_text.index('id="nav-tab-focus"') < html_text.index('id="nav-tab-insights"') and 'id="nav-tab-focus" type="button" class="view-tab is-active"' in html_text),
                 (
@@ -813,8 +919,12 @@ def check_domain_invariants(
                     ),
                 ),
                 ("yearly recurrence option exposed", '<option value="yearly">Yearly</option>' in html_text),
-                ("Plan timeline pocket click delegation wired", "target.closest('[data-dl-pocket-start]')" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents")),
+                ("Plan timeline pocket click delegation wired", "tryHandlePocketClick(" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "target.closest('[data-dl-pocket-start]')" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "tryHandlePocketClick")),
                 ("Zero native replaceChildren/append boolean-coercion bugs across all JS modules", not any(find_native_dom_coercion_bugs(cache.read(p)) for p in js_files)),
+                ("Zero malformed dotted object-literal keys across all JS modules", not any(re.search(r"(?:^|[{,])\s*[A-Za-z_$][A-Za-z0-9_$]*\.[A-Za-z_$][A-Za-z0-9_$.]*\s*:(?!:)", l) and "?" not in l for p in js_files for l in strip_js_literals(strip_js_comments(cache.read(p))).splitlines())),
+                ("100% strict equality (0 loose ==/!=) & 0 ev.target/ev.currentTarget narrowing traps across all JS modules", all(not re.search(r"(?<![!=])(?:==|!=)(?!=)", strip_js_literals(strip_js_comments(cache.read(p)))) and not re.search(r"\bev\.(?:target\.|currentTarget\.)[a-zA-Z_$]", strip_js_comments(cache.read(p))) for p in js_files) and all(not re.search(r"\bev\??\.(?:target\??\.|currentTarget\??\.)[a-zA-Z_$]|(?:[=(,]\s*)ev\.target\b(?!\s*===)", strip_js_comments(cache.read(f"src/js/{m}"))) for m in ("15a-events-core.js", "15b-events-temporal.js"))),
+                ("Explicit noImplicitAny-safe hook/voice dispatch & guarded bootstrap hydration", "node[target]" not in cache.read("src/js/12-render-shell.js") and "Object.keys(runtimeHooks)" not in cache.read("src/js/06-runtime.js") and "Object.keys(timerHooks)" not in cache.read("src/js/07-timer.js") and ").catch(" in boot_js),
+                ("iPadOS/WebKit wake resilience (pageshow/focus/coalesced resume, gesture-safe watchdog, active timer interval restart & symmetric auto-reopening IDB read/write), surgical focus deferral, drag capture cleanup & Horizon span sync", "pageshow" in events_js and "isCalendarGuardStale(" in events_js and "runCalendarGuardNow(" in events_js and "ensureTimerInterval(true)" in events_js and "void storage.flushPending();" in events_js and "lostpointercapture" in events_js and "btn-hz-span-" not in app_js and "runWithDbRetry(" in cache.read("src/js/05a-storage-idb.js") and cache.read("src/js/05b-note-repo.js").count("transport.runWithDbRetry(") >= 7 and "dataset.heatSpan" in cache.read("src/js/11a-insights-charts.js") and "dataset.heatAligned" in cache.read("src/js/11a-insights-charts.js") and "ta.dataset.noteKey" in cache.read("src/js/10-render-notes.js") and "skipFocusRestore" in actions_focus_js and "getActiveDateKey()" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "openPlanForDate") and "getRestRatingDayKey()" in extract_js_function_body(actions_focus_js, "setSessionRating") and "closedHours" in extract_js_function_body(cache.read("src/js/14-platform.js"), "canPopLayerToBase") and "closedNotesSearch" in extract_js_function_body(cache.read("src/js/14-platform.js"), "canPopLayerToBase") and "clearStagedPlannedBlock(" in extract_js_function_body(cache.read("src/js/13c-actions-goals.js"), "archiveDomain") and "/\\\\([\\\\,;nN])/g" in extract_js_function_body(cache.read("src/js/03b-calendar.js"), "unescapeIcsText") and cache.read("src/js/05c-storage-engine.js").count("transport.runWithDbRetry(") >= 8 and "ev.pointerType === 'mouse' && ev.buttons === 0" in events_js and "document.addEventListener('pointerdown', maybeWakeStaleGuard" not in events_js and "shouldDeferDomRefresh(" in cache.read("src/js/08a-dayline.js") and "shouldDeferDomRefresh(" in cache.read("src/js/11d-render-plan-sheet.js") and "planRibbonDate" in cache.read("src/js/11d-render-plan-sheet.js") and "onMidnightResetTimer" in timer_js and "checkMidnightRollover();" in cache.read("src/js/12-render-shell.js") and "checkMidnightRollover();" in extract_js_function_body(actions_focus_js, "setFocusMode") and "pendingReplaceNotes !== null" in extract_js_function_body(cache.read("src/js/05b-note-repo.js"), "flushNotesNowUnlocked") and "checkMidnightRollover(true);" in extract_js_function_body(cache.read("src/js/06-runtime.js"), "getActiveDateKey") and "day.blocks.length = MAX_BLOCKS_PER_DAY" not in timer_js and "detachActiveBlockIfGoalMismatch(" in cache.read("src/js/13c-actions-goals.js") and "getDateKeyFn: getActiveDateKey" not in events_js and "planUi.evtRecWeekdays = []" in extract_js_function_body(cache.read("src/js/06-runtime.js"), "resetPlanEventFormState") and "head.split(';')" not in extract_js_function_body(cache.read("src/js/03b-calendar.js"), "parseIcsProperty") and "weekScrollReset" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "plan-evt-goal" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "hadEditor ? 'replace' : 'push'" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "openCalendarEventEditor") and "hadEditor ? 'replace' : 'push'" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "openPlanSketchEditor") and "s.config.focusMin" in extract_js_function_body(cache.read("src/js/08a-dayline.js"), "renderDaylineSvg") and "Finish or reset the active timer" in extract_js_function_body(cache.read("src/js/13d-actions-dayline.js"), "loadPlannedBlockIntoFocus") and "renderFocusWorkspace();" in extract_js_function_body(cache.read("src/js/13d-actions-dayline.js"), "loadPlannedBlockIntoFocus") and "!hostEl.contains(dragState.svg)" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "bindDaylineDrag") and "renderDaylineComposer();" in extract_js_function_body(cache.read("src/js/13c-actions-goals.js"), "renderAfterGoalLifecycleChange") and "if (!checkMidnightRollover()) invalidateViews(['all']);" in extract_js_function_body(cache.read("src/js/13b-actions-manage.js"), "setDayRhythm") and "if (insightsUi.pinnedBaseKey && !pinnedB)" in extract_js_function_body(cache.read("src/js/11a-insights-charts.js"), "renderWeeklyBaseline") and "syncPlanEventMeta();" in extract_js_function_body(cache.read("src/js/11d-render-plan-sheet.js"), "renderPlanEditors") and "syncPlanEventMeta" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "clearPendingMidnightInvalidate();" in extract_js_function_body(cache.read("src/js/12-render-shell.js"), "invalidateViews") and "closedHours" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "selectPlanDate") and "if (dragState && dragState.moved) return;" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "bindDaylineDrag") and "if (!name) return null;" in extract_js_function_body(cache.read("src/js/03b-calendar.js"), "parseIcsProperty") and "pointercancel" in extract_js_function_body(cache.read("src/js/15a-events-core.js"), "wireGlobalLifecycleEvents") and "isDaylineDragActive()" in extract_js_function_body(cache.read("src/js/15a-events-core.js"), "wireGlobalLifecycleEvents") and "if (inputsOnly) return false;" in extract_js_function_body(cache.read("src/js/02b-dom.js"), "shouldDeferDomRefresh") and "scheduleNextMinuteGuard()" in extract_js_function_body(cache.read("src/js/06-runtime.js"), "startCalendarGuard") and "dlCenteredAligned" in extract_js_function_body(cache.read("src/js/08a-dayline.js"), "syncDaylineRibbonScroll") and "pulsePlanWeekTodayRow(" in cache.read("src/js/11d-render-plan-sheet.js") and "planShiftBlockId" in cache.read("src/js/11d-render-plan-sheet.js") and "planShiftBlockId" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "getLogicalDateKey(new Date(), cutoffMin)" in extract_js_function_body(cache.read("src/js/03-schema.js"), "sanitizeCalendar") and "getCacheRevToken(" in cache.read("src/js/03b-calendar.js") and "getCacheRevToken(" in cache.read("src/js/03c-selectors.js") and "getCacheRevToken(" in cache.read("src/js/04-analytics.js") and "if (!sameDate && !isFocusedInp)" in extract_js_function_body(cache.read("src/js/11d-render-plan-sheet.js"), "renderPlanDaySheet") and "syncPlanHeadlineDateAfterBlur(" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "bindPlanDrag(" in extract_js_function_body(cache.read("src/js/15b-events-temporal.js"), "wirePlanEvents") and "scheduleDeferredDaylinePulse" in events_js and "syncManualLogControls(" in cache.read("src/js/15a-events-core.js") and "syncFocusIfActive(" in cache.read("src/js/13c-actions-goals.js") and "syncFocusAfterGoalChange" not in app_js and "getLogicalDateKey(new Date(closedAt)" in extract_js_function_body(cache.read("src/js/09a-render-goal-manager.js"), "buildCompletionPlate") and "interrupted" in cache.read("src/js/06b-platform-cues.js") and "scheduleChimeTones(" in extract_js_function_body(cache.read("src/js/06b-platform-cues.js"), "playChime") and "timer.phase === 'focus' || autoClaimedBead || timer.activeBlockId" in timer_js and "getDefaultSketchStartMin()" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "openPlanSketchEditor") and "clearSessionDeleteArm()" in extract_js_function_body(cache.read("src/js/06-runtime.js"), "resetEphemeralUiForMidnight") and "checkMidnightRollover();" in extract_js_function_body(cache.read("src/js/14-platform.js"), "applyNavSnapshot") and "All-time tide" not in cache.read("src/js/11a-insights-charts.js") and "planEvtGoalSig" in extract_js_function_body(cache.read("src/js/11d-render-plan-sheet.js"), "renderPlanEditors") and "readOnly && d.id !== activeDomId" in extract_js_function_body(cache.read("src/js/11b-render-insights.js"), "renderInsightsView") and "clearStagedPlannedBlock()" in extract_js_function_body(timer_js, "setDurations") and "shellUi.activeView === 'focus'" in extract_js_function_body(timer_js, "setDurations") and "if (storage.getMode() === 'readonly') return false;" in extract_js_function_body(timer_js, "restoreLiveTimer") and "pendingPreIndexDeletes.has(row.key)" in extract_js_function_body(cache.read("src/js/05b-note-repo.js"), "searchNotesUnlocked") and "pendingPreIndexDeletes.has(row.key)" in extract_js_function_body(cache.read("src/js/05b-note-repo.js"), "exportAllNotesUnlocked") and "absentPreIndexDeletes" in extract_js_function_body(cache.read("src/js/05b-note-repo.js"), "hydrateNoteIndexUnlocked") and "classifyNavTransition(" in extract_js_function_body(cache.read("src/js/14-platform.js"), "flushAppNav") and "appNavSilentPopIdx !== null" in extract_js_function_body(cache.read("src/js/14-platform.js"), "flushAppNav") and "willOpenPlanEditor" in extract_js_function_body(cache.read("src/js/14-platform.js"), "applyNavSnapshot") and extract_js_function_body(cache.read("src/js/06-runtime.js"), "scheduleNextMinuteGuard").count("scheduleNextMinuteGuard(") == 0 and "if (!anyDeferred) lastDaylinePulseKey" in extract_js_function_body(cache.read("src/js/08a-dayline.js"), "renderTodayDayline") and "return selDeferred;" in extract_js_function_body(cache.read("src/js/11d-render-plan-sheet.js"), "renderPlanHoursStudio") and "getMonthGridDates(cursorKey)[0]?.dateKey" in extract_js_function_body(cache.read("src/js/11d-render-plan-sheet.js"), "renderPlanView") and "if (isTimerRunning()) invalidateViews(['plan']);" in extract_js_function_body(actions_focus_js, "setIntentText") and "syncFocusIfActive(" in extract_js_function_body(actions_focus_js, "selectDomain") and "syncFocusIfActive(" in extract_js_function_body(actions_focus_js, "setPosture") and "if (!blk) return false;" in extract_js_function_body(cache.read("src/js/13d-actions-dayline.js"), "openDaylineComposer") and "if (!existing) return false;" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "openPlanSketchEditor") and "else { renderPlanEditors(" not in cache.read("src/js/13e-actions-plan.js") and "ta.readOnly = true;" in extract_js_function_body(actions_focus_js, "moveScratchToActiveDomain") and "getActiveDateKey()" in extract_js_function_body(actions_focus_js, "exportCurrentNoteMd") and "getActiveDateKey()" in extract_js_function_body(actions_focus_js, "exportAllNotesMd") and cache.read("src/js/15b-events-temporal.js").count("clearSessionDeleteArm()") >= 6 and "stepDefaultFocus(-1)" in cache.read("src/js/15a-events-core.js") and "stepDefaultFocus(1)" in cache.read("src/js/15a-events-core.js") and "invalidateViews(liveActive ? ['insights', 'plan'] : ['insights']);" in extract_js_function_body(cache.read("src/js/13c-actions-goals.js"), "toggleDomainPosture") and "pill.disabled = storage.getMode() === 'readonly';" in extract_js_function_body(cache.read("src/js/08b-render-focus.js"), "syncPosturePill") and "if (phaseId && !existing) return false;" in extract_js_function_body(cache.read("src/js/13c-actions-goals.js"), "openGoalPhaseEditor") and "if (editId && !existing) return false;" in extract_js_function_body(cache.read("src/js/13b-actions-manage.js"), "openRhythmSeasonForm") and "if (byId('manual-log-modal').hidden) return;" in extract_js_function_body(cache.read("src/js/09b-render-modals.js"), "renderManualLogModal") and "a[href], [tabindex=\"0\"]" in extract_js_function_body(cache.read("src/js/02b-dom.js"), "getVisibleFocusables") and cache.read("src/js/09b-render-modals.js").count("replaceRhythmGridPreservingFocus(") >= 4 and cache.read("src/js/13b-actions-manage.js").count("syncFocusIfActive(") >= 6 and "if (evtId && !existing) return false;" in extract_js_function_body(cache.read("src/js/13e-actions-plan.js"), "openCalendarEventEditor") and "pendingPreIndexDeletes.has(k)" in cache.read("src/js/05b-note-repo.js") and "onAfterDom" in extract_js_function_body(cache.read("src/js/12-render-shell.js"), "setWorkspaceView")),
             ],
         ),
         (
@@ -828,7 +938,7 @@ def check_domain_invariants(
         (
             "Insights Synergy & Behavioral Suite Hygiene",
             [
-                ("zero retired Insights/DayInspector shims", all(d not in app_js for d in ("blocksP50", "deltaPct", "totalRecoverySessions", "editKind", "renderDayInspector")) and 'id="ins-insp-tab-day"' not in html_text),
+                ("zero retired Insights/DayInspector shims & bare chart lets", all(d not in app_js for d in ("blocksP50", "deltaPct", "totalRecoverySessions", "editKind", "renderDayInspector", "lastHeatmapMap", "lastBaselineMap", "lastHourMap", "lastWeekdayMap", "lastRecentHeadlines")) and 'id="ins-insp-tab-day"' not in html_text),
                 ("Planned-vs-Actual & 90-Day Tide UI", all(f'id="{dom_id}"' in html_text for dom_id in ("btn-ins-open-plan", "ins-plan-actual-card", "ins-pa-grid")) and "90-Day Tide" in html_text and ".pa-svg" in insights_css),
                 ("fixed-track heatmap layout (no hover width/height jitter)", "minmax(0, auto)" not in insights_css and ".ins-heat-foot" in insights_css),
                 ("cached Intl formatting, Month/Week/Horizon reuse + minimap glide, memoized ICS/goal stats & O(7) track cadence", "dateFmtCache" in app_js and "planMonthCache" in app_js and "planWeekCache" in app_js and "planHorizonCache" in app_js and "syncHorizonViewportBand" in app_js and "icsFeedsCache" in app_js and "goalCompletionCache" in app_js and "lastClockTickSig" in app_js),

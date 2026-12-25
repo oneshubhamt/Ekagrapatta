@@ -51,13 +51,15 @@ function formatBaselineDaySummary(d) {
 const formatHourBucketReadout = (b) => `${b.span} · ${b.focus} focus, ${b.recovery} ${getVoiceCopy(state.config.voice).insRhyReadoutRec} (${formatDurationCompact(b.minutes)})${b.avgRating !== null ? ` · avg ${b.avgRating}/5` : ''}`;
 const formatWeekdayReadout = (w) => `${w.name} · avg ${formatDurationCompact(w.avgMinutes)}/d${w.configuredUnit === 'minutes' ? '' : ` (${w.avgBlocks} blk/d)`} · floor ${formatFloorTargetLabel(w.configuredFloor, w.configuredUnit)} · ${w.days}d logged`;
 
-let lastHeatmapMap = new Map();
-let lastBaselineMap = new Map();
-let lastHourMap = new Map();
-let lastWeekdayMap = new Map();
-let lastRecentHeadlines = [];
-let defaultBaselineReadout = '';
-let defaultRhythmReadout = '';
+const insightsChartCache = {
+  heatmapMap: new Map(),
+  baselineMap: new Map(),
+  hourMap: new Map(),
+  weekdayMap: new Map(),
+  recentHeadlines: [],
+  defaultBaselineReadout: '',
+  defaultRhythmReadout: ''
+};
 
 
 function renderHeatmapSvg(data) {
@@ -65,10 +67,12 @@ function renderHeatmapSvg(data) {
   const readout = byId('ins-heat-readout');
   const days = data.heatmapDays;
   const prevScroll = wrap.scrollLeft;
-  const hadSvg = wrap.childElementCount > 0;
-  lastHeatmapMap = new Map(days.map((d) => [d.key, d]));
-  lastRecentHeadlines = data.recentHeadlines;
-  if (insightsUi.selectedHeatKey && !lastHeatmapMap.has(insightsUi.selectedHeatKey)) {
+  const sameSpan = wrap.childElementCount > 0
+    && wrap.dataset.heatSpan === String(data.heatSpan)
+    && wrap.dataset.heatAligned === '1';
+  insightsChartCache.heatmapMap = new Map(days.map((d) => [d.key, d]));
+  insightsChartCache.recentHeadlines = data.recentHeadlines;
+  if (insightsUi.selectedHeatKey && !insightsChartCache.heatmapMap.has(insightsUi.selectedHeatKey)) {
     insightsUi.selectedHeatKey = null;
   }
 
@@ -101,7 +105,7 @@ function renderHeatmapSvg(data) {
     }, lbl));
   }
 
-  const focusHeatKey = (insightsUi.selectedHeatKey && lastHeatmapMap.has(insightsUi.selectedHeatKey))
+  const focusHeatKey = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.has(insightsUi.selectedHeatKey))
     ? insightsUi.selectedHeatKey
     : days[days.length - 1].key;
 
@@ -140,11 +144,12 @@ function renderHeatmapSvg(data) {
   });
 
   wrap.replaceChildren(svg);
-  wrap.scrollLeft = hadSvg ? prevScroll : wrap.scrollWidth;
-  const picked = (insightsUi.selectedHeatKey && lastHeatmapMap.get(insightsUi.selectedHeatKey)) || days[days.length - 1];
+  wrap.dataset.heatSpan = String(data.heatSpan);
+  wrap.dataset.heatAligned = wrap.scrollWidth > 0 ? '1' : '0';
+  wrap.scrollLeft = sameSpan ? prevScroll : wrap.scrollWidth;
+  const picked = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.get(insightsUi.selectedHeatKey)) || days[days.length - 1];
   readout.textContent = formatHeatDaySummary(picked);
   byId('btn-ins-open-plan').dataset.openPlanDate = picked.key;
-  renderRecentReflections();
 }
 
 function renderKpiVisuals(data) {
@@ -199,10 +204,11 @@ function renderTimeOfDaySvg(data) {
   const buckets = startBucket > 0
     ? [...data.hourBuckets.slice(startBucket), ...data.hourBuckets.slice(0, startBucket)]
     : data.hourBuckets;
-  lastHourMap = new Map(buckets.map((b) => [String(b.idx), b]));
+  insightsChartCache.hourMap = new Map(buckets.map((b) => [String(b.idx), b]));
   const maxTotal = buckets.reduce((m, b) => Math.max(m, b.focus + b.recovery), 0);
 
   if (maxTotal === 0) {
+    insightsUi.pinnedRhythmKey = null;
     peakPill.textContent = 'No data';
     callout.hidden = true;
     readout.hidden = true;
@@ -280,7 +286,7 @@ function renderTimeOfDaySvg(data) {
         svg.append(svgEl('rect', {
           x: x.toFixed(1), y: (padT + plotH + 4).toFixed(1), width: barW, height: 4, rx: 2,
           class: `dl-tide-bar ${tideCls}`
-        }, svgEl('title', null, `All-time tide ${b.span}: ${formatDurationCompact(tideMins)}`)));
+        }, svgEl('title', null, `${ENERGY_TIDE_WINDOW_DAYS}-day tide ${b.span}: ${formatDurationCompact(tideMins)}`)));
       }
     }
     if (i % 2 === 0) appendXLabel(svg, x + barW / 2, height, b.label);
@@ -290,9 +296,11 @@ function renderTimeOfDaySvg(data) {
   peakPill.textContent = peakFocus ? `Peak ${peakFocus.span}` : getVoiceCopy(state.config.voice).insRhyPeakRecOnly;
   readout.hidden = false;
   const defBucket = peakFocus || peakRecovery;
-  defaultRhythmReadout = formatHourBucketReadout(defBucket);
-  const pinnedH = insightsUi.pinnedRhythmKey ? lastHourMap.get(insightsUi.pinnedRhythmKey) : null;
-  readout.textContent = pinnedH ? formatHourBucketReadout(pinnedH) : defaultRhythmReadout;
+  insightsChartCache.defaultRhythmReadout = formatHourBucketReadout(defBucket);
+  const rawPinnedH = insightsUi.pinnedRhythmKey ? insightsChartCache.hourMap.get(insightsUi.pinnedRhythmKey) : null;
+  const pinnedH = (rawPinnedH && (rawPinnedH.focus + rawPinnedH.recovery) > 0) ? rawPinnedH : null;
+  if (insightsUi.pinnedRhythmKey && !pinnedH) insightsUi.pinnedRhythmKey = null;
+  readout.textContent = pinnedH ? formatHourBucketReadout(pinnedH) : insightsChartCache.defaultRhythmReadout;
   const todBars = Array.from(svg.querySelectorAll('[data-tod-idx]'));
   const activeTodKey = pinnedH ? String(pinnedH.idx) : String(defBucket.idx);
   const todIdx = todBars.findIndex((n) => n.dataset.todIdx === activeTodKey);
@@ -302,7 +310,7 @@ function renderTimeOfDaySvg(data) {
   if (peakFocus) notes.push(`Strongest focus window: ${peakFocus.span} (${peakFocus.focus} ${peakFocus.focus === 1 ? 'session' : 'sessions'}).`);
   if (data.energyTide?.peakHour !== null && data.energyTide?.peakHour !== undefined) {
     const pkHr = String(data.energyTide.peakHour).padStart(2, '0');
-    notes.push(`All-time Energy Tide peaks around ${pkHr}:00.`);
+    notes.push(`${ENERGY_TIDE_WINDOW_DAYS}-day Energy Tide peaks around ${pkHr}:00.`);
   }
   if (peakRecovery) notes.push(getVoiceCopy(state.config.voice).insRhyCalloutRec(peakRecovery.span, peakRecovery.recovery));
   callout.hidden = notes.length === 0;
@@ -316,11 +324,12 @@ function renderWeekdayRhythmSvg(data) {
   const callout = byId('ins-tod-callout');
   const readout = byId('ins-tod-readout');
   const prof = data.weekdayProfile;
-  lastWeekdayMap = new Map(prof.map((w) => [w.key, w]));
+  insightsChartCache.weekdayMap = new Map(prof.map((w) => [w.key, w]));
   const activeWds = prof.filter((w) => w.days > 0);
   const maxMin = prof.reduce((m, w) => Math.max(m, w.avgMinutes), 0);
 
   if (maxMin === 0) {
+    insightsUi.pinnedRhythmKey = null;
     peakPill.textContent = 'No data';
     callout.hidden = true;
     readout.hidden = true;
@@ -380,9 +389,11 @@ function renderWeekdayRhythmSvg(data) {
   wrap.replaceChildren(svg);
   peakPill.textContent = bestWd ? `Best ${bestWd.name}` : 'No data';
   readout.hidden = false;
-  defaultRhythmReadout = formatWeekdayReadout(bestWd);
-  const pinnedW = insightsUi.pinnedRhythmKey ? lastWeekdayMap.get(insightsUi.pinnedRhythmKey) : null;
-  readout.textContent = pinnedW ? formatWeekdayReadout(pinnedW) : defaultRhythmReadout;
+  insightsChartCache.defaultRhythmReadout = formatWeekdayReadout(bestWd);
+  const rawPinnedW = insightsUi.pinnedRhythmKey ? insightsChartCache.weekdayMap.get(insightsUi.pinnedRhythmKey) : null;
+  const pinnedW = (rawPinnedW && rawPinnedW.avgMinutes > 0) ? rawPinnedW : null;
+  if (insightsUi.pinnedRhythmKey && !pinnedW) insightsUi.pinnedRhythmKey = null;
+  readout.textContent = pinnedW ? formatWeekdayReadout(pinnedW) : insightsChartCache.defaultRhythmReadout;
   const wdBars = Array.from(svg.querySelectorAll('[data-wd-key]'));
   const activeWdKey = pinnedW ? pinnedW.key : bestWd.key;
   const wdIdx = wdBars.findIndex((n) => n.dataset.wdKey === activeWdKey);
@@ -407,7 +418,7 @@ function formatSignedDelta(mins) {
 function renderWeeklyBaseline(data) {
   const { weeklyRecap, usualBand, last14Days } = data;
   const { thisWeek, prevWeek, deltaMinutes, deltaFloors } = weeklyRecap;
-  lastBaselineMap = new Map(last14Days.map((d) => [d.key, d]));
+  insightsChartCache.baselineMap = new Map(last14Days.map((d) => [d.key, d]));
 
   const wkTarget = Math.max(0, 7 - (thisWeek.restDays || 0));
   const wkStrong = wkTarget > 0 && thisWeek.floorsMet >= Math.min(5, wkTarget);
@@ -456,6 +467,7 @@ function renderWeeklyBaseline(data) {
   const maxDayMin = last14Days.reduce((m, d) => Math.max(m, d.minutes), 0);
 
   if (maxDayMin === 0) {
+    insightsUi.pinnedBaseKey = null;
     wrap.replaceChildren(el('div', { className: 'ins-empty' }, 'Log focus blocks across 3+ days to draw your 14-day usual range band.'));
     readout.hidden = true;
     callout.hidden = true;
@@ -524,9 +536,11 @@ function renderWeeklyBaseline(data) {
 
   wrap.replaceChildren(svg);
   readout.hidden = false;
-  defaultBaselineReadout = formatBaselineDaySummary(last14Days[last14Days.length - 1]);
-  const pinnedB = insightsUi.pinnedBaseKey ? lastBaselineMap.get(insightsUi.pinnedBaseKey) : null;
-  readout.textContent = pinnedB ? formatBaselineDaySummary(pinnedB) : defaultBaselineReadout;
+  insightsChartCache.defaultBaselineReadout = formatBaselineDaySummary(last14Days[last14Days.length - 1]);
+  const rawPinnedB = insightsUi.pinnedBaseKey ? insightsChartCache.baselineMap.get(insightsUi.pinnedBaseKey) : null;
+  const pinnedB = (rawPinnedB && rawPinnedB.minutes > 0) ? rawPinnedB : null;
+  if (insightsUi.pinnedBaseKey && !pinnedB) insightsUi.pinnedBaseKey = null;
+  readout.textContent = pinnedB ? formatBaselineDaySummary(pinnedB) : insightsChartCache.defaultBaselineReadout;
   const baseBars = Array.from(svg.querySelectorAll('[data-base-key]'));
   const baseIdx = pinnedB ? baseBars.findIndex((n) => n.dataset.baseKey === pinnedB.key) : baseBars.length - 1;
   setRovingFocus(baseBars, baseIdx >= 0 ? baseIdx : baseBars.length - 1, false);

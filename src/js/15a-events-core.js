@@ -43,9 +43,13 @@ function wireSyncAndNotesEvents() {
     pauseTimer({ keepLiveTimer: true, statusMsg: `Paused here — ${phaseLabel} timer started in another tab.` });
     showToast(`Timer paused here (${phaseLabel} running in another tab).`);
   });
+  let remoteSyncBlurTimerId = null;
   document.addEventListener('focusout', () => {
-    if (!remoteSyncPending) return;
-    setTimeout(() => { if (remoteSyncPending) void maybeApplyRemoteSync(); }, 0);
+    if (!hasPendingRemoteSync() || remoteSyncBlurTimerId !== null) return;
+    remoteSyncBlurTimerId = setTimeout(() => {
+      remoteSyncBlurTimerId = null;
+      flushPendingRemoteSync();
+    }, 0);
   });
   noteRepo.setCommitListener(() => { renderNotesStatus(); });
   onClick('btn-open-notes', () => {
@@ -59,13 +63,13 @@ function wireSyncAndNotesEvents() {
   onClick('btn-notes-diary-prev', (ev) => shiftDiaryDate(-1, Boolean(ev.shiftKey)));
   onClick('btn-notes-diary-next', (ev) => shiftDiaryDate(1, Boolean(ev.shiftKey)));
   onClick('btn-notes-diary-today', () => setDiaryDate(getActiveDateKey()));
-  byId('notes-diary-date').addEventListener('change', (ev) => {
-    if (isValidIsoDate(ev.target.value)) setDiaryDate(ev.target.value);
-    else ev.target.value = getNotesDiaryDateKey();
+  onChange('notes-diary-date', (inp) => {
+    if (isValidIsoDate(inp.value)) setDiaryDate(inp.value);
+    else inp.value = getNotesDiaryDateKey();
   });
-  byId('notes-domain-select').addEventListener('change', (ev) => {
+  onChange('notes-domain-select', (sel) => {
     void noteRepo.flush();
-    const pickedId = ev.target.value;
+    const pickedId = sel.value;
     notesUi.pinnedDomainId = pickedId === getActiveDomain().id ? null : pickedId;
     renderNotesDrawer(true);
     syncAppNav('replace');
@@ -77,14 +81,14 @@ function wireSyncAndNotesEvents() {
     byId('notes-textarea').focus();
     syncAppNav('replace');
   });
-  byId('notes-textarea').addEventListener('input', (ev) => saveActiveNoteDraft(ev.target.value));
+  onInput('notes-textarea', (ta) => saveActiveNoteDraft(ta.value));
   onClick('btn-notes-search', () => toggleNotesSearch());
-  byId('notes-search-input').addEventListener('input', (ev) => {
-    notesUi.searchQuery = ev.target.value;
+  onInput('notes-search-input', (inp) => {
+    notesUi.searchQuery = inp.value;
     renderNotesSearch(false);
   });
   byId('notes-search-results').addEventListener('click', (ev) => {
-    const hit = ev.target.closest('[data-note-hit-key]');
+    const hit = closestFromEvent(ev, '[data-note-hit-key]');
     if (!hit) return;
     void noteRepo.flush();
     const key = hit.dataset.noteHitKey;
@@ -122,7 +126,7 @@ function wireSyncAndNotesEvents() {
 function wireGoalManagerEvents() {
   // Goal / Track Strip & Manager trigger
   onClick('goal-cards-grid', (ev) => {
-    const card = ev.target.closest('[data-goal-id]');
+    const card = closestFromEvent(ev, '[data-goal-id]');
     const nextId = card?.dataset.goalId;
     if (!nextId || nextId === state.workspace.activeGoalContextId) return;
     activateGoal(nextId, true);
@@ -133,22 +137,24 @@ function wireGoalManagerEvents() {
   onClick('btn-gm-view-manage', () => setGoalManagerView('manage'));
   onClick('btn-gm-view-archive', () => setGoalManagerView('archive'));
   onClick('gm-archive-gallery', (ev) => {
-    const btn = ev.target.closest('[data-gm-open-plate-goal]');
+    const btn = closestFromEvent(ev, '[data-gm-open-plate-goal]');
     if (!btn) return;
+    const wasArchive = gm.viewMode === 'archive';
     gm.viewMode = 'manage';
     gm.selectedGoalId = btn.dataset.gmOpenPlateGoal;
     resetGmSubpanels();
     renderGoalManager(true);
+    if (wasArchive) syncAppNav('pop-if-match');
   });
   onClick('gm-accent-picker', (ev) => {
-    const btn = ev.target.closest('[data-gm-accent]');
+    const btn = closestFromEvent(ev, '[data-gm-accent]');
     if (btn) setSelectedGoalAccent(btn.dataset.gmAccent);
   });
   onClick('btn-gm-companion', () => toggleCompanionTrack(gm.selectedGoalId));
   onClick('btn-gm-open-last-note', () => openGoalLastDomainNote(gm.selectedGoalId));
 
   onClick('gm-goal-list', (ev) => {
-    const tab = ev.target.closest('[data-gm-goal-id]');
+    const tab = closestFromEvent(ev, '[data-gm-goal-id]');
     if (!tab) return;
     gm.creating = false;
     gm.selectedGoalId = tab.dataset.gmGoalId;
@@ -178,7 +184,7 @@ function wireGoalManagerEvents() {
   onClick('btn-gm-create-cancel', () => { gm.creating = false; renderGoalManager(); });
   onClick('btn-gm-create-save', createGoalFromModal);
   byId('gm-create-panel').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && ev.target?.tagName === 'INPUT') {
+    if (ev.key === 'Enter' && eventEl(ev)?.tagName === 'INPUT') {
       ev.preventDefault();
       createGoalFromModal();
     }
@@ -235,9 +241,9 @@ function wireGoalManagerEvents() {
     if (st && en.value && en.value < st) en.value = st;
   });
   onClick('gm-phases-list', (ev) => {
-    const editBtn = ev.target.closest('[data-gm-edit-phase]');
+    const editBtn = closestFromEvent(ev, '[data-gm-edit-phase]');
     if (editBtn) { openGoalPhaseEditor(editBtn.dataset.gmEditPhase); return; }
-    const delBtn = ev.target.closest('[data-gm-delete-phase]');
+    const delBtn = closestFromEvent(ev, '[data-gm-delete-phase]');
     if (delBtn) deleteGoalPhase(delBtn.dataset.gmDeletePhase);
   });
 
@@ -260,11 +266,13 @@ function wireGoalManagerEvents() {
   onClick('btn-gm-cycle-close-cancel', () => { gm.closingCycleId = null; renderGoalManager(false); });
   onClick('btn-gm-cycle-close-confirm', () => { if (gm.closingCycleId) closeTrackCycle(gm.closingCycleId); });
   onClick('gm-cycles-list', (ev) => {
-    const closeBtn = ev.target.closest('[data-gm-close-cycle]');
+    const target = eventEl(ev);
+    if (!target) return;
+    const closeBtn = target.closest('[data-gm-close-cycle]');
     if (closeBtn) { openCloseTrackCyclePanel(closeBtn.dataset.gmCloseCycle); return; }
-    const editBtn = ev.target.closest('[data-gm-edit-cycle]');
+    const editBtn = target.closest('[data-gm-edit-cycle]');
     if (editBtn) { openTrackCycleEditor(editBtn.dataset.gmEditCycle); return; }
-    const delBtn = ev.target.closest('[data-gm-delete-cycle]');
+    const delBtn = target.closest('[data-gm-delete-cycle]');
     if (delBtn) deleteTrackCycle(delBtn.dataset.gmDeleteCycle);
   });
 
@@ -278,20 +286,21 @@ function wireGoalManagerEvents() {
   });
 
   onClick('gm-domain-list', (ev) => {
+    const target = eventEl(ev);
     const g = findGoalById(gm.selectedGoalId);
-    if (!g) return;
-    const postBtn = ev.target.closest('[data-gm-toggle-posture]');
+    if (!target || !g) return;
+    const postBtn = target.closest('[data-gm-toggle-posture]');
     if (postBtn) { toggleDomainPosture(g.id, postBtn.dataset.gmTogglePosture); return; }
-    const startRen = ev.target.closest('[data-gm-start-rename]');
+    const startRen = target.closest('[data-gm-start-rename]');
     if (startRen) {
       gm.renamingDomainId = startRen.dataset.gmStartRename;
       renderGoalManager(false);
       byId('gm-domain-list').querySelector(`[data-gm-rename-input="${gm.renamingDomainId}"]`)?.focus();
       return;
     }
-    const saveRen = ev.target.closest('[data-gm-save-rename]');
+    const saveRen = target.closest('[data-gm-save-rename]');
     if (saveRen) { saveDomainRename(saveRen.dataset.gmSaveRename); return; }
-    const cancelRen = ev.target.closest('[data-gm-cancel-rename]');
+    const cancelRen = target.closest('[data-gm-cancel-rename]');
     if (cancelRen) {
       const domId = cancelRen.dataset.gmCancelRename;
       gm.renamingDomainId = null;
@@ -299,12 +308,12 @@ function wireGoalManagerEvents() {
       focusDomainRenameBtn(domId);
       return;
     }
-    const arcBtn = ev.target.closest('[data-gm-archive-domain]');
+    const arcBtn = target.closest('[data-gm-archive-domain]');
     if (arcBtn) archiveDomain(g.id, arcBtn.dataset.gmArchiveDomain);
   });
 
   byId('gm-domain-list').addEventListener('keydown', (ev) => {
-    const inp = ev.target.closest('[data-gm-rename-input]');
+    const inp = closestFromEvent(ev, '[data-gm-rename-input]');
     if (!inp) return;
     if (ev.key === 'Enter') { ev.preventDefault(); saveDomainRename(inp.dataset.gmRenameInput); }
     else if (ev.key === 'Escape') {
@@ -317,7 +326,7 @@ function wireGoalManagerEvents() {
   });
 
   onClick('gm-archived-domains', (ev) => {
-    const resBtn = ev.target.closest('[data-gm-restore-domain]');
+    const resBtn = closestFromEvent(ev, '[data-gm-restore-domain]');
     if (resBtn) restoreDomain(gm.selectedGoalId, resBtn.dataset.gmRestoreDomain);
   });
 }
@@ -325,15 +334,15 @@ function wireGoalManagerEvents() {
 function bindDurationInput(id, min, max, isFocus) {
   const inp = byId(id);
   const apply = (val) => isFocus ? setDurations(val, state.config.restMin) : setDurations(state.config.focusMin, val);
-  inp.addEventListener('input', (ev) => {
-    const n = Number(ev.target.value);
+  inp.addEventListener('input', () => {
+    const n = Number(inp.value);
     if (Number.isInteger(n) && n >= min && n <= max) apply(n);
   });
-  inp.addEventListener('change', (ev) => {
-    const raw = ev.target.value.trim();
+  inp.addEventListener('change', () => {
+    const raw = inp.value.trim();
     apply(raw === '' ? NaN : raw);
   });
-  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
+  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); });
 }
 
 function wireStageAndTimerEvents() {
@@ -346,9 +355,10 @@ function wireStageAndTimerEvents() {
   });
   onClick('btn-focus-mode', () => setFocusMode(!shellUi.focusMode));
   for (const id of ['focus-hero-canvas', 'rest-clock-bar']) {
-    byId(id).addEventListener('animationend', (ev) => {
-      if (ev.target === ev.currentTarget && ev.animationName === 'stage-morph-hero') {
-        ev.currentTarget.classList.remove('is-morphing');
+    const node = byId(id);
+    node.addEventListener('animationend', (ev) => {
+      if (ev.target === node && ev.animationName === 'stage-morph-hero') {
+        node.classList.remove('is-morphing');
       }
     });
   }
@@ -365,24 +375,24 @@ function wireStageAndTimerEvents() {
   onClick('btn-nudge-plus', () => stepFocus(1));
   onClick('btn-rest-nudge-minus', () => stepRest(-1));
   onClick('btn-rest-nudge-plus', () => stepRest(1));
-  onClick('btn-focus-dec', () => stepFocus(-1));
-  onClick('btn-focus-inc', () => stepFocus(1));
+  onClick('btn-focus-dec', () => stepDefaultFocus(-1));
+  onClick('btn-focus-inc', () => stepDefaultFocus(1));
   onClick('btn-rest-dec', () => stepRest(-1));
   onClick('btn-rest-inc', () => stepRest(1));
   bindDurationInput('input-focus-min', 1, 180, true);
   bindDurationInput('input-rest-min', 1, 60, false);
 
   onClick('preset-strip', (ev) => {
-    const btn = ev.target.closest('[data-preset-focus]');
+    const btn = closestFromEvent(ev, '[data-preset-focus]');
     if (btn) setDurations(Number(btn.dataset.presetFocus), Number(btn.dataset.presetRest));
   });
   onClick('btn-end-overtime', () => setTimerEndBehavior('overtime'));
   onClick('btn-end-auto', () => setTimerEndBehavior('auto'));
-  byId('chk-auto-rest').addEventListener('change', (ev) => setAutoRest(ev.target.checked));
+  onChange('chk-auto-rest', (cb) => setAutoRest(cb.checked));
 
   // Rest rituals & optional 1-5 rating
   onClick('rest-rating-pills', (ev) => {
-    const btn = ev.target.closest('[data-rest-rating]');
+    const btn = closestFromEvent(ev, '[data-rest-rating]');
     if (btn) setSessionRating(0, Number(btn.dataset.restRating), getRestRatingDayKey());
   });
   onClick('btn-toggle-rest-list', () => {
@@ -391,9 +401,9 @@ function wireStageAndTimerEvents() {
   });
   onClick('btn-shuffle-rest', shuffleRestActivity);
   onClick('btn-stage-edit-rituals', () => openSettingsModal('prefs', '#settings-ritual-add-title'));
-  byId('chk-rest-done').addEventListener('change', (ev) => setRestActivityDone(ev.target.checked));
+  onChange('chk-rest-done', (cb) => setRestActivityDone(cb.checked));
   onClick('rest-options-list', (ev) => {
-    const opt = ev.target.closest('[data-rest-idx]');
+    const opt = closestFromEvent(ev, '[data-rest-idx]');
     if (!opt) return;
     const maxIdx = Math.max(0, getRestActivities(state).length - 1);
     focusUi.restListOpen = false;
@@ -402,17 +412,47 @@ function wireStageAndTimerEvents() {
 
   // Focus Domain, Block Intent & Posture
   onClick('domain-chips', (ev) => {
-    const chip = ev.target.closest('[data-domain-id]');
+    const chip = closestFromEvent(ev, '[data-domain-id]');
     if (chip) selectDomain(chip.dataset.domainId);
   });
 
   const intentInp = byId('input-intent');
-  intentInp.addEventListener('input', (ev) => setIntentText(ev.target.value, false));
+  intentInp.addEventListener('input', () => setIntentText(intentInp.value, false));
   intentInp.addEventListener('blur', () => flushActiveFocusContext());
-  intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
-  byId('input-recovery-intent').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
+  intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') intentInp.blur(); });
+  const recIntentInp = byId('input-recovery-intent');
+  recIntentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') recIntentInp.blur(); });
 
   onClick('btn-posture-pill', () => setPosture(state.local.posture === 'seated' ? 'standing' : 'seated'));
+}
+
+let focusHeadlineDirty = false;
+function syncFocusHeadlineCommitted() {
+  if (!focusHeadlineDirty) return;
+  focusHeadlineDirty = false;
+  const inp = byId('input-day-headline');
+  const st = byId('day-headline-status');
+  if (!inp || !st) return;
+  const val = String(inp.value || '').trim().slice(0, 300);
+  st.textContent = val ? 'Saved' : '';
+}
+
+function handleSessionRatingOrDeleteClick(target) {
+  if (!target) return false;
+  const pickBtn = target.closest('[data-pick-session-rating]');
+  if (pickBtn) {
+    const idx = Number(pickBtn.dataset.sessionIdx);
+    const val = Number(pickBtn.dataset.pickSessionRating);
+    if (Number.isInteger(idx) && idx >= 0) setSessionRating(idx, val);
+    return true;
+  }
+  const delBtn = target.closest('[data-del-session-idx]');
+  if (delBtn) {
+    const idx = Number(delBtn.dataset.delSessionIdx);
+    if (Number.isInteger(idx) && idx >= 0) handleSessionDeleteClick(idx, delBtn.dataset.delSessionKey || '');
+    return true;
+  }
+  return false;
 }
 
 function wireGuardrailsAndLogEvents() {
@@ -427,7 +467,7 @@ function wireGuardrailsAndLogEvents() {
   onClick('btn-floor-inc', () => adjustFloor(1));
 
   byId('friction-list').addEventListener('change', (ev) => {
-    const cb = ev.target.closest('[data-friction-id]');
+    const cb = closestFromEvent(ev, '[data-friction-id]');
     if (cb) toggleFrictionRule(cb.dataset.frictionId, cb.checked);
   });
 
@@ -451,13 +491,13 @@ function wireGuardrailsAndLogEvents() {
   // Today's Session Log: Manual Quick-Log, inline 1-5 rating, 2-tap remove & 1-line Day Headline
   onClick('btn-open-manual-log', () => openManualLogModal());
   onClick('ledger-grid', (ev) => {
-    const btn = ev.target.closest('[data-open-plan-date]');
+    const btn = closestFromEvent(ev, '[data-open-plan-date]');
     if (btn) openPlanForDate(btn.dataset.openPlanDate, 'day');
   });
   onClick('btn-close-manual-log', () => closeModal('manual-log-modal'));
   onClick('btn-ml-cancel', () => closeModal('manual-log-modal'));
-  byId('ml-goal-select').addEventListener('change', (ev) => {
-    const g = findGoalById(ev.target.value);
+  onChange('ml-goal-select', (sel) => {
+    const g = findGoalById(sel.value);
     if (!g) return;
     mlUi.goalId = g.id;
     const firstDom = getActiveDomains(g)[0];
@@ -468,7 +508,7 @@ function wireGuardrailsAndLogEvents() {
     renderManualLogModal();
   });
   onClick('ml-domain-chips', (ev) => {
-    const chip = ev.target.closest('[data-ml-domain-id]');
+    const chip = closestFromEvent(ev, '[data-ml-domain-id]');
     if (!chip) return;
     const dom = findDomainById(mlUi.goalId, chip.dataset.mlDomainId);
     if (!dom) return;
@@ -477,28 +517,28 @@ function wireGuardrailsAndLogEvents() {
     renderManualLogModal();
   });
   onClick('ml-dur-presets', (ev) => {
-    const btn = ev.target.closest('[data-ml-preset-min]');
+    const btn = closestFromEvent(ev, '[data-ml-preset-min]');
     if (!btn) return;
     mlUi.minutes = clampInt(btn.dataset.mlPresetMin, 1, 180, 25);
     byId('ml-minutes').value = String(mlUi.minutes);
-    renderManualLogModal();
+    syncManualLogControls();
   });
-  byId('ml-minutes').addEventListener('input', (ev) => {
-    const n = Number(ev.target.value);
+  onInput('ml-minutes', (inp) => {
+    const n = Number(inp.value);
     if (Number.isInteger(n) && n >= 1 && n <= 180) {
       mlUi.minutes = n;
-      renderManualLogModal();
+      syncManualLogControls();
     }
   });
-  onClick('ml-posture-seated', () => { mlUi.posture = 'seated'; renderManualLogModal(); });
-  onClick('ml-posture-standing', () => { mlUi.posture = 'standing'; renderManualLogModal(); });
+  onClick('ml-posture-seated', () => { mlUi.posture = 'seated'; syncManualLogControls(); });
+  onClick('ml-posture-standing', () => { mlUi.posture = 'standing'; syncManualLogControls(); });
   onClick('ml-rating-pills', (ev) => {
-    const btn = ev.target.closest('[data-ml-rating]');
+    const btn = closestFromEvent(ev, '[data-ml-rating]');
     if (!btn) return;
     const n = clampInt(btn.dataset.mlRating, 1, 5, 0);
     if (n >= 1 && n <= 5) {
       mlUi.rating = mlUi.rating === n ? null : n;
-      renderManualLogModal();
+      syncManualLogControls();
     }
   });
   onClick('btn-ml-save', saveManualLog);
@@ -513,56 +553,51 @@ function wireGuardrailsAndLogEvents() {
   });
 
   onClick('session-log-list', (ev) => {
-    const pickBtn = ev.target.closest('[data-pick-session-rating]');
-    if (pickBtn) {
-      const idx = Number(pickBtn.dataset.sessionIdx);
-      const val = Number(pickBtn.dataset.pickSessionRating);
-      if (Number.isInteger(idx) && idx >= 0) setSessionRating(idx, val);
-      return;
-    }
-    const rateBtn = ev.target.closest('[data-rate-session-key]');
+    const target = eventEl(ev);
+    if (!target) return;
+    const rateBtn = target.closest('[data-rate-session-key]');
     if (rateBtn) {
       const k = rateBtn.dataset.rateSessionKey;
-      focusUi.confirmDeleteSessionKey = null;
+      clearSessionDeleteArm();
       focusUi.ratingSessionKey = focusUi.ratingSessionKey === k ? null : k;
       renderSessionLog();
       return;
     }
-    const delBtn = ev.target.closest('[data-del-session-idx]');
-    if (!delBtn) return;
-    const idx = Number(delBtn.dataset.delSessionIdx);
-    if (Number.isInteger(idx) && idx >= 0) handleSessionDeleteClick(idx, delBtn.dataset.delSessionKey || '');
+    handleSessionRatingOrDeleteClick(target);
   });
 
   const dayHeadInp = byId('input-day-headline');
   let headlineDateKey = null;
-  let headlineDirty = false;
-  storage.setStateCommitListener(() => {
-    if (headlineDirty) {
-      headlineDirty = false;
-      const val = dayHeadInp.value.trim().slice(0, 300);
-      byId('day-headline-status').textContent = val ? 'Saved' : '';
-    }
-    syncPlanHeadlineCommitted();
-  });
+  focusHeadlineDirty = false;
+  storage.onStateCommit('focus-headline', syncFocusHeadlineCommitted);
   const saveDayHeadline = (immediate) => {
     if (storage.getMode() === 'readonly') return;
     const key = headlineDateKey || getActiveDateKey();
     const val = dayHeadInp.value.trim().slice(0, 300);
     const prev = state.days[key]?.headline || '';
-    if (prev === val && !(immediate && headlineDirty)) return;
-    headlineDirty = !immediate;
+    if (prev === val && !(immediate && focusHeadlineDirty)) return;
+    focusHeadlineDirty = !immediate;
     byId('day-headline-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
     if (!saveDayHeadlineText(key, val, immediate)) {
-      headlineDirty = false;
+      focusHeadlineDirty = false;
       byId('day-headline-status').textContent = prev ? 'Saved' : '';
     }
   };
   dayHeadInp.addEventListener('focus', () => { headlineDateKey = getActiveDateKey(); });
   dayHeadInp.addEventListener('input', () => saveDayHeadline(false));
-  dayHeadInp.addEventListener('blur', () => { saveDayHeadline(true); headlineDateKey = null; headlineDirty = false; });
+  dayHeadInp.addEventListener('blur', () => {
+    const prevKey = headlineDateKey;
+    saveDayHeadline(true);
+    headlineDateKey = null;
+    focusHeadlineDirty = false;
+    if (prevKey && prevKey !== activeDateKey) {
+      const todayHeadline = state.days[activeDateKey]?.headline || '';
+      dayHeadInp.value = todayHeadline;
+      byId('day-headline-status').textContent = todayHeadline ? 'Saved' : '';
+    }
+  });
   dayHeadInp.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); saveDayHeadline(true); ev.target.blur(); }
+    if (ev.key === 'Enter') { ev.preventDefault(); saveDayHeadline(true); dayHeadInp.blur(); }
   });
 
 }
@@ -579,20 +614,20 @@ function wireSettingsAndBackupEvents() {
   onClick('btn-rail-auto', () => setRailState('auto'));
   onClick('btn-rail-open', () => setRailState('open'));
   onClick('btn-rail-collapsed', () => setRailState('collapsed'));
-  byId('chk-mod-posture').addEventListener('change', (ev) => setRailModule('posture', ev.target.checked));
-  byId('chk-mod-cues').addEventListener('change', (ev) => setRailModule('cues', ev.target.checked));
-  byId('chk-mod-sleep').addEventListener('change', (ev) => setRailModule('sleep', ev.target.checked));
-  byId('chk-rest-rating-prompt').addEventListener('change', (ev) => setRestRatingPrompt(ev.target.checked));
+  onChange('chk-mod-posture', (cb) => setRailModule('posture', cb.checked));
+  onChange('chk-mod-cues', (cb) => setRailModule('cues', cb.checked));
+  onChange('chk-mod-sleep', (cb) => setRailModule('sleep', cb.checked));
+  onChange('chk-rest-rating-prompt', (cb) => setRestRatingPrompt(cb.checked));
   onClick('btn-floor-unit-blocks', () => setFloorUnit('blocks'));
   onClick('btn-floor-unit-minutes', () => setFloorUnit('minutes'));
   onClick('btn-mode-calc-explicit', () => setFloorModeCalc('explicit'));
   onClick('btn-mode-calc-relative', () => setFloorModeCalc('relative'));
   onClick('settings-floor-modes-grid', (ev) => {
-    const btn = ev.target.closest('[data-floor-mode-step]');
+    const btn = closestFromEvent(ev, '[data-floor-mode-step]');
     if (btn && !btn.disabled) stepDefaultFloorMode(btn.dataset.floorModeStep, Number(btn.dataset.floorStepDelta));
   });
   onClick('settings-week-rhythm-grid', (ev) => {
-    const btn = ev.target.closest('[data-floor-week-day]');
+    const btn = closestFromEvent(ev, '[data-floor-week-day]');
     if (btn && !btn.disabled) cycleDefaultWeekdayMode(btn.dataset.floorWeekDay);
   });
   onClick('btn-reset-week-rhythm', resetDefaultWeekRhythm);
@@ -606,18 +641,18 @@ function wireSettingsAndBackupEvents() {
   onClick('btn-season-calc-explicit', () => setSeasonDraftModeCalc('explicit'));
   onClick('btn-season-calc-relative', () => setSeasonDraftModeCalc('relative'));
   onClick('season-modes-grid', (ev) => {
-    const btn = ev.target.closest('[data-floor-mode-step]');
+    const btn = closestFromEvent(ev, '[data-floor-mode-step]');
     if (btn && !btn.disabled) stepSeasonDraftMode(btn.dataset.floorModeStep, Number(btn.dataset.floorStepDelta));
   });
-  byId('chk-season-custom-week').addEventListener('change', (ev) => setSeasonDraftCustomWeek(ev.target.checked));
+  onChange('chk-season-custom-week', (cb) => setSeasonDraftCustomWeek(cb.checked));
   onClick('season-week-grid', (ev) => {
-    const btn = ev.target.closest('[data-floor-week-day]');
+    const btn = closestFromEvent(ev, '[data-floor-week-day]');
     if (btn && !btn.disabled) cycleSeasonDraftWeekday(btn.dataset.floorWeekDay);
   });
   onClick('settings-seasons-list', (ev) => {
-    const editBtn = ev.target.closest('[data-season-edit]');
+    const editBtn = closestFromEvent(ev, '[data-season-edit]');
     if (editBtn) { openRhythmSeasonForm(editBtn.dataset.seasonEdit); return; }
-    const delBtn = ev.target.closest('[data-season-del]');
+    const delBtn = closestFromEvent(ev, '[data-season-del]');
     if (delBtn) deleteRhythmSeason(delBtn.dataset.seasonDel);
   });
   byId('season-start-input').addEventListener('change', () => {
@@ -632,23 +667,17 @@ function wireSettingsAndBackupEvents() {
   });
 
   onClick('settings-day-presets', (ev) => {
-    const btn = ev.target.closest('[data-day-rhythm-preset]');
+    const btn = closestFromEvent(ev, '[data-day-rhythm-preset]');
     if (btn && !btn.disabled) applyDayRhythmPreset(btn.dataset.dayRhythmPreset);
   });
-  byId('settings-day-start').addEventListener('change', (ev) => {
-    setDayRhythm({ dayStartMin: Number(ev.target.value) });
-  });
-  byId('settings-day-end').addEventListener('change', (ev) => {
-    setDayRhythm({ dayEndMin: Number(ev.target.value) });
-  });
-  byId('settings-day-cutoff').addEventListener('change', (ev) => {
-    setDayRhythm({ dayCutoffMin: Number(ev.target.value) });
-  });
+  onChange('settings-day-start', (sel) => { setDayRhythm({ dayStartMin: Number(sel.value) }); });
+  onChange('settings-day-end', (sel) => { setDayRhythm({ dayEndMin: Number(sel.value) }); });
+  onChange('settings-day-cutoff', (sel) => { setDayRhythm({ dayCutoffMin: Number(sel.value) }); });
   onClick('btn-text-scale-dec', () => stepTextScale(-1));
   onClick('btn-text-scale-reset', () => setTextScale(100));
   onClick('btn-text-scale-inc', () => stepTextScale(1));
   byId('settings-craft-list').addEventListener('change', (ev) => {
-    const inp = ev.target.closest('[data-craft-key]');
+    const inp = closestFromEvent(ev, '[data-craft-key]');
     if (inp) setDesignCraft(inp.dataset.craftKey, inp.checked);
   });
   onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
@@ -659,13 +688,15 @@ function wireSettingsAndBackupEvents() {
     byId(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addRestRitualFromSettings(); } });
   }
   byId('settings-rituals-list').addEventListener('click', (ev) => {
-    const editBtn = ev.target.closest('[data-ritual-edit]');
+    const target = eventEl(ev);
+    if (!target) return;
+    const editBtn = target.closest('[data-ritual-edit]');
     if (editBtn) { startSettingsRowEdit('editingRestId', editBtn.dataset.ritualEdit, 'settings-rituals-list', 'data-ritual-title-input'); return; }
-    const saveBtn = ev.target.closest('[data-ritual-save]');
+    const saveBtn = target.closest('[data-ritual-save]');
     if (saveBtn) { saveRestRitualEdit(saveBtn.dataset.ritualSave); return; }
-    const cancelBtn = ev.target.closest('[data-ritual-cancel]');
+    const cancelBtn = target.closest('[data-ritual-cancel]');
     if (cancelBtn) { cancelSettingsRowEdit('editingRestId', cancelBtn.dataset.ritualCancel, 'settings-rituals-list', 'data-ritual-edit'); return; }
-    const moveBtn = ev.target.closest('[data-ritual-move]');
+    const moveBtn = target.closest('[data-ritual-move]');
     if (moveBtn) {
       const id = moveBtn.dataset.ritualMove;
       const dir = Number(moveBtn.dataset.ritualDir);
@@ -674,12 +705,14 @@ function wireSettingsAndBackupEvents() {
       }
       return;
     }
-    const delBtn = ev.target.closest('[data-ritual-del]');
+    const delBtn = target.closest('[data-ritual-del]');
     if (delBtn) deleteSettingsRowAndFocus(delBtn.dataset.ritualDel, () => getRestActivities(state), deleteRestActivity, 'settings-rituals-list', 'data-ritual-edit', 'settings-ritual-add-title');
   });
   byId('settings-rituals-list').addEventListener('keydown', (ev) => {
-    const tInp = ev.target.closest('[data-ritual-title-input]');
-    const dInp = ev.target.closest('[data-ritual-desc-input]');
+    const target = eventEl(ev);
+    if (!target) return;
+    const tInp = target.closest('[data-ritual-title-input]');
+    const dInp = target.closest('[data-ritual-desc-input]');
     if (!tInp && !dInp) return;
     const id = tInp ? tInp.dataset.ritualTitleInput : dInp.dataset.ritualDescInput;
     if (ev.key === 'Enter') { ev.preventDefault(); saveRestRitualEdit(id); }
@@ -694,13 +727,15 @@ function wireSettingsAndBackupEvents() {
     if (ev.key === 'Enter') { ev.preventDefault(); addCueItemFromSettings(); }
   });
   byId('settings-cues-list').addEventListener('click', (ev) => {
-    const editBtn = ev.target.closest('[data-cue-edit]');
+    const target = eventEl(ev);
+    if (!target) return;
+    const editBtn = target.closest('[data-cue-edit]');
     if (editBtn) { startSettingsRowEdit('editingRuleId', editBtn.dataset.cueEdit, 'settings-cues-list', 'data-cue-input'); return; }
-    const saveBtn = ev.target.closest('[data-cue-save]');
+    const saveBtn = target.closest('[data-cue-save]');
     if (saveBtn) { saveCueEdit(saveBtn.dataset.cueSave); return; }
-    const cancelBtn = ev.target.closest('[data-cue-cancel]');
+    const cancelBtn = target.closest('[data-cue-cancel]');
     if (cancelBtn) { cancelSettingsRowEdit('editingRuleId', cancelBtn.dataset.cueCancel, 'settings-cues-list', 'data-cue-edit'); return; }
-    const moveBtn = ev.target.closest('[data-cue-move]');
+    const moveBtn = target.closest('[data-cue-move]');
     if (moveBtn) {
       const id = moveBtn.dataset.cueMove;
       const dir = Number(moveBtn.dataset.cueDir);
@@ -709,11 +744,11 @@ function wireSettingsAndBackupEvents() {
       }
       return;
     }
-    const delBtn = ev.target.closest('[data-cue-del]');
+    const delBtn = target.closest('[data-cue-del]');
     if (delBtn) deleteSettingsRowAndFocus(delBtn.dataset.cueDel, () => getFrictionRules(state), deleteFrictionRule, 'settings-cues-list', 'data-cue-edit', 'settings-cue-add-input');
   });
   byId('settings-cues-list').addEventListener('keydown', (ev) => {
-    const inp = ev.target.closest('[data-cue-input]');
+    const inp = closestFromEvent(ev, '[data-cue-input]');
     if (!inp) return;
     if (ev.key === 'Enter') { ev.preventDefault(); saveCueEdit(inp.dataset.cueInput); }
     else if (ev.key === 'Escape') { ev.stopPropagation(); cancelSettingsRowEdit('editingRuleId', inp.dataset.cueInput, 'settings-cues-list', 'data-cue-edit'); }
@@ -732,14 +767,14 @@ function wireSettingsAndBackupEvents() {
   onClick('btn-paste-backup-apply', () => { void applyBackupJsonText(byId('input-paste-backup').value); });
   onClick('btn-export', exportBackup);
   onClick('btn-import', triggerBackupImportFile);
-  byId('input-import-file').addEventListener('change', (ev) => { importBackup(ev.target.files[0]); ev.target.value = ''; });
+  onChange('input-import-file', (inp) => { importBackup(inp.files?.[0]); inp.value = ''; });
 
 }
 
 function wireGlobalLifecycleEvents() {
   // Global keyboard handler: WAI-ARIA tablists, Modal Tab Focus Trap, Esc & shortcuts
   document.addEventListener('keydown', (ev) => {
-    const tab = ev.target?.closest?.('[role="tab"]');
+    const tab = closestFromEvent(ev, '[role="tab"]');
     const list = tab?.closest('[role="tablist"]');
     if (tab && list) {
       const tabs = Array.from(list.querySelectorAll('[role="tab"]')).filter((t) => !t.disabled && !t.hidden);
@@ -792,30 +827,38 @@ function wireGlobalLifecycleEvents() {
         gm.creating = false;
         resetGmSubpanels();
         renderGoalManager(false);
+      } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.confirmDeleteId) {
+        gm.confirmDeleteId = null;
+        renderGoalManager(false);
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.viewMode === 'archive') {
         setGoalManagerView('manage');
       } else if (openModalEl && openModalEl.id === 'settings-modal' && settingsUi.tab !== 'guide' && (settingsUi.editingRestId || settingsUi.editingRuleId || settingsUi.seasonFormOpen)) {
         if (settingsUi.seasonFormOpen) closeRhythmSeasonForm();
         else if (settingsUi.editingRestId) cancelSettingsRowEdit('editingRestId', settingsUi.editingRestId, 'settings-rituals-list', 'data-ritual-edit');
         else cancelSettingsRowEdit('editingRuleId', settingsUi.editingRuleId, 'settings-cues-list', 'data-cue-edit');
+      } else if (openModalEl && openModalEl.id === 'data-modal' && dataUi.pasteOpen) {
+        toggleDataPasteDrawer(false);
       } else if (openModalEl) closeModal(openModalEl.id);
       else if (shellUi.activeView === 'plan' && planUi.eventFormOpen) closeCalendarEventEditor();
       else if (shellUi.activeView === 'plan' && planUi.sketchFormOpen) closePlanSketchEditor();
       else if (shellUi.activeView === 'plan' && planUi.rhythmOpen) togglePlanRhythmPicker(false);
       else if (shellUi.activeView === 'plan' && planUi.stampMode) { planUi.stampMode = null; renderPlanView(); }
       else if (shellUi.activeView === 'plan' && planUi.toolsOpen) { togglePlanTools(false); }
+      else if (shellUi.activeView === 'plan' && focusUi.confirmDeleteSessionKey) { clearSessionDeleteArm(); renderPlanView(); }
       else if (shellUi.activeView === 'plan' && planUi.selectedBlockId) { planUi.selectedBlockId = null; renderPlanView(); }
       else if (shellUi.activeView === 'plan' || shellUi.activeView === 'insights') setWorkspaceView('focus');
       else if (focusUi.intervalsOpen) { focusUi.intervalsOpen = false; renderDurations(); }
       else if (focusUi.restListOpen) { focusUi.restListOpen = false; renderRestView(); }
       else if (focusUi.daylineComposerOpen) { closeDaylineComposer(); }
+      else if (focusUi.confirmDeleteSessionKey || focusUi.ratingSessionKey) { clearSessionDeleteArm(); focusUi.ratingSessionKey = null; renderSessionLog(); }
       else if (focusUi.daylineSelectedId) { focusUi.daylineSelectedId = null; renderTodayDayline(); }
       else if (shellUi.focusMode) setFocusMode(false);
       return;
     }
 
-    const tag = ev.target?.tagName || '';
-    if (ev.repeat || ev.target?.isContentEditable || ev.ctrlKey || ev.metaKey || ev.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || openModalEl) return;
+    const targetEl = eventEl(ev);
+    const tag = targetEl?.tagName || '';
+    if (ev.repeat || (targetEl instanceof HTMLElement && targetEl.isContentEditable) || ev.ctrlKey || ev.metaKey || ev.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || openModalEl) return;
     if (ev.key === 'n' || ev.key === 'N') {
       ev.preventDefault();
       openNotesDrawer();
@@ -823,7 +866,7 @@ function wireGlobalLifecycleEvents() {
     }
     if (shellUi.activeView !== 'focus') return;
     if (ev.code === 'Space') {
-      if (ev.defaultPrevented || tag === 'BUTTON' || tag === 'A' || ev.target?.getAttribute?.('role') === 'button') return;
+      if (ev.defaultPrevented || tag === 'BUTTON' || tag === 'A' || targetEl?.getAttribute('role') === 'button') return;
       ev.preventDefault();
       toggleTimer();
     } else if (ev.key === 'd' || ev.key === 'D') {
@@ -856,37 +899,77 @@ function wireGlobalLifecycleEvents() {
     }
   });
 
+  let lastResumeAt = 0;
+  let staleWakeTimerId = null;
+  const clearStaleWakeTimer = () => {
+    if (staleWakeTimerId !== null) {
+      clearTimeout(staleWakeTimerId);
+      staleWakeTimerId = null;
+    }
+  };
+  const handleAppResume = () => {
+    if (document.hidden) return;
+    const now = Date.now();
+    if ((now - lastResumeAt) < 500 && !isCalendarGuardStale(45000, now)) return;
+    lastResumeAt = now;
+    clearStaleWakeTimer();
+    startCalendarGuard(true);
+    runCalendarGuardNow({ isResume: true });
+    if (isTimerRunning()) ensureTimerInterval(true);
+    tickTimer();
+    void storage.flushPending();
+    if (isTimerRunning()) void acquireWakeLock(isTimerRunning);
+    else flushPendingRemoteSync();
+  };
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      clearStaleWakeTimer();
       stopCalendarGuard();
       releaseWakeLock();
       if (isTimerRunning()) writeLiveTimer();
       storage.flushPending();
     } else {
-      startCalendarGuard();
-      checkMidnightRollover();
-      tickTimer();
-      if (isTimerRunning()) void acquireWakeLock();
-      else if (remoteSyncPending) void maybeApplyRemoteSync();
+      handleAppResume();
     }
   });
 
+  window.addEventListener('pageshow', handleAppResume);
+  window.addEventListener('focus', handleAppResume);
+  window.addEventListener('online', handleAppResume);
+  document.addEventListener('resume', handleAppResume);
+
+  const maybeWakeStaleGuard = () => {
+    if (!document.hidden && !isDaylineDragActive() && isCalendarGuardStale(45000)) handleAppResume();
+  };
+  const scheduleStaleGuardWake = () => {
+    if (document.hidden || isDaylineDragActive() || !isCalendarGuardStale(45000) || staleWakeTimerId !== null) return;
+    staleWakeTimerId = setTimeout(() => {
+      staleWakeTimerId = null;
+      maybeWakeStaleGuard();
+    }, 0);
+  };
+  document.addEventListener('click', maybeWakeStaleGuard, { passive: true });
+  document.addEventListener('keydown', maybeWakeStaleGuard, { passive: true });
+  document.addEventListener('pointerup', scheduleStaleGuardWake, { passive: true });
+  document.addEventListener('pointercancel', scheduleStaleGuardWake, { passive: true });
+  document.addEventListener('scroll', scheduleStaleGuardWake, { capture: true, passive: true });
+
   window.addEventListener('pagehide', () => {
+    clearStaleWakeTimer();
+    stopCalendarGuard();
     releaseWakeLock();
     if (isTimerRunning()) writeLiveTimer();
     storage.flushPending();
   });
 }
 
-function wireEvents() {
-  wireInsightsEvents();
-  wirePlanEvents();
+function wireCoreEvents() {
   wireHeaderAndModalEvents();
   wireSyncAndNotesEvents();
   wireGoalManagerEvents();
   wireStageAndTimerEvents();
   wireGuardrailsAndLogEvents();
-  wireDaylineEvents();
   wireSettingsAndBackupEvents();
   wireGlobalLifecycleEvents();
 }

@@ -1,11 +1,48 @@
 /* =========================================================================
  * 4A. APP-WIDE RUNTIME STATE, PARTITIONED EPHEMERAL UI & LIFECYCLE HOOKS
  * ========================================================================= */
-let state = createDefaultState();
-let activeDateKey = localDateKey();
 let toastId = null;
+let sessionDeleteArmTimerId = null;
 let calendarGuardId = null;
+let calendarMinuteId = null;
+let lastCalendarTickAt = Date.now();
 let lastFocusedModalTrigger = null;
+
+function getLastFocusedModalTrigger() {
+  return lastFocusedModalTrigger;
+}
+
+function setLastFocusedModalTrigger(elRef) {
+  lastFocusedModalTrigger = elRef || null;
+}
+
+const runtimeHooks = {
+  onMidnightResetTimer: null,
+  onMidnightInvalidate: null,
+  onCalendarGuardTick: null,
+  onResetNotesSearch: null,
+  syncNav: null,
+  isNavVtSuppressed: null
+};
+
+function registerRuntimeHooks(partial) {
+  if (!partial || typeof partial !== 'object') return;
+  if (typeof partial.onMidnightResetTimer === 'function') runtimeHooks.onMidnightResetTimer = partial.onMidnightResetTimer;
+  if (typeof partial.onMidnightInvalidate === 'function') runtimeHooks.onMidnightInvalidate = partial.onMidnightInvalidate;
+  if (typeof partial.onCalendarGuardTick === 'function') runtimeHooks.onCalendarGuardTick = partial.onCalendarGuardTick;
+  if (typeof partial.onResetNotesSearch === 'function') runtimeHooks.onResetNotesSearch = partial.onResetNotesSearch;
+  if (typeof partial.syncNav === 'function') runtimeHooks.syncNav = partial.syncNav;
+  if (typeof partial.isNavVtSuppressed === 'function') runtimeHooks.isNavVtSuppressed = partial.isNavVtSuppressed;
+}
+
+function syncAppNav(intent = 'push') {
+  if (runtimeHooks.syncNav) runtimeHooks.syncNav(intent);
+}
+
+function isAppNavVtSuppressed() {
+  return Boolean(runtimeHooks.isNavVtSuppressed && runtimeHooks.isNavVtSuppressed());
+}
+
 
 // Ephemeral UI state for Goal/Track & Domain Manager modal
 const gm = {
@@ -167,45 +204,85 @@ function resetGmSubpanels() {
   gm.closingCycleId = null;
 }
 
-function resetEphemeralUiForMidnight() {
-  notesUi.diaryDateKey = null;
-  mlUi.dateKey = null;
-  insightsUi.selectedHeatKey = null;
-  insightsUi.pinnedBaseKey = null;
-  insightsUi.pinnedRhythmKey = null;
-  focusUi.confirmDeleteSessionKey = null;
-  focusUi.ratingSessionKey = null;
-  focusUi.daylineSelectedId = null;
+function resetPlanEventFormState() {
+  planUi.eventFormOpen = false;
+  planUi.evtMoreOpen = false;
+  planUi.editingEventId = null;
+  planUi.evtDraftGoalId = null;
+  planUi.evtDraftTimeMode = 'interval';
+  planUi.evtRecWeekdays = [];
+}
+
+function resetPlanSketchFormState(resetDraftStyle = false) {
+  planUi.sketchFormOpen = false;
+  planUi.editingBlockId = null;
+  planUi.sketchDraftStartMin = null;
+  if (resetDraftStyle) {
+    planUi.sketchDraftKind = 'anchored';
+    planUi.sketchDraftBucket = 'anytime';
+  }
+}
+
+function resetPlanTransientUi() {
+  planUi.selectedBlockId = null;
+  planUi.rhythmOpen = false;
+  resetPlanEventFormState();
+  resetPlanSketchFormState(true);
+  planUi.studioPadBeforeMin = 0;
+  planUi.studioPadAfterMin = 0;
+}
+
+function resetFocusDaylineComposer() {
   focusUi.daylineComposerOpen = false;
   focusUi.daylineEditId = null;
   focusUi.daylineDraftStartMin = null;
   focusUi.daylineDraftMin = null;
   focusUi.daylineDraftKind = 'anchored';
   focusUi.daylineDraftBucket = 'anytime';
+}
+
+function clearSessionDeleteArm() {
+  if (sessionDeleteArmTimerId !== null) {
+    clearTimeout(sessionDeleteArmTimerId);
+    sessionDeleteArmTimerId = null;
+  }
+  focusUi.confirmDeleteSessionKey = null;
+}
+
+function armSessionDelete(rowKey, onExpire, delayMs = 4000) {
+  clearSessionDeleteArm();
+  focusUi.confirmDeleteSessionKey = rowKey;
+  sessionDeleteArmTimerId = setTimeout(() => {
+    sessionDeleteArmTimerId = null;
+    if (focusUi.confirmDeleteSessionKey === rowKey) {
+      focusUi.confirmDeleteSessionKey = null;
+      if (typeof onExpire === 'function') onExpire();
+    }
+  }, delayMs);
+}
+
+function resetEphemeralUiForMidnight() {
+  notesUi.diaryDateKey = null;
+  mlUi.dateKey = null;
+  insightsUi.selectedHeatKey = null;
+  insightsUi.pinnedBaseKey = null;
+  insightsUi.pinnedRhythmKey = null;
+  clearSessionDeleteArm();
+  focusUi.ratingSessionKey = null;
+  focusUi.daylineSelectedId = null;
+  resetFocusDaylineComposer();
   planUi.cursorDateKey = null;
   planUi.selectedDateKey = null;
-  planUi.selectedBlockId = null;
-  planUi.rhythmOpen = false;
-  planUi.eventFormOpen = false;
-  planUi.evtMoreOpen = false;
-  planUi.editingEventId = null;
-  planUi.evtDraftGoalId = null;
-  planUi.evtDraftTimeMode = 'interval';
-  planUi.sketchFormOpen = false;
-  planUi.editingBlockId = null;
-  planUi.sketchDraftStartMin = null;
-  planUi.sketchDraftKind = 'anchored';
-  planUi.sketchDraftBucket = 'anytime';
-  planUi.studioPadBeforeMin = 0;
-  planUi.studioPadAfterMin = 0;
+  resetPlanTransientUi();
 }
 
 function resetEphemeralUiForBackup() {
+  clearPendingMidnightInvalidate();
   resetEphemeralUiForMidnight();
   shellUi.focusMode = false;
   shellUi.dirtyViews.clear();
   notesUi.pinnedDomainId = null;
-  resetNotesSearch();
+  if (runtimeHooks.onResetNotesSearch) runtimeHooks.onResetNotesSearch();
   insightsUi.rhythmTab = 'hour';
   focusUi.frictionExpanded = false;
   focusUi.intervalsOpen = false;
@@ -216,12 +293,10 @@ function resetEphemeralUiForBackup() {
   dataUi.pasteOpen = false;
   planUi.mode = 'month';
   planUi.dayTab = 'agenda';
-  planUi.rhythmOpen = false;
   planUi.horizonOpen = true;
   planUi.horizonMonths = 6;
   planUi.stampMode = null;
   planUi.toolsOpen = false;
-  planUi.evtRecWeekdays = [];
   gm.viewMode = 'manage';
   gm.creating = false;
   gm.renamingDomainId = null;
@@ -249,19 +324,87 @@ function showToast(msg) {
   toastId = setTimeout(() => { t.hidden = true; }, 3200);
 }
 
-function checkMidnightRollover() {
+let midnightInvalidateQueued = false;
+function clearPendingMidnightInvalidate() {
+  midnightInvalidateQueued = false;
+}
+
+function flushMidnightInvalidate() {
+  if (!midnightInvalidateQueued) return;
+  midnightInvalidateQueued = false;
+  if (runtimeHooks.onMidnightInvalidate) runtimeHooks.onMidnightInvalidate();
+}
+
+function checkMidnightRollover(deferInvalidate = false) {
   const nowKey = getLogicalDateKey(new Date(), state?.config?.dayCutoffMin);
   if (nowKey !== activeDateKey) {
-    activeDateKey = nowKey;
+    setActiveDateKey(nowKey);
     resetEphemeralUiForMidnight();
-    invalidateViews(['all']);
+    if (runtimeHooks.onMidnightResetTimer) runtimeHooks.onMidnightResetTimer();
+    if (deferInvalidate) {
+      if (!midnightInvalidateQueued) {
+        midnightInvalidateQueued = true;
+        Promise.resolve().then(flushMidnightInvalidate);
+      }
+    } else {
+      midnightInvalidateQueued = false;
+      if (runtimeHooks.onMidnightInvalidate) runtimeHooks.onMidnightInvalidate();
+    }
+    return true;
   }
+  if (!deferInvalidate && midnightInvalidateQueued) {
+    flushMidnightInvalidate();
+    return true;
+  }
+  return false;
 }
 
 function getActiveDateKey() {
-  checkMidnightRollover();
+  checkMidnightRollover(true);
   return activeDateKey;
 }
 
-const startCalendarGuard = () => { if (calendarGuardId === null) calendarGuardId = setInterval(() => { checkMidnightRollover(); renderDaylinePulse(false); }, 30000); };
-const stopCalendarGuard = () => { if (calendarGuardId !== null) { clearInterval(calendarGuardId); calendarGuardId = null; } };
+function isCalendarGuardStale(thresholdMs = 45000, nowMs = Date.now()) {
+  return calendarGuardId === null || (nowMs - lastCalendarTickAt) >= thresholdMs;
+}
+
+function scheduleNextMinuteGuard() {
+  if (calendarMinuteId !== null) {
+    clearTimeout(calendarMinuteId);
+    calendarMinuteId = null;
+  }
+  if (calendarGuardId === null) return;
+  const delayMs = Math.max(50, (60000 - (Date.now() % 60000)) + 50);
+  calendarMinuteId = setTimeout(() => {
+    calendarMinuteId = null;
+    if (calendarGuardId === null) return;
+    runCalendarGuardNow();
+  }, delayMs);
+}
+
+function runCalendarGuardNow(opts = {}) {
+  lastCalendarTickAt = Date.now();
+  if (calendarGuardId !== null && calendarMinuteId === null) scheduleNextMinuteGuard();
+  checkMidnightRollover();
+  if (runtimeHooks.onCalendarGuardTick) runtimeHooks.onCalendarGuardTick(Boolean(opts?.isResume));
+}
+
+function startCalendarGuard(restart = false) {
+  if (restart && (calendarGuardId !== null || calendarMinuteId !== null)) stopCalendarGuard();
+  if (calendarGuardId === null) {
+    lastCalendarTickAt = Date.now();
+    calendarGuardId = setInterval(runCalendarGuardNow, 30000);
+    scheduleNextMinuteGuard();
+  }
+}
+
+function stopCalendarGuard() {
+  if (calendarGuardId !== null) {
+    clearInterval(calendarGuardId);
+    calendarGuardId = null;
+  }
+  if (calendarMinuteId !== null) {
+    clearTimeout(calendarMinuteId);
+    calendarMinuteId = null;
+  }
+}

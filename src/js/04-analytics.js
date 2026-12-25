@@ -9,18 +9,22 @@ const countActiveFriction = (rec, validRuleIds = null) => {
   return count;
 };
 
+function inspectCivilDay(s, dn) {
+  const key = dayNumToIso(dn);
+  const parts = parseIsoParts(key);
+  const jsDow = (((dn + 4) % 7) + 7) % 7;
+  const rec = s.days[key] || null;
+  const sum = getDaySummary(rec);
+  const rhythm = resolveDayRhythm(s, key, rec);
+  const prog = getDayFloorProgress(sum, rhythm);
+  return { key, parts, jsDow, rec, sum, rhythm, prog };
+}
+
 function buildLedgerDays(s, todayIso = localDateKey()) {
   const out = [];
   const baseDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
   for (let offset = 6; offset >= 0; offset -= 1) {
-    const dn = baseDn - offset;
-    const key = dayNumToIso(dn);
-    const parts = parseIsoParts(key);
-    const jsDow = (((dn + 4) % 7) + 7) % 7;
-    const rec = s.days[key] || null;
-    const sum = getDaySummary(rec);
-    const rhythm = resolveDayRhythm(s, key, rec);
-    const prog = getDayFloorProgress(sum, rhythm);
+    const { key, parts, jsDow, rec, sum, rhythm, prog } = inspectCivilDay(s, baseDn - offset);
     const blocks = sum.blocks;
     out.push({
       key, isToday: offset === 0,
@@ -118,14 +122,7 @@ function buildHeatmapDays(s, todayIso, heatSpan) {
   const baseDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey());
   let heatFloorsMet = 0;
   for (let off = hSpan - 1; off >= 0; off -= 1) {
-    const dn = baseDn - off;
-    const key = dayNumToIso(dn);
-    const parts = parseIsoParts(key);
-    const jsDow = (((dn + 4) % 7) + 7) % 7;
-    const rec = s.days[key] || null;
-    const sum = getDaySummary(rec);
-    const rhythm = resolveDayRhythm(s, key, rec);
-    const prog = getDayFloorProgress(sum, rhythm);
+    const { key, parts, jsDow, rec, sum, rhythm, prog } = inspectCivilDay(s, baseDn - off);
     const blocks = sum.blocks;
     const floor = rhythm.floor;
     const minutes = sum.focusMinutes;
@@ -170,14 +167,7 @@ function buildWeeklyBaseline(s, todayIso) {
   const prevWeek = { minutes: 0, blocks: 0, floorsMet: 0, activeDays: 0, restDays: 0 };
 
   for (let off = 13; off >= 0; off -= 1) {
-    const dn = baseDn - off;
-    const key = dayNumToIso(dn);
-    const parts = parseIsoParts(key);
-    const jsDow = (((dn + 4) % 7) + 7) % 7;
-    const rec = s.days[key] || null;
-    const sum = getDaySummary(rec);
-    const rhythm = resolveDayRhythm(s, key, rec);
-    const prog = getDayFloorProgress(sum, rhythm);
+    const { key, parts, jsDow, rec, sum, rhythm, prog } = inspectCivilDay(s, baseDn - off);
     const blocks = sum.blocks;
     const minutes = sum.focusMinutes;
     const floorMet = Boolean(rec && prog.met);
@@ -325,7 +315,7 @@ function buildPeriodSynthesis(s, ctx) {
   };
 }
 
-const sortedDayKeysCache = { stateRef: null, rev: -1, dayCount: -1, keys: [] };
+const sortedDayKeysCache = { stateRef: null, rev: '', dayCount: -1, keys: [] };
 function getSortedDayKeys(s, daysRev, dayCount) {
   if (sortedDayKeysCache.stateRef === s && sortedDayKeysCache.rev === daysRev && sortedDayKeysCache.dayCount === dayCount) {
     return sortedDayKeysCache.keys;
@@ -342,11 +332,8 @@ const insightsCache = { stateRef: null, sig: '', value: null };
 function computeInsights(s, rangeKey, todayIso, heatSpan = 90) {
   const mods = getRailModules(s);
   const dayCount = Object.keys(s?.days || {}).length;
-  const isLiveState = typeof state !== 'undefined' && s === state && typeof storage !== 'undefined';
-  const daysRev = isLiveState ? storage.getRev('days') : (s?.clock?.seq ?? -1);
-  const revToken = isLiveState
-    ? `${daysRev}:${storage.getRev('goals')}:${storage.getRev('config')}:${storage.getRev('workspace')}:${storage.getRev('device')}`
-    : `${s?.clock?.seq ?? -1}:${s?.clock?.updatedAt ?? 0}`;
+  const daysRev = getCacheRevToken(s, 'days');
+  const revToken = getCacheRevToken(s, ['days', 'goals', 'config', 'workspace', 'device']);
   const sig = `${revToken}|${rangeKey}|${todayIso}|${heatSpan === 30 ? 30 : 90}|${s?.config?.voice || 'calm'}|${s?.config?.dayCutoffMin ?? 0}|${s?.workspace?.activeGoalContextId || ''}|${s?.config?.floorUnit || 'blocks'}|${mods.posture ? 1 : 0}${mods.cues ? 1 : 0}${mods.sleep ? 1 : 0}|${dayCount}|${s?.goals?.length || 0}|${s?.config?.seasons?.length || 0}`;
   if (insightsCache.stateRef === s && insightsCache.sig === sig && insightsCache.value) {
     return insightsCache.value;

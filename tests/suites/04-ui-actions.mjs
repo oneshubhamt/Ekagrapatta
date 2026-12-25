@@ -1,7 +1,7 @@
 /**
  * Ekagra Patta — Behavioral Suite: PWA, Voice/Cues, Right Panel, Settings, Modals, Veil, Transitions & Pass 1B Architecture
  */
-export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
+export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl, makeEl }) {
   test('15. PWA shortcut launch params parse, clean URL, and apply post-hydration safely', () => {
     let replacedUrl = null;
     ctx.history.replaceState = (_s, _t, u) => { replacedUrl = u; };
@@ -389,19 +389,31 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
         assert.equal(nOk, false);
         assert.equal(EP.noteRepo.getCached('scratch'), null);
 
-        // 2) #input-intent and #input-day-headline are locked readOnly
+        // 2) #input-intent, #input-day-headline & interval drawer controls are locked readOnly/disabled
         EP.renderDomainAndIntent();
+        EP.renderDurations();
         EP.renderSessionLog();
         assert.equal(getMockEl('input-intent').readOnly, true);
         assert.equal(getMockEl('input-day-headline').readOnly, true);
+        assert.equal(getMockEl('btn-focus-dec').disabled, true);
+        assert.equal(getMockEl('btn-focus-inc').disabled, true);
+        assert.equal(getMockEl('btn-rest-dec').disabled, true);
+        assert.equal(getMockEl('btn-rest-inc').disabled, true);
+        assert.equal(getMockEl('btn-end-overtime').disabled, true);
+        assert.equal(getMockEl('btn-end-auto').disabled, true);
+        assert.equal(getMockEl('preset-strip').querySelectorAll('.preset-btn').every((b) => b.disabled), true);
       });
     } finally {
       EP.storage.setReadOnlyListener(null);
     }
     EP.renderDomainAndIntent();
+    EP.renderDurations();
     EP.renderSessionLog();
     assert.equal(getMockEl('input-intent').readOnly, false);
     assert.equal(getMockEl('input-day-headline').readOnly, false);
+    assert.equal(getMockEl('btn-end-overtime').disabled, false);
+    assert.equal(getMockEl('btn-end-auto').disabled, false);
+    assert.equal(getMockEl('preset-strip').querySelectorAll('.preset-btn').every((b) => !b.disabled), true);
 
     // 3) Declarative VOICE_DOM_BINDINGS switches Calm <-> Direct across text, title, placeholder & aria-label
     EP.getState().config.voice = 'direct';
@@ -953,7 +965,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       assert.equal(getMockEl('btn-text-scale-reset').textContent, '110%');
       assert.equal(getMockEl('btn-text-scale-reset').disabled, false);
       assert.equal(getMockEl('btn-text-scale-reset').classList.contains('is-custom'), true);
-      EP.applyThemeSurface('dark', true, 110);
+      assert.equal(EP.toggleTheme(), true);
+      assert.equal(EP.toggleGrayscale(), true);
       const dev110 = JSON.parse(lsStore.get('ekagrapatta.v5.device'));
       assert.equal(dev110.theme, 'dark');
       assert.equal(dev110.grayscale, true);
@@ -992,7 +1005,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       // Reset back to 100 removes data-text-scale & restores clean device prefs
       assert.equal(EP.setTextScale(100), true);
       assert.equal(attrs.has('data-text-scale'), false);
-      EP.applyThemeSurface('light', false, 100);
+      assert.equal(EP.toggleTheme(), true);
+      assert.equal(EP.toggleGrayscale(), true);
       const devReset = JSON.parse(lsStore.get('ekagrapatta.v5.device'));
       assert.equal(devReset.theme, 'light');
       assert.equal(devReset.grayscale, false);
@@ -1035,6 +1049,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
         assert.equal(EP.toggleDomainPosture(g0.id, d0.id), false);
         assert.equal(d0.defaultPosture, 'seated');
 
+        getMockEl('manual-log-modal').hidden = false;
         EP.renderManualLogModal();
         assert.equal(getMockEl('ml-minutes').readOnly, true);
         assert.equal(getMockEl('ml-intent').readOnly, true);
@@ -1047,29 +1062,71 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
         assert.equal(getMockEl('btn-floor-inc').disabled, true);
         assert.equal(getMockEl('btn-toggle-nap').disabled, true);
         assert.equal(getMockEl('btn-posture-seated').disabled, true);
+        assert.equal(getMockEl('btn-posture-pill').disabled, true);
         EP.settingsUi.tab = 'prefs';
         getMockEl('settings-modal').hidden = false;
         EP.renderSettingsModal();
         assert.equal(getMockEl('btn-voice-calm').disabled, true);
         assert.equal(getMockEl('chk-mod-posture').disabled, true);
+        EP.setWorkspaceView('insights');
+        EP.renderInsightsView();
+        const staleBtnsRo = Array.from(getMockEl('ins-stale-list').querySelectorAll('[data-ins-focus-domain]'));
+        assert.ok(staleBtnsRo.length >= 1);
+        for (const sb of staleBtnsRo) {
+          assert.equal(sb.disabled, sb.dataset.insFocusDomain !== EP.getState().workspace.activeDomainId);
+        }
+        EP.setWorkspaceView('focus');
       });
     } finally {
       getMockEl('goal-manager-modal').hidden = true;
+      getMockEl('manual-log-modal').hidden = true;
       getMockEl('settings-modal').hidden = true;
     }
 
-    // Writable mode unlocks Goal Manager & Manual Log controls cleanly
+    // Writable mode unlocks Goal Manager, posture pill & Manual Log controls cleanly; renderManualLogModal() is a no-op while hidden
+    EP.renderGuardrails();
+    assert.equal(getMockEl('btn-posture-pill').disabled, false);
+    getMockEl('manual-log-modal').hidden = true;
+    getMockEl('btn-ml-save').disabled = true;
+    EP.renderManualLogModal();
+    assert.equal(getMockEl('btn-ml-save').disabled, true);
+
     getMockEl('goal-manager-modal').hidden = false;
     EP.renderGoalManager(true);
     assert.equal(getMockEl('btn-gm-save').disabled, false);
     assert.equal(getMockEl('gm-edit-name').readOnly, false);
+    EP.shellUi.dirtyViews.clear();
     assert.equal(EP.toggleDomainPosture(g0.id, d0.id), true);
     assert.equal(d0.defaultPosture, 'standing');
+    assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
     getMockEl('goal-manager-modal').hidden = true;
 
+    getMockEl('manual-log-modal').hidden = false;
     EP.renderManualLogModal();
     assert.equal(getMockEl('btn-ml-save').disabled, false);
     assert.equal(getMockEl('ml-minutes').readOnly, false);
+    const mlOpt0 = getMockEl('ml-goal-select').children[0];
+    const mlDom0 = getMockEl('ml-domain-chips').children[0];
+    const mlRate0 = getMockEl('ml-rating-pills').children[0];
+    EP.syncManualLogControls();
+    assert.equal(getMockEl('ml-goal-select').children[0], mlOpt0);
+    assert.equal(getMockEl('ml-domain-chips').children[0], mlDom0);
+    assert.equal(getMockEl('ml-rating-pills').children[0], mlRate0);
+    getMockEl('manual-log-modal').hidden = true;
+
+    // Off-view Goal Manager mutation lazily marks 'focus' & 'insights' dirty (and 'plan' during live timer) instead of rendering hidden Focus DOM
+    EP.setWorkspaceView('plan');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.toggleDomainPosture(g0.id, d0.id), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+    EP.setWorkspaceView('focus');
+    EP.dispatchTimer('START');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.toggleDomainPosture(g0.id, d0.id), true);
+    assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.resetTimer({ resetPhase: true });
 
     EP.setState(EP.createDefaultState());
     EP.renderAll();
@@ -1228,6 +1285,160 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     } finally {
       ctx.window.confirm = origConfirm;
     }
+
+    // (c) Live Focus context changes (selectDomain, setPosture, setIntentText) invalidate 'plan', and selectDomain/setPosture guard hidden Focus DOM off-view
+    EP.setState(EP.createDefaultState());
+    const todayP2 = EP.localDateKey();
+    EP.setActiveDateKey(todayP2);
+    EP.resetTimer({ resetPhase: true });
+    EP.setWorkspaceView('focus');
+    EP.dispatchTimer('START');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setIntentText('Refining Pass 2', true), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setPosture('standing'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    const otherDomP2 = EP.getState().goals[0].domains[1];
+    EP.setWorkspaceView('insights');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.selectDomain(otherDomP2.id), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setPosture('seated'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.resetTimer({ resetPhase: true });
+    EP.setWorkspaceView('focus');
+
+    // (d) handleSessionDeleteClick() blocks tap-1 arming in read-only mode
+    const roDelDay = EP.getState().days[todayP2] || (EP.getState().days[todayP2] = EP.sanitizeDay({}));
+    roDelDay.blocks.push({
+      id: 'blk_ro_arm_p2', kind: 'focus', state: 'inscribed',
+      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      intent: 'RO arm guard', posture: 'seated', plannedMin: 25,
+      startAt: Date.now() - 25 * 60000, endAt: Date.now(), actualMin: 25, source: 'timer', rating: 4
+    });
+    EP.clearSessionDeleteArm();
+    withReadOnly(() => {
+      EP.handleSessionDeleteClick(0, `${todayP2}:blk_ro_arm_p2`, todayP2);
+      assert.equal(EP.focusUi.confirmDeleteSessionKey, null);
+    });
+
+    // (e) moveScratchToActiveDomain() guards against concurrent scratch edits during async noteRepo.load(), and MD exports use getActiveDateKey()
+    EP.openNotesDrawer('scratch');
+    EP.noteRepo.save('scratch', 'Initial scratch line', true);
+    const destKeyP2 = `domain:${EP.getState().workspace.activeDomainId}`;
+    const origLoadP2 = EP.noteRepo.load;
+    EP.noteRepo.load = async (k) => {
+      if (k === destKeyP2) {
+        EP.noteRepo.save('scratch', 'Initial scratch line + typed mid-load', true);
+      }
+      return origLoadP2(k);
+    };
+    try {
+      await EP.moveScratchToActiveDomain();
+      assert.equal(EP.noteRepo.getCached('scratch')?.body, 'Initial scratch line + typed mid-load');
+      assert.equal(getMockEl('notes-textarea').readOnly, false);
+      const actKeyP2 = EP.getActiveDateKey();
+      await EP.exportCurrentNoteMd();
+      assert.ok(getMockEl('toast').textContent.includes(`ekagrapatta-scratchpad-${actKeyP2}.md`));
+      assert.equal(await EP.exportAllNotesMd(), true);
+      assert.ok(getMockEl('toast').textContent.includes(`ekagrapatta-all-notes-${actKeyP2}.md`));
+      assert.ok(EP.buildAllNotesMarkdown(EP.getState()).includes(`(${actKeyP2})`));
+    } finally {
+      EP.noteRepo.load = origLoadP2;
+      EP.closeModal('notes-drawer');
+    }
+
+    // (f) Pass 3: missing-ID rejection in openGoalPhaseEditor() & openRhythmSeasonForm(), off-view syncFocusIfActive() in Settings & Goal Manager, getVisibleFocusables() a[href]/[tabindex="0"], and Settings rhythm focus preservation
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayP2);
+    EP.gm.selectedGoalId = EP.getState().goals[0].id;
+    EP.gm.phaseFormOpen = false;
+    assert.equal(EP.openGoalPhaseEditor('phase_missing_id'), false);
+    assert.equal(EP.gm.phaseFormOpen, false);
+    EP.settingsUi.seasonFormOpen = false;
+    assert.equal(EP.openRhythmSeasonForm('season_missing_id'), false);
+    assert.equal(EP.settingsUi.seasonFormOpen, false);
+
+    // Off-view Settings & Goal Manager mutations lazily mark 'focus' dirty
+    EP.setWorkspaceView('plan');
+    EP.shellUi.dirtyViews.clear();
+    EP.setRailState('open');
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setRestRatingPrompt(false), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setDesignCraft('atmosphere', false), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'p3_rit', title: 'Look Far', desc: '' }]), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.applyFrictionPreset('direct'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.shellUi.dirtyViews.clear();
+    getMockEl('gm-add-domain-input').value = 'Pass 3 Domain';
+    EP.addDomainToSelectedGoal();
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    const renDomP3 = EP.getState().goals[0].domains[0];
+    const origGmQueryP3 = getMockEl('gm-domain-list').querySelector;
+    getMockEl('gm-domain-list').querySelector = (sel) => (sel.includes('data-gm-rename-input') ? { value: 'Pass 3 Renamed', focus() {} } : null);
+    try {
+      EP.shellUi.dirtyViews.clear();
+      EP.saveDomainRename(renDomP3.id);
+      assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    } finally {
+      getMockEl('gm-domain-list').querySelector = origGmQueryP3;
+    }
+    EP.shellUi.dirtyViews.clear();
+    getMockEl('gm-new-name').value = 'Pass 3 Goal';
+    getMockEl('gm-new-date').value = '';
+    getMockEl('gm-new-domain').value = 'Core';
+    getMockEl('gm-new-tentative').value = '';
+    assert.equal(EP.createGoalFromModal(), true);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    EP.setWorkspaceView('focus');
+
+    // getVisibleFocusables() includes a[href] and [tabindex="0"]
+    const trapHost = makeEl('p3-trap-host', 'DIV');
+    const trapLink = makeEl('', 'A');
+    trapLink.setAttribute('href', '#guide');
+    trapLink.offsetParent = trapHost;
+    const trapDiv = makeEl('', 'DIV');
+    trapDiv.setAttribute('tabindex', '0');
+    trapDiv.offsetParent = trapHost;
+    const trapPlainA = makeEl('', 'A');
+    trapPlainA.offsetParent = trapHost;
+    trapHost.append(trapLink, trapDiv, trapPlainA);
+    const trapList = EP.getVisibleFocusables(trapHost);
+    assert.equal(trapList.includes(trapLink), true);
+    assert.equal(trapList.includes(trapDiv), true);
+    assert.equal(trapList.includes(trapPlainA), false);
+
+    // Settings floor-mode steppers and weekday chips preserve focus across re-renders
+    EP.settingsUi.tab = 'prefs';
+    getMockEl('settings-modal').hidden = false;
+    EP.renderSettingsModal();
+    const stdPlusBtn = getMockEl('settings-floor-modes-grid').querySelector('[data-floor-mode-step="standard"][data-floor-step-delta="1"]');
+    assert.ok(stdPlusBtn);
+    ctx.document.activeElement = stdPlusBtn;
+    assert.equal(EP.stepDefaultFloorMode('standard', 1), true);
+    const stdPlusAfter = getMockEl('settings-floor-modes-grid').querySelector('[data-floor-mode-step="standard"][data-floor-step-delta="1"]');
+    assert.ok(stdPlusAfter);
+    assert.equal(stdPlusAfter.focused, true);
+    const monChip = getMockEl('settings-week-rhythm-grid').querySelector('[data-floor-week-day="1"]');
+    assert.ok(monChip);
+    ctx.document.activeElement = monChip;
+    assert.equal(EP.cycleDefaultWeekdayMode('1'), true);
+    const monChipAfter = getMockEl('settings-week-rhythm-grid').querySelector('[data-floor-week-day="1"]');
+    assert.ok(monChipAfter);
+    assert.equal(monChipAfter.focused, true);
+    ctx.document.activeElement = null;
+    getMockEl('settings-modal').hidden = true;
 
     EP.applyThemeSurface('light', false, 100);
     lsStore.delete('ekagrapatta.v5.device');

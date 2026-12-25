@@ -478,6 +478,116 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       ctx.confirm = origConfirm;
     }
 
+    // 9) START/PAUSE/RESET invalidate Plan when activeBlockId or autoClaimedBead is active
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.setWorkspaceView('focus');
+    EP.resetTimer({ resetPhase: true });
+    const planSyncDay = EP.getState().days[todayKey] = EP.sanitizeDay({
+      blocks: [{
+        id: 'blk_plan_sync_bead', kind: 'focus', state: 'bead',
+        goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+        intent: 'Auto claim sync', posture: 'seated', bucket: 'anytime', plannedMin: 20
+      }]
+    });
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.timer.activeBlockId, 'blk_plan_sync_bead');
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.pauseTimer(), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.ok(planSyncDay.blocks.some((b) => b.id === 'blk_plan_sync_bead'));
+    // Regular non-staged Focus timer transitions also lazily invalidate 'plan'
+    delete EP.getState().days[todayKey];
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.pauseTimer(), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+
+    // 10) logFocusBlock() at MAX_BLOCKS_PER_DAY returns 0 without silently truncating tail, while still inscribing an existing planned block in place
+    const capDayKey = EP.dateKeyOffset(todayKey, -12);
+    const capG = EP.getState().goals[0];
+    const capBlocks = Array.from({ length: EP.MAX_BLOCKS_PER_DAY - 1 }, (_, i) => ({
+      id: `blk_cap_ins_${i}`, kind: 'focus', state: 'inscribed',
+      goalId: capG.id, domainId: capG.domains[0].id, intent: `Done ${i}`, posture: 'seated',
+      plannedMin: 15, startAt: 1000 + i * 60000, endAt: 61000 + i * 60000, actualMin: 15, source: 'timer'
+    }));
+    capBlocks.push({
+      id: 'blk_cap_tail_plan', kind: 'focus', state: 'anchored',
+      goalId: capG.id, domainId: capG.domains[0].id, intent: 'Tail planned block', posture: 'seated',
+      plannedStartMin: 900, plannedMin: 25
+    });
+    EP.getState().days[capDayKey] = EP.sanitizeDay({ blocks: capBlocks });
+    assert.equal(EP.logFocusBlock(capDayKey, 25, false, { ts: Date.now() }), 0);
+    assert.equal(EP.getState().days[capDayKey].blocks.length, EP.MAX_BLOCKS_PER_DAY);
+    assert.equal(EP.getState().days[capDayKey].blocks.some((b) => b.id === 'blk_cap_tail_plan' && b.state === 'anchored'), true);
+    assert.equal(EP.logFocusBlock(capDayKey, 25, false, { ts: Date.now(), blockId: 'blk_cap_tail_plan' }), 25);
+    assert.equal(EP.getState().days[capDayKey].blocks.length, EP.MAX_BLOCKS_PER_DAY);
+    assert.equal(EP.getState().days[capDayKey].blocks.find((b) => b.id === 'blk_cap_tail_plan')?.state, 'inscribed');
+
+    // 11) restoreLiveTimer() on a MAX_BLOCKS_PER_DAY-capped day keeps LIVE_KEY in readonly, but clears LIVE_KEY & toasts when writable
+    const capLiveNow = Date.now();
+    const capLivePayload = JSON.stringify({
+      v: 5, phase: 'focus', mode: 'standard', status: 'running',
+      targetSec: 1500, accumulatedMs: 0, segmentStartedAt: capLiveNow - 40 * 60 * 1000,
+      endsAt: capLiveNow - 15 * 60 * 1000, overtimeChimed: false, startedDateKey: capDayKey
+    });
+    EP.getState().config.timerEndBehavior = 'auto';
+    EP.resetTimer({ resetPhase: true });
+    lsStore.set('ekagrapatta.v5.live', capLivePayload);
+    withReadOnly(() => {
+      assert.equal(EP.restoreLiveTimer(), false);
+      assert.equal(lsStore.has('ekagrapatta.v5.live'), true);
+    });
+    assert.equal(EP.restoreLiveTimer(), false);
+    assert.equal(lsStore.has('ekagrapatta.v5.live'), false);
+    assert.equal(EP.timer.status, 'idle');
+    assert.ok(getMockEl('toast').textContent.includes(`Daily limit of ${EP.MAX_BLOCKS_PER_DAY}`));
+
+    // 12) setDurations() clears timer.activeBlockId alongside overrideFocusMin (both unchanged & changed branches) and guards off-view Focus DOM, while stepFocus() keeps activeBlockId intact
+    EP.setState(EP.createDefaultState());
+    EP.setActiveDateKey(todayKey);
+    EP.resetTimer({ resetPhase: true });
+    EP.setWorkspaceView('focus');
+    assert.equal(EP.stageTimerForBlock('blk_staged_detach_1', 45), true);
+    assert.equal(EP.timer.activeBlockId, 'blk_staged_detach_1');
+    assert.equal(EP.stepFocus(1), true);
+    assert.equal(EP.timer.overrideFocusMin, 50);
+    assert.equal(EP.timer.activeBlockId, 'blk_staged_detach_1');
+    // stepDefaultFocus() (Interval Drawer -/+) steps default focusMin & detaches staged override cleanly
+    assert.equal(EP.stepDefaultFocus(1), true);
+    assert.equal(EP.getState().config.focusMin, 30);
+    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.setDurations(25, 5), true);
+    assert.equal(EP.stageTimerForBlock('blk_staged_detach_1', 45), true);
+    // Unchanged-default branch (25/5): clears both overrideFocusMin and activeBlockId
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setDurations(25, 5), true);
+    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    // Changed branch (30/5): clears activeBlockId and lazily marks focus/plan dirty when off-view
+    assert.equal(EP.stageTimerForBlock('blk_staged_detach_2', 45), true);
+    EP.setWorkspaceView('insights');
+    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.setDurations(30, 5), true);
+    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    EP.setWorkspaceView('focus');
+
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());
     EP.renderAll();
@@ -690,7 +800,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // 1) Default state keeps restActivities null (voice-linked) and Switch drawer collapsed
     assert.equal(EP.getState().config.restActivities, null);
-    assert.equal(EP.getRestActivities().length, 5);
+    assert.equal(EP.getRestActivities(EP.getState()).length, 5);
     assert.equal(EP.focusUi.restListOpen, false);
     assert.equal(getMockEl('rest-options-list').hidden, true);
     assert.equal(getMockEl('rest-switch-label').textContent, 'Switch (5)');
@@ -713,7 +823,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // 3) Custom CRUD: add, edit (incl. title-only with empty desc), reorder, delete (min-1 guard) & clamping
     assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'balcony', title: 'Balcony Air', desc: '' }], 'Added'), true);
-    assert.equal(EP.getRestActivities().length, 6);
+    assert.equal(EP.getRestActivities(EP.getState()).length, 6);
     assert.equal(getMockEl('rest-switch-label').textContent, 'Switch (6)');
     assert.equal(EP.extractMetaConfig(EP.getState()).restActivities.length, 6);
 
@@ -724,14 +834,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // Deleting active last ritual clamps timer.selectedRestIdx & state.lastRestIdx safely
     assert.equal(EP.deleteRestActivity('balcony'), true);
-    assert.equal(EP.getRestActivities().length, 5);
+    assert.equal(EP.getRestActivities(EP.getState()).length, 5);
     assert.ok(EP.timer.selectedRestIdx >= 0 && EP.timer.selectedRestIdx < 5);
     assert.equal(EP.getState().local.lastRestIdx, EP.timer.selectedRestIdx);
 
     // Reduce to 1 ritual: min-1 delete guard blocks removal, disables Switch & Shuffle, auto-collapses drawer
     assert.equal(EP.mutateRestActivities((list) => [list[0]]), true);
-    assert.equal(EP.getRestActivities().length, 1);
-    assert.equal(EP.deleteRestActivity(EP.getRestActivities()[0].id), false);
+    assert.equal(EP.getRestActivities(EP.getState()).length, 1);
+    assert.equal(EP.deleteRestActivity(EP.getRestActivities(EP.getState())[0].id), false);
     assert.equal(getMockEl('btn-toggle-rest-list').disabled, true);
     assert.equal(getMockEl('btn-shuffle-rest').disabled, true);
     assert.equal(getMockEl('rest-options-list').hidden, true);
@@ -747,7 +857,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     // 4) Reset back to voice default restores restActivities: null & 5 items
     assert.equal(EP.resetRestActivitiesToDefault(), true);
     assert.equal(EP.getState().config.restActivities, null);
-    assert.equal(EP.getRestActivities().length, 5);
+    assert.equal(EP.getRestActivities(EP.getState()).length, 5);
     assert.equal(getMockEl('btn-toggle-rest-list').disabled, false);
 
     // 5) Read-only mode blocks mutations cleanly

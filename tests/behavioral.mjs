@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va81 — Zero-Dependency Behavioral Test Harness (Node 18+)
- * ----------------------------------------------------------------------
- * Loads the compiled dist/epva81.html app script inside an isolated vm context
+ * Ekagra Patta va108 — Zero-Dependency Behavioral Test Harness (Node 18+)
+ * -----------------------------------------------------------------------
+ * Loads the compiled dist/pwa/index.html app script inside an isolated vm context
  * with a lightweight DOM tree / selector / event-bubbling mock and executes
  * 8 domain test suites:
  *   - 01-schema-storage : Schema v5 cadence-split meta, device prefs, IDB delta-patch, windowed boot, noteRepo, backups
@@ -34,11 +34,11 @@ import { registerSuite as registerSuite7 } from './suites/07-plan.mjs';
 import { registerSuite as registerSuite8 } from './suites/08-events.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const htmlPath = path.resolve(__dirname, '..', 'dist', 'epva81.html');
+const htmlPath = path.resolve(__dirname, '..', 'dist', 'pwa', 'index.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/epva81.html');
+assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/pwa/index.html');
 const appScript = scriptMatches[1][1];
 
 const bootMarker = 'const bootDevicePrefs = readDevicePrefs();';
@@ -52,11 +52,11 @@ const coreCode = appScript.slice(0, bootIdx) + `
     MAX_REST_ACTIVITIES, MAX_BLOCKS_PER_DAY, MAX_CALENDAR_EVENTS, DAYS_BOOT_WINDOW_DAYS, ENERGY_TIDE_WINDOW_DAYS, OLDER_DAYS_CHUNK_SIZE, DESIGN_CRAFT_KEYS, TEXT_SCALES, NOTE_MAX_CHARS, MAX_NOTES, NOTE_CACHE_MAX,
     getVoiceCopy,
     // 02-utils
-    isValidIsoDate, parseIsoDate, localDateKey, getLogicalDateKey, toLogicalDayMin, fromLogicalDayMin,
+    isValidIsoDate, parseIsoDate, localDateKey, getLogicalDateKey, toLogicalDayMin, fromLogicalDayMin, formatDateNice,
     formatLogicalClock, formatDayWindowSpan, formatFloorValue, formatFloorTargetLabel,
     formatFloorRatio, formatFloorOffset, convertFloorValue, dateKeyOffset, clampInt, daysUntil,
     formatBackupFreshness, formatSignedClock, formatMinAsClock, parseClockToMin,
-    makeId, timestampToLocalDayMin, formatCsvCell,
+    makeId, timestampToLocalDayMin, formatCsvCell, eventEl, closestFromEvent, shouldDeferDomRefresh, getVisibleFocusables,
     // 03-schema
     createDefaultState, createEmptyDay, sanitizeState, sanitizeCalendarEvent, sanitizeDay, sanitizeDayCutoff,
     sanitizeDayWindow, sanitizeFloorUnit, sanitizeModeCalc, sanitizeRhythmWeek,
@@ -65,8 +65,8 @@ const coreCode = appScript.slice(0, bootIdx) + `
     getHighFrictionMin, sanitizeRestActivities, getRestActivities, sanitizeTimerEndBehavior,
     sanitizeRailState, sanitizeRailModules, getRailModules, hasAnyRailModule, isRailExpanded,
     sanitizeDesignCraft, getDesignCraft, sanitizeTextScale,
-    // 03b-selectors
-    getDaySummary, findRhythmSeasonForDate, computeScheduledModeFloor, resolveDayRhythm,
+    // 03c-selectors
+    getCacheRevToken, getDaySummary, findRhythmSeasonForDate, computeScheduledModeFloor, resolveDayRhythm,
     getDayFloorProgress, isDayFloorMet, getInscribedFocusBlocks,
     getUnscheduledBeads, getCurrentDayBucket, computeEnergyTide, diaryNoteKey, getDayProjection,
     buildWorkspaceSnapshot, getBlockDayInterval, getCrossMidnightSpillover,
@@ -74,7 +74,7 @@ const coreCode = appScript.slice(0, bootIdx) + `
     getPrimaryGoal, getActiveCompanionTracks, getActiveFocusGoalIds, getActiveTrackCycle, countTrackWeekDays, computeCycleStats, computeGoalCompletionStats,
     findLastTouchedDomainForGoal, getCompletedArchivePlates, getWarmPauseCuesForDate,
     getCurrentGoalPhase, getGoalPhaseHorizonMarkers,
-    // 04-analytics & 04b-calendar
+    // 03b-calendar & 04-analytics
     buildLedgerDays, computeInsights, isLeapYear, daysInCivilMonth, addCivilMonthsClamped,
     getCivilWeekday, expandCalendarEventInRange, expandCalendarRange, packOverlapLanes,
     computeOpenPockets, foldIcsLine, parseIcsText, buildIcsExport, getImportedIcsFeeds,
@@ -82,29 +82,29 @@ const coreCode = appScript.slice(0, bootIdx) + `
     // 05a..05c storage & 06-runtime
     createStorageScope, storageScope, storage, noteRepo, extractMetaClock, extractMetaConfig, extractMetaWorkspace, extractMetaLocal, extractDevicePrefs,
     readDevicePrefs, extractBlock, extractDay, buildBackupPayload, hasEkagraBackupSignature,
-    checkMidnightRollover, getActiveDateKey, notesUi, shellUi, focusUi, insightsUi, planUi, gm, settingsUi, dataUi,
+    checkMidnightRollover, clearPendingMidnightInvalidate, clearSessionDeleteArm, playChime, getActiveDateKey, runCalendarGuardNow, startCalendarGuard, stopCalendarGuard, isCalendarGuardStale, notesUi, shellUi, focusUi, insightsUi, planUi, gm, settingsUi, dataUi,
     onBlockEvent,
     // 07-timer
     timer, dispatchTimer, evaluateFocusFinish, handleFocusDoneClick, isTimerRunning,
-    isTimerOvertime, getTargetMinutes, pauseTimer, setDurations, stepFocus, stepRest,
+    isTimerOvertime, getTargetMinutes, pauseTimer, setDurations, stepDefaultFocus, stepFocus, stepRest,
     getFocusStep, getRestCueText, resolveRestSelectionIdx, syncActiveFocusContext, selectRestActivity, shuffleRestActivity,
     setRestActivityDone, getRestRatingDayKey, resetTimer, finishCurrentPhase, takeStandaloneRest,
     tickTimer, setTimerEndBehavior, returnToFocusView, restoreLiveTimer,
-    restoreLiveTimerIfUnowned, readLiveTimer, setTimerActiveBlock, isBlockLiveActive,
+    restoreLiveTimerIfUnowned, readLiveTimer, setTimerActiveBlock, stageTimerForBlock, isBlockLiveActive,
     findAutoStartBead, logFocusBlock, logRestBlock,
     // 08..12 renderers & shell
     renderStageChrome, renderDurations, renderFloorAndStats, renderGuardrails,
     renderDomainAndIntent, renderSessionLog, renderRestView, getDefaultSketchStartMin,
     isPlannedSketchPassed, buildDaylineElapsedPath, isPlanShowingTodayDayline,
     renderTodayDayline, renderDaylinePulse, getEnergyTideClass, renderDaylineSvg, renderSettingsModal, renderDataModal,
-    renderGoalManager, renderManualLogModal, renderNotesDrawer, formatBaselineDaySummary,
-    formatHeatDaySummary, renderInsightsView, getHorizonSpanRange, getMonthGridDates,
-    getWeekDates, formatPlanPeriodTitle, renderPlanView, applyThemeSurface, setWorkspaceView,
+    buildCompletionPlate, renderGoalManager, syncManualLogControls, renderManualLogModal, renderNotesDrawer, formatBaselineDaySummary,
+    formatHeatDaySummary, renderInsightsView, getPlanSelectedKey, getPlanCursorKey, getHorizonSpanRange, getMonthGridDates,
+    getWeekDates, formatPlanPeriodTitle, pulsePlanWeekTodayRow, renderPlanHoursStudio, renderPlanDaySheet, renderPlanView, applyThemeSurface, setWorkspaceView,
     WORKSPACE_VIEWS, invalidateViews, renderVoiceCopy, renderHeaderControls, renderStorageStatus, renderClockTick,
     renderAll,
     // 13a..13d actions
     ensureWritable, closeModal, openNotesDrawer, setNotesTab, toggleNotesSearch, setDiaryDate, shiftDiaryDate, openDiaryForDate,
-    saveActiveNoteDraft, insertScratchStamp, buildAllNotesMarkdown, toggleTheme, toggleGrayscale, toggleChime,
+    saveActiveNoteDraft, insertScratchStamp, moveScratchToActiveDomain, exportCurrentNoteMd, exportAllNotesMd, buildAllNotesMarkdown, toggleTheme, toggleGrayscale, toggleChime,
     setAutoRest, setIntentText, toggleFrictionRule, toggleNapFree, saveDayHeadlineText,
     setFocusMode, setSessionRating, openManualLogModal, saveManualLog, selectDomain, setPosture,
     handleSessionDeleteClick, adjustFloor, resetTodayFloorPin, launchRecoverySprint,
@@ -121,22 +121,22 @@ const coreCode = appScript.slice(0, bootIdx) + `
     restoreSelectedGoal, pauseSelectedGoal, setSelectedGoalPlanned, completeSelectedGoal,
     openGoalPhaseEditor, saveGoalPhase, deleteGoalPhase, openTrackCycleEditor, saveTrackCycle,
     openCloseTrackCyclePanel, closeTrackCycle, deleteTrackCycle, createGoalFromModal,
-    deleteSelectedGoal, addDomainToSelectedGoal, saveDomainRename, toggleDomainPosture,
-    activateGoal, setDaylineMode, openDaylineComposer, setDaylineComposerKind, setPlanSketchKind,
+    deleteSelectedGoal, addDomainToSelectedGoal, saveDomainRename, toggleDomainPosture, archiveDomain,
+    activateGoal, setDaylineMode, openDaylineComposer, closeDaylineComposer, setDaylineComposerKind, setPlanSketchKind,
     saveDaylineSketch, movePlannedBlock, resizePlannedBlock, nudgePlannedBlock,
     shiftPassedSketchForward, removePlannedBlock, pinUnscheduledBlock, removeRestBlock,
     loadPlannedBlockIntoFocus, setPlanMode, setPlanDayTab, togglePlanHorizon, togglePlanRhythmPicker, togglePlanEvtMore, setPlanHorizonMonths, togglePlanTools, setPlanStampMode,
     fillOpenPocketWithBlocks, importIcsText, removeIcsFeed, exportPlanIcs, selectPlanDate,
     openPlanForDate, shiftPlanPeriod, jumpPlanToday, setDateDayMode, openCalendarEventEditor, setPlanEventTimeMode, closeCalendarEventEditor, inspectDaylinePointMarker,
-    saveCalendarEvent, skipCalendarEventOccurrence, deleteCalendarEvent, openPlanSketchEditor,
+    saveCalendarEvent, skipCalendarEventOccurrence, deleteCalendarEvent, openPlanSketchEditor, closePlanSketchEditor,
     savePlanSketch, movePlanDateBlock, resizePlanDateBlock, removePlanDateBlock,
     expandPlanStudioWindow,
     // 14-platform & 15a/15b events
-    readLaunchParams, applyLaunchParams, getSwScriptUrl, initPwa, initAppNavigation, teardownAppNavigation, flushAppNav, setRovingFocus, wireEvents,
+    readLaunchParams, applyLaunchParams, applyNavSnapshot, classifyNavTransition, getSwScriptUrl, initPwa, initAppNavigation, teardownAppNavigation, flushAppNav, setRovingFocus, wireEvents,
     // Harness state accessors
     getState: () => state,
-    setState: (s) => { state = s; },
-    setActiveDateKey: (k) => { activeDateKey = k; }
+    setState,
+    setActiveDateKey
   };
 })();`;
 
@@ -273,6 +273,8 @@ class MockElement {
     this.tagName = String(tag || 'DIV').toUpperCase();
     this.hidden = false;
     this.value = '';
+    this.title = '';
+    this.placeholder = '';
     this.checked = false;
     this.disabled = false;
     this.readOnly = false;
@@ -550,7 +552,8 @@ const ctx = {
     }
   },
   navigator: {},
-  HTMLElement: function HTMLElement() {},
+  Element: MockElement,
+  HTMLElement: MockElement,
   URL: Object.assign(function MockURL(input, base) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
   Blob: function Blob(parts) { this.parts = parts; },
   window: null
@@ -647,6 +650,9 @@ function resetTestEnv() {
     seasonDraftCustomWeek: false, seasonDraftWeek: null
   });
   EP.dataUi.pasteOpen = false;
+  EP.clearPendingMidnightInvalidate();
+  EP.clearSessionDeleteArm();
+  EP.stopCalendarGuard();
   EP.setState(EP.createDefaultState());
   EP.setActiveDateKey(EP.localDateKey());
   EP.resetTimer({ resetPhase: true });

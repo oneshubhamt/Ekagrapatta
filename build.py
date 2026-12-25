@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va81 — Zero-Dependency Modular Single-File & PWA Builder
---------------------------------------------------------------------
+Ekagra Patta va108 — Zero-Dependency Modular PWA Builder
+--------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
 lexicographical order into:
-  1. dist/epva81.html  — 100% offline portable single-file HTML bundle
-  2. dist/pwa/        — Firebase-ready Progressive Web App bundle (index.html,
-                        manifest.webmanifest, sw.js, icons/*)
+  dist/pwa/ — 100% offline, Firebase-ready Progressive Web App bundle
+              (index.html, manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build dist/epva81.html + dist/pwa/
-  python3 build.py --check           # Build + run full CLEER static & PWA QA suite
-  python3 build.py --out path.html   # Custom single-file output path
-  python3 build.py --no-pwa          # Build only the single-file HTML bundle
+  python3 build.py                   # Build dist/pwa/
+  python3 build.py --check           # Build + run full CLEER static, PWA & behavioral QA suite
+  python3 build.py --pwa-dir path    # Custom PWA output directory (default: dist/pwa)
 """
 
 from __future__ import annotations
@@ -38,22 +36,14 @@ TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
 PWA_SRC_DIR = SRC_DIR / "pwa"
-DEFAULT_OUT = ROOT / "dist" / "epva81.html"
 DEFAULT_PWA_DIR = ROOT / "dist" / "pwa"
 
-STANDALONE_HEAD = (
-    '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
-    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E"
-    "%3Crect width='24' height='24' rx='6' fill='%233F5E53'/%3E"
-    "%3Crect x='4.5' y='4.5' width='15' height='15' rx='3.2' fill='none' stroke='%23FFFFFF' stroke-width='2'/%3E"
-    "%3Ccircle cx='12' cy='12' r='2.3' fill='%23FFFFFF'/%3E%3C/svg%3E\">"
-)
-PWA_HEAD = "\n".join([
+REQUIRED_PWA_HEAD_LINKS = (
     '<link rel="manifest" href="./manifest.webmanifest">',
     '<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">',
     '<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">',
     '<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">',
-])
+)
 
 VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -81,12 +71,12 @@ def extract_app_version(js_text: str) -> str:
     return m.group(1)
 
 
-def assemble() -> tuple[str, str, list[Path], list[Path], str]:
+def assemble() -> tuple[str, list[Path], list[Path], str]:
     if not TEMPLATE_PATH.is_file():
         raise FileNotFoundError(f"Missing template: {TEMPLATE_PATH}")
 
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
-    for marker in ("{{PWA_HEAD}}", "{{CSS}}", "{{JS}}"):
+    for marker in ("{{CSS}}", "{{JS}}"):
         if template.count(marker) != 1:
             raise ValueError(f"Template must contain exactly one {marker} marker")
 
@@ -101,10 +91,8 @@ def assemble() -> tuple[str, str, list[Path], list[Path], str]:
     )
     app_version = extract_app_version(js_bundle)
 
-    base = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
-    standalone_html = base.replace("{{PWA_HEAD}}", STANDALONE_HEAD, 1)
-    pwa_html = base.replace("{{PWA_HEAD}}", PWA_HEAD, 1)
-    return standalone_html, pwa_html, css_files, js_files, app_version
+    pwa_html = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
+    return pwa_html, css_files, js_files, app_version
 
 
 def compute_csp_header(pwa_html: str) -> str:
@@ -209,7 +197,7 @@ def read_png_header(path: Path) -> tuple[int, int, int]:
     return width, height, color_type
 
 
-def run_pwa_qa(pwa_dir: Path, app_version: str, standalone_html: str) -> tuple[list[str], dict[str, object]]:
+def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[list[str], dict[str, object]]:
     errors: list[str] = []
     index_path = pwa_dir / "index.html"
     manifest_path = pwa_dir / "manifest.webmanifest"
@@ -219,11 +207,11 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, standalone_html: str) -> tuple[l
         return [f"Missing PWA index: {index_path}"], {"pwa_files": 0, "pwa_icons": 0}
 
     pwa_html = index_path.read_text(encoding="utf-8")
-    # Single-pass structural equivalence: PWA HTML must differ from audited standalone HTML ONLY at {{PWA_HEAD}}
-    if PWA_HEAD not in pwa_html:
-        errors.append("PWA index.html missing expected PWA_HEAD link block")
-    elif pwa_html.replace(PWA_HEAD, STANDALONE_HEAD, 1) != standalone_html:
-        errors.append("PWA index.html diverges from standalone HTML outside {{PWA_HEAD}}")
+    if pwa_html != expected_html:
+        errors.append("dist/pwa/index.html diverges from freshly assembled PWA HTML")
+    missing_head_links = [lnk for lnk in REQUIRED_PWA_HEAD_LINKS if lnk not in pwa_html]
+    if missing_head_links:
+        errors.append(f"PWA index.html missing required head link(s): {missing_head_links}")
 
     # Manifest validation
     manifest_icons_count = 0
@@ -785,7 +773,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
     # DOM ID references in JS
     js_id_refs = set(re.findall(
-        r"""(?:byId|onClick|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
+        r"""(?:byId|onClick|onInput|onChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
         app_js
     ))
     modal_m = re.search(r"MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
@@ -794,6 +782,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     voice_m = re.search(r"VOICE_DOM_BINDINGS\s*=\s*\[([\s\S]*?)\n\s*\];", app_js)
     if voice_m:
         js_id_refs.update(re.findall(r"""\[\s*['"]([a-zA-Z0-9_-]+)['"]""", voice_m.group(1)))
+    for cfg_m in re.finditer(r"syncBlockComposerFields\(\{([\s\S]*?)\}", app_js):
+        js_id_refs.update(re.findall(r"""\w+Id\s*:\s*['"]([a-zA-Z0-9_-]+)['"]""", cfg_m.group(1)))
     missing_ids = sorted(i for i in js_id_refs if i not in seen_ids)
     if missing_ids:
         errors.append(f"JS references missing DOM IDs: {missing_ids}")
@@ -885,15 +875,12 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if missing_mods:
         errors.append(f"JS toggles CSS state class(es) missing from CSS: {missing_mods}")
 
-    # App version alignment across constants, HTML title/footer, and DEFAULT_OUT
+    # App version alignment across constants and HTML title/settings badge
     av_m = re.search(r"const\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", app_js_clean)
     if not av_m:
         errors.append("Missing APP_VERSION constant")
     else:
         app_v = av_m.group(1)
-        expected_out = f"epv{app_v}.html"
-        if DEFAULT_OUT.name != expected_out:
-            errors.append(f"DEFAULT_OUT ({DEFAULT_OUT.name}) does not match APP_VERSION ({expected_out})")
         if "<title>Ekagra Patta</title>" not in html_skeleton:
             errors.append("HTML <title> must be exact <title>Ekagra Patta</title> (no version suffix on tab hover)")
         if f"Personalize · Local-First · v{app_v}" not in html_skeleton:
@@ -931,37 +918,32 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build single-file and PWA Ekagra Patta va81 from modular sources.")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output single-file HTML path (default: dist/epva81.html)")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va108 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
-    ap.add_argument("--no-pwa", action="store_true", help="Skip building the dist/pwa/ Firebase PWA bundle")
-    ap.add_argument("--check", action="store_true", help="Run full CLEER static & PWA QA verification after build")
+    ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)
 
-    html_text, pwa_html, css_files, js_files, app_version = assemble()
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    write_utf8_lf(args.out, html_text)
+    pwa_html, css_files, js_files, app_version = assemble()
+    cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version)
 
-    print(f"Built {args.out} ({len(html_text.encode('utf-8')):,} bytes, {len(html_text.splitlines()):,} lines)")
+    print(
+        f"Built PWA {args.pwa_dir} ({len(pwa_files)} files, cache={cache_name}, "
+        f"index.html {len(pwa_html.encode('utf-8')):,} bytes, {len(pwa_html.splitlines()):,} lines)"
+    )
     print(f"  CSS modules ({len(css_files)}): " + ", ".join(p.name for p in css_files))
     print(f"  JS  modules ({len(js_files)}): " + ", ".join(p.name for p in js_files))
 
-    if not args.no_pwa:
-        cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version)
-        print(f"Built PWA {args.pwa_dir} ({len(pwa_files)} files, cache={cache_name})")
-
     if args.check:
-        errors, stats = run_qa(html_text)
+        errors, stats = run_qa(pwa_html)
         print(
             f"QA Stats: {stats['bytes']:,} B raw | {stats['gzip_bytes']:,} B gzip | "
             f"IDs {stats['dom_ids_referenced']}/{stats['dom_ids_total']} | "
             f"CSS vars {stats['css_vars_used']}/{stats['css_vars_defined']} | "
             f"JS fns {stats['js_functions']}"
         )
-        if not args.no_pwa:
-            pwa_errs, pwa_stats = run_pwa_qa(args.pwa_dir, app_version, html_text)
-            print(f"PWA QA: {pwa_stats['pwa_files']} files | {pwa_stats['pwa_icons']} manifest icons | {len(pwa_errs)} errors")
-            errors.extend(pwa_errs)
+        pwa_errs, pwa_stats = run_pwa_qa(args.pwa_dir, app_version, pwa_html)
+        print(f"PWA QA: {pwa_stats['pwa_files']} files | {pwa_stats['pwa_icons']} manifest icons | {len(pwa_errs)} errors")
+        errors.extend(pwa_errs)
 
         qa_mod_path = ROOT / "tests" / "qa_full.py"
         if qa_mod_path.is_file():
@@ -970,7 +952,7 @@ def main(argv: list[str] | None = None) -> int:
             if spec and spec.loader:
                 qa_mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(qa_mod)
-                full_errs, full_stats = qa_mod.run_full_qa(html_text, app_js_literals=stats.get('app_js_literals'))
+                full_errs, full_stats = qa_mod.run_full_qa(pwa_html, app_js_literals=stats.get('app_js_literals'))
                 print(
                     f"Full QA: WCAG {full_stats['wcag_checks']} checks (min {full_stats['wcag_min_ratio']:.2f}:1 Day/Night/Gray) | "
                     f"Domain QA {full_stats['domain_checks']}/{full_stats['domain_checks']} | "

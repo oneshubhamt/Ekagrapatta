@@ -10,7 +10,10 @@
 <meta name="apple-mobile-web-app-title" content="Ekagra Patta">
 <meta name="description" content="Local-first, zero-dependency workspace to cultivate steady habits, one-pointed focus, notes, and personal insights.">
 <title>Ekagra Patta</title>
-{{PWA_HEAD}}
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
 <script>
 (() => {
   let prefs = null;
@@ -206,9 +209,9 @@
           </button>
           <div class="row-wrap gap-xs">
             <div id="plan-horizon-span-bar" class="seg-tabs" role="group" aria-label="Horizon span">
-              <button id="btn-hz-span-3" type="button" class="seg-tab" aria-pressed="false" data-hz-months="3">3m</button>
-              <button id="btn-hz-span-6" type="button" class="seg-tab is-active" aria-pressed="true" data-hz-months="6">6m</button>
-              <button id="btn-hz-span-12" type="button" class="seg-tab" aria-pressed="false" data-hz-months="12">12m</button>
+              <button type="button" class="seg-tab" aria-pressed="false" data-hz-months="3">3m</button>
+              <button type="button" class="seg-tab is-active" aria-pressed="true" data-hz-months="6">6m</button>
+              <button type="button" class="seg-tab" aria-pressed="false" data-hz-months="12">12m</button>
             </div>
             <button id="btn-plan-horizon-season" type="button" class="btn-ghost btn-xs" title="Add or manage Rhythm Seasons in Settings">+ Season</button>
           </div>
@@ -1560,7 +1563,7 @@
         <div id="data-status-row" class="data-status-row between-wrap gap-sm">
           <span class="row gap-sm">
             <span class="dot" aria-hidden="true"></span>
-            <span id="data-storage-status" class="txt-xs fw-500">Storage: Connecting IndexedDB…</span>
+            <span id="data-storage-status" class="txt-xs">Storage: Connecting IndexedDB…</span>
           </span>
           <span id="data-backup-freshness" class="muted txt-xs">Last JSON backup: Not yet backed up</span>
         </div>
@@ -1643,7 +1646,7 @@
     <div class="card modal modal-wide modal-sticky col">
       <div class="settings-head col gap-sm">
         <div class="between gap-sm">
-          <span class="badge-sage m-0">Personalize · Local-First · va81</span>
+          <span class="badge-sage m-0">Personalize · Local-First · va108</span>
           <button id="btn-close-settings" type="button" class="modal-close" aria-label="Close settings and guide">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>

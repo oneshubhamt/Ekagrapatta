@@ -28,7 +28,12 @@ function createStorageEngine(scope = storageScope) {
   let storagePersisted = false;
   let persistAttempted = false;
   let onReadOnlyBlocked = null;
-  let onStateCommitted = null;
+  const stateCommitListeners = new Map();
+  const emitStateCommitted = () => {
+    for (const fn of stateCommitListeners.values()) {
+      try { fn(); } catch (_err) { /* isolate listener failure */ }
+    }
+  };
   let onStatusChange = null;
   let onNotice = null;
   let onWorkspaceReplaced = null;
@@ -119,7 +124,9 @@ function createStorageEngine(scope = storageScope) {
     emitNotice,
     hasUncommittedCore: hasUncommitted,
     getLastBroadcastSeq: () => lastBroadcastSeq,
-    broadcastCommit: (kind, changed, prevSeq, seq) => transport.broadcastCommit(kind, changed, prevSeq, seq)
+    broadcastCommit: (kind, changed, prevSeq, seq) => transport.broadcastCommit(kind, changed, prevSeq, seq),
+    getNotesUpdatedAt: () => state.clock.notesUpdatedAt,
+    setNotesUpdatedAt: (ts) => { state.clock.notesUpdatedAt = ts; }
   });
 
   async function flushNowUnlocked() {
@@ -195,7 +202,10 @@ function createStorageEngine(scope = storageScope) {
 
     setStatus('Storage: IndexedDB · Syncing…', false);
     try {
-      const committedNotesTs = await transport.commitIdb(activeDb, batch);
+      const committedNotesTs = await transport.runWithDbRetry(
+        (conn) => transport.commitIdb(conn, batch),
+        activeDb
+      );
       const committedReplaceAll = inFlight.replaceAll;
       clearDirtyBag(inFlight);
       inFlightBusy = false;
@@ -208,7 +218,7 @@ function createStorageEngine(scope = storageScope) {
       lastBroadcastSeq = targetSeq;
       if (hasDirtyBag(pending)) return flushNowUnlocked();
       if (!notesInt.hasUncommitted() && !notesInt.isWriteFailed()) setStatus(idleIdbStatus(), false);
-      if (onStateCommitted) onStateCommitted();
+      emitStateCommitted();
       return true;
     } catch (err) {
       transport.resetDbIfClosed(activeDb, err);
@@ -240,16 +250,14 @@ function createStorageEngine(scope = storageScope) {
 
     localInFlightBusy = true;
     localPending = false;
-    let activeDb = null;
+    const localRec = extractMetaLocal(state);
     try {
-      activeDb = await transport.ensureDb();
-      await transport.commitLocalIdb(activeDb, extractMetaLocal(state));
+      await transport.runWithDbRetry((conn) => transport.commitLocalIdb(conn, localRec));
       localInFlightBusy = false;
       transport.broadcastCommit('local', { local: true }, lastBroadcastSeq, lastBroadcastSeq);
       if (localPending) return flushLocalNowUnlocked();
       return true;
-    } catch (err) {
-      transport.resetDbIfClosed(activeDb, err);
+    } catch (_err) {
       localPending = true;
       localInFlightBusy = false;
       return false;
@@ -354,7 +362,7 @@ function createStorageEngine(scope = storageScope) {
     }
 
     if (mode !== 'idb') {
-      if (onStateCommitted) onStateCommitted();
+      emitStateCommitted();
       return true;
     }
 
@@ -423,7 +431,7 @@ function createStorageEngine(scope = storageScope) {
     const applySwap = (diskNotesUpdatedAt = 0) => {
       const prevSeq = Number(state?.clock?.seq) || 0;
       const prevNotesUpdatedAt = Number(state?.clock?.notesUpdatedAt) || 0;
-      if (nextState && nextState !== state) state = nextState;
+      if (nextState && nextState !== state) setState(nextState);
       const baseNotesTs = Math.max(prevNotesUpdatedAt, Number(state.clock.notesUpdatedAt) || 0, clampInt(diskNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0));
       state.clock.seq = Math.max(prevSeq, Number(state.clock.seq) || 0) + 1;
       state.clock.updatedAt = Date.now();
@@ -453,7 +461,7 @@ function createStorageEngine(scope = storageScope) {
     };
     if (mode !== 'idb') {
       applySwap(0);
-      if (onStateCommitted) onStateCommitted();
+      emitStateCommitted();
       emitWorkspaceReplaced({ source: 'replaceAll', committed: true, hasNotes: nextNotes !== undefined });
       return true;
     }
@@ -463,8 +471,7 @@ function createStorageEngine(scope = storageScope) {
       let diskNotesUpdatedAt = 0;
       if (hydrated) {
         try {
-          const opened = await transport.ensureDb();
-          const diskClock = await transport.readClockMetaIdb(opened);
+          const diskClock = await transport.runWithDbRetry((conn) => transport.readClockMetaIdb(conn));
           diskNotesUpdatedAt = clampInt(diskClock?.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0);
         } catch (_err) { /* ignore — flushNowUnlocked handles DB reopen */ }
       }
@@ -506,7 +513,7 @@ function createStorageEngine(scope = storageScope) {
   function enterReadOnlyFromSnapshot(opened, snap, loadedNotes = {}) {
     transport.closeDbSafe(opened);
     const localDev = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(state));
-    state = sanitizeState(assembleSnapshotRaw(snap, localDev));
+    setState(sanitizeState(assembleSnapshotRaw(snap, localDev)));
     bumpAllRevs(true);
     mode = 'readonly';
     hydrated = true;
@@ -517,6 +524,15 @@ function createStorageEngine(scope = storageScope) {
     if (localDebounceId !== null) { clearTimeout(localDebounceId); localDebounceId = null; }
     setStatus(`Storage: Read-Only (DB v${snap.clock.version} > app v${SCHEMA_VERSION})`, true);
     emitNotice('Newer database version detected — opened read-only to protect your data.');
+  }
+
+  async function enterReadOnlyFromCoreSnapshot(opened, snap) {
+    if (snap.windowedDays && snap.daysCutoff) {
+      const olderDays = await transport.readOlderDaysIdb(opened, snap.daysCutoff).catch(() => ({}));
+      snap.days = { ...olderDays, ...snap.days };
+    }
+    const roNotes = await transport.readNotesIdb(opened).catch(() => ({}));
+    enterReadOnlyFromSnapshot(opened, snap, roNotes);
   }
 
   function resetDeferredDaysState(markHydrated = true, cutoff = null) {
@@ -570,8 +586,7 @@ function createStorageEngine(scope = storageScope) {
     try {
       olderRaw = await transport.withStorageLock(async () => {
         if (startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) return null;
-        const opened = await transport.ensureDb();
-        return transport.readOlderDaysIdb(opened, cutoff);
+        return transport.runWithDbRetry((conn) => transport.readOlderDaysIdb(conn, cutoff));
       });
     } catch (_err) {
       return false;
@@ -652,17 +667,12 @@ function createStorageEngine(scope = storageScope) {
   async function hydrateUnlocked() {
     const localDev = readDevicePrefs();
     try {
-      const opened = await transport.ensureDb();
+      let opened = null;
       const bootCutoff = dateKeyOffset(localDateKey(), -(DAYS_BOOT_WINDOW_DAYS + 1));
-      const snap = await transport.readIdbCore(opened, bootCutoff);
+      const snap = await transport.runWithDbRetry((conn) => { opened = conn; return transport.readIdbCore(conn, bootCutoff); });
 
       if (snap.clock && typeof snap.clock.version === 'number' && snap.clock.version > SCHEMA_VERSION) {
-        if (snap.windowedDays && snap.daysCutoff) {
-          const olderDays = await transport.readOlderDaysIdb(opened, snap.daysCutoff).catch(() => ({}));
-          snap.days = { ...olderDays, ...snap.days };
-        }
-        const roNotes = await transport.readNotesIdb(opened).catch(() => ({}));
-        enterReadOnlyFromSnapshot(opened, snap, roNotes);
+        await enterReadOnlyFromCoreSnapshot(opened, snap);
         return;
       }
 
@@ -673,9 +683,9 @@ function createStorageEngine(scope = storageScope) {
       notesApi.reset(null, false);
 
       const hasStore = Boolean(snap.clock && snap.clock.version === SCHEMA_VERSION);
-      state = hasStore
+      setState(hasStore
         ? sanitizeState(assembleSnapshotRaw(snap, localDev))
-        : sanitizeState({ ...createDefaultState(), device: localDev || undefined });
+        : sanitizeState({ ...createDefaultState(), device: localDev || undefined }));
       bumpAllRevs(true);
       hydrated = true;
       const hydratedAllNow = !hasStore || !snap.windowedDays;
@@ -747,8 +757,7 @@ function createStorageEngine(scope = storageScope) {
     if (hint?.kind === 'local') {
       if (mode !== 'idb' || localInFlightBusy || localPending) return false;
       try {
-        const opened = await transport.ensureDb();
-        const rawLocal = await transport.readLocalMetaIdb(opened);
+        const rawLocal = await transport.runWithDbRetry((conn) => transport.readLocalMetaIdb(conn));
         if (!rawLocal) return false;
         const prevJson = JSON.stringify(extractMetaLocal(state));
         const defPos = getActiveDomain(state)?.defaultPosture || 'seated';
@@ -760,7 +769,7 @@ function createStorageEngine(scope = storageScope) {
     }
     if (mode !== 'idb' || inFlightBusy || notesInt.isBusy() || localInFlightBusy || hasUncommitted() || notesInt.hasUncommitted() || localPending) return false;
     try {
-      const opened = await transport.ensureDb();
+      let opened = null;
       const ch = hint?.changed;
       const isNotesHint = hint?.kind === 'notes';
       const canUseTargeted = Boolean(
@@ -772,7 +781,10 @@ function createStorageEngine(scope = storageScope) {
       );
 
       if (canUseTargeted) {
-        const patch = await transport.readIdbKeys(opened, ch, notesApi.isIndexHydrated());
+        const patch = await transport.runWithDbRetry((conn) => {
+          opened = conn;
+          return transport.readIdbKeys(conn, ch, notesApi.isIndexHydrated());
+        });
         if (!patch.clock) return false;
         if (typeof patch.clock.version === 'number' && patch.clock.version > SCHEMA_VERSION) {
           const fullSnap = await transport.readIdbCore(opened);
@@ -880,15 +892,13 @@ function createStorageEngine(scope = storageScope) {
 
       const isReplaceAllHint = Boolean(hint?.changed?.replaceAll);
       const forceFullDays = Boolean(allDaysHydrated || isReplaceAllHint || olderDaysPromise);
-      const snap = await transport.readIdbCore(opened, forceFullDays ? null : daysWindowCutoff);
+      const snap = await transport.runWithDbRetry((conn) => {
+        opened = conn;
+        return transport.readIdbCore(conn, forceFullDays ? null : daysWindowCutoff);
+      }, opened);
       if (!snap.clock) return false;
       if (typeof snap.clock.version === 'number' && snap.clock.version > SCHEMA_VERSION) {
-        if (snap.windowedDays && snap.daysCutoff) {
-          const olderDays = await transport.readOlderDaysIdb(opened, snap.daysCutoff).catch(() => ({}));
-          snap.days = { ...olderDays, ...snap.days };
-        }
-        const roNotes = await transport.readNotesIdb(opened).catch(() => ({}));
-        enterReadOnlyFromSnapshot(opened, snap, roNotes);
+        await enterReadOnlyFromCoreSnapshot(opened, snap);
         return true;
       }
       if (snap.clock.version !== SCHEMA_VERSION) return false;
@@ -905,7 +915,7 @@ function createStorageEngine(scope = storageScope) {
       const nextAllDays = forceFullDays || !snap.windowedDays;
       const nextCutoff = nextAllDays ? null : (snap.daysCutoff || daysWindowCutoff);
       resetDeferredDaysState(nextAllDays, nextCutoff);
-      state = next;
+      setState(next);
       bumpAllRevs(true);
       lastBroadcastSeq = state.clock.seq;
       if (metaOut) {
@@ -958,7 +968,18 @@ function createStorageEngine(scope = storageScope) {
       return () => { onWorkspaceReplaced = prev; };
     },
     setDaysHydratedListener: (fn) => { onAllDaysHydrated = fn; },
-    setStateCommitListener: (fn) => { onStateCommitted = fn; },
+    onStateCommit: (keyOrFn, maybeFn) => {
+      const hasSlot = typeof keyOrFn === 'string' && keyOrFn.length > 0;
+      const slotKey = keyOrFn;
+      const fn = hasSlot ? maybeFn : keyOrFn;
+      if (fn === null) {
+        if (hasSlot) stateCommitListeners.delete(slotKey);
+        return () => {};
+      }
+      if (typeof fn !== 'function') return () => {};
+      stateCommitListeners.set(slotKey, fn);
+      return () => { if (stateCommitListeners.get(slotKey) === fn) stateCommitListeners.delete(slotKey); };
+    },
     setRemoteSyncListener: transport.setRemoteSyncListener,
     setRemoteTimerListener: transport.setRemoteTimerListener,
     setReadOnlyListener: (fn) => { onReadOnlyBlocked = typeof fn === 'function' ? fn : null; lastReadOnlyNotifyAt = 0; },
@@ -969,3 +990,8 @@ function createStorageEngine(scope = storageScope) {
 
 const storage = createStorageEngine(storageScope);
 const noteRepo = storage.notes;
+registerStoreHooks({
+  getRev: (storeName) => storage.getRev(storeName),
+  listNoteKeys: () => noteRepo.listKeys(),
+  hasNoteKey: (key) => noteRepo.hasKey(key)
+});
