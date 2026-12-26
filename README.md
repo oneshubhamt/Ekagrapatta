@@ -1,14 +1,15 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva112`, `SCHEMA_VERSION = 5`) is a local-first, zero-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Modular vanilla HTML/CSS/JS is compiled with standard-library Python 3 (`build.py`) into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva122`, `SCHEMA_VERSION = 5`) is a local-first workspace with strictly zero runtime dependencies to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules (`src/ts/01..16`, `src/ts/types/`, bundled via `esbuild` as a standalone IIFE) are compiled via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
 ## Run, Rebuild & Deploy
 
 Day-to-day usage requires no npm, backend, or internet connection — install `dist/pwa/` as an offline PWA (via Firebase Hosting or a local static server).
 
 ```sh
+npm ci                                            # One-time deterministic setup (tsc + esbuild, Node 24+)
 python3 build.py                                  # Build dist/pwa/
-python3 build.py --check                          # Build + static CLEER QA + PWA QA + full QA suite
+python3 build.py --check                          # Build + tsc --noEmit + static CLEER QA + PWA QA + full QA suite
 python3 build.py --pwa-dir path/to/pwa            # Optional custom PWA output directory
 python3 -m http.server 8080 --directory dist/pwa  # Local preview
 ```
@@ -37,8 +38,9 @@ firebase deploy --only hosting
 ## Verification
 
 ```sh
-python3 build.py --check   # Build + static CLEER QA + PWA QA + qa_full.py + behavioral.mjs
-node tests/behavioral.mjs  # Standalone Node 18+ VM behavioral suite
+npm ci                     # Deterministic local setup for tsc + esbuild devDependencies (Node 24+)
+python3 build.py --check   # Build + tsc --noEmit + static CLEER QA + PWA QA + qa_full.py + behavioral.mjs
+node tests/behavioral.mjs  # Standalone Node 24+ VM behavioral suite
 python3 tests/qa_full.py   # Standalone full QA suite
 ```
 

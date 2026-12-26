@@ -2,13 +2,13 @@
 
 All user data stays locally in the browser. Durable persistence uses **IndexedDB** (`ekagrapatta_db`, `IDB_VERSION = 5`) exclusively, paired with a strict 2-key **`localStorage`** boundary (`ekagrapatta.v5.live` and `ekagrapatta.v5.device`) for active timer reload recovery and pre-paint device preferences.
 
-Constants live in [`src/js/01-constants.js`](../src/js/01-constants.js):
+Constants live in [`src/ts/01-constants.ts`](../src/ts/01-constants.ts):
 
-```js
-const APP_VERSION = '<tag>';   // PWA version & SW cache tag (va<tag>)
-const SCHEMA_VERSION = 5;
-const IDB_NAME = 'ekagrapatta_db';
-const IDB_VERSION = 5;
+```ts
+export const APP_VERSION = '<tag>';   // PWA version & SW cache tag (v<tag>)
+export const SCHEMA_VERSION = 5;
+export const IDB_NAME = 'ekagrapatta_db';
+export const IDB_VERSION = 5;
 ```
 
 ## Storage layers
@@ -25,7 +25,7 @@ const IDB_VERSION = 5;
 
 ### `localStorage` (`ekagrapatta.v5.*` — strict 2-key boundary)
 
-Every write routes through the single `lsSet()` helper in [`src/js/02a-utils-pure.js`](../src/js/02a-utils-pure.js) and is restricted to two `storageScope`-parameterized keys (`storageScope.liveKey` and `storageScope.devicePrefsKey`, enforced by `build.py --check`):
+Every write routes through the single `lsSet()` helper in [`src/ts/02a-utils-pure.ts`](../src/ts/02a-utils-pure.ts) and is restricted to two `storageScope`-parameterized keys (`storageScope.liveKey` and `storageScope.devicePrefsKey`, enforced by `build.py --check`):
 
 | Key | Constant | Purpose |
 | --- | --- | --- |
@@ -43,11 +43,11 @@ Every write routes through the single `lsSet()` helper in [`src/js/02a-utils-pur
 
 ## Canonical state shape (`SCHEMA_VERSION = 5`)
 
-Produced by `createDefaultState()` and validated by `sanitizeState()` in [`src/js/03-schema.js`](../src/js/03-schema.js). In-memory `state` mirrors on-disk ownership across 8 explicit top-level slots: `{ clock, config, workspace, local, device, goals, days, calendar }`:
+Produced by `createDefaultState()` and validated by `sanitizeState()` in [`src/ts/03-schema.ts`](../src/ts/03-schema.ts). In-memory `state` mirrors on-disk ownership across 8 explicit top-level slots: `{ clock, config, workspace, local, device, goals, days, calendar }`:
 
 - **Goals & Tracks (`goals[]`, max 40):** Deterministic `sortOrder`, `status` (`'planned' | 'active' | 'paused' | 'completed' | 'retired'`), `accentToken` (`'sage' | 'slate' | 'amber' | 'plum' | 'clay'`), `phases[]` (max 8), `cycles[]` (max 24), `pauseState`, `pattaSnapshot`, and `domains[]` (max 30, `>= 1` active while open). Invariant: `goal.status === 'active'` is the sole persisted truth — at most **1** active North Star (`getPrimaryGoal()`) plus up to **2** active Companion Tracks (`getActiveCompanionTracks()`).
 - **Unified Dayline Blocks (`days[YYYY-MM-DD].blocks[]`, max 120):** Polymorphic stream (`'bead' -> 'anchored' -> 'inscribed'`) with 48-bit CSPRNG IDs (`makeId()`), DST-safe `plannedStartMin` (`0..1439`), exact epoch `startAt`/`endAt`, `plannedMin`, `actualMin`, `source` (`'timer' | 'manual' | 'recovery' | 'partial'`), `rating` (`1..5`), and nullable `ref: { kind, id } | null` extensibility seam.
-- **Pure selectors & calendar engine (`03b-calendar.js`, `03c-selectors.js`, `04-analytics.js`):** `getDaySummary()`, `resolveDayRhythm()`, `getDayFloorProgress()`, `isDayFloorMet()`, `getInscribedFocusBlocks()`, `getUnscheduledBeads()`, `getCompletedArchivePlates()`, `resolveBlockLabels()`, `computeEnergyTide()`, `computeInsights()`, `getDayProjection()`, `getDaylinePointMarkers()`, `buildWorkspaceSnapshot()`, plus civil date math, `RRULE`/`EXDATE` expansion (`expandCalendarRange()`), overlap lanes (`packOverlapLanes()`), open pockets (`computeOpenPockets()`), and RFC 5545 `.ics` parsing/export (`parseIcsText()`, `buildIcsExport()`).
+- **Pure selectors & calendar engine (`03b-calendar.ts`, `03c-selectors.ts`, `04-analytics.ts`):** `getDaySummary()`, `resolveDayRhythm()`, `getDayFloorProgress()`, `isDayFloorMet()`, `getInscribedFocusBlocks()`, `getUnscheduledBeads()`, `getCompletedArchivePlates()`, `resolveBlockLabels()`, `computeEnergyTide()`, `computeInsights()`, `getDayProjection()`, `getDaylinePointMarkers()`, `buildWorkspaceSnapshot()`, plus civil date math, `RRULE`/`EXDATE` expansion (`expandCalendarRange()`), overlap lanes (`packOverlapLanes()`), open pockets (`computeOpenPockets()`), and RFC 5545 `.ics` parsing/export (`parseIcsText()`, `buildIcsExport()`).
 
 ## Backups & exports
 

@@ -1,0 +1,8 @@
+/* =========================================================================
+ * BARREL EXPORT FOR CANONICAL TYPE CONTRACTS (ZERO RUNTIME BYTES)
+ * ========================================================================= */
+export type * from './ids';
+export type * from './schema';
+export type * from './storage';
+export type * from './ui';
+export type * from './platform';

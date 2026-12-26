@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va112 — Zero-Dependency Modular PWA Builder
---------------------------------------------------------
-Stitches src/index.template.html + src/css/*.css + src/js/*.js in deterministic
-lexicographical order into:
+Ekagra Patta va122 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+--------------------------------------------------------------------------
+Stitches src/index.template.html + src/css/*.css + esbuild-bundled
+src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
   dist/pwa/ — 100% offline, Firebase-ready Progressive Web App bundle
               (index.html, manifest.webmanifest, sw.js, icons/*)
 
@@ -16,7 +16,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import base64
 import gzip
 import hashlib
@@ -24,6 +23,7 @@ import json
 import re
 import shutil
 import struct
+import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -35,6 +35,10 @@ SRC_DIR = ROOT / "src"
 TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
+TS_DIR = SRC_DIR / "ts"
+TS_BOOT_ENTRY = TS_DIR / "16-bootstrap.ts"
+TSCONFIG_PATH = ROOT / "tsconfig.json"
+TSCONFIG_TESTS_PATH = ROOT / "tsconfig.tests.json"
 PWA_SRC_DIR = SRC_DIR / "pwa"
 DEFAULT_PWA_DIR = ROOT / "dist" / "pwa"
 
@@ -57,17 +61,78 @@ def indent_block(text: str, prefix: str = "  ") -> str:
     return "\n".join((prefix + line) if line else "" for line in text.rstrip("\n").splitlines())
 
 
-def collect_ordered_files(directory: Path, ext: str) -> list[Path]:
+def collect_ordered_files(directory: Path, ext: str, required: bool = True) -> list[Path]:
+    if not directory.is_dir():
+        if required:
+            raise FileNotFoundError(f"Missing module directory: {directory}")
+        return []
     files = sorted(p for p in directory.iterdir() if p.is_file() and p.suffix == ext)
-    if not files:
+    if required and not files:
         raise FileNotFoundError(f"No *{ext} modules found in {directory}")
     return files
 
 
+def find_local_bin(name: str) -> list[str] | None:
+    bin_dir = ROOT / "node_modules" / ".bin"
+    for candidate in (bin_dir / name, bin_dir / f"{name}.cmd"):
+        if candidate.is_file():
+            return [str(candidate)]
+    npx = shutil.which("npx")
+    if npx and (ROOT / "node_modules").is_dir():
+        return [npx, "--no-install", name]
+    return None
+
+
+def bundle_ts_entry(entry: Path) -> str:
+    esbuild_cmd = find_local_bin("esbuild")
+    if not esbuild_cmd:
+        raise RuntimeError(
+            "esbuild not found in node_modules. Run `npm ci` (or `npm install`) before bundling TypeScript modules."
+        )
+    cmd = [
+        *esbuild_cmd,
+        str(entry),
+        "--bundle",
+        "--format=iife",
+        "--target=es2023",
+        "--platform=browser",
+        "--charset=utf8",
+        "--legal-comments=none",
+    ]
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"esbuild failed on {entry.relative_to(ROOT)}:\n{res.stderr or res.stdout}")
+    return res.stdout
+
+
+def run_tsc_check() -> tuple[list[str], str]:
+    if not (TSCONFIG_PATH.is_file() and TS_DIR.is_dir()):
+        return [], "skipped (no tsconfig.json)"
+    if not shutil.which("node"):
+        return [
+            "Node.js not found on PATH; cannot run tsc --noEmit. Install Node 24+ and run `npm ci` first."
+        ], "MISSING node"
+    tsc_cmd = find_local_bin("tsc")
+    if not tsc_cmd:
+        return [
+            "TypeScript toolchain not installed (node_modules/.bin/tsc missing). Run `npm ci` (or `npm install`) first."
+        ], "MISSING node_modules"
+    configs = [p for p in (TSCONFIG_PATH, TSCONFIG_TESTS_PATH) if p.is_file()]
+    errors: list[str] = []
+    for cfg in configs:
+        res = subprocess.run([*tsc_cmd, "--noEmit", "-p", str(cfg)], cwd=ROOT, capture_output=True, text=True)
+        if res.returncode != 0:
+            out = (res.stdout + "\n" + res.stderr).strip()
+            errors.append(f"tsc --noEmit -p {cfg.name} failed:\n{out}")
+    if errors:
+        return errors, "FAILED"
+    return [], f"0 errors ({', '.join(c.name for c in configs)})"
+
+
 def extract_app_version(js_text: str) -> str:
-    m = re.search(r"const\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", js_text)
+    m = re.search(r"\b(?:const|var)\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", js_text)
     if not m:
-        raise ValueError("Missing APP_VERSION constant in src/js/")
+        raise ValueError("Missing APP_VERSION constant in bundled app script")
     return m.group(1)
 
 
@@ -81,18 +146,22 @@ def assemble() -> tuple[str, list[Path], list[Path], str]:
             raise ValueError(f"Template must contain exactly one {marker} marker")
 
     css_files = collect_ordered_files(CSS_DIR, ".css")
-    js_files = collect_ordered_files(JS_DIR, ".js")
+    if JS_DIR.is_dir() and any(JS_DIR.glob("*.js")):
+        raise RuntimeError(f"Legacy JS files still present in {JS_DIR}; all runtime modules must live in {TS_DIR}")
+    if not TS_BOOT_ENTRY.is_file():
+        raise FileNotFoundError(f"Missing TypeScript bootstrap entry: {TS_BOOT_ENTRY}")
 
+    ts_runtime_files = collect_ordered_files(TS_DIR, ".ts", required=True)
     css_bundle = "\n\n".join(
         indent_block(p.read_text(encoding="utf-8")) for p in css_files
     )
-    js_bundle = "\n\n".join(
-        indent_block(p.read_text(encoding="utf-8")) for p in js_files
-    )
+    js_bundle = indent_block(bundle_ts_entry(TS_BOOT_ENTRY))
+    source_modules = ts_runtime_files
+
     app_version = extract_app_version(js_bundle)
 
     pwa_html = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
-    return pwa_html, css_files, js_files, app_version
+    return pwa_html, css_files, source_modules, app_version
 
 
 def compute_csp_header(pwa_html: str) -> str:
@@ -771,15 +840,15 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if missing_aria_refs:
         errors.append(f"HTML ARIA/label attributes reference missing DOM IDs: {missing_aria_refs}")
 
-    # DOM ID references in JS
+    # DOM ID references in JS/TS
     js_id_refs = set(re.findall(
-        r"""(?:byId|onClick|onInput|onChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
+        r"""(?:byId|byIdOrNull|byInput|bySelect|byTextArea|byButton|onClick|onInput|onChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
         app_js
     ))
     modal_m = re.search(r"MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
     if modal_m:
         js_id_refs.update(re.findall(r"""['"]([a-zA-Z0-9_-]+)['"]""", modal_m.group(1)))
-    voice_m = re.search(r"VOICE_DOM_BINDINGS\s*=\s*\[([\s\S]*?)\n\s*\];", app_js)
+    voice_m = re.search(r"VOICE_DOM_BINDINGS\s*=\s*\[([\s\S]*?)\n\s*\];?", app_js)
     if voice_m:
         js_id_refs.update(re.findall(r"""\[\s*['"]([a-zA-Z0-9_-]+)['"]""", voice_m.group(1)))
     for cfg_m in re.finditer(r"syncBlockComposerFields\(\{([\s\S]*?)\}", app_js):
@@ -829,9 +898,9 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         if re.search(pat, app_js):
             errors.append(f"Legacy shim remnant found: {label}")
 
-    # Single-pass JS scan for app_js (comments, literals, and delimiter balance in one traversal)
-    app_js_clean, app_js_literals, app_delim_errs = scan_js_full(
-        app_js, want_comments=True, want_literals=True, check_delims=True
+    # Single-pass JS scan for app_js (comments and delimiter balance in one traversal)
+    app_js_clean, _app_js_literals, app_delim_errs = scan_js_full(
+        app_js, want_comments=True, want_literals=False, check_delims=True
     )
     pre_scripts_clean = [strip_js_comments(s) for s in script_blocks[:-1]]
     all_scripts_clean = "\n".join([*pre_scripts_clean, app_js_clean]) if script_blocks else ""
@@ -845,9 +914,14 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if len(raw_ls_writes) != 1:
         errors.append(f"Expected exactly 1 localStorage.setItem (inside lsSet helper), found {len(raw_ls_writes)}")
 
-    # JS delimiter balance (compiled app + behavioral test harness)
+    # JS/TS delimiter balance (compiled app + behavioral test harness + TypeScript sources)
     errors.extend(app_delim_errs)
-    beh_files = [ROOT / "tests" / "behavioral.mjs", *sorted((ROOT / "tests" / "suites").glob("*.mjs"))]
+    beh_files = [
+        ROOT / "tests" / "behavioral.mjs",
+        ROOT / "tests" / "harness-entry.ts",
+        *sorted((ROOT / "tests" / "suites").glob("*.mjs")),
+        *(sorted(TS_DIR.rglob("*.ts")) if TS_DIR.is_dir() else []),
+    ]
     for beh_path in beh_files:
         if beh_path.is_file():
             rel_beh = beh_path.relative_to(ROOT)
@@ -876,7 +950,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         errors.append(f"JS toggles CSS state class(es) missing from CSS: {missing_mods}")
 
     # App version alignment across constants and HTML title/settings badge
-    av_m = re.search(r"const\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", app_js_clean)
+    av_m = re.search(r"\b(?:const|var)\s+APP_VERSION\s*=\s*['\"]?([a-zA-Z0-9]+)['\"]?", app_js_clean)
     if not av_m:
         errors.append("Missing APP_VERSION constant")
     else:
@@ -887,7 +961,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
             errors.append(f"Settings modal missing expected version badge Personalize · Local-First · v{app_v}")
 
     # Schema version & pre-paint theme hint alignment check
-    sv_m = re.search(r"const\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js_clean)
+    sv_m = re.search(r"\b(?:const|var)\s+SCHEMA_VERSION\s*=\s*(\d+)", app_js_clean)
     if not sv_m:
         errors.append("Missing SCHEMA_VERSION constant")
     else:
@@ -895,13 +969,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         if expected_device_key not in (script_blocks[0] if script_blocks else ""):
             errors.append(f"Pre-paint device prefs script missing expected key {expected_device_key}")
 
-    # Active JS functions & top-level arrow helpers check (comments stripped; O(N) identifier frequency table)
+    # Compiled JS function count telemetry (dead-symbol checking enforced by tsc noUnusedLocals + esbuild IIFE tree-shaking)
     fn_names = re.findall(r"^\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)\s*\(", app_js_clean, re.M)
-    arrow_names = re.findall(r"^  const\s+([a-zA-Z0-9_]+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>", app_js_clean, re.M)
-    ident_counts = Counter(re.findall(r"\b[a-zA-Z0-9_]+\b", app_js_clean))
-    dead_fns = [fn for fn in fn_names + arrow_names if ident_counts[fn] < 2]
-    if dead_fns:
-        errors.append(f"Potentially dead JS functions: {dead_fns}")
 
     stats = {
         "bytes": len(html_text.encode("utf-8")),
@@ -912,13 +981,12 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         "css_vars_defined": len(css_defined),
         "css_vars_used": len(css_used),
         "js_functions": len(fn_names),
-        "app_js_literals": app_js_literals,
     }
     return errors, stats
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va112 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va122 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)
@@ -931,10 +999,13 @@ def main(argv: list[str] | None = None) -> int:
         f"index.html {len(pwa_html.encode('utf-8')):,} bytes, {len(pwa_html.splitlines()):,} lines)"
     )
     print(f"  CSS modules ({len(css_files)}): " + ", ".join(p.name for p in css_files))
-    print(f"  JS  modules ({len(js_files)}): " + ", ".join(p.name for p in js_files))
+    print(f"  TS modules ({len(js_files)}): " + ", ".join(p.name for p in js_files))
 
     if args.check:
+        tsc_errs, tsc_status = run_tsc_check()
         errors, stats = run_qa(pwa_html)
+        errors.extend(tsc_errs)
+        print(f"TypeScript QA: {tsc_status}")
         print(
             f"QA Stats: {stats['bytes']:,} B raw | {stats['gzip_bytes']:,} B gzip | "
             f"IDs {stats['dom_ids_referenced']}/{stats['dom_ids_total']} | "
@@ -952,10 +1023,10 @@ def main(argv: list[str] | None = None) -> int:
             if spec and spec.loader:
                 qa_mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(qa_mod)
-                full_errs, full_stats = qa_mod.run_full_qa(pwa_html, app_js_literals=stats.get('app_js_literals'))
+                full_errs, full_stats = qa_mod.run_full_qa(pwa_html)
                 print(
                     f"Full QA: WCAG {full_stats['wcag_checks']} checks (min {full_stats['wcag_min_ratio']:.2f}:1 Day/Night/Gray) | "
-                    f"Domain QA {full_stats['domain_checks']}/{full_stats['domain_checks']} | "
+                    f"Domain QA {full_stats['domain_passed']}/{full_stats['domain_checks']} | "
                     f"Delegates {full_stats['delegates_verified']} | Node: {full_stats['node_behavioral']}"
                 )
                 errors.extend(full_errs)

@@ -1,0 +1,21 @@
+{
+  "name": "ekagra-patta",
+  "version": "2.5.0",
+  "private": true,
+  "description": "Ekagra Patta \u2014 local-first, offline-capable focus & orientation PWA",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
+    "build": "python3 build.py",
+    "check": "python3 build.py --check",
+    "test": "node tests/behavioral.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}
