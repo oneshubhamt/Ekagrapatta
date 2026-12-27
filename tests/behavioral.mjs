@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va122 — Behavioral Test Harness (Node 24+)
+ * Ekagra Patta va123 — Behavioral Test Harness (Node 24+)
  * -----------------------------------------------------------------------
  * Bundles tests/harness-entry.ts in memory via esbuild and runs it inside an
  * isolated vm context with a lightweight DOM tree / selector / event-bubbling
@@ -60,9 +60,7 @@ const bundledHarness = buildSync({
 const coreCode = bundledHarness.outputFiles?.[0]?.text || '';
 assert.ok(coreCode.length > 0, 'esbuild failed to bundle tests/harness-entry.ts');
 
-const lsStore = new Map();
-const docListeners = new Map();
-const winListeners = new Map();
+let activeSandbox = null;
 
 const kebabToCamel = (s) => s.replace(/-([a-z0-9])/g, (_m, c) => c.toUpperCase());
 
@@ -149,10 +147,11 @@ function dispatchToListenerMap(map, ev, currentTarget) {
 
 function resolveMockParent(el) {
   if (el.parentElement) return el.parentElement;
-  if (el.id && HTML_ID_PARENT.has(el.id)) {
+  const map = el._sandbox?.domMap || activeSandbox?.domMap;
+  if (map && el.id && HTML_ID_PARENT.has(el.id)) {
     let pid = HTML_ID_PARENT.get(el.id);
-    while (pid && !domMap.has(pid)) pid = HTML_ID_PARENT.get(pid);
-    return pid ? domMap.get(pid) : null;
+    while (pid && !map.has(pid)) pid = HTML_ID_PARENT.get(pid);
+    return pid ? map.get(pid) : null;
   }
   return null;
 }
@@ -188,7 +187,8 @@ class MockClassList {
 }
 
 class MockElement {
-  constructor(id = '', tag = 'DIV') {
+  constructor(id = '', tag = 'DIV', sandbox = activeSandbox) {
+    this._sandbox = sandbox;
     this.id = id;
     this.tagName = String(tag || 'DIV').toUpperCase();
     this.hidden = false;
@@ -296,9 +296,10 @@ class MockElement {
       if (!ev.bubbles || ev._isStopped()) break;
       cur = resolveMockParent(cur);
     }
-    if (ev.bubbles && !ev._isStopped()) {
-      dispatchToListenerMap(docListeners, ev, ctx.document);
-      if (!ev._isStopped()) dispatchToListenerMap(winListeners, ev, ctx);
+    const sb = this._sandbox || activeSandbox;
+    if (sb && ev.bubbles && !ev._isStopped()) {
+      dispatchToListenerMap(sb.docListeners, ev, sb.ctx.document);
+      if (!ev._isStopped()) dispatchToListenerMap(sb.winListeners, ev, sb.ctx);
     }
     return !ev.defaultPrevented;
   }
@@ -352,7 +353,7 @@ class MockElement {
   }
 }
 
-const makeEl = (id = '', tag = 'DIV') => new MockElement(id, tag);
+const makeEl = (id = '', tag = 'DIV', sandbox = activeSandbox) => new MockElement(id, tag, sandbox);
 
 const htmlSkeleton = html
   .replace(/<style>[\s\S]*?<\/style>/g, '<style></style>')
@@ -390,30 +391,6 @@ const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'i
 }
 const VALID_HTML_IDS = new Set(VALID_HTML_TAGS.keys());
 const MODAL_MOCK_IDS = new Set(['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'data-modal', 'recovery-modal', 'settings-modal']);
-const domMap = new Map();
-const getMockEl = (id) => {
-  assert.ok(VALID_HTML_IDS.has(id), `Mock DOM requested unknown HTML id: #${id}`);
-  if (!domMap.has(id)) {
-    const el = makeEl(id, VALID_HTML_TAGS.get(id) || 'DIV');
-    if (MODAL_MOCK_IDS.has(id)) el.hidden = true;
-    domMap.set(id, el);
-  }
-  return domMap.get(id);
-};
-
-const defaultDocQuerySelectorAll = (sel) => {
-  const out = [];
-  const seen = new Set();
-  const collect = (node) => {
-    if (!node || seen.has(node)) return;
-    seen.add(node);
-    if (matchesSelector(node, sel)) out.push(node);
-    for (const ch of (node.children || [])) collect(ch);
-  };
-  for (const node of domMap.values()) collect(node);
-  return out;
-};
-const defaultDocQuerySelector = (sel) => defaultDocQuerySelectorAll(sel)[0] || null;
 const defaultAddListener = (map) => (type, fn) => {
   if (typeof fn !== 'function') return;
   if (!map.has(type)) map.set(type, []);
@@ -426,77 +403,168 @@ const defaultRemoveListener = (map) => (type, fn) => {
   const idx = list.indexOf(fn);
   if (idx >= 0) list.splice(idx, 1);
 };
-const defaultWinAdd = defaultAddListener(winListeners);
-const defaultWinRemove = defaultRemoveListener(winListeners);
-const defaultDocAdd = defaultAddListener(docListeners);
-const defaultDocRemove = defaultRemoveListener(docListeners);
 const defaultLocationReload = () => {};
 
-const ctx = {
-  console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, Promise, URLSearchParams, crypto: globalThis.crypto,
-  location: { href: 'https://ekagrapatta.web.app/', origin: 'https://ekagrapatta.web.app', search: '', pathname: '/', hash: '', protocol: 'https:', hostname: 'ekagrapatta.web.app', reload: defaultLocationReload },
-  history: { state: null, pushState(s) { this.state = s; }, replaceState(s) { this.state = s; }, back() {} },
-  isSecureContext: true,
-  matchMedia: () => ({ matches: false }),
-  addEventListener: defaultWinAdd,
-  removeEventListener: defaultWinRemove,
-  dispatchEvent(typeOrEv) {
-    const ev = createEventObject(typeOrEv, ctx);
-    dispatchToListenerMap(winListeners, ev, ctx);
-    return !ev.defaultPrevented;
-  },
-  setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-  localStorage: {
-    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
-    setItem: (k, v) => { lsStore.set(k, String(v)); },
-    removeItem: (k) => { lsStore.delete(k); }
-  },
-  document: {
-    title: '',
-    hidden: false,
-    activeElement: null,
-    documentElement: makeEl('html', 'HTML'),
-    body: makeEl('body', 'BODY'),
-    getElementById: (id) => (VALID_HTML_IDS.has(id) ? getMockEl(id) : null),
-    createElement: (tag) => makeEl('', tag),
-    createElementNS: (_ns, tag) => makeEl('', tag),
-    querySelector: defaultDocQuerySelector,
-    querySelectorAll: defaultDocQuerySelectorAll,
-    addEventListener: defaultDocAdd,
-    removeEventListener: defaultDocRemove,
-    dispatchEvent(typeOrEv) {
-      const ev = createEventObject(typeOrEv, ctx.document);
-      dispatchToListenerMap(docListeners, ev, ctx.document);
-      if (ev.bubbles && !ev._isStopped()) dispatchToListenerMap(winListeners, ev, ctx);
-      return !ev.defaultPrevented;
+function createVmSandbox() {
+  const lsStore = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const domMap = new Map();
+  const sandbox = { lsStore, docListeners, winListeners, domMap, ctx: null, getMockEl: null };
+
+  const getMockEl = (id) => {
+    assert.ok(VALID_HTML_IDS.has(id), `Mock DOM requested unknown HTML id: #${id}`);
+    if (!domMap.has(id)) {
+      const el = makeEl(id, VALID_HTML_TAGS.get(id) || 'DIV', sandbox);
+      if (MODAL_MOCK_IDS.has(id)) el.hidden = true;
+      domMap.set(id, el);
     }
-  },
-  navigator: {},
-  Node: MockElement,
-  Element: MockElement,
-  HTMLElement: MockElement,
-  HTMLButtonElement: Object.defineProperty(function HTMLButtonElement() {}, Symbol.hasInstance, {
-    value: (x) => x instanceof MockElement && x.tagName === 'BUTTON'
-  }),
-  HTMLInputElement: Object.defineProperty(function HTMLInputElement() {}, Symbol.hasInstance, {
-    value: (x) => x instanceof MockElement && x.tagName === 'INPUT'
-  }),
-  HTMLTextAreaElement: Object.defineProperty(function HTMLTextAreaElement() {}, Symbol.hasInstance, {
-    value: (x) => x instanceof MockElement && x.tagName === 'TEXTAREA'
-  }),
-  HTMLSelectElement: Object.defineProperty(function HTMLSelectElement() {}, Symbol.hasInstance, {
-    value: (x) => x instanceof MockElement && x.tagName === 'SELECT'
-  }),
-  SVGElement: MockElement,
-  SVGSVGElement: Object.defineProperty(function SVGSVGElement() {}, Symbol.hasInstance, {
-    value: (x) => x instanceof MockElement && x.tagName === 'SVG'
-  }),
-  URL: Object.assign(function MockURL(input, base) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
-  Blob: function Blob(parts) { this.parts = parts; },
-  window: null
-};
-ctx.window = ctx;
-ctx.globalThis = ctx;
+    return domMap.get(id);
+  };
+  sandbox.getMockEl = getMockEl;
+
+  const defaultDocQuerySelectorAll = (sel) => {
+    const out = [];
+    const seen = new Set();
+    const collect = (node) => {
+      if (!node || seen.has(node)) return;
+      seen.add(node);
+      if (matchesSelector(node, sel)) out.push(node);
+      for (const ch of (node.children || [])) collect(ch);
+    };
+    for (const node of domMap.values()) collect(node);
+    return out;
+  };
+  const defaultDocQuerySelector = (sel) => defaultDocQuerySelectorAll(sel)[0] || null;
+  const defaultWinAdd = defaultAddListener(winListeners);
+  const defaultWinRemove = defaultRemoveListener(winListeners);
+  const defaultDocAdd = defaultAddListener(docListeners);
+  const defaultDocRemove = defaultRemoveListener(docListeners);
+
+  const ctx = {
+    console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, Promise, URLSearchParams, crypto: globalThis.crypto,
+    location: { href: 'https://ekagrapatta.web.app/', origin: 'https://ekagrapatta.web.app', search: '', pathname: '/', hash: '', protocol: 'https:', hostname: 'ekagrapatta.web.app', reload: defaultLocationReload },
+    history: { state: null, pushState(s) { this.state = s; }, replaceState(s) { this.state = s; }, back() {} },
+    isSecureContext: true,
+    matchMedia: () => ({ matches: false }),
+    addEventListener: defaultWinAdd,
+    removeEventListener: defaultWinRemove,
+    dispatchEvent(typeOrEv) {
+      const ev = createEventObject(typeOrEv, ctx);
+      dispatchToListenerMap(winListeners, ev, ctx);
+      return !ev.defaultPrevented;
+    },
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    localStorage: {
+      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => { lsStore.set(k, String(v)); },
+      removeItem: (k) => { lsStore.delete(k); }
+    },
+    document: {
+      title: '',
+      hidden: false,
+      activeElement: null,
+      documentElement: makeEl('html', 'HTML', sandbox),
+      body: makeEl('body', 'BODY', sandbox),
+      getElementById: (id) => (VALID_HTML_IDS.has(id) ? getMockEl(id) : null),
+      createElement: (tag) => makeEl('', tag, sandbox),
+      createElementNS: (_ns, tag) => makeEl('', tag, sandbox),
+      querySelector: defaultDocQuerySelector,
+      querySelectorAll: defaultDocQuerySelectorAll,
+      addEventListener: defaultDocAdd,
+      removeEventListener: defaultDocRemove,
+      dispatchEvent(typeOrEv) {
+        const ev = createEventObject(typeOrEv, ctx.document);
+        dispatchToListenerMap(docListeners, ev, ctx.document);
+        if (ev.bubbles && !ev._isStopped()) dispatchToListenerMap(winListeners, ev, ctx);
+        return !ev.defaultPrevented;
+      }
+    },
+    navigator: {},
+    Node: MockElement,
+    Element: MockElement,
+    HTMLElement: MockElement,
+    HTMLButtonElement: Object.defineProperty(function HTMLButtonElement() {}, Symbol.hasInstance, {
+      value: (x) => x instanceof MockElement && x.tagName === 'BUTTON'
+    }),
+    HTMLInputElement: Object.defineProperty(function HTMLInputElement() {}, Symbol.hasInstance, {
+      value: (x) => x instanceof MockElement && x.tagName === 'INPUT'
+    }),
+    HTMLTextAreaElement: Object.defineProperty(function HTMLTextAreaElement() {}, Symbol.hasInstance, {
+      value: (x) => x instanceof MockElement && x.tagName === 'TEXTAREA'
+    }),
+    HTMLSelectElement: Object.defineProperty(function HTMLSelectElement() {}, Symbol.hasInstance, {
+      value: (x) => x instanceof MockElement && x.tagName === 'SELECT'
+    }),
+    SVGElement: MockElement,
+    SVGSVGElement: Object.defineProperty(function SVGSVGElement() {}, Symbol.hasInstance, {
+      value: (x) => x instanceof MockElement && x.tagName === 'SVG'
+    }),
+    URL: Object.assign(function MockURL(input, base) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
+    Blob: function Blob(parts) { this.parts = parts; },
+    window: null
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  sandbox.ctx = ctx;
+  sandbox.defaultDocQuerySelector = defaultDocQuerySelector;
+  sandbox.defaultDocQuerySelectorAll = defaultDocQuerySelectorAll;
+  sandbox.defaultWinAdd = defaultWinAdd;
+  sandbox.defaultWinRemove = defaultWinRemove;
+  sandbox.defaultDocAdd = defaultDocAdd;
+  sandbox.defaultDocRemove = defaultDocRemove;
+  return sandbox;
+}
+
+// Production dist/pwa/index.html direct DOM boot smoke check (pre-paint script + compiled 16-bootstrap.ts IIFE)
+async function runProdBootSmokeTest() {
+  const prePaintScript = scriptMatches[0][1];
+  const boot = createVmSandbox();
+  const prevSandbox = activeSandbox;
+  activeSandbox = boot;
+  try {
+    boot.lsStore.set('ekagrapatta.v5.device', JSON.stringify({ theme: 'dark', grayscale: true, textScale: 110 }));
+    vm.runInNewContext(prePaintScript, boot.ctx, { filename: 'dist/pwa/index.html#pre-paint' });
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Pre-paint script must apply dark theme');
+    assert.equal(boot.ctx.document.documentElement.classList.contains('grayscale-mode'), true, 'Pre-paint script must apply grayscale');
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-text-scale'), '110', 'Pre-paint script must apply text scale');
+
+    vm.runInNewContext(appScript, boot.ctx, { filename: 'dist/pwa/index.html#app' });
+    assert.equal(boot.ctx.__EKAGRA__, undefined, 'Production dist/pwa/index.html must not mount __EKAGRA__');
+    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Production boot must preserve persisted dark theme');
+    assert.equal(boot.ctx.document.documentElement.classList.contains('grayscale-mode'), true, 'Production boot must preserve persisted grayscale');
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-text-scale'), '110', 'Production boot must preserve persisted text scale');
+    assert.equal(boot.domMap.get('clock-display')?.textContent, '25:00', 'Production boot must render initial 25:00 Focus clock');
+    assert.ok(boot.docListeners.has('keydown'), 'Production boot must wire global document keydown listeners after hydrate');
+    assert.ok(
+      String(boot.domMap.get('storage-status-text')?.textContent || '').includes('In-Memory Only'),
+      'Production boot without IndexedDB must surface unavailable storage status'
+    );
+    boot.getMockEl('nav-tab-plan').click();
+    assert.equal(boot.domMap.get('main-view-plan')?.hidden, false, 'Production Plan tab click must reveal #main-view-plan');
+    assert.equal(boot.domMap.get('main-view-focus')?.hidden, true, 'Production Plan tab click must hide #main-view-focus');
+    assert.equal(boot.domMap.get('nav-tab-plan')?.classList.contains('is-active'), true, 'Production Plan tab click must activate #nav-tab-plan');
+    assert.equal(boot.domMap.get('nav-tab-focus')?.classList.contains('is-active'), false, 'Production Plan tab click must deactivate #nav-tab-focus');
+    boot.getMockEl('nav-tab-focus').click();
+    assert.equal(boot.domMap.get('main-view-focus')?.hidden, false, 'Production Focus tab click must reveal #main-view-focus');
+    assert.equal(boot.domMap.get('main-view-plan')?.hidden, true, 'Production Focus tab click must hide #main-view-plan');
+    assert.equal(boot.domMap.get('nav-tab-focus')?.classList.contains('is-active'), true, 'Production Focus tab click must reactivate #nav-tab-focus');
+    assert.equal(boot.domMap.get('nav-tab-plan')?.classList.contains('is-active'), false, 'Production Focus tab click must deactivate #nav-tab-plan');
+  } finally {
+    activeSandbox = prevSandbox;
+  }
+}
+await runProdBootSmokeTest();
+
+const mainSandbox = createVmSandbox();
+activeSandbox = mainSandbox;
+const {
+  ctx, lsStore, docListeners, winListeners, domMap, getMockEl,
+  defaultDocQuerySelector, defaultDocQuerySelectorAll,
+  defaultWinAdd, defaultWinRemove, defaultDocAdd, defaultDocRemove
+} = mainSandbox;
 
 vm.runInNewContext(coreCode, ctx);
 const EP = ctx.__EKAGRA__;
@@ -587,6 +655,9 @@ function resetTestEnv() {
     seasonDraftCustomWeek: false, seasonDraftWeek: null
   });
   EP.dataUi.pasteOpen = false;
+  Object.assign(EP.mlUi, {
+    dateKey: null, goalId: '', domainId: '', minutes: 25, posture: 'seated', rating: null
+  });
   EP.clearPendingRemoteSync();
   EP.clearPendingMidnightInvalidate();
   EP.clearSessionDeleteArm();

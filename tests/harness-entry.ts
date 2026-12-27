@@ -1,15 +1,15 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass V2.5-5 / epva122)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass V2.5-5 / epva123)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
  * tests/behavioral.mjs. Imports all 32 runtime modules (01..15b, excluding
- * 16-bootstrap.ts) and mounts globalThis.__EKAGRA__ with all 402 verified
+ * 16-bootstrap.ts) and mounts globalThis.__EKAGRA__ with all 403 verified
  * behavioral test exports so dist/pwa/index.html stays 100% pure with zero
  * test hooks. Checked strictly by `tsc --noEmit -p tsconfig.tests.json`.
  * ========================================================================= */
 import type {
   AppVoice, CalendarEvent, DataUi, DayMode, DayRecord, FloorUnit, FocusUi,
-  GmUi, GoalRecord, InsightsUi, IsoDateKey, ModeCalcType, NoteRepo, NotesUi,
+  GmUi, GoalRecord, InsightsUi, IsoDateKey, MlUi, ModeCalcType, NoteRepo, NotesUi,
   PlanUi, SettingsUi, ShellUi, StorageEngine, StorageScope, TimerState,
   WorkspaceState, WorkspaceViewsRegistry
 } from '../src/ts/types/index';
@@ -192,6 +192,7 @@ import {
   gm,
   settingsUi,
   dataUi,
+  mlUi,
   onBlockEvent
 } from '../src/ts/06-runtime';
 import { playChime } from '../src/ts/06b-platform-cues';
@@ -479,6 +480,7 @@ export interface EkagraCoreBridgeContract {
   readonly gm: GmUi;
   readonly settingsUi: SettingsUi;
   readonly dataUi: DataUi;
+  readonly mlUi: MlUi;
   readonly WORKSPACE_VIEWS: WorkspaceViewsRegistry;
   getState(): WorkspaceState;
   setState(next: WorkspaceState): void;
@@ -660,6 +662,7 @@ export const ekagraTestBridge = {
   gm,
   settingsUi,
   dataUi,
+  mlUi,
   onBlockEvent,
   timer,
   dispatchTimer,

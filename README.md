@@ -1,6 +1,6 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva122`, `SCHEMA_VERSION = 5`) is a local-first workspace with strictly zero runtime dependencies to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules (`src/ts/01..16`, `src/ts/types/`, bundled via `esbuild` as a standalone IIFE) are compiled via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva123`, `SCHEMA_VERSION = 5`) is a local-first workspace with strictly zero runtime dependencies to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules (`src/ts/01..16`, `src/ts/types/`, bundled via `esbuild` as a standalone IIFE) are compiled via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
 ## Run, Rebuild & Deploy
 

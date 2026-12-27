@@ -89,7 +89,7 @@ src/
     ├── 15b-events-temporal.ts # Unidirectional temporal event wiring (Dayline drag/resize, Plan calendar & Insights charts)
     └── 16-bootstrap.ts      # Wires events, hydrates device prefs synchronously before first render, launch params, PWA init, Navigation API init, calendar guard & guarded hydrate()
 tests/
-├── harness-entry.ts         # Standalone TS test entry importing 01..15b and mounting all 402 __EKAGRA__ exports (verified by tsconfig.tests.json)
+├── harness-entry.ts         # Standalone TS test entry importing 01..15b and mounting all 403 __EKAGRA__ exports (verified by tsconfig.tests.json)
 ├── behavioral.mjs           # Node 24+ VM behavioral test harness (bundles harness-entry.ts in-memory via esbuild + smoke-checks pure dist/pwa/index.html)
 ├── suites/                  # Domain-grouped behavioral test suites (01-schema-storage..08-events; 79 tests)
 └── qa_full.py               # Zero-dependency domain-grouped full QA suite (invoked by build.py --check)
@@ -125,7 +125,7 @@ All charts and micro-visuals are pure inline SVG constructed safely via `svgEl()
 - **Safe DOM & JS hygiene:** Zero `.innerHTML`, `.outerHTML`, `insertAdjacentHTML`, `eval()`, `new Function()`, `document.write()`, `importScripts()`, or string-eval timers; 100% strict equality (`===`/`!==`); zero `EventTarget` narrowing traps in `15a`/`15b`; and balanced delimiters across the compiled bundle and all TS/test files.
 - **Native ESM DAG & boundary discipline:** Cohesive concern-based modules (33 TS runtime / 6 TS type / 9 CSS, zero legacy `src/js/`), verified directly against ES `import` statements (`0` circular Tarjan SCCs, `0` upward filename-order edges, `0` unresolved relative imports, `0` cross-file top-level `let` writes, `03a-store.ts` sole module exporting live `let` bindings), DOM-free core/storage modules (`02a`, `03a`, `05a`, `05b`, `05c`), 100% persistence-free renderers (`08a`..`12`), and unidirectional `events -> actions` boundaries (`15a`/`15b`).
 - **Zero dead code & strict storage boundary:** `tsc` + `esbuild` tree-shaking plus static QA forbid unused/undefined CSS vars, unused CSS classes, and retired shims; enforces exactly one `localStorage.setItem(` call (inside `lsSet`) restricted to `storageScope.liveKey` and `storageScope.devicePrefsKey`.
-- **Version alignment & Full QA (`tests/qa_full.py`):** Verifies `APP_VERSION` alignment (Settings badge, SW cache tag, test targets), `MODAL_IDS` vs. `role="dialog"` symmetry (`6` dialogs), schema extractor symmetry, `data-*` delegate parity (`106` delegates), bidirectional `__EKAGRA__` test export parity (`402` exports in `tests/harness-entry.ts`), 368-check WCAG AA contrast across Day/Night/Grayscale (min `4.89:1`), PWA manifest/icon/SW/CSP/Firebase checks, and runs `tests/behavioral.mjs` (`79` tests across 8 suites) automatically when `node` is on `PATH`.
+- **Version alignment & Full QA (`tests/qa_full.py`):** Verifies `APP_VERSION` alignment (Settings badge, SW cache tag, test targets), `MODAL_IDS` vs. `role="dialog"` symmetry (`6` dialogs), schema extractor symmetry, `data-*` delegate parity (`106` delegates), bidirectional `__EKAGRA__` test export parity (`403` exports in `tests/harness-entry.ts`), 368-check WCAG AA contrast across Day/Night/Grayscale (min `4.89:1`), PWA manifest/icon/SW/CSP/Firebase checks, and runs `tests/behavioral.mjs` (`79` tests across 8 suites) automatically when `node` is on `PATH`.
 
 ---
 

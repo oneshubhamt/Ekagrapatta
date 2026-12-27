@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va122 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va123 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
@@ -55,6 +55,14 @@ VOID_TAGS = frozenset({
 })
 ALLOWED_URLS = frozenset({"http://www.w3.org/2000/svg"})
 ALLOWED_LS_KEYS = frozenset({"storageScope.liveKey", "storageScope.devicePrefsKey"})
+ESBUILD_BUNDLE_ARGS = (
+    "--bundle",
+    "--format=iife",
+    "--target=es2023",
+    "--platform=browser",
+    "--charset=utf8",
+    "--legal-comments=none",
+)
 
 
 def indent_block(text: str, prefix: str = "  ") -> str:
@@ -92,12 +100,7 @@ def bundle_ts_entry(entry: Path) -> str:
     cmd = [
         *esbuild_cmd,
         str(entry),
-        "--bundle",
-        "--format=iife",
-        "--target=es2023",
-        "--platform=browser",
-        "--charset=utf8",
-        "--legal-comments=none",
+        *ESBUILD_BUNDLE_ARGS,
     ]
     res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if res.returncode != 0:
@@ -155,7 +158,7 @@ def assemble() -> tuple[str, list[Path], list[Path], str]:
     css_bundle = "\n\n".join(
         indent_block(p.read_text(encoding="utf-8")) for p in css_files
     )
-    js_bundle = indent_block(bundle_ts_entry(TS_BOOT_ENTRY))
+    js_bundle = bundle_ts_entry(TS_BOOT_ENTRY).rstrip("\n")
     source_modules = ts_runtime_files
 
     app_version = extract_app_version(js_bundle)
@@ -986,7 +989,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va122 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va123 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)

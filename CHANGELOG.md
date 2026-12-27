@@ -2,6 +2,14 @@
 
 Notable changes to **Ekagra Patta** are recorded here alongside current-state specifications in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_AND_STORAGE.md`](docs/DATA_AND_STORAGE.md).
 
+## va123 (`epva123`, `SCHEMA_VERSION = 5`) — Regression-Audit QA Hardening, Production Boot Smoke & Single-IIFE Cleanup
+
+Addresses both QA/tooling risk caveats and minor hygiene observations from the `va112 → va122` regression audit plus final pre-`epvb1` test-isolation hardening (`33/33` runtime TS modules, `40` `.ts` files, `0` `any`, `0` `@ts-ignore`/`@ts-expect-error`, `0` `!`, `SCHEMA_VERSION = 5` / `IDB_VERSION = 5`):
+
+- **Direct Production `dist/pwa/index.html` Boot Smoke Test & `esbuild` Flag Parity (`tests/behavioral.mjs`, `build.py`, `tests/qa_full.py`):** Factored VM mock DOM creation into `createVmSandbox()`, added `runProdBootSmokeTest()` executing both compiled `<script>` blocks from `dist/pwa/index.html` directly (verifying pre-paint device prefs, `16-bootstrap.ts` hydration, `wireEvents()`, Focus `25:00` clock render, unavailable-IDB status, and live Focus ↔ Plan tab switching with zero `__EKAGRA__` leakage), extracted `ESBUILD_BUNDLE_ARGS` in `build.py`, and locked `build.py` ↔ `tests/behavioral.mjs` `esbuild` flag parity in `tests/qa_full.py`.
+- **Restored High-Value Runtime Wiring Locks & Native-ESM Dead-Export Guard (`tests/qa_full.py`):** Restored the high-value `va112` runtime/wake/IDB/noteRepo/rollover/invalidation/nav/`.ics` wiring locks into 4 clean, readable subcheck groups inside `check_domain_invariants()`, added a permanent native-ESM zero-unimported-value-exports check in `check_module_dag_and_encapsulation()` (closing the `noUnusedLocals` exported-function gap), and locked all 12 strict `tsconfig.json` compiler flags.
+- **Single-IIFE Template Cleanup & Complete 9/9 UI Store Test Isolation (`src/index.template.html`, `build.py`, `tests/harness-entry.ts`, `tests/behavioral.mjs`, `docs/ARCHITECTURE.md`):** Removed the redundant outer `(() => { 'use strict'; ... })();` wrapper around `{{JS}}` (eliminating double-IIFE / double strict-directive emission now that `esbuild --format=iife` wraps `16-bootstrap.ts` natively), exported `mlUi` on `ekagraTestBridge` (`403/403` parity), and added `mlUi` reset in `resetTestEnv()`.
+
 ## va122 (`epva122`, `SCHEMA_VERSION = 5`) — Pre-`epvb1` Type-Craft, Encapsulation & QA Right-Sizing
 
 Final pre-`epvb1` adversarial-audit hardening pass across types, module encapsulation, DOM safety, build hygiene, and QA lean-sizing (`33/33` runtime TS modules, `40` `.ts` files, `0` `any`, `0` `@ts-ignore`/`@ts-expect-error`, `0` `!`, `SCHEMA_VERSION = 5` / `IDB_VERSION = 5`):
