@@ -1490,14 +1490,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     dateProbe.setAttribute('data-ok-date', '2026-12-27');
     dateProbe.setAttribute('data-bad-date', '2026-02-30');
     dateProbe.setAttribute('data-entity-id', 'goal_probe');
-    assert.equal(EP.dataDateKey(asRaw<HTMLElement>(dateProbe), 'okDate'), '2026-12-27');
-    assert.equal(EP.dataDateKey(asRaw<HTMLElement>(dateProbe), 'badDate'), null);
-    assert.equal(EP.attrDateKey(asRaw<Element>(dateProbe), 'data-ok-date'), '2026-12-27');
-    assert.equal(EP.attrDateKey(asRaw<Element>(dateProbe), 'data-bad-date'), null);
-    assert.equal(EP.dataId<GoalId>(asRaw<HTMLElement>(dateProbe), 'entityId'), 'goal_probe');
-    assert.equal(EP.dataId<GoalId>(asRaw<HTMLElement>(dateProbe), 'missingKey'), null);
-    assert.equal(EP.attrId<GoalId>(asRaw<Element>(dateProbe), 'data-entity-id'), 'goal_probe');
-    assert.equal(EP.attrId<GoalId>(asRaw<Element>(dateProbe), 'data-missing'), null);
+    const dateProbeEl = asRaw<HTMLElement>(dateProbe);
+    assert.equal(EP.dataDateKey(dateProbeEl, 'okDate'), '2026-12-27');
+    assert.equal(EP.dataDateKey(dateProbeEl, 'badDate'), null);
+    assert.equal(EP.attrDateKey(dateProbeEl, 'data-ok-date'), '2026-12-27');
+    assert.equal(EP.attrDateKey(dateProbeEl, 'data-bad-date'), null);
+    assert.equal(EP.dataId<GoalId>(dateProbeEl, 'entityId'), 'goal_probe');
+    assert.equal(EP.dataId<GoalId>(dateProbeEl, 'missingKey'), null);
+    assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-entity-id'), 'goal_probe');
+    assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-missing'), null);
 
     // Generic mutateDayWith / mutateGoalsWith return discriminated MutateResult<R> without closure boxing
     const dayRes = EP.storage.mutateDayWith(iso('2026-12-20'), () => 42);

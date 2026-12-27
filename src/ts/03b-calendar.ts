@@ -879,7 +879,10 @@ export function buildIcsExport(
     for (const [dk, day] of Object.entries(s?.days || {})) {
       if (!isValidIsoDate(dk) || dk < todayKey || !Array.isArray(day?.blocks)) continue;
       for (const blk of day.blocks) {
-        if (!blk || blk.kind !== 'focus' || blk.state !== 'anchored') continue;
+        if (
+          !blk || blk.kind !== 'focus' || blk.state !== 'anchored'
+          || typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)
+        ) continue;
         const labels = resolveBlockLabels(blk, s);
         const dur = Math.max(5, Number(blk.plannedMin) || 25);
         const civilStartDate = (cut > 0 && blk.plannedStartMin < cut) ? dateKeyOffset(dk, 1) : dk;

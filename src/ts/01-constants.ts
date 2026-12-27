@@ -31,7 +31,7 @@ import type {
   WeekdayKey
 } from './types/index';
 
-export const APP_VERSION = 'a130';
+export const APP_VERSION = 'a131';
 export const SCHEMA_VERSION = 5;
 export const IDB_NAME = 'ekagrapatta_db';
 export const IDB_VERSION = 5;
@@ -81,14 +81,15 @@ export interface DayModeMetaEntry {
   key: DayMode;
   short: string;
   label: string;
+  tabLabel: string;
   glyph: string;
 }
 
 export const DAY_MODE_META: Record<DayMode, DayModeMetaEntry> = {
-  standard: { key: 'standard', short: 'Std',  label: 'Standard',       glyph: '●'  },
-  light:    { key: 'light',    short: 'Lgt',  label: 'Light / Travel', glyph: '◐'  },
-  sprint:   { key: 'sprint',   short: 'Spr',  label: 'Sprint',         glyph: '●▸' },
-  rest:     { key: 'rest',     short: 'Rest', label: 'Rest Day',       glyph: '○'  }
+  standard: { key: 'standard', short: 'Std',  label: 'Standard', tabLabel: 'Standard', glyph: '●'  },
+  light:    { key: 'light',    short: 'Lgt',  label: 'Light',    tabLabel: 'Light',    glyph: '◐'  },
+  sprint:   { key: 'sprint',   short: 'Spr',  label: 'Sprint',   tabLabel: 'Sprint',   glyph: '●▸' },
+  rest:     { key: 'rest',     short: 'Rest', label: 'Rest Day', tabLabel: 'Rest',     glyph: '○'  }
 };
 
 export const DEFAULT_RHYTHM_WEEK: RhythmWeek = {

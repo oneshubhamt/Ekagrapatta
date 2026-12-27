@@ -455,7 +455,7 @@ export function renderPlanDaySheet(
             disabled: readOnly,
             'aria-pressed': String(dayMode === m),
             dataset: { planDayMode: m, planDate: dateKey }
-          }, DAY_MODE_META[m].label))
+          }, DAY_MODE_META[m].tabLabel))
         ),
         el('div', { className: 'between-wrap gap-xs' },
           el('p', { className: 'plan-mode-sub' }, srcParts.join(' · ')),

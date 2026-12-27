@@ -1244,6 +1244,7 @@ export function getBlockDayInterval(
     return { startMin, endMin };
   }
   if (blk.state === 'anchored') {
+    if (typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)) return null;
     const startMin = Math.max(0, Math.min(maxEnd - 1, toLogicalDayMin(blk.plannedStartMin, cut)));
     const dur = Math.max(1, Number(blk.plannedMin) || 25);
     const endMin = Math.min(maxEnd, startMin + dur);

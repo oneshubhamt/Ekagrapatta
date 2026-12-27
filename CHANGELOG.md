@@ -2,6 +2,14 @@
 
 Notable changes to **Ekagra Patta** are recorded here alongside current-state specifications in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_AND_STORAGE.md`](docs/DATA_AND_STORAGE.md).
 
+## va131 (`epva131`, `SCHEMA_VERSION = 5`) — Plan Rhythm Label Fix, Defense-in-Depth Guards & QA Hardening
+
+Addresses every regression, defense-in-depth risk, and static QA regex gap from the `va123 → va130` regression report (`53` `.ts` files, `0` `any`, `0` `@ts-*`, `0` `!`, `erasableSyntaxOnly: true`, `SCHEMA_VERSION = 5` / `IDB_VERSION = 5`):
+
+- **Plan Day Rhythm Labels & `'Light'` Alignment (`01-constants.ts`, `11d-render-plan-sheet.ts`, `tests/suites/07-plan.ts`):** Renamed `DAY_MODE_META.light.label` from `'Light / Travel'` → `'Light'` app-wide, added compact `tabLabel` (`'Standard' | 'Sprint' | 'Light' | 'Rest'`) on `DayModeMetaEntry`, and switched Plan Day Sheet's rhythm drawer buttons to `DAY_MODE_META[m].tabLabel` — restoring crisp single-line `360px` mobile tabs and `va123` desktop width, backed by explicit DOM label assertions in `07-plan.ts`.
+- **Runtime Defense-in-Depth Guards (`03-schema.ts`, `03b-calendar.ts`, `03a-store.ts`, `06-runtime.ts`, `07-timer.ts`, `tests/suites/05-dayline.ts`, `07-plan.ts`):** Restored explicit `typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)` guards in `getBlockDayInterval()` and `buildIcsExport()` against unsanitized anchored inputs (with behavioral regressions in suites `05` and `07`), and replaced `Object.assign()` in `registerStoreHooks()` / `registerRuntimeHooks()` / `registerTimerHooks()` with explicit narrowed `typeof === 'function'` slot assignments.
+- **Static QA & Build Scanner Hardening (`build.py`, `tests/qa_full.py`, `tests/suites/04-ui-actions.ts`):** Upgraded `build.py`'s `lsSet()` scanner to skip multi-space `function  lsSet(` declarations cleanly; hardened `tests/qa_full.py` to ban `@ts-nocheck`, verify inherited `erasableSyntaxOnly` on `tsconfig.tests.json`, scan comment/literal-stripped nested-generic `asRaw` across all 11 test files incl. `types.ts` (`<= 23`) plus cap raw non-`const` `as` casts in suites (`<= 10`), parse exported `| string` params with balanced parens and multi-line `registerSuite(...)` headers, allow optional `as ...` on `VOICE_COPY`, generalize the legacy offline version badge check to `va\d+`, and rename `BEHAVIORAL_MJS` → `BEHAVIORAL_TS`.
+
 ## va130 (`epva130`, `SCHEMA_VERSION = 5`) — v2.5 Strict TypeScript Hardening Complete (`va122`–`va130`, Pre-`epvb1`)
 
 Completes all 7 post-cutover TypeScript hardening passes across the entire codebase (`53` `.ts` files total: `33/33` runtime modules under `src/ts/`, `9` pure zero-runtime-byte type modules under `src/ts/types/`, `11` strict test files under `tests/`; `0` `.mjs` files, `0` legacy `src/js/`, `0` `any`, `0` `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`, `0` `!` non-null assertions, `SCHEMA_VERSION = 5` / `IDB_VERSION = 5`):

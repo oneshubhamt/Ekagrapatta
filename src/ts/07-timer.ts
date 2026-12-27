@@ -183,7 +183,30 @@ const timerHooks: NullableSlots<TimerHooks> = {
 };
 
 export function registerTimerHooks(group: TimerHookGroup): void {
-  Object.assign(timerHooks, group);
+  if (!group || typeof group !== 'object') return;
+  if ('renderDaylinePulse' in group) {
+    if (typeof group.renderDaylinePulse === 'function') timerHooks.renderDaylinePulse = group.renderDaylinePulse;
+    if (typeof group.renderTodayDayline === 'function') timerHooks.renderTodayDayline = group.renderTodayDayline;
+  } else if ('renderClockTick' in group) {
+    if (typeof group.renderClockTick === 'function') timerHooks.renderClockTick = group.renderClockTick;
+    if (typeof group.renderDomainAndIntent === 'function') timerHooks.renderDomainAndIntent = group.renderDomainAndIntent;
+    if (typeof group.renderDurations === 'function') timerHooks.renderDurations = group.renderDurations;
+    if (typeof group.renderGuardrails === 'function') timerHooks.renderGuardrails = group.renderGuardrails;
+    if (typeof group.renderRestView === 'function') timerHooks.renderRestView = group.renderRestView;
+    if (typeof group.renderStageChrome === 'function') timerHooks.renderStageChrome = group.renderStageChrome;
+    if (typeof group.syncFocusDoneButton === 'function') timerHooks.syncFocusDoneButton = group.syncFocusDoneButton;
+    if (typeof group.syncIntentPin === 'function') timerHooks.syncIntentPin = group.syncIntentPin;
+  } else if ('invalidateViews' in group) {
+    if (typeof group.invalidateViews === 'function') timerHooks.invalidateViews = group.invalidateViews;
+    if (typeof group.syncFocusIfActive === 'function') timerHooks.syncFocusIfActive = group.syncFocusIfActive;
+    if (typeof group.runViewTransition === 'function') timerHooks.runViewTransition = group.runViewTransition;
+    if (typeof group.setWorkspaceView === 'function') timerHooks.setWorkspaceView = group.setWorkspaceView;
+  } else {
+    if (typeof group.closeModal === 'function') timerHooks.closeModal = group.closeModal;
+    if (typeof group.ensureWritable === 'function') timerHooks.ensureWritable = group.ensureWritable;
+    if (typeof group.maybeApplyRemoteSync === 'function') timerHooks.maybeApplyRemoteSync = group.maybeApplyRemoteSync;
+    if (typeof group.isRemoteSyncPending === 'function') timerHooks.isRemoteSyncPending = group.isRemoteSyncPending;
+  }
 }
 
 const timerState: TimerState = {

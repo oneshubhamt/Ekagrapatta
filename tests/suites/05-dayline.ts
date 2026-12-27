@@ -1,5 +1,5 @@
 import type { AnchoredFocusBlock, DomainRecord } from '../../src/ts/types/index.ts';
-import { asAnchored, asInscribed, at, blkId, domId, evtId, iso, must } from '../types.ts';
+import { asAnchored, asInscribed, asRaw, at, blkId, domId, evtId, iso, must } from '../types.ts';
 import type { SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: Interactive Dayline (Focus View)
@@ -422,6 +422,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     const iv = EP.getBlockDayInterval(storedSketch, activeKey, 240);
     assert.equal(must(iv).startMin, 1470);
     assert.equal(must(iv).endMin, 1515);
+    assert.equal(EP.getBlockDayInterval(asRaw({ ...storedSketch, plannedStartMin: null }), activeKey, 240), null);
 
     // Nudging 23:45 by +30m wraps cleanly across midnight to 00:15 (15)
     assert.equal(EP.movePlannedBlock(storedSketch.id, 1425), true);

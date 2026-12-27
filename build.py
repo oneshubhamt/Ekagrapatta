@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va130 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va131 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
@@ -909,7 +909,11 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     all_scripts_clean = "\n".join([*pre_scripts_clean, app_js_clean]) if script_blocks else ""
 
     # localStorage write boundary check (across ALL <script> blocks, comments stripped)
-    ls_writes = re.findall(r"(?<!function\s)lsSet\(\s*([^,\s)]+)", all_scripts_clean)
+    ls_writes = [
+        m.group(2)
+        for m in re.finditer(r"(function\s+)?\blsSet\(\s*([^,\s)]+)", all_scripts_clean)
+        if not m.group(1)
+    ]
     bad_ls = [k for k in ls_writes if k not in ALLOWED_LS_KEYS]
     if bad_ls:
         errors.append(f"Unexpected lsSet() key(s): {bad_ls}")
@@ -990,7 +994,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va130 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va131 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)

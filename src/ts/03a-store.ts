@@ -34,7 +34,10 @@ const storeHooks: NullableSlots<StoreHooks> = {
 };
 
 export function registerStoreHooks(hooks: StoreHooks): void {
-  Object.assign(storeHooks, hooks);
+  if (!hooks || typeof hooks !== 'object') return;
+  if (typeof hooks.getRev === 'function') storeHooks.getRev = hooks.getRev;
+  if (typeof hooks.listNoteKeys === 'function') storeHooks.listNoteKeys = hooks.listNoteKeys;
+  if (typeof hooks.hasNoteKey === 'function') storeHooks.hasNoteKey = hooks.hasNoteKey;
 }
 
 function isLiveStoreState(s: WorkspaceState | null | undefined): boolean {

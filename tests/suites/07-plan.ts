@@ -1,5 +1,5 @@
 import type { AnchoredFocusBlock, CalendarEvent } from '../../src/ts/types/index.ts';
-import { asAnchored, asIntervalEvt, asPointEvt, asTrack, at, blkId, cycId, evtId, iso, must, seaId } from '../types.ts';
+import { asAnchored, asIntervalEvt, asPointEvt, asRaw, asTrack, at, blkId, cycId, evtId, iso, must, seaId } from '../types.ts';
 import type { SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: Native Calendar, Plan View & Daily Diary
@@ -93,6 +93,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.setPlanDayTab('agenda'), true);
     assert.equal(getMockEl('plan-agenda-pane').hidden, false);
     assert.equal(EP.togglePlanRhythmPicker(true), true);
+    const rhythmTabLabels = getMockEl('plan-sheet-bar').querySelectorAll('.plan-rhythm-drawer .seg-tab').map((b) => b.textContent);
+    deepEq(rhythmTabLabels, ['Standard', 'Sprint', 'Light', 'Rest']);
     assert.equal(EP.togglePlanRhythmPicker(false), false);
     // Zero coerced "false" text nodes inside #plan-sheet-bar when rhythm drawer is closed
     assert.equal(getMockEl('plan-sheet-bar').children.every((ch) => (ch as unknown) !== false && String(ch) !== 'false'), true);
@@ -101,6 +103,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.resolveDayRhythm(EP.getState(), tomorrowKey).floor, 0);
     assert.equal(EP.setDateDayMode(tomorrowKey, 'light'), true);
     assert.equal(EP.resolveDayRhythm(EP.getState(), tomorrowKey).floor, 2);
+    assert.equal(EP.selectPlanDate(tomorrowKey, false), true);
+    assert.equal(getMockEl('plan-sheet-bar').textContent.includes('Light / Travel'), false);
+    assert.ok(getMockEl('plan-sheet-bar').textContent.includes('Light'));
     assert.equal(EP.setDateDayMode(tomorrowKey, 'sprint'), true);
     assert.equal(EP.resolveDayRhythm(EP.getState(), tomorrowKey).floor, 6);
     assert.equal(EP.setDateDayMode(tomorrowKey, 'standard'), true);
@@ -867,7 +872,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
         }
       ]
     });
+    must(EP.getState().days[todayKey]).blocks.push(asRaw({
+      id: blkId('blk_corrupt_ics'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      intent: 'Corrupt anchored', posture: 'seated', bucket: null, plannedStartMin: null, plannedMin: 30,
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
+    }));
     const exp = EP.buildIcsExport(EP.getState(), { includePlanned: true, includeMilestones: true, fromDate: todayKey });
+    assert.equal(exp.ics.includes('blk_corrupt_ics'), false);
+    must(EP.getState().days[todayKey]).blocks.pop();
     assert.ok(exp.ics.includes('BEGIN:VCALENDAR') && exp.ics.includes('END:VCALENDAR'));
     assert.ok(exp.ics.includes('RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20270115T235959'));
     assert.ok(exp.ics.includes('EXDATE;VALUE=DATE:20261231'));

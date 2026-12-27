@@ -1,5 +1,5 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass 7 Final Predicate & Erasable-Syntax Lock / epva130)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass 8 Regression Fix & Defense-in-Depth Lock / epva131)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
  * tests/behavioral.ts. Imports all 32 runtime modules (01..15b, excluding

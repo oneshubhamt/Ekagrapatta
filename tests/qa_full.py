@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va130 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va131 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -32,7 +32,7 @@ SRC_DIR = ROOT / "src"
 JS_DIR = SRC_DIR / "js"
 TS_DIR = SRC_DIR / "ts"
 DIST_HTML = ROOT / "dist" / "pwa" / "index.html"
-BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.ts"
+BEHAVIORAL_TS = ROOT / "tests" / "behavioral.ts"
 
 
 def resolve_source_module(stem_or_name: str) -> Path:
@@ -278,7 +278,7 @@ def check_voice_and_friction_symmetry(cache: SourceCache) -> bool:
         if p.stem != "01-constants"
     )
     m = re.search(
-        r"(?:export\s+)?const\s+VOICE_COPY(?:\s*:[^=]+)?\s*=\s*\{\s*calm:\s*\{([\s\S]*?)\n  \},\s*direct:\s*\{([\s\S]*?)\n  \}\s*\};",
+        r"(?:export\s+)?const\s+VOICE_COPY(?:\s*:[^=]+)?\s*=\s*\{\s*calm:\s*\{([\s\S]*?)\n  \},\s*direct:\s*\{([\s\S]*?)\n  \}\s*\}(?:\s+as\s+[^;]+)?;",
         c01,
     )
     if not m:
@@ -304,11 +304,11 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
     node_status = "skipped (node not on PATH; syntax verified)"
     mjs_text = ""
     suites_text = ""
-    if not BEHAVIORAL_MJS.is_file():
+    if not BEHAVIORAL_TS.is_file():
         errors.append("Missing behavioral test harness: tests/behavioral.ts")
         return errors, node_status, mjs_text, suites_text
 
-    mjs_text = cache.read(BEHAVIORAL_MJS)
+    mjs_text = cache.read(BEHAVIORAL_TS)
     suites_text = "\n".join(cache.read(p) for p in suite_files)
     if (
         not suite_files
@@ -318,12 +318,12 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va130" not in mjs_text
+        or "va131" not in mjs_text
     ):
-        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va130) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va131) target")
 
     if shutil.which("node"):
-        r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["node", str(BEHAVIORAL_TS)], capture_output=True, text=True, timeout=30)
         if r.returncode != 0:
             errors.append(f"Node behavioral tests failed:\n{r.stdout}\n{r.stderr}")
             node_status = "FAILED"
@@ -729,6 +729,75 @@ def check_module_dag_and_encapsulation(cache: SourceCache, ts_files: list[Path])
         errors.append(f"Unimported value export(s) detected in src/ts/: {unused_exports}")
     return errors, len(sccs), len(upward_edges), len(cross_writes)
 
+def _extract_register_suite_header(src_text: str) -> str:
+    m = re.search(r"export\s+function\s+registerSuite\s*\(", src_text)
+    if not m:
+        return ""
+    i = m.end() - 1
+    depth = 0
+    for j in range(i, len(src_text)):
+        ch = src_text[j]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return src_text[i : j + 1]
+    return ""
+
+
+def _has_exported_widened_string_param(src_text: str) -> bool:
+    clean = strip_js_literals(strip_js_comments(src_text))
+    for m in re.finditer(r"^export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*", clean, re.M):
+        if m.group(1) == "applyLaunchParams":
+            continue
+        pos = m.end()
+        if pos < len(clean) and clean[pos] == "<":
+            g_depth = 0
+            while pos < len(clean):
+                if clean[pos] == "<":
+                    g_depth += 1
+                elif clean[pos] == ">":
+                    g_depth -= 1
+                    if g_depth == 0:
+                        pos += 1
+                        break
+                pos += 1
+            while pos < len(clean) and clean[pos].isspace():
+                pos += 1
+        if pos >= len(clean) or clean[pos] != "(":
+            continue
+        depth = 0
+        end = -1
+        for j in range(pos, len(clean)):
+            ch = clean[j]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+        if end > pos and re.search(r"\|\s*string\b", clean[pos + 1 : end]):
+            return True
+    return False
+
+
+def _count_raw_suite_casts(src_text: str) -> int:
+    clean = strip_js_literals(strip_js_comments(src_text))
+    count = 0
+    for line in clean.splitlines():
+        if re.match(r"^\s*(?:import\b|export\s+(?:type\s+)?(?:\*|\{))", line):
+            continue
+        if re.match(r"^\s*[A-Za-z0-9_]+\s+as\s+[A-Za-z0-9_]+,?\s*$", line):
+            continue
+        for m in re.finditer(r"\bas\s+([A-Za-z_{(\[]\S*)", line):
+            if m.group(1) == "const" or re.match(r"^const[,);\]]", m.group(1)):
+                continue
+            count += 1
+    return count
+
+
 def check_domain_invariants(
     cache: SourceCache,
     html_text: str,
@@ -843,7 +912,7 @@ def check_domain_invariants(
             [
                 ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v5.device" in head_html and "data-text-scale" in head_html),
                 ("text scale bounds CSS", 'html[data-text-scale="90"]' in html_text and 'html[data-text-scale="120"]' in html_text),
-                ("no legacy footer/offline version badge", "Ekagra Patta va130 · Offline" not in html_text),
+                ("no legacy footer/offline version badge", not re.search(r"Ekagra Patta v[a-z0-9]+ · Offline", html_text)),
                 ("zero retired floor v1/v2 identifiers", all(d not in app_js for d in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))),
                 (
                     "key rhythm & dayline settings DOM IDs",
@@ -1097,7 +1166,7 @@ def check_domain_invariants(
                     all(
                         all(
                             (not re.search(rf"\b{helper}\(", cache.read(p)))
-                            or (helper in cache.read(p).split("export function registerSuite")[1].splitlines()[0])
+                            or (helper in _extract_register_suite_header(cache.read(p)))
                             for helper in ("makeEl", "withReadOnly", "deepEq", "patchTimer")
                         )
                         for p in suite_files
@@ -1133,7 +1202,17 @@ def check_domain_invariants(
                             ("types", []),
                         )
                     )
+                    and json.loads(cache.read("tsconfig.tests.json")).get("extends") == "./tsconfig.json"
                     and json.loads(cache.read("tsconfig.tests.json")).get("compilerOptions", {}).get("types") == ["node"]
+                    and json.loads(cache.read("tsconfig.tests.json")).get("compilerOptions", {}).get("allowImportingTsExtensions") is True
+                    and all(
+                        json.loads(cache.read("tsconfig.tests.json")).get("compilerOptions", {}).get(k, True) is True
+                        for k in (
+                            "strict", "noUncheckedIndexedAccess", "noImplicitOverride", "noImplicitReturns",
+                            "noFallthroughCasesInSwitch", "noUnusedLocals", "noUnusedParameters",
+                            "isolatedModules", "verbatimModuleSyntax", "erasableSyntaxOnly", "noEmit",
+                        )
+                    )
                     and all(
                         flag in cache.read("build.py") and mjs_tok in mjs_text
                         for flag, mjs_tok in (
@@ -1147,7 +1226,7 @@ def check_domain_invariants(
                     and "<script>\n{{JS}}\n</script>" in cache.read("src/index.template.html")
                     and all(
                         not re.search(r"\bany\b", strip_js_literals(strip_js_comments(cache.read(p))))
-                        and not re.search(r"@ts-ignore|@ts-expect-error", cache.read(p))
+                        and not re.search(r"@ts-ignore|@ts-expect-error|@ts-nocheck", cache.read(p))
                         for p in ts_files
                     )
                     and not re.search(r"\b(?:startViewTransition|requestIdleCallback|wakeLock)\s*\??\s*:", strip_js_comments(cache.read("src/ts/types/platform.ts")))
@@ -1176,7 +1255,16 @@ def check_domain_invariants(
                     and "val.__epNav === 1 && typeof val.view === 'string'" in read_mod("14-platform")
                     and "err as { name?: unknown" not in read_mod("05a-storage-idb")
                     and "row as { key: string" not in read_mod("05a-storage-idb")
-                    and sum(len(re.findall(r"\basRaw(?:<[^>]+>)?\(", cache.read(p))) for p in suite_files) <= 28
+                    and sum(
+                        len(re.findall(r"\basRaw\s*(?:<|\()", strip_js_literals(strip_js_comments(cache.read(p)))))
+                        for p in (BEHAVIORAL_TS, ROOT / "tests" / "harness-entry.ts", ROOT / "tests" / "types.ts", *suite_files)
+                    ) <= 23
+                    and sum(_count_raw_suite_casts(cache.read(p)) for p in suite_files) <= 10
+                    and "Light / Travel" not in read_mod("01-constants")
+                    and "DAY_MODE_META[m].tabLabel" in read_mod("11d-render-plan-sheet")
+                    and "typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)" in read_mod("03-schema")
+                    and "typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)" in read_mod("03b-calendar")
+                    and all("Object.assign(" not in read_mod(m) for m in ("03a-store", "06-runtime", "07-timer"))
                     and "export type BrandedIdNominalCheck =" in cache.read("tests/harness-entry.ts")
                     and (ROOT / "tests" / "types.ts").is_file()
                     and (ROOT / "tests" / "behavioral.ts").is_file()
@@ -1190,11 +1278,7 @@ def check_domain_invariants(
                         for p in js_files
                     )
                     and all(
-                        not re.search(
-                            r"^export\s+(?:async\s+)?function\s+(?!applyLaunchParams\b)[A-Za-z0-9_]+\s*(?:<[^>]*>)?\([^)]*\|\s*string\b",
-                            cache.read(p),
-                            re.M,
-                        )
+                        not _has_exported_widened_string_param(cache.read(p))
                         for p in js_files
                         if p.stem not in ("02a-utils-pure", "02b-dom", "08a-dayline", "12-render-shell")
                     )

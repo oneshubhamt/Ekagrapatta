@@ -63,7 +63,21 @@ const runtimeHooks: NullableSlots<RuntimeHooks> = {
 };
 
 export function registerRuntimeHooks(group: RuntimeHookGroup): void {
-  Object.assign(runtimeHooks, group);
+  if (!group || typeof group !== 'object') return;
+  if ('onMidnightResetTimer' in group) {
+    if (typeof group.onMidnightResetTimer === 'function') runtimeHooks.onMidnightResetTimer = group.onMidnightResetTimer;
+  } else if ('onCalendarGuardTick' in group) {
+    if (typeof group.onCalendarGuardTick === 'function') runtimeHooks.onCalendarGuardTick = group.onCalendarGuardTick;
+  } else if ('onResetNotesSearch' in group) {
+    if (typeof group.onResetNotesSearch === 'function') runtimeHooks.onResetNotesSearch = group.onResetNotesSearch;
+  } else if ('onMidnightInvalidate' in group) {
+    if (typeof group.onMidnightInvalidate === 'function') runtimeHooks.onMidnightInvalidate = group.onMidnightInvalidate;
+  } else if ('onInlineEditorClosed' in group) {
+    if (typeof group.onInlineEditorClosed === 'function') runtimeHooks.onInlineEditorClosed = group.onInlineEditorClosed;
+  } else {
+    if (typeof group.syncNav === 'function') runtimeHooks.syncNav = group.syncNav;
+    if (typeof group.isNavVtSuppressed === 'function') runtimeHooks.isNavVtSuppressed = group.isNavVtSuppressed;
+  }
 }
 
 export function syncAppNav(intent: NavIntent = 'push'): void {
