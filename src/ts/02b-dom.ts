@@ -1,7 +1,10 @@
 /* =========================================================================
  * 2B. SAFE DOM & SVG BUILDERS, FOCUS HELPERS & CLIPBOARD/DOWNLOAD UTILITIES
  * ========================================================================= */
-import type { DomChild, ElProps } from './types/index';
+import { brandId, isValidIsoDate } from './02a-utils-pure';
+import type { BrandedId, DomChild, ElProps, IsoDateKey } from './types/index';
+
+type EntityBrandedId = Exclude<BrandedId, IsoDateKey>;
 
 export const byIdOrNull = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
   document.getElementById(id) as T | null;
@@ -10,26 +13,39 @@ export const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
   if (!node) throw new Error(`Missing required DOM element: #${id}`);
   return node;
 };
-export const byInput = (id: string): HTMLInputElement => byId<HTMLInputElement>(id);
-export const bySelect = (id: string): HTMLSelectElement => byId<HTMLSelectElement>(id);
-export const byTextArea = (id: string): HTMLTextAreaElement => byId<HTMLTextAreaElement>(id);
-export const byButton = (id: string): HTMLButtonElement => byId<HTMLButtonElement>(id);
+function byIdAs<T extends HTMLElement>(
+  id: string,
+  ctor: abstract new () => T,
+  expectedTag: string
+): T {
+  const node = byId(id);
+  if (!(node instanceof ctor)) {
+    throw new TypeError(`DOM element #${id} expected <${expectedTag}>, got <${node.tagName.toLowerCase()}>`);
+  }
+  return node;
+}
+export const byInput = (id: string): HTMLInputElement => byIdAs(id, HTMLInputElement, 'input');
+export const bySelect = (id: string): HTMLSelectElement => byIdAs(id, HTMLSelectElement, 'select');
+export const byTextArea = (id: string): HTMLTextAreaElement => byIdAs(id, HTMLTextAreaElement, 'textarea');
+export const byButton = (id: string): HTMLButtonElement => byIdAs(id, HTMLButtonElement, 'button');
 
 export const onClick = (id: string, fn: (ev: MouseEvent) => void): void => {
   byId(id).addEventListener('click', fn);
 };
-export const onInput = <T extends HTMLElement = HTMLInputElement>(
-  id: string,
-  fn: (node: T, ev: Event) => void
-): void => {
-  const node = byId<T>(id);
+export const onInput = (id: string, fn: (node: HTMLInputElement, ev: Event) => void): void => {
+  const node = byInput(id);
   node.addEventListener('input', (ev) => fn(node, ev));
 };
-export const onChange = <T extends HTMLElement = HTMLInputElement>(
-  id: string,
-  fn: (node: T, ev: Event) => void
-): void => {
-  const node = byId<T>(id);
+export const onTextAreaInput = (id: string, fn: (node: HTMLTextAreaElement, ev: Event) => void): void => {
+  const node = byTextArea(id);
+  node.addEventListener('input', (ev) => fn(node, ev));
+};
+export const onChange = (id: string, fn: (node: HTMLInputElement, ev: Event) => void): void => {
+  const node = byInput(id);
+  node.addEventListener('change', (ev) => fn(node, ev));
+};
+export const onSelectChange = (id: string, fn: (node: HTMLSelectElement, ev: Event) => void): void => {
+  const node = bySelect(id);
   node.addEventListener('change', (ev) => fn(node, ev));
 };
 
@@ -43,6 +59,38 @@ export const closestFromEvent = <T extends Element = HTMLElement>(
   ev: Event | null | undefined,
   selector: string
 ): T | null => closestEl<T>(eventEl(ev), selector);
+
+export function dataId<T extends EntityBrandedId>(
+  elRef: HTMLElement | null | undefined,
+  key: string
+): T | null {
+  const val = elRef?.dataset?.[key];
+  return val ? brandId<T>(val) : null;
+}
+
+export function attrId<T extends EntityBrandedId>(
+  elRef: Element | null | undefined,
+  attr: string
+): T | null {
+  const val = elRef?.getAttribute(attr);
+  return val ? brandId<T>(val) : null;
+}
+
+export function dataDateKey(
+  elRef: HTMLElement | null | undefined,
+  key: string
+): IsoDateKey | null {
+  const val = elRef?.dataset?.[key];
+  return isValidIsoDate(val) ? val : null;
+}
+
+export function attrDateKey(
+  elRef: Element | null | undefined,
+  attr: string
+): IsoDateKey | null {
+  const val = elRef?.getAttribute(attr);
+  return isValidIsoDate(val) ? val : null;
+}
 
 export function shouldDeferDomRefresh(containerEl: Node | null | undefined, inputsOnly = false): boolean {
   const active = document.activeElement;
@@ -62,7 +110,7 @@ export function shouldDeferDomRefresh(containerEl: Node | null | undefined, inpu
 export function getVisibleFocusables(root: ParentNode | null | undefined): HTMLElement[] {
   if (!root) return [];
   return Array.from(root.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex="0"]'))
-    .filter((n) => !('disabled' in n && Boolean((n as { disabled?: boolean }).disabled)) && !n.hidden && n.offsetParent !== null);
+    .filter((n) => !('disabled' in n && Boolean(n.disabled)) && !n.hidden && n.offsetParent !== null);
 }
 
 export function setActiveTab(

@@ -17,6 +17,7 @@ import {
   formatDurationCompact,
   formatFloorRatio,
   formatFloorValue,
+  formatIsoParts,
   formatMinAsClock,
   getCivilWeekday,
   getLogicalDateKey,
@@ -71,6 +72,7 @@ import type {
   AccentToken,
   CalendarEventKind,
   DayProjection,
+  GoalId,
   IsoDateKey,
   PhaseDayCue,
   ResumeDayCue,
@@ -179,7 +181,7 @@ export function formatPlanPeriodTitle(mode: 'month' | 'week', cursorKey: IsoDate
   return formatDateLocale(dt, 'mo-long-y', { month: 'long', year: 'numeric' });
 }
 
-export function getCalendarKindLabel(kind: CalendarEventKind | string): string {
+export function getCalendarKindLabel(kind: CalendarEventKind): string {
   if (kind === 'milestone') return 'Milestone';
   if (kind === 'blockout') return 'Rest / Travel';
   if (kind === 'external') return 'External';
@@ -187,9 +189,9 @@ export function getCalendarKindLabel(kind: CalendarEventKind | string): string {
 }
 
 function collectDayGoalAccents(proj: DayProjection, s: WorkspaceState = state): AccentToken[] {
-  const seen = new Set<string>();
+  const seen = new Set<GoalId>();
   const out: AccentToken[] = [];
-  const addGoal = (goalId: string | null | undefined): void => {
+  const addGoal = (goalId: GoalId | '' | null | undefined): void => {
     if (!goalId || seen.has(goalId)) return;
     const g = findGoalById(goalId, s);
     if (!g) return;
@@ -332,7 +334,12 @@ export function renderPlanMonthView(cursorKey: IsoDateKey, selectedKey: IsoDateK
     return el('button', {
       type: 'button', className: cls, dataset: { planSelectDate: c.dateKey },
       'aria-pressed': String(c.dateKey === selectedKey),
-      'aria-label': `${formatDateNice(c.dateKey, true)}: ${isRest ? 'Rest Day' : (floor === 0 ? `${DAY_MODE_META[mode]?.label || 'Light'} (0 floor)` : `${formatFloorRatio(proj.floorDone, floor, proj.floorUnit)} floor`)}, ${sum.focusMinutes}m focused${plannedCnt ? `, ${plannedCnt} planned` : ''}${evCnt ? `, ${evCnt} events` : ''}`
+      'aria-label': [
+        `${formatDateNice(c.dateKey, true)}: ${isRest
+          ? 'Rest Day'
+          : (floor === 0 ? `${DAY_MODE_META[mode]?.label || 'Light'} (0 floor)` : `${formatFloorRatio(proj.floorDone, floor, proj.floorUnit)} floor`)}`,
+        `${sum.focusMinutes}m focused${plannedCnt ? `, ${plannedCnt} planned` : ''}${evCnt ? `, ${evCnt} events` : ''}`
+      ].join(', ')
     },
       el('div', { className: 'plan-cell-top' },
         el('span', { className: 'plan-cell-num' }, String(c.dayNum)),
@@ -588,7 +595,8 @@ function getPlanActivePeriodSpan(cursorKey: IsoDateKey, mode: 'month' | 'week'):
     const wk6 = wk[6] || clean;
     return { startIso: wk0, endExclIso: dateKeyOffset(wk6, 1), activeMonth: clean.slice(0, 7) };
   }
-  const monthFirst = `${clean.slice(0, 7)}-01`;
+  const cp = parseIsoParts(clean);
+  const monthFirst: IsoDateKey = cp ? formatIsoParts(cp.year, cp.month, 1) : clean;
   return { startIso: monthFirst, endExclIso: addCivilMonthsClamped(monthFirst, 1) || dateKeyOffset(monthFirst, 30), activeMonth: clean.slice(0, 7) };
 }
 
@@ -629,7 +637,10 @@ function syncHorizonViewportBand(
 
 function buildPlanHorizonSig(baseMonth: string, monthsCount: number, todayKey: IsoDateKey): string {
   const revs = `${getStoreRevForState(state, 'goals')}:${getStoreRevForState(state, 'config')}`;
-  const goalBits = (state.goals || []).map((g) => `${g.id}:${g.status}:${g.kind}:${g.name}:${g.startDate || ''}:${g.targetDate || ''}:${g.accentToken || ''}:${g.phases?.length || 0}:${g.cycles?.length || 0}:${g.pauseState?.resumeDate || ''}`).join(',');
+  const goalBits = (state.goals || []).map((g) => [
+    g.id, g.status, g.kind, g.name, g.startDate || '', g.targetDate || '',
+    g.accentToken || '', g.phases?.length || 0, g.cycles?.length || 0, g.pauseState?.resumeDate || ''
+  ].join(':')).join(',');
   const seasonBits = (state.config.seasons || []).map((sn) => `${sn.id}:${sn.name}:${sn.startDate}:${sn.endDate}:${sn.unit}`).join(',');
   return `${baseMonth}|${monthsCount}|${todayKey}|${state.config.dayCutoffMin}|${revs}|${goalBits}|${seasonBits}`;
 }
@@ -694,7 +705,12 @@ export function renderPlanHorizonView(cursorKey: IsoDateKey, todayKey: IsoDateKe
   const ovEl = byId('plan-horizon-overlaps');
   ovEl.hidden = overlaps.length === 0;
   if (overlaps.length > 0) {
-    ovEl.textContent = overlaps.map((o) => `Deadline overlap: "${o.first.name}" (${formatDateNice(o.first.targetDate, false)}) and "${o.second.name}" (${formatDateNice(o.second.targetDate, false)}) are ${o.gapDays === 0 ? 'on the same day' : `${o.gapDays}d apart`}.`).join(' ');
+    ovEl.textContent = overlaps.map((o) => {
+      const d1 = formatDateNice(o.first.targetDate, false);
+      const d2 = formatDateNice(o.second.targetDate, false);
+      const gap = o.gapDays === 0 ? 'on the same day' : `${o.gapDays}d apart`;
+      return `Deadline overlap: "${o.first.name}" (${d1}) and "${o.second.name}" (${d2}) are ${gap}.`;
+    }).join(' ');
   }
 
   const labelW = 196;
@@ -717,7 +733,8 @@ export function renderPlanHorizonView(cursorKey: IsoDateKey, todayKey: IsoDateKe
   svg.append(svgEl('rect', { x: labelW, y: headH, width: chartW, height: chartH, rx: '6', class: 'hz-bg' }));
 
   const todayMonth = todayKey.slice(0, 7);
-  const todayFirst = `${todayMonth}-01`;
+  const tp = parseIsoParts(todayKey);
+  const todayFirst: IsoDateKey = tp ? formatIsoParts(tp.year, tp.month, 1) : todayKey;
   const todayNextFirst = addCivilMonthsClamped(todayFirst, 1) || dateKeyOffset(todayFirst, 30);
   if (todayNextFirst > hz.startIso && todayFirst <= hz.endIso) {
     const curX1 = toX(todayFirst < hz.startIso ? hz.startIso : todayFirst);
@@ -831,9 +848,9 @@ export function renderPlanHorizonView(cursorKey: IsoDateKey, todayKey: IsoDateKe
 
     if (g.kind === 'track' && Array.isArray(g.cycles)) {
       for (const cy of g.cycles) {
-        if (!cy || (!cy.startDate && !cy.endDate)) continue;
-        const cs = cy.startDate || cy.endDate;
-        const ce = cy.endDate || hz.endIso;
+        const cs: IsoDateKey | '' = cy ? (cy.startDate || cy.endDate) : '';
+        if (!cy || !cs) continue;
+        const ce: IsoDateKey = cy.endDate || hz.endIso;
         if (ce < cs || ce < hz.startIso || cs > hz.endIso) continue;
         const cx1 = toX(cs < hz.startIso ? hz.startIso : cs);
         const cx2 = toX(ce > hz.endIso ? dateKeyOffset(hz.endIso, 1) : dateKeyOffset(ce, 1));
@@ -850,10 +867,9 @@ export function renderPlanHorizonView(cursorKey: IsoDateKey, todayKey: IsoDateKe
 
     if (g.kind === 'goal' && Array.isArray(g.phases)) {
       for (const ph of g.phases) {
-        if (!ph.startDate && !ph.endDate) continue;
-        const ps = ph.startDate || ph.endDate;
-        const pe = ph.endDate || ph.startDate;
-        if (pe < hz.startIso || ps > hz.endIso) continue;
+        const ps: IsoDateKey | '' = ph.startDate || ph.endDate;
+        const pe: IsoDateKey | '' = ph.endDate || ph.startDate;
+        if (!ps || !pe || pe < hz.startIso || ps > hz.endIso) continue;
         const px1 = toX(ps < hz.startIso ? hz.startIso : ps);
         const px2 = toX(pe > hz.endIso ? dateKeyOffset(hz.endIso, 1) : dateKeyOffset(pe, 1));
         const pw = Math.max(6, px2 - px1);

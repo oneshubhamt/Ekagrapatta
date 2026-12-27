@@ -155,6 +155,10 @@ export interface MutateLocalOptions {
 
 export type Unsubscribe = () => void;
 
+export type MutateResult<R> =
+  | { readonly mutated: true; readonly value: R }
+  | { readonly mutated: false; readonly value: undefined };
+
 export interface StorageEngine {
   hydrate(): Promise<void>;
   ensureAllDaysHydrated(opts?: { urgent?: boolean }): Promise<boolean>;
@@ -163,7 +167,9 @@ export interface StorageEngine {
   mutateConfig(fn: () => void, opts?: MutateConfigOptions): boolean;
   mutateWorkspace(fn: () => void, opts?: MutateWorkspaceOptions): boolean;
   mutateDay(dayKey: IsoDateKey, fn: () => void, opts?: MutateDayOptions): boolean;
+  mutateDayWith<R>(dayKey: IsoDateKey, fn: () => R, opts?: MutateDayOptions): MutateResult<R>;
   mutateGoals(fn: () => void, opts?: MutateGoalsOptions): boolean;
+  mutateGoalsWith<R>(fn: () => R, opts?: MutateGoalsOptions): MutateResult<R>;
   mutateCalendar(fn: () => void, opts?: MutateCalendarOptions): boolean;
   replaceAll(nextState?: WorkspaceState, nextNotes?: unknown): Promise<boolean>;
   flushPending(): Promise<boolean>;
@@ -197,7 +203,7 @@ export interface StorageEngine {
 
 export type TimerPhase = 'focus' | 'rest';
 export type TimerStatus = 'idle' | 'running' | 'paused' | 'overtime';
-export type TimerMode = 'standard' | 'recovery';
+type TimerMode = 'standard' | 'recovery';
 export type TimerAction =
   | 'START'
   | 'PAUSE'
@@ -241,10 +247,10 @@ export interface LiveTimerSnapshot {
   endsAt: number;
   overtimeChimed: boolean;
   overrideFocusMin: number | null;
-  startedDateKey: IsoDateKey;
+  startedDateKey: IsoDateKey | '';
   activeBlockId: BlockId | null;
-  goalId: GoalId;
-  domainId: DomainId;
+  goalId: GoalId | '';
+  domainId: DomainId | '';
   posture?: Posture;
   intent?: string;
   restTitle?: string;
@@ -256,19 +262,19 @@ export interface SetDurationsOptions {
 
 /* --- Block & Workspace Lifecycle Events --- */
 
-export interface BlockInscribedPayload {
+interface BlockInscribedPayload {
   dateKey: IsoDateKey;
   block: InscribedFocusBlock;
   isPartial: boolean;
 }
 
-export interface BlockRatedPayload {
+interface BlockRatedPayload {
   dateKey: IsoDateKey;
   blockId: BlockId;
   rating: BlockRating | null;
 }
 
-export interface BlockDeletedPayload {
+interface BlockDeletedPayload {
   dateKey: IsoDateKey;
   block: Block;
 }
@@ -292,42 +298,86 @@ export type BlockLifecycleListener = (...args: BlockLifecycleArgs) => void;
 
 /* --- Inversion-of-Control Hook Registries --- */
 
+export type NullableSlots<T> = { [K in keyof T]: T[K] | null };
+
 export interface StoreHooks {
-  getRev: ((storeName: StoreRevName) => number) | null;
-  listNoteKeys: (() => NoteKey[]) | null;
-  hasNoteKey: ((key: string) => boolean) | null;
+  getRev: (storeName: StoreRevName) => number;
+  listNoteKeys: () => NoteKey[];
+  hasNoteKey: (key: string) => boolean;
 }
 
-export interface RuntimeHooks {
-  onMidnightResetTimer: (() => void) | null;
-  onMidnightInvalidate: (() => void) | null;
-  onCalendarGuardTick: ((isResume: boolean) => void) | null;
-  onResetNotesSearch: (() => void) | null;
-  onInlineEditorClosed: (() => void) | null;
-  syncNav: ((intent?: 'push' | 'replace' | 'pop-if-match') => void) | null;
-  isNavVtSuppressed: (() => boolean) | null;
+interface RuntimeTimerHooks {
+  onMidnightResetTimer: () => void;
 }
+interface RuntimeDaylineHooks {
+  onCalendarGuardTick: (isResume: boolean) => void;
+}
+interface RuntimeNotesHooks {
+  onResetNotesSearch: () => void;
+}
+interface RuntimeShellHooks {
+  onMidnightInvalidate: () => void;
+}
+interface RuntimeActionHooks {
+  onInlineEditorClosed: () => void;
+}
+interface RuntimeNavHooks {
+  syncNav: (intent?: 'push' | 'replace' | 'pop-if-match') => void;
+  isNavVtSuppressed: () => boolean;
+}
+export type RuntimeHookGroup =
+  | RuntimeTimerHooks
+  | RuntimeDaylineHooks
+  | RuntimeNotesHooks
+  | RuntimeShellHooks
+  | RuntimeActionHooks
+  | RuntimeNavHooks;
 
-export interface TimerHooks {
-  renderClockTick: (() => void) | null;
-  renderDomainAndIntent: (() => void) | null;
-  renderDurations: (() => void) | null;
-  renderGuardrails: (() => void) | null;
-  renderRestView: (() => void) | null;
-  renderStageChrome: (() => void) | null;
-  syncFocusDoneButton: ((force?: boolean) => void) | null;
-  syncIntentPin: (() => void) | null;
-  renderDaylinePulse: ((force?: boolean) => void) | null;
-  renderTodayDayline: (() => void) | null;
-  invalidateViews: ((scopes?: InvalidateScope[]) => void) | null;
-  syncFocusIfActive: ((renderFn?: (() => void) | null) => void) | null;
-  runViewTransition: ((updateFn: (withVt: boolean) => void, vtType?: string, onSettled?: (() => void) | null) => boolean) | null;
-  setWorkspaceView: ((nextView: WorkspaceViewId, onAfterDom?: (() => void) | null) => void) | null;
-  closeModal: ((id: ModalId, opts?: { skipNavSync?: boolean; skipFocusRestore?: boolean }) => void) | null;
-  ensureWritable: (() => boolean) | null;
-  maybeApplyRemoteSync: ((hint?: SyncHint | null) => void) | null;
-  isRemoteSyncPending: (() => boolean) | null;
+export interface RuntimeHooks
+  extends RuntimeTimerHooks,
+    RuntimeDaylineHooks,
+    RuntimeNotesHooks,
+    RuntimeShellHooks,
+    RuntimeActionHooks,
+    RuntimeNavHooks {}
+
+interface TimerDaylineHooks {
+  renderDaylinePulse: (force?: boolean) => void;
+  renderTodayDayline: () => void;
 }
+interface TimerFocusRendererHooks {
+  renderClockTick: () => void;
+  renderDomainAndIntent: () => void;
+  renderDurations: () => void;
+  renderGuardrails: () => void;
+  renderRestView: () => void;
+  renderStageChrome: () => void;
+  syncFocusDoneButton: (force?: boolean) => void;
+  syncIntentPin: () => void;
+}
+interface TimerShellHooks {
+  invalidateViews: (scopes?: InvalidateScope[]) => void;
+  syncFocusIfActive: (renderFn?: (() => void) | null) => void;
+  runViewTransition: (updateFn: (withVt: boolean) => void, vtType?: string, onSettled?: (() => void) | null) => boolean;
+  setWorkspaceView: (nextView: WorkspaceViewId, onAfterDom?: (() => void) | null) => void;
+}
+interface TimerActionHooks {
+  closeModal: (id: ModalId, opts?: { skipNavSync?: boolean; skipFocusRestore?: boolean }) => void;
+  ensureWritable: () => boolean;
+  maybeApplyRemoteSync: (hint?: SyncHint | null) => void;
+  isRemoteSyncPending: () => boolean;
+}
+export type TimerHookGroup =
+  | TimerDaylineHooks
+  | TimerFocusRendererHooks
+  | TimerShellHooks
+  | TimerActionHooks;
+
+export interface TimerHooks
+  extends TimerDaylineHooks,
+    TimerFocusRendererHooks,
+    TimerShellHooks,
+    TimerActionHooks {}
 
 export interface GoalLookupResult {
   liveGoal: GoalRecord | null;

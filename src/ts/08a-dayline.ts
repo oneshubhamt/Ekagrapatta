@@ -43,7 +43,6 @@ import {
   computeOpenPockets,
   packOverlapLanes
 } from './03b-calendar';
-import type { OpenPocket } from './03b-calendar';
 import {
   computeEffectiveDayWindow,
   computeEnergyTide,
@@ -54,10 +53,6 @@ import {
   getDaylineEventSpans,
   getDaylinePointMarkers,
   getUnscheduledBeads
-} from './03c-selectors';
-import type {
-  CrossMidnightSpillover,
-  DaylineEventSpan
 } from './03c-selectors';
 import { storage } from './05c-storage-engine';
 import {
@@ -78,10 +73,13 @@ import type {
   BeadFocusBlock,
   BlockBucket,
   BlockId,
+  CrossMidnightSpillover,
   DayProjection,
+  DaylineEventSpan,
   EnergyTide,
   InscribedFocusBlock,
   IsoDateKey,
+  OpenPocket,
   PlannedFocusBlock,
   Posture,
   WorkspaceState
@@ -214,7 +212,7 @@ export function getEnergyTideClass(intensity: number): string {
   return DL_TIDE_CLASSES[1];
 }
 
-export function getBucketLabel(bucket: BlockBucket | string | null | undefined): string {
+export function getBucketLabel(bucket: BlockBucket | null | undefined): string {
   return isOneOf(BLOCK_BUCKETS, bucket) ? BLOCK_BUCKET_META[bucket].label : 'Anytime';
 }
 
@@ -245,7 +243,7 @@ export function isPlannedSketchPassed(
   nowMin: number,
   cutoffMin: number | null | undefined = state?.config?.dayCutoffMin
 ): boolean {
-  if (!blk || blk.state !== 'anchored' || typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)) return false;
+  if (!blk || blk.state !== 'anchored') return false;
   if (dateKey !== todayKey) return false;
   if (isBlockLiveActive(blk.id)) return false;
   return toLogicalDayMin(blk.plannedStartMin, cutoffMin) < Math.floor(nowMin);
@@ -257,12 +255,8 @@ export function sortPlannedBlocks(
 ): PlannedFocusBlock[] {
   const cut = sanitizeDayCutoff(cutoffMin);
   return [...(blocks || [])].sort((a, b) => {
-    const am = (typeof a.plannedStartMin === 'number' && Number.isInteger(a.plannedStartMin))
-      ? toLogicalDayMin(a.plannedStartMin, cut)
-      : 1900;
-    const bm = (typeof b.plannedStartMin === 'number' && Number.isInteger(b.plannedStartMin))
-      ? toLogicalDayMin(b.plannedStartMin, cut)
-      : 1900;
+    const am = a.state === 'anchored' ? toLogicalDayMin(a.plannedStartMin, cut) : 1900;
+    const bm = b.state === 'anchored' ? toLogicalDayMin(b.plannedStartMin, cut) : 1900;
     if (am !== bm) return am - bm;
     return String(a.id).localeCompare(String(b.id));
   });
@@ -673,15 +667,15 @@ export function renderDaylineSvg(opts: RenderDaylineSvgOptions = {}): SVGSVGElem
     }));
   }
 
-  const plannedRenderItems: Array<{ blk: AnchoredFocusBlock; plannedStartMin: number; iv: DaylineWindow }> = [];
+  const plannedRenderItems: Array<{ blk: AnchoredFocusBlock; iv: DaylineWindow }> = [];
   for (const blk of sortPlannedBlocks(proj.plannedBlocks, cut)) {
-    if (blk.state !== 'anchored' || typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)) continue;
+    if (blk.state !== 'anchored') continue;
     if (liveSeg && liveSeg.blockId === blk.id) continue;
     const iv = getBlockDayInterval(blk, dateKey, cut);
-    if (iv) plannedRenderItems.push({ blk, plannedStartMin: blk.plannedStartMin, iv });
+    if (iv) plannedRenderItems.push({ blk, iv });
   }
   for (const placed of packOverlapLanes(plannedRenderItems, (x) => x.iv.startMin, (x) => x.iv.endMin)) {
-    const { blk, plannedStartMin, iv } = placed.item;
+    const { blk, iv } = placed.item;
     const labels = resolveBlockLabels(blk, s);
     const passed = isPlannedSketchPassed(blk, dateKey, todayKey, nowMin, cut);
     const headline = blk.intent || labels.domainName;
@@ -692,7 +686,7 @@ export function renderDaylineSvg(opts: RenderDaylineSvgOptions = {}): SVGSVGElem
       w: vertical ? lb.size : b.len, h: vertical ? b.len : lb.size,
       className: 'dl-blk-planned' + (passed ? ' dl-blk-passed' : '') + (selectedId === blk.id ? ' is-selected' : ''),
       accentToken: labels.accentToken,
-      ariaLabel: `Planned ${blk.plannedMin}m at ${formatPlannedStartLabel(plannedStartMin, cut)}: ${labels.goalName} · ${headline}${passed ? ' (earlier)' : ''}`,
+      ariaLabel: `Planned ${blk.plannedMin}m at ${formatPlannedStartLabel(blk.plannedStartMin, cut)}: ${labels.goalName} · ${headline}${passed ? ' (earlier)' : ''}`,
       blockId: blk.id, interactive, resizable: interactive, posture: blk.posture, labelText: headline
     }));
   }
@@ -861,11 +855,11 @@ function buildDaylineUnscheduledStrip(
 }
 
 function buildDaylinePassedStrip(
-  passedBlocks: readonly PlannedFocusBlock[] | null | undefined,
+  passedBlocks: readonly AnchoredFocusBlock[] | null | undefined,
   readOnly = false
 ): HTMLElement[] | null {
   const first = passedBlocks?.[0];
-  if (!first || typeof first.plannedStartMin !== 'number') return null;
+  if (!first) return null;
   const labels = resolveBlockLabels(first);
   const headline = first.intent || labels.domainName;
   const extra = passedBlocks.length > 1 ? ` (+${passedBlocks.length - 1} more)` : '';
@@ -941,9 +935,9 @@ function buildDaylineSelectionBar(
   const headline = planBlk.intent || labels.domainName;
   const isBead = planBlk.state === 'bead';
   const passed = !isBead && isPlannedSketchPassed(planBlk, dateKey, todayKey, nowMin);
-  const plannedMeta = isBead
+  const plannedMeta = planBlk.state === 'bead'
     ? `Unscheduled · ${getBucketLabel(planBlk.bucket)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}`
-    : `Planned ${typeof planBlk.plannedStartMin === 'number' ? formatPlannedStartLabel(planBlk.plannedStartMin) : ''} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}${passed ? ' · earlier' : ''}`;
+    : `Planned ${formatPlannedStartLabel(planBlk.plannedStartMin)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}${passed ? ' · earlier' : ''}`;
   return el('div', { dataset: { accent: labels.accentToken }, className: 'col gap-xs' },
     el('div', { className: 'dl-action-head' },
       el('div', { className: 'min-w-0 flex-1' },
@@ -967,7 +961,7 @@ function buildDaylineSelectionBar(
 export function syncBlockComposerFields(
   ids: BlockComposerFieldIds,
   isBead: boolean,
-  draftBucket: BlockBucket | string,
+  draftBucket: BlockBucket,
   readOnly: boolean
 ): { startIn: HTMLInputElement; durIn: HTMLInputElement; intIn: HTMLInputElement } {
   const btnAnc = byButton(ids.pinnedBtnId);
@@ -1118,7 +1112,7 @@ export function renderTodayDayline(
   }
   const passedEl = byId('dayline-passed-strip');
   if (!deferSection(passedEl)) {
-    const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b) => isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
+    const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b): b is AnchoredFocusBlock => b.state === 'anchored' && isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
     const passedContent = buildDaylinePassedStrip(passed, readOnly);
     passedEl.hidden = !passedContent;
     if (passedContent) passedEl.replaceChildren(...passedContent);
@@ -1216,8 +1210,7 @@ export function buildListPlannedRows(
     const headline = blk.intent || labels.domainName;
     const isLive = isBlockLiveActive(blk.id);
     const passed = isPlannedSketchPassed(blk, activeDateKey, todayKey, nowMin);
-    const startMin = blk.plannedStartMin;
-    const startLabel = (typeof startMin === 'number' && Number.isInteger(startMin)) ? formatPlannedStartLabel(startMin) : '';
+    const startLabel = formatPlannedStartLabel(blk.plannedStartMin);
     rows.push(el('div', {
       className: 'dl-list-planned-row between-wrap gap-xs' + (passed ? ' is-passed' : ''),
       dataset: { accent: labels.accentToken }

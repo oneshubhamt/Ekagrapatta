@@ -74,7 +74,7 @@ type VoiceBindingTarget = 'aria-label' | 'title' | 'placeholder';
 type VoiceDomBinding = readonly [string, (vc: VoiceCopy) => string, VoiceBindingTarget?];
 
 let themeSwitchRafId: number | null = null;
-export function applyThemeSurface(theme: ThemeName | string, grayscale = false, textScale: number | string | null | undefined = 100): void {
+export function applyThemeSurface(theme: ThemeName, grayscale = false, textScale: number | string | null | undefined = 100): void {
   const dark = theme === 'dark';
   const gray = Boolean(grayscale);
   const scale = sanitizeTextScale(textScale);
@@ -193,7 +193,7 @@ export function syncWorkspaceDom(activeKey: WorkspaceViewId): void {
 }
 
 export function setWorkspaceView(
-  nextView: WorkspaceViewId | string,
+  nextView: WorkspaceViewId,
   onAfterDom: (() => void) | null = null
 ): void {
   checkMidnightRollover();

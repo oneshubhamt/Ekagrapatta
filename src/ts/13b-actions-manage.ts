@@ -34,9 +34,29 @@ import { renderDataModal, renderSettingsModal } from './09b-render-modals';
 import { applyDesignCraft, applyThemeSurface, invalidateViews, renderAll, runViewTransition, syncFocusIfActive } from './12-render-shell';
 import { MODAL_IDS, clearPendingRemoteSync, closeModal, ensureWritable, openModal } from './13a-actions-focus';
 import type {
-  AppVoice, BackupPayloadV5, CalendarEvent, DayMode, DesignCraft, FloorUnit, FrictionRule,
-  IsoDateKey, ModeCalcType, NoteRecord, PersistedDayRecord, RailModules, RailState,
-  RestActivity, RhythmProfile, RhythmSeason, SettingsUi, TextScale, WeekdayKey, WorkspaceState
+  AppVoice,
+  BackupPayloadV5,
+  CalendarEvent,
+  DayMode,
+  DesignCraft,
+  FloorUnit,
+  FrictionRule,
+  IsoDateKey,
+  ModeCalcType,
+  NoteRecord,
+  PersistedDayRecord,
+  RailModules,
+  RailState,
+  RestActivity,
+  RestActivityId,
+  RhythmProfile,
+  RhythmSeason,
+  RuleId,
+  SeasonId,
+  SettingsUi,
+  TextScale,
+  WeekdayKey,
+  WorkspaceState
 } from './types/index';
 
 export interface SetDayRhythmOptions {
@@ -45,7 +65,7 @@ export interface SetDayRhythmOptions {
   dayCutoffMin?: number | null;
 }
 
-export function openSettingsModal(tab: SettingsUi['tab'] | string = 'prefs', focusSelector: string | null = null): void {
+export function openSettingsModal(tab: SettingsUi['tab'] = 'prefs', focusSelector: string | null = null): void {
   settingsUi.tab = tab === 'guide' ? 'guide' : 'prefs';
   settingsUi.editingRuleId = null;
   settingsUi.editingRestId = null;
@@ -63,7 +83,7 @@ export function openSettingsModal(tab: SettingsUi['tab'] | string = 'prefs', foc
   });
 }
 
-export function setSettingsTab(nextTab: SettingsUi['tab'] | string): boolean {
+export function setSettingsTab(nextTab: SettingsUi['tab']): boolean {
   const clean: SettingsUi['tab'] = nextTab === 'guide' ? 'guide' : 'prefs';
   settingsUi.tab = clean;
   settingsUi.editingRuleId = null;
@@ -81,7 +101,7 @@ function findTodayOrphanFrictionKeys(todayKey: IsoDateKey, validIds: ReadonlySet
   return Object.keys(fric).filter((k) => !validIds.has(k));
 }
 
-export function setAppVoice(nextVoice: AppVoice | string): void {
+export function setAppVoice(nextVoice: AppVoice): void {
   const v: AppVoice = nextVoice === 'direct' ? 'direct' : 'calm';
   if (state.config.voice === v) return;
   if (!ensureWritable()) return;
@@ -90,7 +110,7 @@ export function setAppVoice(nextVoice: AppVoice | string): void {
   showToast(`Voice switched to ${v === 'direct' ? 'Direct' : 'Calm'}.`);
 }
 
-export function setRailState(nextState: RailState | string): void {
+export function setRailState(nextState: RailState): void {
   const rs = sanitizeRailState(nextState);
   if (state.device.railState === rs) return;
   if (!ensureWritable()) return;
@@ -110,7 +130,7 @@ export function toggleRailExpanded(): void {
   }, 'layout');
 }
 
-export function setRailModule(modKey: keyof RailModules | string, enabled: boolean): void {
+export function setRailModule(modKey: keyof RailModules, enabled: boolean): void {
   if (modKey !== 'posture' && modKey !== 'cues' && modKey !== 'sleep') return;
   if (!ensureWritable()) { renderSettingsModal(); return; }
   const next = Boolean(enabled);
@@ -167,7 +187,7 @@ function switchProfileModeCalc(prof: RhythmProfile, unit: FloorUnit, nextCalc: M
   return sanitizeRhythmProfile(copy, u, copy.week === null);
 }
 
-function stepProfileModeValue(prof: RhythmProfile, unit: FloorUnit, modeKey: DayMode | string, delta: number): RhythmProfile | null {
+function stepProfileModeValue(prof: RhythmProfile, unit: FloorUnit, modeKey: DayMode, delta: number): RhythmProfile | null {
   if (!isOneOf(DAY_MODES, modeKey)) return null;
   const u = sanitizeFloorUnit(unit);
   const copy = cloneRhythmProfile(prof);
@@ -184,7 +204,7 @@ function stepProfileModeValue(prof: RhythmProfile, unit: FloorUnit, modeKey: Day
   return next.modes[modeKey] === prev ? null : next;
 }
 
-export function setFloorUnit(nextUnit: FloorUnit | string): boolean {
+export function setFloorUnit(nextUnit: FloorUnit): boolean {
   const clean = sanitizeFloorUnit(nextUnit);
   if (sanitizeFloorUnit(state.config.floorUnit) === clean) return false;
   if (!ensureWritable()) { renderSettingsModal(); return false; }
@@ -201,7 +221,7 @@ export function setFloorUnit(nextUnit: FloorUnit | string): boolean {
   return true;
 }
 
-export function setFloorModeCalc(nextCalc: ModeCalcType | string): boolean {
+export function setFloorModeCalc(nextCalc: ModeCalcType): boolean {
   const clean = sanitizeModeCalc(nextCalc);
   if (sanitizeModeCalc(state.config.defaultRhythm?.modeCalc) === clean) return false;
   if (!ensureWritable()) { renderSettingsModal(); return false; }
@@ -214,7 +234,7 @@ export function setFloorModeCalc(nextCalc: ModeCalcType | string): boolean {
   return true;
 }
 
-export function stepDefaultFloorMode(modeKey: DayMode | string, delta: number): boolean {
+export function stepDefaultFloorMode(modeKey: DayMode, delta: number): boolean {
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const stepped = stepProfileModeValue(state.config.defaultRhythm, state.config.floorUnit, modeKey, delta);
   if (!stepped) return false;
@@ -224,7 +244,7 @@ export function stepDefaultFloorMode(modeKey: DayMode | string, delta: number): 
   return true;
 }
 
-export function cycleDefaultWeekdayMode(dowKey: WeekdayKey | string): boolean {
+export function cycleDefaultWeekdayMode(dowKey: WeekdayKey): boolean {
   const match = WEEKDAYS.find((w) => w.key === dowKey);
   if (!match) return false;
   if (!ensureWritable()) { renderSettingsModal(); return false; }
@@ -262,7 +282,7 @@ function loadSeasonDraftFromProfile(unit: FloorUnit, prof: RhythmProfile | null 
   settingsUi.seasonDraftWeek = prof?.week ? { ...prof.week } : { ...(state.config.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK) };
 }
 
-export function openRhythmSeasonForm(editId: string | null = null): boolean {
+export function openRhythmSeasonForm(editId: SeasonId | null = null): boolean {
   if (!ensureWritable()) return false;
   const existing = editId ? ((state.config.seasons || []).find((sn) => sn.id === editId) || null) : null;
   if (editId && !existing) return false;
@@ -316,7 +336,7 @@ export function closeRhythmSeasonForm(): void {
   renderSettingsModal();
 }
 
-export function setSeasonDraftUnit(nextUnit: FloorUnit | string): boolean {
+export function setSeasonDraftUnit(nextUnit: FloorUnit): boolean {
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const clean = sanitizeFloorUnit(nextUnit);
   if (settingsUi.seasonDraftUnit === clean) return false;
@@ -329,7 +349,7 @@ export function setSeasonDraftUnit(nextUnit: FloorUnit | string): boolean {
   return true;
 }
 
-export function setSeasonDraftModeCalc(nextCalc: ModeCalcType | string): boolean {
+export function setSeasonDraftModeCalc(nextCalc: ModeCalcType): boolean {
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const clean = sanitizeModeCalc(nextCalc);
   if (settingsUi.seasonDraftModeCalc === clean) return false;
@@ -341,7 +361,7 @@ export function setSeasonDraftModeCalc(nextCalc: ModeCalcType | string): boolean
   return true;
 }
 
-export function stepSeasonDraftMode(modeKey: DayMode | string, delta: number): boolean {
+export function stepSeasonDraftMode(modeKey: DayMode, delta: number): boolean {
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const nextProf = stepProfileModeValue(getSeasonDraftProfile(), settingsUi.seasonDraftUnit, modeKey, delta);
   if (!nextProf) return false;
@@ -361,7 +381,7 @@ export function setSeasonDraftCustomWeek(enabled: boolean): boolean {
   return true;
 }
 
-export function cycleSeasonDraftWeekday(dowKey: WeekdayKey | string): boolean {
+export function cycleSeasonDraftWeekday(dowKey: WeekdayKey): boolean {
   const match = WEEKDAYS.find((w) => w.key === dowKey);
   if (!match) return false;
   if (!ensureWritable()) { renderSettingsModal(); return false; }
@@ -379,9 +399,20 @@ export function saveRhythmSeason(): boolean {
   const startDate = byInput('season-start-input').value;
   const endDate = byInput('season-end-input').value;
   const note = byInput('season-note-input').value.trim().slice(0, 160);
-  if (!name) { showToast('Enter a season name.'); byId('season-name-input').focus(); return false; }
-  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) { showToast('Choose valid start and end dates.'); return false; }
-  if (endDate < startDate) { showToast('End date must be on or after start date.'); byId('season-end-input').focus(); return false; }
+  if (!name) {
+    showToast('Enter a season name.');
+    byId('season-name-input').focus();
+    return false;
+  }
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
+    showToast('Choose valid start and end dates.');
+    return false;
+  }
+  if (endDate < startDate) {
+    showToast('End date must be on or after start date.');
+    byId('season-end-input').focus();
+    return false;
+  }
 
   const editId = settingsUi.editingSeasonId;
   const others = (state.config.seasons || []).filter((sn) => sn.id !== editId);
@@ -402,7 +433,7 @@ export function saveRhythmSeason(): boolean {
   return true;
 }
 
-export function deleteRhythmSeason(id: string): boolean {
+export function deleteRhythmSeason(id: SeasonId): boolean {
   if (!ensureWritable()) return false;
   const existing = (state.config.seasons || []).find((sn) => sn.id === id);
   if (!existing) return false;
@@ -479,7 +510,7 @@ export function stepTextScale(delta: number): boolean {
   return setTextScale(TEXT_SCALES[nextIdx] ?? 100);
 }
 
-export function setDesignCraft(key: keyof DesignCraft | string, enabled: boolean): boolean {
+export function setDesignCraft(key: keyof DesignCraft, enabled: boolean): boolean {
   if (!isOneOf(DESIGN_CRAFT_KEYS, key)) return false;
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const next = Boolean(enabled);
@@ -504,7 +535,7 @@ export function swapListItem<T extends { id: string }>(list: readonly T[], id: s
   return copy;
 }
 
-export function toggleSettingsAccordion(section: 'rituals' | 'cues' | 'seasons' | string): boolean {
+export function toggleSettingsAccordion(section: 'rituals' | 'cues' | 'seasons'): boolean {
   if (section === 'rituals') {
     settingsUi.ritualsOpen = !settingsUi.ritualsOpen;
     if (!settingsUi.ritualsOpen) settingsUi.editingRestId = null;
@@ -520,21 +551,26 @@ export function toggleSettingsAccordion(section: 'rituals' | 'cues' | 'seasons' 
   return true;
 }
 
-export function startSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: string, listId: string, inputAttr: string): void {
-  settingsUi[uiKey] = id;
+export function startSettingsRowEdit(
+  edit: { uiKey: 'editingRuleId'; id: RuleId } | { uiKey: 'editingRestId'; id: RestActivityId },
+  listId: string,
+  inputAttr: string
+): void {
+  if (edit.uiKey === 'editingRuleId') settingsUi.editingRuleId = edit.id;
+  else settingsUi.editingRestId = edit.id;
   renderSettingsModal();
-  const inp = byId(listId).querySelector<HTMLInputElement>(`[${inputAttr}="${id}"]`);
+  const inp = byId(listId).querySelector<HTMLInputElement>(`[${inputAttr}="${edit.id}"]`);
   if (inp) { inp.focus(); inp.select(); }
 }
 
-export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: string, listId: string, editAttr: string): void {
+export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: RuleId | RestActivityId, listId: string, editAttr: string): void {
   settingsUi[uiKey] = null;
   renderSettingsModal();
   byId(listId).querySelector<HTMLElement>(`[${editAttr}="${id}"]`)?.focus();
 }
 
-export function deleteSettingsRowAndFocus<T extends { id: string }>(
-  id: string, getListFn: () => readonly T[], deleteFn: (targetId: string) => boolean,
+export function deleteSettingsRowAndFocus<Id extends string, T extends { id: Id }>(
+  id: Id, getListFn: () => readonly T[], deleteFn: (targetId: Id) => boolean,
   listId: string, editAttr: string, fallbackId: string
 ): void {
   const delIdx = getListFn().findIndex((r) => r.id === id);
@@ -552,7 +588,7 @@ export function focusMovedRowControl(listId: string, moveAttr: string, dirAttr: 
   (tgt || listEl.querySelector<HTMLElement>(`[${editAttr}="${id}"]`))?.focus();
 }
 
-function commitRestActivitiesUpdate(nextActivities: RestActivity[] | null, preferredActiveId: string | null, toastMsg?: string): boolean {
+function commitRestActivitiesUpdate(nextActivities: RestActivity[] | null, preferredActiveId: RestActivityId | null, toastMsg?: string): boolean {
   storage.mutateConfig(() => {
     state.config.restActivities = nextActivities;
     const nextIdx = resolveRestSelectionIdx(preferredActiveId);
@@ -578,15 +614,22 @@ export function addRestRitualFromSettings(): void {
   const descInp = byInput('settings-ritual-add-desc');
   const title = titleInp.value.trim().slice(0, 64);
   const desc = descInp.value.trim().slice(0, 160);
-  if (!title) { showToast('Enter a rest ritual title first.'); titleInp.focus(); return; }
-  if (getRestActivities(state).length >= MAX_REST_ACTIVITIES) { showToast(`Limit of ${MAX_REST_ACTIVITIES} rest rituals reached.`); return; }
+  if (!title) {
+    showToast('Enter a rest ritual title first.');
+    titleInp.focus();
+    return;
+  }
+  if (getRestActivities(state).length >= MAX_REST_ACTIVITIES) {
+    showToast(`Limit of ${MAX_REST_ACTIVITIES} rest rituals reached.`);
+    return;
+  }
   if (mutateRestActivities((list) => [...list, { id: makeId('rest'), title, desc }], 'Added rest ritual.')) {
     titleInp.value = '';
     descInp.value = '';
   }
 }
 
-export function saveRestRitualEdit(id: string): void {
+export function saveRestRitualEdit(id: RestActivityId): void {
   const listEl = byId('settings-rituals-list');
   const tInp = listEl.querySelector<HTMLInputElement>(`[data-ritual-title-input="${id}"]`);
   const dInp = listEl.querySelector<HTMLInputElement>(`[data-ritual-desc-input="${id}"]`);
@@ -605,7 +648,7 @@ export function saveRestRitualEdit(id: string): void {
   listEl.querySelector<HTMLElement>(`[data-ritual-edit="${id}"]`)?.focus();
 }
 
-export function deleteRestActivity(id: string): boolean {
+export function deleteRestActivity(id: RestActivityId): boolean {
   if (!ensureWritable()) return false;
   const curList = getRestActivities(state);
   if (curList.length <= 1) return false;
@@ -644,12 +687,19 @@ export function mutateFrictionRules(updater: (list: FrictionRule[]) => FrictionR
 export function addCueItemFromSettings(): void {
   const inp = byInput('settings-cue-add-input');
   const text = inp.value.trim().slice(0, 96);
-  if (!text) { showToast('Enter a checklist cue first.'); inp.focus(); return; }
-  if (getFrictionRules(state).length >= MAX_FRICTION_RULES) { showToast(`Limit of ${MAX_FRICTION_RULES} cues reached.`); return; }
+  if (!text) {
+    showToast('Enter a checklist cue first.');
+    inp.focus();
+    return;
+  }
+  if (getFrictionRules(state).length >= MAX_FRICTION_RULES) {
+    showToast(`Limit of ${MAX_FRICTION_RULES} cues reached.`);
+    return;
+  }
   if (mutateFrictionRules((list) => [...list, { id: makeId('cue'), text }], 'Added checklist item.')) inp.value = '';
 }
 
-export function saveCueEdit(id: string): void {
+export function saveCueEdit(id: RuleId): void {
   const listEl = byId('settings-cues-list');
   const inp = listEl.querySelector<HTMLInputElement>(`[data-cue-input="${id}"]`);
   const nextText = inp ? inp.value.trim().slice(0, 96) : '';
@@ -666,7 +716,7 @@ export function saveCueEdit(id: string): void {
   listEl.querySelector<HTMLElement>(`[data-cue-edit="${id}"]`)?.focus();
 }
 
-export function deleteFrictionRule(id: string): boolean {
+export function deleteFrictionRule(id: RuleId): boolean {
   if (!ensureWritable()) return false;
   const cur = getFrictionRules(state);
   if (cur.length <= 1) return false;
@@ -715,7 +765,7 @@ export function buildCsvExport(s: WorkspaceState): { csv: string; count: number 
     'posture', 'source', 'rating_1to5', 'day_blocks', 'day_floor', 'day_floor_unit',
     'day_minutes', 'nap_free', 'recovery_wins', 'day_headline'
   ]];
-  const dayKeys = Object.keys(s.days).filter((k) => isValidIsoDate(k)).sort();
+  const dayKeys = Object.keys(s.days).filter(isValidIsoDate).sort();
   const validRuleIds = new Set(getFrictionRules(s).map((r) => r.id));
   for (const k of dayKeys) {
     const d = s.days[k];
@@ -769,7 +819,7 @@ export function buildBackupPayload(
   notesMap: Record<string, NoteRecord> | null = null
 ): BackupPayloadV5 {
   const src = s;
-  const days: Record<IsoDateKey, PersistedDayRecord> = {};
+  const days: Record<string, PersistedDayRecord> = {};
   for (const [k, d] of Object.entries(src.days || {})) {
     if (isValidIsoDate(k) && d) days[k] = extractDay(k, d);
   }
@@ -849,7 +899,12 @@ export async function applyBackupJsonText(rawText: string): Promise<boolean> {
   const trimmed = String(rawText || '').trim();
   if (!trimmed) { showToast('Paste a JSON backup first.'); return false; }
   let parsed: unknown;
-  try { parsed = JSON.parse(trimmed); } catch (_err) { showToast('Invalid JSON backup payload.'); return false; }
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (_err) {
+    showToast('Invalid JSON backup payload.');
+    return false;
+  }
   if (!hasEkagraBackupSignature(parsed)) { showToast('Not a valid Ekagra Patta v5 backup JSON.'); return false; }
   const nextState = sanitizeState({
     config: parsed.meta.config, workspace: parsed.meta.workspace,

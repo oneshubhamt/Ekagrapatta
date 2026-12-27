@@ -25,9 +25,11 @@ import {
   TIMER_PROBE_MS
 } from './01-constants';
 import {
+  brandId,
   clampInt,
   isOneOf,
   isRecord,
+  isValidIsoDate,
   isValidRating,
   lsGet,
   lsSet,
@@ -55,6 +57,9 @@ import type {
   CalendarEvent,
   DayRecord,
   DevicePrefs,
+  DomainId,
+  EventId,
+  GoalId,
   GoalRecord,
   IsoDateKey,
   NoteKey,
@@ -256,8 +261,10 @@ export function extractBlock(b: Block): PersistedBlock {
     plannedMin: clampInt(b.plannedMin, 1, 240, isRest ? 5 : 25)
   };
   if (b.kind === 'focus') {
-    rec.goalId = String(b.goalId || '').slice(0, 48);
-    rec.domainId = String(b.domainId || '').slice(0, 48);
+    const gId = String(b.goalId || '').slice(0, 48);
+    const dId = String(b.domainId || '').slice(0, 48);
+    rec.goalId = gId ? brandId<GoalId>(gId) : '';
+    rec.domainId = dId ? brandId<DomainId>(dId) : '';
     rec.posture = b.posture === 'standing' ? 'standing' : 'seated';
   }
   if (typeof b.intent === 'string' && b.intent) rec.intent = b.intent;
@@ -329,17 +336,17 @@ function parseSyncChangedSummary(raw: unknown): SyncChangedSummary | undefined {
   if (typeof raw.workspace === 'boolean') out.workspace = raw.workspace;
   if (typeof raw.local === 'boolean') out.local = raw.local;
   if (typeof raw.replaceAll === 'boolean') out.replaceAll = raw.replaceAll;
-  const goals = readStringArray(raw.goals);
+  const goals = readStringArray(raw.goals)?.map((id) => brandId<GoalId>(id));
   if (goals) out.goals = goals;
-  const deletedGoals = readStringArray(raw.deletedGoals);
+  const deletedGoals = readStringArray(raw.deletedGoals)?.map((id) => brandId<GoalId>(id));
   if (deletedGoals) out.deletedGoals = deletedGoals;
-  const days = readStringArray(raw.days);
+  const days = readStringArray(raw.days)?.filter(isValidIsoDate);
   if (days) out.days = days;
-  const deletedDays = readStringArray(raw.deletedDays);
+  const deletedDays = readStringArray(raw.deletedDays)?.filter(isValidIsoDate);
   if (deletedDays) out.deletedDays = deletedDays;
-  const calendar = readStringArray(raw.calendar);
+  const calendar = readStringArray(raw.calendar)?.map((id) => brandId<EventId>(id));
   if (calendar) out.calendar = calendar;
-  const deletedCalendar = readStringArray(raw.deletedCalendar);
+  const deletedCalendar = readStringArray(raw.deletedCalendar)?.map((id) => brandId<EventId>(id));
   if (deletedCalendar) out.deletedCalendar = deletedCalendar;
   const notes = readStringArray(raw.notes)?.filter(isValidNoteKey);
   if (notes) out.notes = notes;
@@ -487,7 +494,7 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
   }
 
   function resetDbIfClosed(conn: IDBDatabase | null, err: unknown): boolean {
-    const errObj = (err && typeof err === 'object') ? (err as { name?: unknown; message?: unknown }) : null;
+    const errObj = isRecord(err) ? err : null;
     const name = typeof errObj?.name === 'string' ? errObj.name : '';
     const isLostConnAbort = (name === 'AbortError' || name === 'UnknownError')
       && /connection|closed|lost/i.test(String(errObj?.message || ''));
@@ -620,6 +627,10 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
     });
   }
 
+  function isRawNoteRow(v: unknown): v is { key: string; body?: unknown; updatedAt?: unknown } {
+    return isRecord(v) && typeof v.key === 'string';
+  }
+
   function iterateNotesIdb(
     d: IDBDatabase,
     onRecord: (row: { key: string; body?: unknown; updatedAt?: unknown }) => void,
@@ -635,9 +646,7 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
           const cursor = req.result;
           if (!cursor || (shouldContinue && !shouldContinue())) return;
           const row: unknown = cursor.value;
-          if (isRecord(row) && typeof row.key === 'string') {
-            onRecord(row as { key: string; body?: unknown; updatedAt?: unknown });
-          }
+          if (isRawNoteRow(row)) onRecord(row);
           if (!shouldContinue || shouldContinue()) cursor.continue();
         };
       } else {
@@ -647,9 +656,7 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
         if (fallbackReq) {
           for (const row of (Array.isArray(fallbackReq.result) ? fallbackReq.result : [])) {
             if (shouldContinue && !shouldContinue()) break;
-            if (isRecord(row) && typeof row.key === 'string') {
-              onRecord(row as { key: string; body?: unknown; updatedAt?: unknown });
-            }
+            if (isRawNoteRow(row)) onRecord(row);
           }
         }
         resolve();
@@ -674,7 +681,7 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
         const keys: NoteKey[] = [];
         for (const item of (Array.isArray(req.result) ? req.result : [])) {
           const k = useGetAllKeys ? item : (isRecord(item) ? item.key : null);
-          if (typeof k === 'string' && isValidNoteKey(k)) keys.push(k);
+          if (isValidNoteKey(k)) keys.push(k);
         }
         resolve(keys);
       };

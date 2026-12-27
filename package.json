@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
     "build": "python3 build.py",
     "check": "python3 build.py --check",
-    "test": "node tests/behavioral.mjs"
+    "test": "node tests/behavioral.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

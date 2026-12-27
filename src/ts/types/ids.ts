@@ -1,21 +1,36 @@
 /* =========================================================================
- * CANONICAL SEMANTIC ID & KEYSPACE ALIASES (SCHEMA_VERSION = 5)
+ * CANONICAL NOMINAL / BRANDED SEMANTIC ID & KEYSPACE TYPES (SCHEMA_VERSION = 5)
  * ========================================================================= */
 
+/** Zero-runtime-cost nominal phantom brand wrapper. */
+export type Brand<T, B extends string> = T & { readonly __brand: B };
+
 /** Local civil date in strict YYYY-MM-DD format. */
-export type IsoDateKey = string;
+export type IsoDateKey = Brand<string, 'IsoDateKey'>;
 
-export type GoalId = string;
-export type DomainId = string;
-export type BlockId = string;
-export type EventId = string;
-export type PhaseId = string;
-export type CycleId = string;
-export type SeasonId = string;
-export type RuleId = string;
-export type RestActivityId = string;
+export type GoalId = Brand<string, 'GoalId'>;
+export type DomainId = Brand<string, 'DomainId'>;
+export type BlockId = Brand<string, 'BlockId'>;
+export type EventId = Brand<string, 'EventId'>;
+export type PhaseId = Brand<string, 'PhaseId'>;
+export type CycleId = Brand<string, 'CycleId'>;
+export type SeasonId = Brand<string, 'SeasonId'>;
+export type RuleId = Brand<string, 'RuleId'>;
+export type RestActivityId = Brand<string, 'RestActivityId'>;
 
-export type ScratchNoteKey = 'scratch';
+export type BrandedId =
+  | IsoDateKey
+  | GoalId
+  | DomainId
+  | BlockId
+  | EventId
+  | PhaseId
+  | CycleId
+  | SeasonId
+  | RuleId
+  | RestActivityId;
+
+type ScratchNoteKey = 'scratch';
 export type DomainNoteKey = `domain:${DomainId}`;
 export type GoalNoteKey = `goal:${GoalId}`;
 export type DiaryNoteKey = `diary:${IsoDateKey}`;

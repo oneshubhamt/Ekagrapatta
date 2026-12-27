@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va123 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va130 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
 
 Covers:
-  1. Node.js Behavioral Test Suite (`tests/behavioral.mjs` + `tests/suites/*.mjs`)
+  1. Node.js Behavioral Test Suite (`tests/behavioral.ts` + `tests/suites/*.ts`)
   2. Schema, Storage, Modal & Behavioral-Export Symmetry (`extractMetaConfig`/`extractMetaWorkspace`/`extractDevicePrefs`/`extractDay`/`MODAL_IDS`/`__EKAGRA__`)
   3. Event-Delegation Data-Attribute Pairing across HTML + JS
   4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale
@@ -32,7 +32,7 @@ SRC_DIR = ROOT / "src"
 JS_DIR = SRC_DIR / "js"
 TS_DIR = SRC_DIR / "ts"
 DIST_HTML = ROOT / "dist" / "pwa" / "index.html"
-BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.mjs"
+BEHAVIORAL_MJS = ROOT / "tests" / "behavioral.ts"
 
 
 def resolve_source_module(stem_or_name: str) -> Path:
@@ -290,14 +290,13 @@ def check_voice_and_friction_symmetry(cache: SourceCache) -> bool:
     used_props = set(re.findall(r"\.([a-zA-Z0-9_]+)\b", rest))
     if not calm_keys.issubset(used_props):
         return False
-    calm_rules = re.search(r"(?:export\s+)?const\s+CALM_FRICTION_RULES(?:\s*:[^=]+)?\s*=\s*\[([\s\S]*?)\];", c01)
-    direct_rules = re.search(r"(?:export\s+)?const\s+DIRECT_FRICTION_RULES(?:\s*:[^=]+)?\s*=\s*\[([\s\S]*?)\];", c01)
+    calm_rules = re.search(r"(?:export\s+)?const\s+CALM_FRICTION_RULES(?:\s*:[^=]+)?\s*=\s*\[([\s\S]*?)\](?:\s+as\s+[^;]+)?;", c01)
+    direct_rules = re.search(r"(?:export\s+)?const\s+DIRECT_FRICTION_RULES(?:\s*:[^=]+)?\s*=\s*\[([\s\S]*?)\](?:\s+as\s+[^;]+)?;", c01)
     if not calm_rules or not direct_rules:
         return False
-    return (
-        re.findall(r"id:\s*'([^']+)'", calm_rules.group(1))
-        == re.findall(r"id:\s*'([^']+)'", direct_rules.group(1))
-    )
+    calm_ids = re.findall(r"id:\s*'([^']+)'", calm_rules.group(1))
+    direct_ids = re.findall(r"id:\s*'([^']+)'", direct_rules.group(1))
+    return len(calm_ids) >= 5 and calm_ids == direct_ids
 
 
 def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[list[str], str, str, str]:
@@ -306,7 +305,7 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
     mjs_text = ""
     suites_text = ""
     if not BEHAVIORAL_MJS.is_file():
-        errors.append("Missing behavioral test harness: tests/behavioral.mjs")
+        errors.append("Missing behavioral test harness: tests/behavioral.ts")
         return errors, node_status, mjs_text, suites_text
 
     mjs_text = cache.read(BEHAVIORAL_MJS)
@@ -319,9 +318,9 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va123" not in mjs_text
+        or "va130" not in mjs_text
     ):
-        errors.append("tests/behavioral.mjs missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va123) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va130) target")
 
     if shutil.which("node"):
         r = subprocess.run(["node", str(BEHAVIORAL_MJS)], capture_output=True, text=True, timeout=30)
@@ -423,7 +422,7 @@ def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str, suites_t
             beh_ep_syms = set(re.findall(r"\bEP\.([a-zA-Z_][a-zA-Z0-9_]*)\b", beh_ep_source))
             missing_in_harness = sorted(beh_ep_syms - export_keys)
             if missing_in_harness:
-                errors.append(f"tests/behavioral.mjs + suites reference unexported EP symbols: {missing_in_harness}")
+                errors.append(f"tests/behavioral.ts + suites reference unexported EP symbols: {missing_in_harness}")
             unused_in_harness = sorted(export_keys - beh_ep_syms)
             if unused_in_harness:
                 errors.append(f"tests/harness-entry.ts exports unused EP symbols: {unused_in_harness}")
@@ -757,11 +756,11 @@ def check_domain_invariants(
     boot_js = read_mod("16-bootstrap")
     js_files = collect_source_modules()
     css_files = sorted((SRC_DIR / "css").glob("*.css"))
-    ts_files = sorted(p for p in [*(TS_DIR.rglob("*.ts") if TS_DIR.is_dir() else []), ROOT / "tests" / "harness-entry.ts"] if p.is_file())
+    ts_files = sorted(p for p in [*(TS_DIR.rglob("*.ts") if TS_DIR.is_dir() else []), *((ROOT / "tests").rglob("*.ts") if (ROOT / "tests").is_dir() else [])] if p.is_file())
 
     head_html = html_text.split("</head>")[0]
     dayline_card_html = html_text.split('id="today-dayline-card"')[1].split('id="session-log-list"')[0]
-    harness_line = mjs_text.split("const harness =")[1].splitlines()[0] if "const harness =" in mjs_text else ""
+    harness_line = mjs_text.split("const harness: SuiteContext =")[1].splitlines()[0] if "const harness: SuiteContext =" in mjs_text else ""
 
     domain_groups: list[tuple[str, list[tuple[str, bool]]]] = [
         (
@@ -844,7 +843,7 @@ def check_domain_invariants(
             [
                 ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v5.device" in head_html and "data-text-scale" in head_html),
                 ("text scale bounds CSS", 'html[data-text-scale="90"]' in html_text and 'html[data-text-scale="120"]' in html_text),
-                ("no legacy footer/offline version badge", "Ekagra Patta va123 · Offline" not in html_text),
+                ("no legacy footer/offline version badge", "Ekagra Patta va130 · Offline" not in html_text),
                 ("zero retired floor v1/v2 identifiers", all(d not in app_js for d in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))),
                 (
                     "key rhythm & dayline settings DOM IDs",
@@ -997,7 +996,9 @@ def check_domain_invariants(
                     and bool(re.search(r"\brunWithDbRetry(?:<[^>]+>)?\(", read_mod("05a-storage-idb")))
                     and "isLostConnAbort" in extract_js_function_body(read_mod("05a-storage-idb"), "resetDbIfClosed")
                     and read_mod("05b-note-repo").count("transport.runWithDbRetry(") >= 7
-                    and read_mod("05c-storage-engine").count("transport.runWithDbRetry(") >= 8
+                    and "transport.runWithDbRetry(async (conn) =>" in read_mod("05c-storage-engine")
+                    and read_mod("05c-storage-engine").count("transport.runWithDbRetry(") >= 6
+                    and read_mod("05c-storage-engine").count("runWithConn(") >= 5
                     and "onWriteIdle:" in read_mod("05c-storage-engine")
                     and "storage.onWriteIdle('remote-sync-retry', scheduleWriteIdleRemoteFlush)" in actions_focus_js
                     and "isSyncBusyOrDirty(" in extract_js_function_body(actions_focus_js, "maybeApplyRemoteSync")
@@ -1090,14 +1091,14 @@ def check_domain_invariants(
                 ("Planned-vs-Actual & 90-Day Tide UI", all(f'id="{dom_id}"' in html_text for dom_id in ("btn-ins-open-plan", "ins-plan-actual-card", "ins-pa-grid")) and "90-Day Tide" in html_text and ".pa-svg" in insights_css),
                 ("fixed-track heatmap layout (no hover width/height jitter)", "minmax(0, auto)" not in insights_css and ".ins-heat-foot" in insights_css),
                 ("cached Intl formatting, Month/Week/Horizon reuse + minimap glide, memoized ICS/goal stats & O(7) track cadence", "dateFmtCache" in app_js and "planMonthCache" in app_js and "planWeekCache" in app_js and "planHorizonCache" in app_js and "syncHorizonViewportBand" in app_js and "icsFeedsCache" in app_js and "goalCompletionCache" in app_js and "lastClockTickSig" in app_js),
-                ("behavioral harness contracts", len(suite_files) >= 4 and "VALID_HTML_IDS" in mjs_text and "makeEl" in harness_line and "withReadOnly" in harness_line),
+                ("behavioral harness contracts", len(suite_files) == 8 and all(p.suffix == ".ts" for p in suite_files) and "VALID_HTML_IDS" in mjs_text and "makeEl" in harness_line and "withReadOnly" in harness_line and "patchTimer" in harness_line),
                 (
-                    "suite registerSuite destructuring parity (makeEl/withReadOnly/deepEq)",
+                    "suite registerSuite destructuring parity (makeEl/withReadOnly/deepEq/patchTimer)",
                     all(
                         all(
-                            (f"{helper}(" not in cache.read(p))
+                            (not re.search(rf"\b{helper}\(", cache.read(p)))
                             or (helper in cache.read(p).split("export function registerSuite")[1].splitlines()[0])
-                            for helper in ("makeEl", "withReadOnly", "deepEq")
+                            for helper in ("makeEl", "withReadOnly", "deepEq", "patchTimer")
                         )
                         for p in suite_files
                     ),
@@ -1110,7 +1111,8 @@ def check_domain_invariants(
                     and (ROOT / "tsconfig.json").is_file()
                     and (ROOT / "tsconfig.tests.json").is_file()
                     and (ROOT / "tests" / "harness-entry.ts").is_file()
-                    and all((TS_DIR / "types" / f"{n}.ts").is_file() for n in ("ids", "schema", "storage", "ui", "platform", "index"))
+                    and all((TS_DIR / "types" / f"{n}.ts").is_file() for n in ("ids", "schema", "calendar", "selectors", "analytics", "storage", "ui", "platform", "index"))
+                    and all(not re.search(r"^export\s+(?:const|let|var|function|class|enum)\b", cache.read(p), re.M) for p in sorted((TS_DIR / "types").glob("*.ts")))
                     and "dependencies" not in json.loads(cache.read("package.json"))
                     and set(json.loads(cache.read("package.json")).get("devDependencies", {}).keys()) == {"typescript", "esbuild", "@types/node"}
                     and all(
@@ -1126,6 +1128,7 @@ def check_domain_invariants(
                             ("noUnusedParameters", True),
                             ("isolatedModules", True),
                             ("verbatimModuleSyntax", True),
+                            ("erasableSyntaxOnly", True),
                             ("noEmit", True),
                             ("types", []),
                         )
@@ -1148,6 +1151,53 @@ def check_domain_invariants(
                         for p in ts_files
                     )
                     and not re.search(r"\b(?:startViewTransition|requestIdleCallback|wakeLock)\s*\??\s*:", strip_js_comments(cache.read("src/ts/types/platform.ts")))
+                    and "function byIdAs<" in read_mod("02b-dom")
+                    and "export const timer: Readonly<TimerState> = timerState;" in read_mod("07-timer")
+                    and "as GoalRecord" not in read_mod("03c-selectors")
+                    and "as DomainRecord" not in read_mod("03c-selectors")
+                    and "plannedStartMin: null;" in cache.read("src/ts/types/schema.ts")
+                    and "bucket: null;\n  plannedStartMin: number;" in cache.read("src/ts/types/schema.ts")
+                    and all(not re.search(r"Object\.assign\([^\n]*\bas\b", cache.read(p)) for p in js_files)
+                    and "swapRef" not in read_mod("05c-storage-engine")
+                    and "dbRef" not in read_mod("05c-storage-engine")
+                    and "export type Brand<T, B extends string> = T & { readonly __brand: B };" in cache.read("src/ts/types/ids.ts")
+                    and "export type GoalId = Brand<string, 'GoalId'>;" in cache.read("src/ts/types/ids.ts")
+                    and "export type IsoDateKey = Brand<string, 'IsoDateKey'>;" in cache.read("src/ts/types/ids.ts")
+                    and "export function makeId(prefix: 'goal' | 'track'): GoalId;" in read_mod("02a-utils-pure")
+                    and "export function dataId<T extends EntityBrandedId>" in read_mod("02b-dom")
+                    and "export function dataDateKey(" in read_mod("02b-dom")
+                    and "export function attrDateKey(" in read_mod("02b-dom")
+                    and "export const onSelectChange =" in read_mod("02b-dom")
+                    and "export const onTextAreaInput =" in read_mod("02b-dom")
+                    and "export type MutateResult<R> =" in cache.read("src/ts/types/storage.ts")
+                    and "metaOut" not in read_mod("05c-storage-engine")
+                    and "inscribedRef" not in read_mod("07-timer")
+                    and "if (typeof key !== 'string') return false;" in read_mod("03-schema")
+                    and "val.__epNav === 1 && typeof val.view === 'string'" in read_mod("14-platform")
+                    and "err as { name?: unknown" not in read_mod("05a-storage-idb")
+                    and "row as { key: string" not in read_mod("05a-storage-idb")
+                    and sum(len(re.findall(r"\basRaw(?:<[^>]+>)?\(", cache.read(p))) for p in suite_files) <= 28
+                    and "export type BrandedIdNominalCheck =" in cache.read("tests/harness-entry.ts")
+                    and (ROOT / "tests" / "types.ts").is_file()
+                    and (ROOT / "tests" / "behavioral.ts").is_file()
+                    and not (ROOT / "tests" / "behavioral.mjs").exists()
+                    and not list((ROOT / "tests" / "suites").glob("*.mjs"))
+                    and "export type EkagraTestBridge = typeof ekagraTestBridge;" in cache.read("tests/harness-entry.ts")
+                    and "confirmDeleteId: GoalId | null;" in cache.read("src/ts/types/ui.ts")
+                    and "seedId" not in read_mod("01-constants")
+                    and all(
+                        not re.search(r"\b(?:byId|byInput|bySelect|byTextArea|byButton)(?:<[^>]*>)?\([^)]*\)\?\.", cache.read(p))
+                        for p in js_files
+                    )
+                    and all(
+                        not re.search(
+                            r"^export\s+(?:async\s+)?function\s+(?!applyLaunchParams\b)[A-Za-z0-9_]+\s*(?:<[^>]*>)?\([^)]*\|\s*string\b",
+                            cache.read(p),
+                            re.M,
+                        )
+                        for p in js_files
+                        if p.stem not in ("02a-utils-pure", "02b-dom", "08a-dayline", "12-render-shell")
+                    )
                     and not JS_DIR.exists()
                     and not (TS_DIR / "index.ts").exists()
                     and all(
@@ -1195,7 +1245,7 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
 
     script_blocks = re.findall(r"<script>(.*?)</script>", html_text, re.S)
     app_js = script_blocks[-1] if script_blocks else ""
-    suite_files = sorted((ROOT / "tests" / "suites").glob("*.mjs"))
+    suite_files = sorted((ROOT / "tests" / "suites").glob("*.ts"))
 
     errors: list[str] = []
     beh_errs, node_status, mjs_text, suites_text = check_node_behavioral(cache, suite_files)

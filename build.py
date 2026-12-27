@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va123 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va130 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
@@ -845,7 +845,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
     # DOM ID references in JS/TS
     js_id_refs = set(re.findall(
-        r"""(?:byId|byIdOrNull|byInput|bySelect|byTextArea|byButton|onClick|onInput|onChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
+        r"""(?:byId|byIdOrNull|byInput|bySelect|byTextArea|byButton|onClick|onInput|onTextAreaInput|onChange|onSelectChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
         app_js
     ))
     modal_m = re.search(r"MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
@@ -909,7 +909,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     all_scripts_clean = "\n".join([*pre_scripts_clean, app_js_clean]) if script_blocks else ""
 
     # localStorage write boundary check (across ALL <script> blocks, comments stripped)
-    ls_writes = re.findall(r"lsSet\(\s*([^,\s)]+)", all_scripts_clean)
+    ls_writes = re.findall(r"(?<!function\s)lsSet\(\s*([^,\s)]+)", all_scripts_clean)
     bad_ls = [k for k in ls_writes if k not in ALLOWED_LS_KEYS]
     if bad_ls:
         errors.append(f"Unexpected lsSet() key(s): {bad_ls}")
@@ -920,9 +920,10 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     # JS/TS delimiter balance (compiled app + behavioral test harness + TypeScript sources)
     errors.extend(app_delim_errs)
     beh_files = [
-        ROOT / "tests" / "behavioral.mjs",
+        ROOT / "tests" / "behavioral.ts",
+        ROOT / "tests" / "types.ts",
         ROOT / "tests" / "harness-entry.ts",
-        *sorted((ROOT / "tests" / "suites").glob("*.mjs")),
+        *sorted((ROOT / "tests" / "suites").glob("*.ts")),
         *(sorted(TS_DIR.rglob("*.ts")) if TS_DIR.is_dir() else []),
     ]
     for beh_path in beh_files:
@@ -989,7 +990,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va123 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va130 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)

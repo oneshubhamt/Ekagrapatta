@@ -30,7 +30,6 @@ import {
   getActiveFocusGoalIds
 } from './03c-selectors';
 import { computeInsights } from './04-analytics';
-import type { InsightsResult } from './04-analytics';
 import { storage } from './05c-storage-engine';
 import {
   insightsUi,
@@ -48,10 +47,7 @@ import {
   renderWeekdayRhythmSvg,
   renderWeeklyBaseline
 } from './11a-insights-charts';
-import type {
-  AccentToken,
-  IsoDateKey
-} from './types/index';
+import type { AccentToken, InsightsResult, IsoDateKey } from './types/index';
 
 function renderRecentReflections(): void {
   const body = byId('ins-reflections-body');
@@ -255,7 +251,7 @@ export function renderInsightsView(): void {
     goalCallout.hidden = true;
   } else {
     const denom = Math.max(1, data.sessionMinsTotal);
-    const activeFocusIds = getActiveFocusGoalIds(state);
+    const activeFocusIds = new Set<string>(getActiveFocusGoalIds(state));
     renderInsBars(
       goalBars, data.goalAlloc, denom,
       (g) => g.id === data.activeGoal.id

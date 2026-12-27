@@ -27,8 +27,10 @@ import type {
   MlUi,
   NavIntent,
   NotesUi,
+  NullableSlots,
   PlanUi,
   RhythmProfile,
+  RuntimeHookGroup,
   RuntimeHooks,
   SettingsUi,
   ShellUi,
@@ -50,7 +52,7 @@ export function setLastFocusedModalTrigger(elRef: HTMLElement | null | undefined
   lastFocusedModalTrigger = elRef || null;
 }
 
-const runtimeHooks: RuntimeHooks = {
+const runtimeHooks: NullableSlots<RuntimeHooks> = {
   onMidnightResetTimer: null,
   onMidnightInvalidate: null,
   onCalendarGuardTick: null,
@@ -60,15 +62,8 @@ const runtimeHooks: RuntimeHooks = {
   isNavVtSuppressed: null
 };
 
-export function registerRuntimeHooks(partial: Partial<RuntimeHooks> | null | undefined): void {
-  if (!partial || typeof partial !== 'object') return;
-  if (typeof partial.onMidnightResetTimer === 'function') runtimeHooks.onMidnightResetTimer = partial.onMidnightResetTimer;
-  if (typeof partial.onMidnightInvalidate === 'function') runtimeHooks.onMidnightInvalidate = partial.onMidnightInvalidate;
-  if (typeof partial.onCalendarGuardTick === 'function') runtimeHooks.onCalendarGuardTick = partial.onCalendarGuardTick;
-  if (typeof partial.onResetNotesSearch === 'function') runtimeHooks.onResetNotesSearch = partial.onResetNotesSearch;
-  if (typeof partial.onInlineEditorClosed === 'function') runtimeHooks.onInlineEditorClosed = partial.onInlineEditorClosed;
-  if (typeof partial.syncNav === 'function') runtimeHooks.syncNav = partial.syncNav;
-  if (typeof partial.isNavVtSuppressed === 'function') runtimeHooks.isNavVtSuppressed = partial.isNavVtSuppressed;
+export function registerRuntimeHooks(group: RuntimeHookGroup): void {
+  Object.assign(runtimeHooks, group);
 }
 
 export function syncAppNav(intent: NavIntent = 'push'): void {

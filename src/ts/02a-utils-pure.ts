@@ -7,9 +7,20 @@ import {
   MAX_DAY_END_MIN
 } from './01-constants';
 import type {
+  BlockId,
   BlockRating,
+  BrandedId,
+  CycleId,
+  DomainId,
+  EventId,
   FloorUnit,
-  IsoDateKey
+  GoalId,
+  IsoDateKey,
+  PhaseId,
+  RestActivityId,
+  RuleId,
+  SeasonId,
+  WeekdayKey
 } from './types/index';
 
 export interface IsoParts {
@@ -26,9 +37,20 @@ export function isOneOf<T extends string>(list: readonly T[], v: unknown): v is 
   return typeof v === 'string' && (list as readonly string[]).includes(v);
 }
 
-export const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch (_err) { return null; } };
-export const lsSet = (k: string, v: string): boolean => { try { localStorage.setItem(k, v); return true; } catch (_err) { return false; } };
-export const lsDel = (k: string): void => { try { localStorage.removeItem(k); } catch (_err) { /* ignore */ } };
+/** Zero-runtime-cost phantom brand boundary helper (use only after validating format/source). */
+export function brandId<T extends BrandedId>(raw: string): T {
+  return raw as T;
+}
+
+export function lsGet(k: string): string | null {
+  try { return localStorage.getItem(k); } catch (_err) { return null; }
+}
+export function lsSet(k: string, v: string): boolean {
+  try { localStorage.setItem(k, v); return true; } catch (_err) { return false; }
+}
+export function lsDel(k: string): void {
+  try { localStorage.removeItem(k); } catch (_err) { /* ignore */ }
+}
 
 export function formatDurationCompact(totalMin: number | string | null | undefined): string {
   const mins = Math.max(0, Math.round(Number(totalMin) || 0));
@@ -114,7 +136,7 @@ export function daysInCivilMonth(year: number, month1To12: number): number {
 }
 
 export function formatIsoParts(year: number, month: number, day: number): IsoDateKey {
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return brandId<IsoDateKey>(`${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
 }
 
 export function parseIsoParts(iso: unknown): IsoParts | null {
@@ -160,14 +182,21 @@ export function dayNumToIso(z: number): IsoDateKey {
   return formatIsoParts(y, m, d);
 }
 
-export function civilDayNumber(iso: unknown): number | null {
+export function civilDayNumber(iso: string | null | undefined): number | null {
   const p = parseIsoParts(iso);
   return p ? civilToDayNum(p.year, p.month, p.day) : null;
 }
 
-export function getCivilWeekday(iso: unknown): number {
+export function getCivilWeekday(iso: string | null | undefined): number {
   const dn = civilDayNumber(iso);
   return dn === null ? 0 : (((dn + 4) % 7) + 7) % 7;
+}
+
+const JS_DOW_KEYS: readonly WeekdayKey[] = ['0', '1', '2', '3', '4', '5', '6'];
+
+export function getCivilWeekdayKey(iso: string | null | undefined, fallback: WeekdayKey = '1'): WeekdayKey {
+  if (!isValidIsoDate(iso)) return fallback;
+  return JS_DOW_KEYS[getCivilWeekday(iso)] ?? fallback;
 }
 
 export function getMondayDayNum(dn: number): number {
@@ -175,7 +204,7 @@ export function getMondayDayNum(dn: number): number {
   return dn - ((jsDow + 6) % 7);
 }
 
-export function dateKeyOffset(baseIso: unknown, deltaDays: number): IsoDateKey {
+export function dateKeyOffset(baseIso: string | null | undefined, deltaDays: number): IsoDateKey {
   const delta = Math.trunc(Number(deltaDays) || 0);
   const dn = civilDayNumber(baseIso);
   if (dn !== null) return dayNumToIso(dn + delta);
@@ -183,12 +212,22 @@ export function dateKeyOffset(baseIso: unknown, deltaDays: number): IsoDateKey {
   return localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta));
 }
 
-export function daysBetweenIso(fromIso: unknown, toIso: unknown): number | null {
+export function daysBetweenIso(fromIso: string | null | undefined, toIso: string | null | undefined): number | null {
   const a = civilDayNumber(fromIso);
   const b = civilDayNumber(toIso);
   return (a !== null && b !== null) ? (b - a) : null;
 }
 
+export function makeId(prefix: 'goal' | 'track'): GoalId;
+export function makeId(prefix: 'dom'): DomainId;
+export function makeId(prefix: 'blk'): BlockId;
+export function makeId(prefix: 'evt'): EventId;
+export function makeId(prefix: 'phs'): PhaseId;
+export function makeId(prefix: 'cyc'): CycleId;
+export function makeId(prefix: 'sea'): SeasonId;
+export function makeId(prefix: 'cue' | 'rule'): RuleId;
+export function makeId(prefix: 'rest'): RestActivityId;
+export function makeId(prefix: string): string;
 export function makeId(prefix: string): string {
   let rand = '';
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -214,10 +253,10 @@ export function clampInt(val: unknown, min: number, max: number, fallback: numbe
 export const isValidRating = (r: unknown): r is BlockRating => typeof r === 'number' && Number.isInteger(r) && r >= 1 && r <= 5;
 
 export function localDateKey(d: Date = new Date()): IsoDateKey {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return formatIsoParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
-export function getLogicalDateKey(d: Date | number | string = new Date(), cutoffMin: unknown = 0): IsoDateKey {
+export function getLogicalDateKey(d: Date | number | string = new Date(), cutoffMin: number | null | undefined = 0): IsoDateKey {
   const dt = d instanceof Date ? d : new Date(d);
   const cut = clampInt(cutoffMin, 0, MAX_DAY_CUTOFF_MIN, 0);
   if (cut <= 0) return localDateKey(dt);
@@ -228,7 +267,7 @@ export function getLogicalDateKey(d: Date | number | string = new Date(), cutoff
   return localDateKey(dt);
 }
 
-export function toLogicalDayMin(civilMin: number, cutoffMin: unknown = 0): number {
+export function toLogicalDayMin(civilMin: number, cutoffMin: number | null | undefined = 0): number {
   const clean = clampInt(civilMin, 0, 1439, 0);
   const cut = clampInt(cutoffMin, 0, MAX_DAY_CUTOFF_MIN, 0);
   return (cut > 0 && clean < cut) ? (clean + 1440) : clean;
@@ -249,7 +288,7 @@ export function parseIsoDate(iso: unknown): Date | null {
   return dt;
 }
 
-export const daysUntil = (iso: unknown, fromIso: IsoDateKey = localDateKey()): number | null => daysBetweenIso(fromIso, iso);
+export const daysUntil = (iso: string | null | undefined, fromIso: IsoDateKey = localDateKey()): number | null => daysBetweenIso(fromIso, iso);
 
 const dateFmtCache = new Map<string, Intl.DateTimeFormat>();
 export function formatDateLocale(dt: Date | null | undefined, cacheKey: string, options: Intl.DateTimeFormatOptions): string {
@@ -343,7 +382,7 @@ export function parseClockToMin(hhmm: unknown): number | null {
   return h * 60 + min;
 }
 
-export function timestampToLocalDayMin(ts: number, dateKey: IsoDateKey, cutoffMin: unknown = 0): number | null {
+export function timestampToLocalDayMin(ts: number, dateKey: IsoDateKey, cutoffMin: number | null | undefined = 0): number | null {
   if (!Number.isFinite(ts) || ts <= 0 || !isValidIsoDate(dateKey)) return null;
   const dt = new Date(ts);
   const tsKey = localDateKey(dt);
@@ -357,7 +396,7 @@ export function timestampToLocalDayMin(ts: number, dateKey: IsoDateKey, cutoffMi
   return 1440 + cut;
 }
 
-export function formatBackupFreshness(ts: number, nowDateKey: IsoDateKey = localDateKey(), cutoffMin: unknown = 0): string {
+export function formatBackupFreshness(ts: number, nowDateKey: IsoDateKey = localDateKey(), cutoffMin: number | null | undefined = 0): string {
   if (!Number.isFinite(ts) || ts <= 0) return 'Last JSON backup: Not yet backed up';
   const iso = getLogicalDateKey(new Date(ts), cutoffMin);
   const diff = daysBetweenIso(iso, nowDateKey);

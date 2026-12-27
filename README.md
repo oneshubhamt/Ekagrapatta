@@ -1,6 +1,6 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva123`, `SCHEMA_VERSION = 5`) is a local-first workspace with strictly zero runtime dependencies to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules (`src/ts/01..16`, `src/ts/types/`, bundled via `esbuild` as a standalone IIFE) are compiled via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva130`, `SCHEMA_VERSION = 5`) is a local-first workspace with strictly zero runtime dependencies to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules (`src/ts/01..16`, `src/ts/types/`, bundled via `esbuild` as a standalone IIFE) are compiled via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
 ## Run, Rebuild & Deploy
 
@@ -39,8 +39,9 @@ firebase deploy --only hosting
 
 ```sh
 npm ci                     # Deterministic local setup for tsc + esbuild devDependencies (Node 24+)
-python3 build.py --check   # Build + tsc --noEmit + static CLEER QA + PWA QA + qa_full.py + behavioral.mjs
-node tests/behavioral.mjs  # Standalone Node 24+ VM behavioral suite
+npm run typecheck          # Standalone strict tsc --noEmit (tsconfig.json + tsconfig.tests.json)
+python3 build.py --check   # Build + tsc --noEmit + static CLEER QA + PWA QA + qa_full.py + behavioral.ts
+node tests/behavioral.ts   # Standalone Node 24+ VM behavioral suite (79 tests across 8 suites)
 python3 tests/qa_full.py   # Standalone full QA suite
 ```
 

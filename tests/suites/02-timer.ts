@@ -1,29 +1,31 @@
+import { asRaw, at, blkId, iso, must, restId } from '../types.ts';
+import type { SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: Timer FSM, Partial Blocks, Overtime/Auto-Finish, Rest Rituals & Live Reload
  */
-export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl }) {
+export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl, makeEl }: SuiteContext): void {
   test('3. logFocusBlock logs selected active domain, respects weekday schedule & auto-locks floor', () => {
     const s = EP.createDefaultState();
     s.config.defaultRhythm.week['6'] = 'sprint'; // Saturday = sprint (6 blocks)
-    s.workspace.activeDomainId = s.goals[0].domains[2].id;
+    s.workspace.activeDomainId = at(at(s.goals, 0).domains, 2).id;
     s.local.posture = 'standing';
     EP.setState(s);
-    EP.setActiveDateKey('2026-12-19');
+    EP.setActiveDateKey(iso('2026-12-19'));
 
-    EP.logFocusBlock('2026-12-19', 30, false, { rating: 5, isManual: true, intent: 'Mock passage', ts: Date.parse('2026-12-19T10:00:00Z') });
-    const day = EP.getState().days['2026-12-19'];
+    EP.logFocusBlock(iso('2026-12-19'), 30, false, { rating: 5, isManual: true, intent: 'Mock passage', ts: Date.parse('2026-12-19T10:00:00Z') });
+    const day = must(EP.getState().days['2026-12-19']);
     const sum = EP.getDaySummary(day);
     assert.equal(sum.blocks, 1);
     assert.equal(sum.focusMinutes, 30);
     assert.equal(sum.standingBlocks, 1);
-    assert.equal(EP.resolveDayRhythm(EP.getState(), '2026-12-19', day).floor, 6);
+    assert.equal(EP.resolveDayRhythm(EP.getState(), iso('2026-12-19'), day).floor, 6);
     deepEq(day.floorLocked, { value: 6, unit: 'blocks' });
-    const blk = EP.getInscribedFocusBlocks(day)[0];
-    assert.equal(blk.domainId, s.goals[0].domains[2].id);
+    const blk = at(EP.getInscribedFocusBlocks(day), 0);
+    assert.equal(blk.domainId, at(at(s.goals, 0).domains, 2).id);
     assert.equal(blk.rating, 5);
     assert.equal(blk.source, 'manual');
     assert.equal(blk.actualMin, 30);
-    assert.ok(blk.startAt > 0 && blk.endAt > blk.startAt);
+    assert.ok((blk.startAt ?? 0) > 0 && (blk.endAt ?? 0) > (blk.startAt ?? 0));
   });
 
   test('12. Backup signature, timer phase reset, and live timer guards', () => {
@@ -56,14 +58,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
       targetSec: 300, accumulatedMs: 0, segmentStartedAt: Date.now() - 1000, endsAt: Date.now() + 299000,
       startedDateKey: '2026-12-19'
     }));
-    EP.timer.status = 'running';
-    EP.timer.phase = 'focus';
+    patchTimer({ status: 'running' });
+    patchTimer({ phase: 'focus' });
     assert.equal(EP.restoreLiveTimer(), false);
     assert.equal(EP.timer.phase, 'focus');
 
-    EP.timer.status = 'idle';
-    EP.timer.phase = 'rest';
-    EP.timer.restDone = true;
+    patchTimer({ status: 'idle' });
+    patchTimer({ phase: 'rest' });
+    patchTimer({ restDone: true });
     EP.resetTimer({ resetPhase: true });
     assert.equal(EP.timer.phase, 'focus');
     assert.equal(EP.timer.status, 'idle');
@@ -81,7 +83,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('btn-back-to-focus').hidden, true);
     assert.equal(getMockEl('view-focus').hidden, false);
     assert.equal(getMockEl('view-rest').hidden, true);
-    assert.equal(EP.timer.restPreviewOpen, undefined);
+    assert.equal('restPreviewOpen' in EP.timer, false);
 
     // 2) Entering Rest flips top-bar switch cleanly to <- Focus and updates stage pill to 'Rest'
     EP.takeStandaloneRest();
@@ -140,13 +142,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.dispatchTimer('START');
     assert.equal(EP.takeStandaloneRest(), false); // blocked while active
     assert.equal(getMockEl('btn-take-rest').hidden, true);
-    EP.timer.accumulatedMs = 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.renderClockTick();
     assert.equal(getMockEl('btn-focus-done').hidden, true); // <10% of 25m
 
-    EP.timer.accumulatedMs = 12 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 12 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.renderClockTick();
     assert.equal(getMockEl('btn-focus-done').hidden, false);
     assert.equal(getMockEl('btn-focus-done').textContent, 'Done');
@@ -158,28 +160,28 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.timer.phase, 'rest');
     assert.equal(EP.timer.status, 'idle');
 
-    const day = EP.getState().days[todayKey];
+    const day = must(EP.getState().days[todayKey]);
     const sumPart = EP.getDaySummary(day);
     assert.equal(sumPart.blocks, 0);
     assert.equal(sumPart.standingBlocks, 0);
     assert.equal(sumPart.focusMinutes, 12);
     const inscribedPart = EP.getInscribedFocusBlocks(day);
     assert.equal(inscribedPart.length, 1);
-    assert.equal(inscribedPart[0].source, 'partial');
-    assert.equal(inscribedPart[0].plannedMin, 25);
+    assert.equal(at(inscribedPart, 0).source, 'partial');
+    assert.equal(at(inscribedPart, 0).plannedMin, 25);
 
     // CSV tags partial sessions as partial & ledger marks partial-only day active
     const { csv } = EP.buildCsvExport(EP.getState());
     assert.ok(csv.includes('"partial"'));
     const ledger = EP.buildLedgerDays(EP.getState(), todayKey);
-    assert.equal(ledger[6].hasActivity, true);
-    assert.equal(ledger[6].floorMet, false);
+    assert.equal(at(ledger, 6).hasActivity, true);
+    assert.equal(at(ledger, 6).floorMet, false);
 
     // 5) Overtime mode: crossing 00:00 stays in focus:overtime, promotes Done, logs actual 28m full block
     EP.returnToFocusView();
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 28 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 28 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.phase, 'focus');
     assert.equal(EP.timer.status, 'overtime');
@@ -207,8 +209,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.dispatchTimer('START');
     assert.equal(getMockEl('btn-rest-done').hidden, false);
     assert.equal(getMockEl('btn-back-to-focus').hidden, true);
-    EP.timer.accumulatedMs = 6 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 6 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.phase, 'rest');
     assert.equal(EP.timer.status, 'overtime');
@@ -221,7 +223,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     // 7) Partial-safe deletion: deleting Partial subtracts minutes ONLY, preserving full block count
     const inscribedToday = EP.getInscribedFocusBlocks(EP.getState().days[todayKey]);
     const partialIdx = inscribedToday.findIndex((b) => b.source === 'partial');
-    const pBlk = inscribedToday[partialIdx];
+    const pBlk = at(inscribedToday, partialIdx);
     const rowKey = `${todayKey}:${pBlk.id}`;
     EP.handleSessionDeleteClick(partialIdx, rowKey); // arm
     EP.handleSessionDeleteClick(partialIdx, rowKey); // confirm
@@ -232,8 +234,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.setTimerEndBehavior('auto');
     assert.equal(EP.getState().config.timerEndBehavior, 'auto');
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 25 * 60 * 1000 + 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 25 * 60 * 1000 + 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.phase, 'rest');
     assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).blocks, 2);
@@ -281,8 +283,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     // 2) Toggling Auto-finish mid-overtime does NOT clip earned overtime on subsequent TICK
     EP.setTimerEndBehavior('overtime');
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 28 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 28 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.status, 'overtime');
     EP.setTimerEndBehavior('auto');
@@ -318,8 +320,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.timer.phase, 'rest');
     EP.setTimerEndBehavior('overtime');
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 6 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 6 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.status, 'overtime');
     EP.pauseTimer();
@@ -333,12 +335,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.setActiveDateKey(todayKey);
     EP.logFocusBlock(todayKey, 12, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() });
     const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
-    const todayHeat = ins.heatmapDays.find((d) => d.key === todayKey);
+    const todayHeat = must(ins.heatmapDays.find((d) => d.key === todayKey));
     assert.equal(todayHeat.blocks, 0);
     assert.equal(todayHeat.minutes, 12);
     assert.equal(todayHeat.level, 1);
     assert.ok(EP.formatHeatDaySummary(todayHeat).includes('Partial focus'));
-    const todayBase = ins.last14Days.find((d) => d.key === todayKey);
+    const todayBase = must(ins.last14Days.find((d) => d.key === todayKey));
     assert.ok(EP.formatBaselineDaySummary(todayBase).includes('Partial focus'));
     assert.equal(EP.focusUi.intervalsOpen, false);
     assert.equal(EP.getTargetMinutes(), 25);
@@ -411,16 +413,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     // 5) Partial Focus finish lands in rest:idle even when autoRest=true; full block honors autoRest=true + preserves statusMsg
     EP.getState().config.autoRest = true;
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 12 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 12 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     assert.equal(EP.finishCurrentPhase(), true);
     assert.equal(EP.timer.phase, 'rest');
     assert.equal(EP.timer.status, 'idle'); // Partial finish does not force-run Rest timer
     EP.returnToFocusView();
 
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 25 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 25 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     assert.equal(EP.finishCurrentPhase(), true);
     assert.equal(EP.timer.phase, 'rest');
     assert.equal(EP.timer.status, 'running'); // Full block auto-starts Rest
@@ -432,14 +434,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
     EP.dispatchTimer('START');
-    EP.timer.startedDateKey = yesterdayKey;
-    EP.timer.accumulatedMs = 25 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ startedDateKey: yesterdayKey });
+    patchTimer({ accumulatedMs: 25 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     assert.equal(EP.finishCurrentPhase(), true);
     assert.equal(EP.getRestRatingDayKey(), yesterdayKey);
     assert.equal(getMockEl('rest-rating-row').hidden, false);
     EP.setSessionRating(0, 5, EP.getRestRatingDayKey());
-    assert.equal(EP.getInscribedFocusBlocks(EP.getState().days[yesterdayKey])[0].rating, 5);
+    assert.equal(at(EP.getInscribedFocusBlocks(EP.getState().days[yesterdayKey]), 0).rating, 5);
     EP.resetTimer({ resetPhase: true });
 
     // 7) Partial-only & mixed analytics math (avgBlockMin excludes partials, partialCount, synthesis copy)
@@ -486,7 +488,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     const planSyncDay = EP.getState().days[todayKey] = EP.sanitizeDay({
       blocks: [{
         id: 'blk_plan_sync_bead', kind: 'focus', state: 'bead',
-        goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+        goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
         intent: 'Auto claim sync', posture: 'seated', bucket: 'anytime', plannedMin: 20
       }]
     });
@@ -516,24 +518,24 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // 10) logFocusBlock() at MAX_BLOCKS_PER_DAY returns 0 without silently truncating tail, while still inscribing an existing planned block in place
     const capDayKey = EP.dateKeyOffset(todayKey, -12);
-    const capG = EP.getState().goals[0];
-    const capBlocks = Array.from({ length: EP.MAX_BLOCKS_PER_DAY - 1 }, (_, i) => ({
+    const capG = at(EP.getState().goals, 0);
+    const capBlocks: Record<string, unknown>[] = Array.from({ length: EP.MAX_BLOCKS_PER_DAY - 1 }, (_, i) => ({
       id: `blk_cap_ins_${i}`, kind: 'focus', state: 'inscribed',
-      goalId: capG.id, domainId: capG.domains[0].id, intent: `Done ${i}`, posture: 'seated',
+      goalId: capG.id, domainId: at(capG.domains, 0).id, intent: `Done ${i}`, posture: 'seated',
       plannedMin: 15, startAt: 1000 + i * 60000, endAt: 61000 + i * 60000, actualMin: 15, source: 'timer'
     }));
     capBlocks.push({
       id: 'blk_cap_tail_plan', kind: 'focus', state: 'anchored',
-      goalId: capG.id, domainId: capG.domains[0].id, intent: 'Tail planned block', posture: 'seated',
+      goalId: capG.id, domainId: at(capG.domains, 0).id, intent: 'Tail planned block', posture: 'seated',
       plannedStartMin: 900, plannedMin: 25
     });
     EP.getState().days[capDayKey] = EP.sanitizeDay({ blocks: capBlocks });
     assert.equal(EP.logFocusBlock(capDayKey, 25, false, { ts: Date.now() }), 0);
-    assert.equal(EP.getState().days[capDayKey].blocks.length, EP.MAX_BLOCKS_PER_DAY);
-    assert.equal(EP.getState().days[capDayKey].blocks.some((b) => b.id === 'blk_cap_tail_plan' && b.state === 'anchored'), true);
-    assert.equal(EP.logFocusBlock(capDayKey, 25, false, { ts: Date.now(), blockId: 'blk_cap_tail_plan' }), 25);
-    assert.equal(EP.getState().days[capDayKey].blocks.length, EP.MAX_BLOCKS_PER_DAY);
-    assert.equal(EP.getState().days[capDayKey].blocks.find((b) => b.id === 'blk_cap_tail_plan')?.state, 'inscribed');
+    assert.equal(must(EP.getState().days[capDayKey]).blocks.length, EP.MAX_BLOCKS_PER_DAY);
+    assert.equal(must(EP.getState().days[capDayKey]).blocks.some((b) => b.id === 'blk_cap_tail_plan' && b.state === 'anchored'), true);
+    assert.equal(EP.logFocusBlock(capDayKey, 25, false, { ts: Date.now(), blockId: blkId('blk_cap_tail_plan') }), 25);
+    assert.equal(must(EP.getState().days[capDayKey]).blocks.length, EP.MAX_BLOCKS_PER_DAY);
+    assert.equal(must(EP.getState().days[capDayKey]).blocks.find((b) => b.id === 'blk_cap_tail_plan')?.state, 'inscribed');
 
     // 11) restoreLiveTimer() on a MAX_BLOCKS_PER_DAY-capped day keeps LIVE_KEY in readonly, but clears LIVE_KEY & toasts when writable
     const capLiveNow = Date.now();
@@ -559,7 +561,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.setActiveDateKey(todayKey);
     EP.resetTimer({ resetPhase: true });
     EP.setWorkspaceView('focus');
-    assert.equal(EP.stageTimerForBlock('blk_staged_detach_1', 45), true);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_staged_detach_1'), 45), true);
     assert.equal(EP.timer.activeBlockId, 'blk_staged_detach_1');
     assert.equal(EP.stepFocus(1), true);
     assert.equal(EP.timer.overrideFocusMin, 50);
@@ -570,7 +572,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.timer.overrideFocusMin, null);
     assert.equal(EP.timer.activeBlockId, null);
     assert.equal(EP.setDurations(25, 5), true);
-    assert.equal(EP.stageTimerForBlock('blk_staged_detach_1', 45), true);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_staged_detach_1'), 45), true);
     // Unchanged-default branch (25/5): clears both overrideFocusMin and activeBlockId
     EP.shellUi.dirtyViews.clear();
     assert.equal(EP.setDurations(25, 5), true);
@@ -578,7 +580,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(EP.timer.activeBlockId, null);
     assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
     // Changed branch (30/5): clears activeBlockId and lazily marks focus/plan dirty when off-view
-    assert.equal(EP.stageTimerForBlock('blk_staged_detach_2', 45), true);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_staged_detach_2'), 45), true);
     EP.setWorkspaceView('insights');
     EP.shellUi.dirtyViews.clear();
     assert.equal(EP.setDurations(30, 5), true);
@@ -618,8 +620,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('rest-status-line').textContent, EP.getRestCueText('calm', 5));
     assert.equal(getMockEl('status-line').textContent, focusMsgBefore); // Hidden focus line untouched
     EP.dispatchTimer('START');
-    EP.timer.accumulatedMs = 6 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 6 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.status, 'overtime');
     assert.equal(getMockEl('rest-status-line').textContent, EP.getVoiceCopy('calm').timerOvertimeRest);
@@ -629,13 +631,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.resetTimer({ resetPhase: true });
 
     // 3) saveDomainRename refreshes active running Focus status line immediately
-    const actGoal = EP.getState().goals[0];
-    const actDom = actGoal.domains[0];
+    const actGoal = at(EP.getState().goals, 0);
+    const actDom = at(actGoal.domains, 0);
     EP.gm.selectedGoalId = actGoal.id;
     EP.dispatchTimer('START');
     assert.ok(EP.timer.statusMsg.includes(actDom.name));
     const origQuery = getMockEl('gm-domain-list').querySelector;
-    getMockEl('gm-domain-list').querySelector = (sel) => (sel.includes('data-gm-rename-input') ? { value: 'Deep Writing', focus() {} } : null);
+    const renInp02 = makeEl('', 'INPUT');
+    renInp02.value = 'Deep Writing';
+    getMockEl('gm-domain-list').querySelector = (sel) => (sel.includes('data-gm-rename-input') ? renInp02 : null);
     try {
       EP.saveDomainRename(actDom.id);
       assert.equal(actDom.name, 'Deep Writing');
@@ -660,8 +664,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
         assert.equal(getMockEl('btn-rest-nudge-plus').disabled, true);
         EP.returnToFocusView();
 
-        const otherGoal = EP.getState().goals[1];
-        const otherDom = EP.getState().goals[0].domains[1];
+        const otherGoal = at(EP.getState().goals, 1);
+        const otherDom = at(at(EP.getState().goals, 0).domains, 1);
         assert.equal(EP.activateGoal(otherGoal.id, false), false);
         assert.equal(EP.selectDomain(otherDom.id), false);
         assert.equal(EP.setPosture('standing'), false);
@@ -675,10 +679,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.renderStageChrome();
 
     // 5) Writable activateGoal / selectDomain return true
-    const secondGoal = EP.getState().goals[1];
+    const secondGoal = at(EP.getState().goals, 1);
     assert.equal(EP.activateGoal(secondGoal.id, false), true);
     assert.equal(EP.getState().workspace.activeGoalContextId, secondGoal.id);
-    const secondDom = secondGoal.domains[1];
+    const secondDom = at(secondGoal.domains, 1);
     assert.equal(EP.selectDomain(secondDom.id), true);
     assert.equal(EP.getState().workspace.activeDomainId, secondDom.id);
 
@@ -696,8 +700,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // 1) Recovery Sprint crossing 00:00 sets .is-overtime alongside .is-recovery on #focus-hero-canvas (for dot pulse + terra clock)
     EP.launchRecoverySprint(10);
-    EP.timer.accumulatedMs = 11 * 60 * 1000;
-    EP.timer.segmentStartedAt = Date.now();
+    patchTimer({ accumulatedMs: 11 * 60 * 1000 });
+    patchTimer({ segmentStartedAt: Date.now() });
     EP.tickTimer();
     assert.equal(EP.timer.status, 'overtime');
     assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-recovery'), true);
@@ -707,21 +711,21 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('focus-hero-canvas').classList.contains('is-paused'), true);
     EP.resetTimer({ resetPhase: true });
 
-    // 2) shuffleRestActivity rotates index cleanly via 07-timer.js
+    // 2) shuffleRestActivity rotates index cleanly via 07-timer.ts
     EP.selectRestActivity(0);
     EP.shuffleRestActivity();
     assert.notEqual(EP.timer.selectedRestIdx, 0);
 
     // 3) setSelectedGoalKind updates goal kind & returns false in readonly
-    const g0Id = EP.getState().goals[0].id;
+    const g0Id = at(EP.getState().goals, 0).id;
     EP.gm.selectedGoalId = g0Id;
     assert.equal(EP.setSelectedGoalKind('track'), true);
-    assert.equal(EP.getState().goals.find((g) => g.id === g0Id).kind, 'track');
+    assert.equal(must(EP.getState().goals.find((g) => g.id === g0Id)).kind, 'track');
     assert.equal(EP.setSelectedGoalKind('goal'), true);
-    assert.equal(EP.getState().goals.find((g) => g.id === g0Id).kind, 'goal');
+    assert.equal(must(EP.getState().goals.find((g) => g.id === g0Id)).kind, 'goal');
 
     // 4) cycleDefaultWeekdayMode returns false for invalid weekday key
-    assert.equal(EP.cycleDefaultWeekdayMode('99'), false);
+    assert.equal(EP.cycleDefaultWeekdayMode(asRaw('99')), false);
 
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());
@@ -822,10 +826,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('rest-options-list').hidden, true);
 
     // 3) Custom CRUD: add, edit (incl. title-only with empty desc), reorder, delete (min-1 guard) & clamping
-    assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'balcony', title: 'Balcony Air', desc: '' }], 'Added'), true);
+    assert.equal(EP.mutateRestActivities((list) => [...list, { id: restId('balcony'), title: 'Balcony Air', desc: '' }], 'Added'), true);
     assert.equal(EP.getRestActivities(EP.getState()).length, 6);
     assert.equal(getMockEl('rest-switch-label').textContent, 'Switch (6)');
-    assert.equal(EP.extractMetaConfig(EP.getState()).restActivities.length, 6);
+    assert.equal(must(EP.extractMetaConfig(EP.getState()).restActivities).length, 6);
 
     // Selecting custom title-only ritual hides empty desc node cleanly
     EP.selectRestActivity(5);
@@ -833,22 +837,22 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     assert.equal(getMockEl('rest-featured-desc').hidden, true);
 
     // Deleting active last ritual clamps timer.selectedRestIdx & state.lastRestIdx safely
-    assert.equal(EP.deleteRestActivity('balcony'), true);
+    assert.equal(EP.deleteRestActivity(restId('balcony')), true);
     assert.equal(EP.getRestActivities(EP.getState()).length, 5);
     assert.ok(EP.timer.selectedRestIdx >= 0 && EP.timer.selectedRestIdx < 5);
     assert.equal(EP.getState().local.lastRestIdx, EP.timer.selectedRestIdx);
 
     // Reduce to 1 ritual: min-1 delete guard blocks removal, disables Switch & Shuffle, auto-collapses drawer
-    assert.equal(EP.mutateRestActivities((list) => [list[0]]), true);
+    assert.equal(EP.mutateRestActivities((list) => [at(list, 0)]), true);
     assert.equal(EP.getRestActivities(EP.getState()).length, 1);
-    assert.equal(EP.deleteRestActivity(EP.getRestActivities(EP.getState())[0].id), false);
+    assert.equal(EP.deleteRestActivity(at(EP.getRestActivities(EP.getState()), 0).id), false);
     assert.equal(getMockEl('btn-toggle-rest-list').disabled, true);
     assert.equal(getMockEl('btn-shuffle-rest').disabled, true);
     assert.equal(getMockEl('rest-options-list').hidden, true);
 
     // Sanitization caps at MAX_REST_ACTIVITIES (12), deduplicates IDs, and clamps lastRestIdx
     const many = Array.from({ length: 15 }, (_, i) => ({ id: 'dup', title: `Ritual ${i + 1}`, desc: '' }));
-    const cleanMany = EP.sanitizeRestActivities(many);
+    const cleanMany = must(EP.sanitizeRestActivities(many));
     assert.equal(cleanMany.length, EP.MAX_REST_ACTIVITIES);
     assert.equal(new Set(cleanMany.map((r) => r.id)).size, EP.MAX_REST_ACTIVITIES);
     const sClamped = EP.sanitizeState({ config: { restActivities: [{ id: 'only', title: 'Breathe' }] }, local: { lastRestIdx: 9 } });
@@ -862,8 +866,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // 5) Read-only mode blocks mutations cleanly
     withReadOnly(() => {
-      assert.equal(EP.mutateRestActivities((list) => [...list, { id: 'x', title: 'Blocked', desc: '' }]), false);
-      assert.equal(EP.deleteRestActivity('pace'), false);
+      assert.equal(EP.mutateRestActivities((list) => [...list, { id: restId('x'), title: 'Blocked', desc: '' }]), false);
+      assert.equal(EP.deleteRestActivity(restId('pace')), false);
       assert.equal(EP.resetRestActivitiesToDefault(), false);
     });
 
@@ -875,11 +879,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
     EP.getState().days[today109] = EP.sanitizeDay({
       blocks: [{
         id: 'blk_keep_on_rest_step', kind: 'focus', state: 'anchored',
-        goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+        goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
         intent: 'Stay staged', plannedStartMin: 600, plannedMin: 45
       }]
     });
-    assert.equal(EP.stageTimerForBlock('blk_keep_on_rest_step', 45), true);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_keep_on_rest_step'), 45), true);
     assert.equal(EP.stepRest(1), true);
     assert.equal(EP.timer.activeBlockId, 'blk_keep_on_rest_step');
     assert.equal(EP.timer.overrideFocusMin, 45);
@@ -896,7 +900,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     const cappedRestBlocks = Array.from({ length: EP.MAX_BLOCKS_PER_DAY }, (_, i) => ({
       id: `rc_${i}`, kind: 'focus', state: 'inscribed',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       plannedMin: 25, startAt: Date.now() - (i + 2) * 60000, endAt: Date.now() - (i + 1) * 60000, actualMin: 1, source: 'timer'
     }));
     EP.getState().days[today109] = EP.sanitizeDay({ blocks: cappedRestBlocks });
@@ -912,34 +916,34 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, lsS
 
     // Non-capped rest recovery preserves original restTitle even when current selectedRestIdx changed
     EP.getState().days[today109] = EP.sanitizeDay({ blocks: [] });
-    EP.timer.selectedRestIdx = 0;
+    patchTimer({ selectedRestIdx: 0 });
     lsStore.set(EP.storageScope.liveKey, JSON.stringify({
       v: EP.SCHEMA_VERSION, phase: 'rest', mode: 'standard', status: 'running',
       targetSec: 300, accumulatedMs: 0, segmentStartedAt: Date.now() - 400000,
       endsAt: Date.now() - 100000, startedDateKey: today109, restTitle: 'Balcony Air'
     }));
     assert.equal(EP.restoreLiveTimer(), true);
-    const recRest = EP.getState().days[today109].blocks.find((b) => b.kind === 'rest');
+    const recRest = must(must(EP.getState().days[today109]).blocks.find((b) => b.kind === 'rest'));
     assert.equal(recRest?.intent, 'Balcony Air');
 
     // Running Rest ritual switch updates live.restTitle immediately
     EP.resetTimer({ resetPhase: true });
-    EP.timer.phase = 'rest';
+    patchTimer({ phase: 'rest' });
     EP.dispatchTimer('START');
     EP.selectRestActivity(2);
-    const chosenRestTitle = EP.getRestActivities(EP.getState())[2].title;
-    assert.equal(JSON.parse(lsStore.get(EP.storageScope.liveKey)).restTitle, chosenRestTitle);
+    const chosenRestTitle = at(EP.getRestActivities(EP.getState()), 2).title;
+    assert.equal(JSON.parse(must(lsStore.get(EP.storageScope.liveKey))).restTitle, chosenRestTitle);
 
     // Reloading while Rest is still active re-aligns timer.selectedRestIdx to live.restTitle (and keeps LIVE_KEY restTitle intact) even if lastRestIdx differs
-    const savedLiveRest = lsStore.get(EP.storageScope.liveKey);
+    const savedLiveRest = must(lsStore.get(EP.storageScope.liveKey));
     EP.resetTimer({ resetPhase: true });
     EP.getState().local.lastRestIdx = 0;
-    EP.timer.selectedRestIdx = 0;
+    patchTimer({ selectedRestIdx: 0 });
     lsStore.set(EP.storageScope.liveKey, savedLiveRest);
     assert.equal(EP.restoreLiveTimer(), true);
     assert.equal(EP.timer.phase, 'rest');
     assert.equal(EP.timer.selectedRestIdx, 2);
-    assert.equal(JSON.parse(lsStore.get(EP.storageScope.liveKey)).restTitle, chosenRestTitle);
+    assert.equal(JSON.parse(must(lsStore.get(EP.storageScope.liveKey))).restTitle, chosenRestTitle);
 
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());

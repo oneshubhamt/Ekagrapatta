@@ -14,7 +14,6 @@ import {
   findLastTouchedDomainForGoal, getActiveCompanionTracks, getActiveDomains,
   getActiveGoal, goalNoteKey
 } from './03c-selectors';
-import type { FinalizedBlockAgg } from './03c-selectors';
 import { noteRepo, storage } from './05c-storage-engine';
 import { focusUi, getActiveDateKey, gm, resetGmSubpanels, shellUi, showToast, syncAppNav } from './06-runtime';
 import {
@@ -32,8 +31,21 @@ import { invalidateViews, setWorkspaceView, syncFocusIfActive } from './12-rende
 import type { ShellInvalidateScope } from './12-render-shell';
 import { ensureWritable, openModal, openNotesDrawer } from './13a-actions-focus';
 import type {
-  AccentToken, CycleId, DomainId, DomainRecord, GmUi, GoalId, GoalKind,
-  GoalRecord, IsoDateKey, PattaSnapshot, PhaseId, Posture, TrackCycle, TrackItem
+  AccentToken,
+  CycleId,
+  DomainId,
+  DomainRecord,
+  FinalizedBlockAgg,
+  GmUi,
+  GoalId,
+  GoalKind,
+  GoalRecord,
+  IsoDateKey,
+  PattaSnapshot,
+  PhaseId,
+  Posture,
+  TrackCycle,
+  TrackItem
 } from './types/index';
 
 const getSelectedGoal = (): GoalRecord | null =>
@@ -58,17 +70,21 @@ export function openGoalManager(focusAddDomain = false, initialGoalId: GoalId | 
   openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name', renderGoalManager);
 }
 
-export function setGoalManagerView(nextMode: GmUi['viewMode'] | string): boolean {
+export function setGoalManagerView(nextMode: GmUi['viewMode']): boolean {
   const clean: GmUi['viewMode'] = nextMode === 'archive' ? 'archive' : 'manage';
   if (gm.viewMode === clean) return false;
   gm.viewMode = clean;
-  if (clean === 'archive') { gm.creating = false; gm.renamingDomainId = null; resetGmSubpanels(); }
+  if (clean === 'archive') {
+    gm.creating = false;
+    gm.renamingDomainId = null;
+    resetGmSubpanels();
+  }
   renderGoalManager(true);
   syncAppNav(clean === 'archive' ? 'push' : 'pop-if-match');
   return true;
 }
 
-export function setSelectedGoalAccent(token: AccentToken | string): boolean {
+export function setSelectedGoalAccent(token: AccentToken): boolean {
   if (!ensureWritable() || !isOneOf(GOAL_ACCENT_TOKENS, token)) return false;
   const g = getSelectedGoal();
   if (!g || g.accentToken === token) return false;
@@ -117,11 +133,21 @@ export function addDomainToSelectedGoal(): void {
   if (!ensureWritable()) return;
   const inp = byInput('gm-add-domain-input');
   const name = inp.value.trim().slice(0, 40);
-  if (!name) { showToast('Enter a Focus Domain name.'); inp.focus(); return; }
+  if (!name) {
+    showToast('Enter a Focus Domain name.');
+    inp.focus();
+    return;
+  }
   const g = getSelectedGoal();
   if (!g) return;
-  if (g.domains.length >= MAX_DOMAINS_PER_GOAL) { showToast(`Limit of ${MAX_DOMAINS_PER_GOAL} domains per Goal/Track reached.`); return; }
-  if (g.domains.some((d) => !d.archived && d.name.toLowerCase() === name.toLowerCase())) { showToast('That Focus Domain already exists here.'); return; }
+  if (g.domains.length >= MAX_DOMAINS_PER_GOAL) {
+    showToast(`Limit of ${MAX_DOMAINS_PER_GOAL} domains per Goal/Track reached.`);
+    return;
+  }
+  if (g.domains.some((d) => !d.archived && d.name.toLowerCase() === name.toLowerCase())) {
+    showToast('That Focus Domain already exists here.');
+    return;
+  }
   const newDom: DomainRecord = { id: makeId('dom'), name, defaultPosture: gm.addDomainPosture, archived: false };
   const goalId = g.id;
   storage.mutateGoals(() => {
@@ -141,7 +167,12 @@ export function focusDomainRenameBtn(domainId: DomainId): void {
 }
 
 export function saveDomainRename(domainId: DomainId): void {
-  if (!ensureWritable()) { gm.renamingDomainId = null; renderGoalManager(false); focusDomainRenameBtn(domainId); return; }
+  if (!ensureWritable()) {
+    gm.renamingDomainId = null;
+    renderGoalManager(false);
+    focusDomainRenameBtn(domainId);
+    return;
+  }
   const g = getSelectedGoal();
   const inp = byId('gm-domain-list').querySelector<HTMLInputElement>(`[data-gm-rename-input="${domainId}"]`);
   const nextName = inp ? inp.value.trim().slice(0, 40) : '';
@@ -168,7 +199,12 @@ export function saveDomainRename(domainId: DomainId): void {
   if (goalId === state.workspace.activeGoalContextId && domainId === state.workspace.activeDomainId) syncActiveFocusContext();
   gm.renamingDomainId = null;
   renderGoalManager(false);
-  syncFocusIfActive(() => { renderDomainAndIntent(); renderStageChrome(); renderRestView(); renderSessionLog(); });
+  syncFocusIfActive(() => {
+    renderDomainAndIntent();
+    renderStageChrome();
+    renderRestView();
+    renderSessionLog();
+  });
   renderNotesDrawer();
   invalidateViews(['plan', 'insights']);
   focusDomainRenameBtn(domainId);
@@ -178,7 +214,11 @@ export function createGoalFromModal(): boolean {
   if (!ensureWritable()) return false;
   if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return false; }
   const name = byInput('gm-new-name').value.trim().slice(0, 48);
-  if (!name) { showToast('Enter a Goal or Track name.'); byId('gm-new-name').focus(); return false; }
+  if (!name) {
+    showToast('Enter a Goal or Track name.');
+    byId('gm-new-name').focus();
+    return false;
+  }
   const rawDate = byInput('gm-new-date').value;
   const targetDate: IsoDateKey | '' = isValidIsoDate(rawDate) ? rawDate : '';
   const firstDomName = byInput('gm-new-domain').value.trim().slice(0, 40) || 'Core Focus';
@@ -190,7 +230,7 @@ export function createGoalFromModal(): boolean {
     id: makeId(gm.newKind), name, accentToken: defaultAccentForKind(gm.newKind),
     status: 'planned' as const, sortOrder: nextOrder, createdAt: now,
     startDate: '' as const, targetDate, tentative, pauseState: null, closedAt: null, updatedAt: now,
-    domains: [{ id: makeId('dom'), name: firstDomName, defaultPosture: 'seated' as Posture, archived: false }],
+    domains: [{ id: makeId('dom'), name: firstDomName, defaultPosture: 'seated' as const, archived: false }],
     pattaSnapshot: null
   };
   const created: GoalRecord = gm.newKind === 'track'
@@ -238,7 +278,7 @@ export function setSelectedGoalKind(kind: GoalKind): boolean {
     const norm = sanitizeGoals(rawNext, state.workspace.activeGoalContextId);
     state.goals = norm.goals;
     state.workspace.activeGoalContextId = norm.activeGoalContextId;
-    if (state.workspace.activeGoalContextId !== prevContextId) {
+    if (state.workspace.activeGoalContextId && state.workspace.activeGoalContextId !== prevContextId) {
       const nextCtxGoal = findGoalById(state.workspace.activeGoalContextId);
       if (nextCtxGoal) syncActiveDomainPosture(nextCtxGoal);
     }
@@ -260,7 +300,11 @@ export function saveSelectedGoalDetails(): boolean {
   if (!g) return false;
   const goalId = g.id;
   const name = byInput('gm-edit-name').value.trim().slice(0, 48);
-  if (!name) { showToast('Name cannot be empty.'); byId('gm-edit-name').focus(); return false; }
+  if (!name) {
+    showToast('Name cannot be empty.');
+    byId('gm-edit-name').focus();
+    return false;
+  }
   const rawStart = byInput('gm-edit-start-date').value;
   const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? rawStart : '';
   const rawDate = byInput('gm-edit-date').value;
@@ -270,7 +314,11 @@ export function saveSelectedGoalDetails(): boolean {
   if (!storage.mutateGoals(() => {
     const tgt = findGoalById(goalId);
     if (!tgt) return;
-    tgt.name = name; tgt.startDate = startDate; tgt.targetDate = targetDate; tgt.tentative = tentative; tgt.updatedAt = Date.now();
+    tgt.name = name;
+    tgt.startDate = startDate;
+    tgt.targetDate = targetDate;
+    tgt.tentative = tentative;
+    tgt.updatedAt = Date.now();
   }, { goalId, immediate: true })) return false;
   renderGoalManager();
   syncFocusIfActive(() => { renderGoalStrip(); renderStageChrome(); renderSessionLog(); });
@@ -290,7 +338,10 @@ export function archiveSelectedGoal(): boolean {
     const tgt = findGoalById(goalId);
     if (tgt && tgt.id !== state.workspace.activeGoalContextId && !isGoalTerminal(tgt)) {
       const now = Date.now();
-      tgt.status = 'retired'; tgt.pauseState = null; tgt.closedAt = now; tgt.updatedAt = now;
+      tgt.status = 'retired';
+      tgt.pauseState = null;
+      tgt.closedAt = now;
+      tgt.updatedAt = now;
     }
   }, { goalId, immediate: true })) return false;
   refreshGoalUi(['plan', 'insights']);
@@ -312,7 +363,12 @@ export function restoreSelectedGoal(): boolean {
   gm.confirmDeleteId = null;
   if (!storage.mutateGoals(() => {
     const tgt = findGoalById(goalId);
-    if (tgt && isGoalTerminal(tgt)) { tgt.status = 'paused'; tgt.closedAt = null; tgt.pattaSnapshot = null; tgt.updatedAt = Date.now(); }
+    if (tgt && isGoalTerminal(tgt)) {
+      tgt.status = 'paused';
+      tgt.closedAt = null;
+      tgt.pattaSnapshot = null;
+      tgt.updatedAt = Date.now();
+    }
   }, { goalId, immediate: true })) return false;
   refreshGoalUi(['plan', 'insights']);
   showToast(`Restored "${g.name}" to Paused.`);
@@ -442,8 +498,10 @@ function renderAfterGoalLifecycleChange(wasContext: boolean, forceSessionLog = f
   let clearedStage = false;
   let detachedLive = false;
   if (wasContext) {
-    clearedStage = clearStagedPlannedBlock(state.workspace.activeGoalContextId, state.workspace.activeDomainId);
-    detachedLive = detachActiveBlockIfGoalMismatch(state.workspace.activeGoalContextId);
+    const ctxGoalId = state.workspace.activeGoalContextId || null;
+    const ctxDomainId = state.workspace.activeDomainId || null;
+    clearedStage = clearStagedPlannedBlock(ctxGoalId, ctxDomainId);
+    detachedLive = detachActiveBlockIfGoalMismatch(ctxGoalId);
     syncActiveFocusContext();
   }
   renderGoalManager(false);
@@ -464,9 +522,12 @@ export function pauseSelectedGoal(resumeDateOverride: IsoDateKey | null = null, 
   if (!g || isGoalTerminal(g)) return false;
   const isContext = g.id === state.workspace.activeGoalContextId;
   const fallback = isContext ? findGoalContextFallback(g.id) : null;
-  if (isContext && !fallback) { showToast('Keep at least one active or planned Goal/Track before pausing this item.'); return false; }
+  if (isContext && !fallback) {
+    showToast('Keep at least one active or planned Goal/Track before pausing this item.');
+    return false;
+  }
   const rawResume = resumeDateOverride !== null ? resumeDateOverride : byInput('gm-pause-resume-date').value;
-  const resumeDate: IsoDateKey | '' = isValidIsoDate(rawResume) ? String(rawResume) : '';
+  const resumeDate: IsoDateKey | '' = isValidIsoDate(rawResume) ? rawResume : '';
   const rawNote = noteOverride !== null ? noteOverride : byInput('gm-pause-note').value;
   const note = String(rawNote || '').trim().slice(0, 160);
   const goalId = g.id;
@@ -494,7 +555,9 @@ export function setSelectedGoalPlanned(): boolean {
   if (!storage.mutateGoals(() => {
     const tgt = findGoalById(goalId);
     if (!tgt || tgt.status !== 'paused') return;
-    tgt.status = 'planned'; tgt.pauseState = null; tgt.updatedAt = Date.now();
+    tgt.status = 'planned';
+    tgt.pauseState = null;
+    tgt.updatedAt = Date.now();
   }, { goalId, immediate: true })) return false;
   gm.pauseOpen = false;
   refreshGoalUi(['plan', 'insights']);
@@ -522,7 +585,10 @@ export function completeSelectedGoal(reflectionOverride: string | null = null): 
   if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
   const isContext = g.id === state.workspace.activeGoalContextId;
   const fallback = isContext ? findGoalContextFallback(g.id) : null;
-  if (isContext && !fallback) { showToast('Create or restore another Goal/Track before completing your only open focus.'); return false; }
+  if (isContext && !fallback) {
+    showToast('Create or restore another Goal/Track before completing your only open focus.');
+    return false;
+  }
   const reflection = String(reflectionOverride !== null ? reflectionOverride : byTextArea('gm-complete-reflection').value).trim().slice(0, 500);
   const stats = computeGoalCompletionStats(state, g);
   const goalId = g.id;
@@ -531,7 +597,10 @@ export function completeSelectedGoal(reflectionOverride: string | null = null): 
     const tgt = findGoalById(goalId);
     if (!tgt || tgt.kind !== 'goal' || isGoalTerminal(tgt)) return;
     const now = Date.now();
-    tgt.status = 'completed'; tgt.pauseState = null; tgt.closedAt = now; tgt.updatedAt = now;
+    tgt.status = 'completed';
+    tgt.pauseState = null;
+    tgt.closedAt = now;
+    tgt.updatedAt = now;
     tgt.pattaSnapshot = buildPattaSnapshot(stats, reflection);
     if (isContext && fallback) handoffActiveGoalContextInState(fallback.id, now, dirtyGoalIds);
   }, { workspace: isContext, local: isContext, goalIds: dirtyGoalIds, immediate: true })) return false;
@@ -549,7 +618,10 @@ export function openGoalPhaseEditor(phaseId: PhaseId | null = null): boolean {
   const phases = Array.isArray(g.phases) ? g.phases : [];
   const existing = phaseId ? (phases.find((p) => p.id === phaseId) || null) : null;
   if (phaseId && !existing) return false;
-  if (!existing && phases.length >= MAX_PHASES_PER_GOAL) { showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`); return false; }
+  if (!existing && phases.length >= MAX_PHASES_PER_GOAL) {
+    showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`);
+    return false;
+  }
   gm.pauseOpen = false;
   gm.completeOpen = false;
   gm.phaseFormOpen = true;
@@ -574,34 +646,51 @@ export function saveGoalPhase(): boolean {
   const g = getSelectedGoal();
   if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
   const name = byInput('gm-phase-name').value.trim().slice(0, 48);
-  if (!name) { showToast('Enter a phase name.'); byId('gm-phase-name').focus(); return false; }
+  if (!name) {
+    showToast('Enter a phase name.');
+    byId('gm-phase-name').focus();
+    return false;
+  }
   const rawStart = byInput('gm-phase-start').value;
-  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? String(rawStart) : '';
+  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? rawStart : '';
   const rawEnd = byInput('gm-phase-end').value;
-  const validEnd: IsoDateKey | '' = isValidIsoDate(rawEnd) ? String(rawEnd) : '';
+  const validEnd: IsoDateKey | '' = isValidIsoDate(rawEnd) ? rawEnd : '';
   const endDate: IsoDateKey | '' = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
   const focusNote = byInput('gm-phase-note').value.trim().slice(0, 160);
   const editId = gm.editingPhaseId;
   const goalId = g.id;
-  if (!editId && (g.phases?.length || 0) >= MAX_PHASES_PER_GOAL) { showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`); return false; }
-  const phaseRes = { saved: false };
-  if (!storage.mutateGoals(() => {
+  if (!editId && (g.phases?.length || 0) >= MAX_PHASES_PER_GOAL) {
+    showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`);
+    return false;
+  }
+  const phaseRes = storage.mutateGoalsWith(() => {
     const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'goal') return;
+    if (!tgt || tgt.kind !== 'goal') return false;
+    let saved = false;
     if (editId) {
       const existing = tgt.phases.find((p) => p.id === editId);
-      if (existing) { existing.name = name; existing.startDate = startDate; existing.endDate = endDate; existing.focusNote = focusNote; phaseRes.saved = true; }
+      if (existing) {
+        existing.name = name;
+        existing.startDate = startDate;
+        existing.endDate = endDate;
+        existing.focusNote = focusNote;
+        saved = true;
+      }
     } else if (tgt.phases.length < MAX_PHASES_PER_GOAL) {
       tgt.phases.push({ id: makeId('phs'), name, startDate, endDate, focusNote });
-      phaseRes.saved = true;
+      saved = true;
     }
-    if (phaseRes.saved) {
-      const dated = tgt.phases.filter((p) => Boolean(p.startDate)).sort((a, b) => a.startDate.localeCompare(b.startDate) || (a.endDate || '').localeCompare(b.endDate || ''));
+    if (saved) {
+      const dated = tgt.phases
+        .filter((p) => Boolean(p.startDate))
+        .sort((a, b) => a.startDate.localeCompare(b.startDate) || (a.endDate || '').localeCompare(b.endDate || ''));
       const undated = tgt.phases.filter((p) => !p.startDate);
       tgt.phases = [...dated, ...undated];
       tgt.updatedAt = Date.now();
     }
-  }, { goalId, immediate: true }) || !phaseRes.saved) return false;
+    return saved;
+  }, { goalId, immediate: true });
+  if (!phaseRes.mutated || !phaseRes.value) return false;
   gm.phaseFormOpen = false;
   gm.editingPhaseId = null;
   refreshGoalUi(['plan']);
@@ -614,12 +703,19 @@ export function openTrackCycleEditor(cycleId: CycleId | null = null): boolean {
   const g = getSelectedGoal();
   if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
   const cycles = Array.isArray(g.cycles) ? g.cycles : [];
-  if (!cycleId && cycles.length >= MAX_CYCLES_PER_TRACK) { showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`); return false; }
+  if (!cycleId && cycles.length >= MAX_CYCLES_PER_TRACK) {
+    showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`);
+    return false;
+  }
   resetGmSubpanels();
   gm.cycleFormOpen = true;
   if (cycleId) {
     const existing = cycles.find((cy) => cy.id === cycleId && cy.status === 'active');
-    if (!existing) { gm.cycleFormOpen = false; showToast('Closed cycles keep a frozen snapshot and cannot be edited.'); return false; }
+    if (!existing) {
+      gm.cycleFormOpen = false;
+      showToast('Closed cycles keep a frozen snapshot and cannot be edited.');
+      return false;
+    }
     gm.editingCycleId = existing.id;
     byInput('gm-cycle-name').value = existing.name;
     byInput('gm-cycle-start').value = existing.startDate || '';
@@ -650,35 +746,54 @@ export function saveTrackCycle(): boolean {
   const g = getSelectedGoal();
   if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
   const name = byInput('gm-cycle-name').value.trim().slice(0, 48);
-  if (!name) { showToast('Enter a cycle name.'); byId('gm-cycle-name').focus(); return false; }
+  if (!name) {
+    showToast('Enter a cycle name.');
+    byId('gm-cycle-name').focus();
+    return false;
+  }
   const rawStart = byInput('gm-cycle-start').value;
-  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? String(rawStart) : '';
+  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? rawStart : '';
   const rawEnd = byInput('gm-cycle-end').value;
-  const validEnd: IsoDateKey | '' = isValidIsoDate(rawEnd) ? String(rawEnd) : '';
+  const validEnd: IsoDateKey | '' = isValidIsoDate(rawEnd) ? rawEnd : '';
   const endDate: IsoDateKey | '' = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
   const weeklyTargetDays = clampInt(byInput('gm-cycle-target-days').value, 1, 7, 4);
   const weeklyTargetBlocks = clampInt(byInput('gm-cycle-target-blocks').value, 1, 112, 12);
   const editId = gm.editingCycleId;
   const goalId = g.id;
-  if (!editId && (g.cycles?.length || 0) >= MAX_CYCLES_PER_TRACK) { showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`); return false; }
-  const cycleRes = { saved: false };
-  if (!storage.mutateGoals(() => {
+  if (!editId && (g.cycles?.length || 0) >= MAX_CYCLES_PER_TRACK) {
+    showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`);
+    return false;
+  }
+  const cycleRes = storage.mutateGoalsWith(() => {
     const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'track') return;
+    if (!tgt || tgt.kind !== 'track') return false;
+    let saved = false;
     if (editId) {
       const existing = tgt.cycles.find((cy) => cy.id === editId && cy.status === 'active');
-      if (existing) { existing.name = name; existing.startDate = startDate; existing.endDate = endDate; existing.weeklyTargetDays = weeklyTargetDays; existing.weeklyTargetBlocks = weeklyTargetBlocks; cycleRes.saved = true; }
+      if (existing) {
+        existing.name = name;
+        existing.startDate = startDate;
+        existing.endDate = endDate;
+        existing.weeklyTargetDays = weeklyTargetDays;
+        existing.weeklyTargetBlocks = weeklyTargetBlocks;
+        saved = true;
+      }
     } else if (tgt.cycles.length < MAX_CYCLES_PER_TRACK) {
-      tgt.cycles.push({ id: makeId('cyc'), name, startDate, endDate, weeklyTargetDays, weeklyTargetBlocks, status: 'active', closedAt: null, pattaSnapshot: null });
-      cycleRes.saved = true;
+      tgt.cycles.push({
+        id: makeId('cyc'), name, startDate, endDate, weeklyTargetDays, weeklyTargetBlocks,
+        status: 'active', closedAt: null, pattaSnapshot: null
+      });
+      saved = true;
     }
-    if (cycleRes.saved) {
+    if (saved) {
       const dated = tgt.cycles.filter((c) => Boolean(c.startDate)).sort((a, b) => a.startDate.localeCompare(b.startDate));
       const undated = tgt.cycles.filter((c) => !c.startDate);
       tgt.cycles = [...dated, ...undated];
       tgt.updatedAt = Date.now();
     }
-  }, { goalId, immediate: true }) || !cycleRes.saved) return false;
+    return saved;
+  }, { goalId, immediate: true });
+  if (!cycleRes.mutated || !cycleRes.value) return false;
   gm.cycleFormOpen = false;
   gm.editingCycleId = null;
   refreshGoalUi(['plan']);
@@ -708,23 +823,23 @@ export function closeTrackCycle(cycleId: CycleId, reflectionOverride: string | n
   const reflection = String(reflectionOverride !== null ? reflectionOverride : byTextArea('gm-cycle-close-reflection').value).trim().slice(0, 500);
   const stats = computeCycleStats(state, g, cy, todayKey);
   const goalId = g.id;
-  const closeRes = { name: '' };
-  if (!storage.mutateGoals(() => {
+  const closeRes = storage.mutateGoalsWith(() => {
     const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'track') return;
+    if (!tgt || tgt.kind !== 'track') return '';
     const tgtCy = tgt.cycles.find((item) => item.id === cycleId && item.status === 'active');
-    if (!tgtCy) return;
+    if (!tgtCy) return '';
     const now = Date.now();
     tgtCy.status = 'closed';
     tgtCy.closedAt = now;
     if (!tgtCy.endDate) tgtCy.endDate = (tgtCy.startDate && todayKey < tgtCy.startDate) ? tgtCy.startDate : todayKey;
     tgtCy.pattaSnapshot = buildPattaSnapshot(stats, reflection);
     tgt.updatedAt = now;
-    closeRes.name = tgtCy.name;
-  }, { goalId, immediate: true }) || !closeRes.name) return false;
+    return tgtCy.name;
+  }, { goalId, immediate: true });
+  if (!closeRes.mutated || !closeRes.value) return false;
   gm.closingCycleId = null;
   refreshGoalUi(['plan']);
-  showToast(`Closed cycle "${closeRes.name}" — snapshot archived.`);
+  showToast(`Closed cycle "${closeRes.value}" — snapshot archived.`);
   return true;
 }
 
@@ -733,23 +848,26 @@ function removeSelectedGoalSubitem(expectedKind: GoalKind, itemId: string): stri
   const g = getSelectedGoal();
   if (!g || g.kind !== expectedKind || isGoalTerminal(g)) return '';
   const goalId = g.id;
-  const remRes = { name: '' };
-  const ok = storage.mutateGoals(() => {
+  const remRes = storage.mutateGoalsWith(() => {
     const tgt = findGoalById(goalId);
-    if (!tgt) return;
+    if (!tgt) return '';
     if (expectedKind === 'track' && tgt.kind === 'track') {
       const pos = tgt.cycles.findIndex((item) => item.id === itemId);
-      if (pos < 0) return;
-      remRes.name = tgt.cycles.splice(pos, 1)[0]?.name || '';
+      if (pos < 0) return '';
+      const removed = tgt.cycles.splice(pos, 1)[0]?.name || '';
       tgt.updatedAt = Date.now();
-    } else if (expectedKind === 'goal' && tgt.kind === 'goal') {
-      const pos = tgt.phases.findIndex((item) => item.id === itemId);
-      if (pos < 0) return;
-      remRes.name = tgt.phases.splice(pos, 1)[0]?.name || '';
-      tgt.updatedAt = Date.now();
+      return removed;
     }
+    if (expectedKind === 'goal' && tgt.kind === 'goal') {
+      const pos = tgt.phases.findIndex((item) => item.id === itemId);
+      if (pos < 0) return '';
+      const removed = tgt.phases.splice(pos, 1)[0]?.name || '';
+      tgt.updatedAt = Date.now();
+      return removed;
+    }
+    return '';
   }, { goalId, immediate: true });
-  return ok ? remRes.name : '';
+  return remRes.mutated ? remRes.value : '';
 }
 
 export function deleteTrackCycle(cycleId: CycleId): boolean {
@@ -856,7 +974,7 @@ export function archiveDomain(goalId: GoalId, domId: DomainId): boolean {
   }, { workspace: wasActiveDom, local: wasActiveDom, goalId, immediate: true })) return false;
   let clearedStage = false;
   if (wasActiveDom) {
-    clearedStage = clearStagedPlannedBlock(goalId, state.workspace.activeDomainId);
+    clearedStage = clearStagedPlannedBlock(goalId, state.workspace.activeDomainId || null);
     syncActiveFocusContext();
   }
   renderGoalManager(false);
@@ -906,7 +1024,10 @@ export function activateGoal(goalId: GoalId, scrollIntoView = false): boolean {
   syncFocusIfActive(() => {
     renderGoalStrip(scrollIntoView);
     if (clearedStage) renderClockTick();
-    renderStageChrome(); renderDomainAndIntent(); renderGuardrails(); renderRestView();
+    renderStageChrome();
+    renderDomainAndIntent();
+    renderGuardrails();
+    renderRestView();
     if (detachedLive) renderSessionLog();
     else if (focusUi.daylineComposerOpen) renderDaylineComposer();
   });

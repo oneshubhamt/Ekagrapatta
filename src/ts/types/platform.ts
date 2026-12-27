@@ -15,11 +15,11 @@ export interface BeforeInstallPromptEvent extends Event {
   readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform?: string }>;
 }
 
-export interface EpLaunchParams {
+interface EpLaunchParams {
   readonly targetURL?: string | null;
 }
 
-export interface EpLaunchQueue {
+interface EpLaunchQueue {
   setConsumer(consumer: (launchParams: EpLaunchParams) => void): void;
 }
 
@@ -27,7 +27,7 @@ export interface EpTrustedScriptURL {
   toString(): string;
 }
 
-export interface EpTrustedTypePolicyOptions {
+interface EpTrustedTypePolicyOptions {
   createScriptURL?: (input: string) => string;
 }
 
@@ -36,7 +36,7 @@ export interface EpTrustedTypePolicy {
   createScriptURL(input: string): EpTrustedScriptURL;
 }
 
-export interface EpTrustedTypePolicyFactory {
+interface EpTrustedTypePolicyFactory {
   createPolicy(name: string, rules: EpTrustedTypePolicyOptions): EpTrustedTypePolicy;
 }
 
@@ -47,7 +47,7 @@ export interface EpServiceWorkerContainer extends ServiceWorkerContainer {
   ): Promise<ServiceWorkerRegistration>;
 }
 
-export interface EpNavigationHistoryEntry {
+interface EpNavigationHistoryEntry {
   readonly index: number;
   readonly key: string;
   readonly id: string;
@@ -55,7 +55,7 @@ export interface EpNavigationHistoryEntry {
   getState(): unknown;
 }
 
-export interface EpNavigationResult {
+interface EpNavigationResult {
   readonly committed?: Promise<EpNavigationHistoryEntry>;
   readonly finished?: Promise<EpNavigationHistoryEntry>;
 }

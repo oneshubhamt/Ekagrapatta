@@ -3,10 +3,12 @@
  * ========================================================================= */
 import {
   CALENDAR_TIME_MODES,
+  DAY_MODES,
   DAY_MODE_META,
   WEEKDAYS
 } from './01-constants';
 import {
+  brandId,
   formatDateNice,
   formatDayWindowSpan,
   formatDurationCompact,
@@ -101,6 +103,7 @@ import type {
   BlockBucket,
   CalendarOccurrence,
   DayProjection,
+  GoalId,
   InscribedFocusBlock,
   IsoDateKey,
   PlannedFocusBlock,
@@ -150,14 +153,11 @@ function buildPlanAgendaItems(
 
   for (const blk of sortPlannedBlocks(proj.plannedBlocks, cut)) {
     if (blk.state !== 'anchored') continue;
-    const pStart = blk.plannedStartMin;
-    const hasStart = typeof pStart === 'number' && Number.isInteger(pStart);
-    const sortMin = hasStart ? toLogicalDayMin(pStart, cut) : 1900;
     timed.push({
       kind: 'planned',
-      sortMin,
+      sortMin: toLogicalDayMin(blk.plannedStartMin, cut),
       order: 1,
-      timeLbl: hasStart ? formatPlannedStartLabel(pStart, cut) : 'Planned',
+      timeLbl: formatPlannedStartLabel(blk.plannedStartMin, cut),
       blk
     });
   }
@@ -329,8 +329,7 @@ function buildPlanStudioSelectionCard(
     if (planned.state === 'bead') {
       return buildPlanStreamRow({ kind: 'bead', blk: planned }, dateKey, isToday, readOnly, nowMin);
     }
-    const pStart = planned.plannedStartMin;
-    const timeLbl = (typeof pStart === 'number' && Number.isInteger(pStart)) ? formatPlannedStartLabel(pStart, cut) : 'Planned';
+    const timeLbl = formatPlannedStartLabel(planned.plannedStartMin, cut);
     return buildPlanStreamRow({ kind: 'planned', timeLbl, blk: planned }, dateKey, isToday, readOnly, nowMin);
   }
   const insIdx = proj.inscribedBlocks.findIndex((b) => b.id === selId);
@@ -450,10 +449,13 @@ export function renderPlanDaySheet(
     if (planUi.rhythmOpen) {
       barNodes.push(el('div', { className: 'plan-rhythm-drawer col' },
         el('div', { className: 'seg-tabs', role: 'group', 'aria-label': `Day rhythm for ${dateKey}` },
-          el('button', { type: 'button', className: 'seg-tab' + (dayMode === 'standard' ? ' is-active' : ''), disabled: readOnly, 'aria-pressed': String(dayMode === 'standard'), dataset: { planDayMode: 'standard', planDate: dateKey } }, 'Standard'),
-          el('button', { type: 'button', className: 'seg-tab' + (dayMode === 'sprint' ? ' is-active' : ''), disabled: readOnly, 'aria-pressed': String(dayMode === 'sprint'), dataset: { planDayMode: 'sprint', planDate: dateKey } }, 'Sprint'),
-          el('button', { type: 'button', className: 'seg-tab' + (dayMode === 'light' ? ' is-active' : ''), disabled: readOnly, 'aria-pressed': String(dayMode === 'light'), dataset: { planDayMode: 'light', planDate: dateKey } }, 'Light'),
-          el('button', { type: 'button', className: 'seg-tab' + (dayMode === 'rest' ? ' is-active' : ''), disabled: readOnly, 'aria-pressed': String(dayMode === 'rest'), dataset: { planDayMode: 'rest', planDate: dateKey } }, 'Rest')
+          ...DAY_MODES.map((m) => el('button', {
+            type: 'button',
+            className: 'seg-tab' + (dayMode === m ? ' is-active' : ''),
+            disabled: readOnly,
+            'aria-pressed': String(dayMode === m),
+            dataset: { planDayMode: m, planDate: dateKey }
+          }, DAY_MODE_META[m].label))
         ),
         el('div', { className: 'between-wrap gap-xs' },
           el('p', { className: 'plan-mode-sub' }, srcParts.join(' · ')),
@@ -747,7 +749,7 @@ export function syncPlanEventMeta(): void {
   const enD = byInput('plan-evt-end-date').value;
   const summaryBits: string[] = [];
   if (goalVal) {
-    const linked = findGoalById(goalVal);
+    const linked = findGoalById(brandId<GoalId>(goalVal));
     if (linked) summaryBits.push(linked.name);
   }
   if (hasRep) summaryBits.push(`↻ ${repVal}`);

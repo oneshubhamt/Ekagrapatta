@@ -3,6 +3,7 @@
  * ========================================================================= */
 import { CALENDAR_TIME_MODES } from './01-constants';
 import {
+  brandId,
   civilDayNumber,
   clampInt,
   dateKeyOffset,
@@ -35,44 +36,22 @@ import type {
   CalendarOccurrence,
   CalendarTimeMode,
   DayRecord,
-  GoalRecord,
+  EventId,
+  HorizonDeadlineOverlap,
+  IcsExportOptions,
+  IcsFeedSummary,
   IsoDateKey,
+  OpenPocket,
+  OpenPocketOptions,
+  PackedLaneItem,
+  ParsedIcsResult,
   RecurrenceFreq,
   RecurrenceRule,
+  TimeSpanLike,
   WorkspaceState
 } from './types/index';
 
 const ICS_WEEKDAY_CODES: readonly string[] = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-
-export interface PackedLaneItem<T> {
-  item: T;
-  lane: number;
-  laneCount: number;
-}
-
-export interface TimeSpanLike {
-  startMin: number;
-  endMin: number;
-}
-
-export interface OpenPocketOptions {
-  cutoffMin?: number;
-  focusMin?: number;
-  restMin?: number;
-  liveSeg?: TimeSpanLike | null;
-  spillover?: TimeSpanLike | null;
-  minStartMin?: number;
-}
-
-export interface OpenPocket {
-  startMin: number;
-  endMin: number;
-  durationMin: number;
-  fitsCount: number;
-  focusMin: number;
-  restMin: number;
-  label: string;
-}
 
 interface ParsedIcsProperty {
   name: string;
@@ -86,30 +65,7 @@ interface ParsedIcsDateVal {
   min: number | null;
 }
 
-export interface ParsedIcsResult {
-  events: CalendarEvent[];
-  skipped: number;
-  calendarName: string;
-}
-
-export interface IcsExportOptions {
-  includePlanned?: boolean;
-  includeMilestones?: boolean;
-  fromDate?: IsoDateKey;
-}
-
-export interface IcsFeedSummary {
-  sourceTag: string;
-  count: number;
-}
-
-export interface HorizonDeadlineOverlap {
-  first: GoalRecord;
-  second: GoalRecord;
-  gapDays: number;
-}
-
-export function addCivilMonthsClamped(iso: unknown, deltaMonths: number): IsoDateKey | '' {
+export function addCivilMonthsClamped(iso: string | null | undefined, deltaMonths: number): IsoDateKey | '' {
   const p = parseIsoParts(iso);
   if (!p) return '';
   const total = (p.year * 12 + (p.month - 1)) + Math.trunc(Number(deltaMonths) || 0);
@@ -504,7 +460,7 @@ function parseIcsDateVal(rawValue: unknown, params: Record<string, string> = {})
   const dateOnly = params.VALUE === 'DATE' || /^\d{8}$/.test(val);
   if (dateOnly && /^\d{8}$/.test(val)) {
     const iso = `${val.slice(0, 4)}-${val.slice(4, 6)}-${val.slice(6, 8)}`;
-    return parseIsoParts(iso) ? { allDay: true, date: iso, min: null } : null;
+    return isValidIsoDate(iso) ? { allDay: true, date: iso, min: null } : null;
   }
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i.exec(val);
   if (!m) return null;
@@ -545,14 +501,14 @@ function deriveUntilFromCount(
   if (!n || !parseIsoParts(startDate) || !rule) return '';
   if (rule.freq === 'yearly') {
     const until = addCivilMonthsClamped(startDate, (n - 1) * rule.interval * 12);
-    return isValidIsoDate(until) ? until : '9999-12-31';
+    return isValidIsoDate(until) ? until : formatIsoParts(9999, 12, 31);
   }
   const probeDays = rule.freq === 'monthly'
     ? n * rule.interval * 32 + 32
     : (rule.freq === 'weekly' ? n * rule.interval * 7 + 14 : n * rule.interval + 7);
   const probeEnd = dateKeyOffset(startDate, Math.min(36500, probeDays));
   const probeEvt: CalendarEvent = {
-    id: 'probe', title: 'probe', kind: 'external', timeMode: 'allDay',
+    id: brandId<EventId>('probe'), title: 'probe', kind: 'external', timeMode: 'allDay',
     startDate, endDate: startDate, startMin: null, endMin: null,
     recurrence: { ...rule, until: '', exDates: [] },
     goalId: null, source: 'ics', externalUid: null, sourceTag: null, updatedAt: 0
@@ -562,7 +518,7 @@ function deriveUntilFromCount(
   return picked ? picked.startDate : startDate;
 }
 
-function parseIcsRRule(rawValue: unknown, startDate = ''): RecurrenceRule | null {
+function parseIcsRRule(rawValue: unknown, startDate: IsoDateKey | '' = ''): RecurrenceRule | null {
   const parts: Record<string, string> = {};
   for (const seg of String(rawValue || '').split(';')) {
     const eq = seg.indexOf('=');
@@ -714,8 +670,19 @@ export function parseIcsText(text: unknown, sourceTag = 'import.ics'): ParsedIcs
 
   for (const line of lines) {
     const upper = line.toUpperCase();
-    if (upper === 'BEGIN:VEVENT') { inEvent = true; inAlarm = false; curProps = []; continue; }
-    if (upper === 'END:VEVENT') { if (inEvent) rawEvents.push(curProps); inEvent = false; inAlarm = false; curProps = []; continue; }
+    if (upper === 'BEGIN:VEVENT') {
+      inEvent = true;
+      inAlarm = false;
+      curProps = [];
+      continue;
+    }
+    if (upper === 'END:VEVENT') {
+      if (inEvent) rawEvents.push(curProps);
+      inEvent = false;
+      inAlarm = false;
+      curProps = [];
+      continue;
+    }
     if (upper === 'BEGIN:VALARM') { inAlarm = true; continue; }
     if (upper === 'END:VALARM') { inAlarm = false; continue; }
     if (inAlarm) continue;
@@ -820,7 +787,11 @@ export function buildIcsExport(
   const includePlanned = opts.includePlanned !== false;
   const includeMilestones = opts.includeMilestones !== false;
   const now = new Date();
-  const dtstamp = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}T${String(now.getUTCHours()).padStart(2, '0')}${String(now.getUTCMinutes()).padStart(2, '0')}${String(now.getUTCSeconds()).padStart(2, '0')}Z`;
+  const pad2 = (n: number): string => String(n).padStart(2, '0');
+  const dtstamp = [
+    now.getUTCFullYear(), pad2(now.getUTCMonth() + 1), pad2(now.getUTCDate()),
+    'T', pad2(now.getUTCHours()), pad2(now.getUTCMinutes()), pad2(now.getUTCSeconds()), 'Z'
+  ].join('');
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -906,9 +877,9 @@ export function buildIcsExport(
     const todayKey = opts.fromDate || activeDateKey;
     const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
     for (const [dk, day] of Object.entries(s?.days || {})) {
-      if (!parseIsoParts(dk) || dk < todayKey || !Array.isArray(day?.blocks)) continue;
+      if (!isValidIsoDate(dk) || dk < todayKey || !Array.isArray(day?.blocks)) continue;
       for (const blk of day.blocks) {
-        if (!blk || blk.kind !== 'focus' || blk.state !== 'anchored' || blk.plannedStartMin === null || !Number.isInteger(blk.plannedStartMin)) continue;
+        if (!blk || blk.kind !== 'focus' || blk.state !== 'anchored') continue;
         const labels = resolveBlockLabels(blk, s);
         const dur = Math.max(5, Number(blk.plannedMin) || 25);
         const civilStartDate = (cut > 0 && blk.plannedStartMin < cut) ? dateKeyOffset(dk, 1) : dk;

@@ -1,17 +1,40 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass V2.5-5 / epva123)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass 7 Final Predicate & Erasable-Syntax Lock / epva130)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
- * tests/behavioral.mjs. Imports all 32 runtime modules (01..15b, excluding
- * 16-bootstrap.ts) and mounts globalThis.__EKAGRA__ with all 403 verified
+ * tests/behavioral.ts. Imports all 32 runtime modules (01..15b, excluding
+ * 16-bootstrap.ts) and mounts globalThis.__EKAGRA__ with all 416 verified
  * behavioral test exports so dist/pwa/index.html stays 100% pure with zero
  * test hooks. Checked strictly by `tsc --noEmit -p tsconfig.tests.json`.
  * ========================================================================= */
 import type {
-  AppVoice, CalendarEvent, DataUi, DayMode, DayRecord, FloorUnit, FocusUi,
-  GmUi, GoalRecord, InsightsUi, IsoDateKey, MlUi, ModeCalcType, NoteRepo, NotesUi,
-  PlanUi, SettingsUi, ShellUi, StorageEngine, StorageScope, TimerState,
-  WorkspaceState, WorkspaceViewsRegistry
+  AppVoice,
+  BlockId,
+  CalendarEvent,
+  DataUi,
+  DayMode,
+  DayRecord,
+  DomainId,
+  EventId,
+  FloorUnit,
+  FocusUi,
+  GmUi,
+  GoalId,
+  GoalRecord,
+  InsightsUi,
+  IsoDateKey,
+  MlUi,
+  ModeCalcType,
+  NoteRepo,
+  NotesUi,
+  PlanUi,
+  SettingsUi,
+  ShellUi,
+  StorageEngine,
+  StorageScope,
+  TimerState,
+  WorkspaceState,
+  WorkspaceViewsRegistry
 } from '../src/ts/types/index';
 
 import {
@@ -68,8 +91,21 @@ import {
   getCivilWeekday
 } from '../src/ts/02a-utils-pure';
 import {
+  attrDateKey,
+  attrId,
+  byId,
+  byInput,
+  bySelect,
+  byTextArea,
+  byButton,
+  dataDateKey,
+  dataId,
   eventEl,
   closestFromEvent,
+  onChange,
+  onInput,
+  onSelectChange,
+  onTextAreaInput,
   shouldDeferDomRefresh,
   getVisibleFocusables,
   setRovingFocus
@@ -109,12 +145,7 @@ import {
   sanitizeTextScale,
   getBlockDayInterval
 } from '../src/ts/03-schema';
-import {
-  getCacheRevToken,
-  state,
-  setState,
-  setActiveDateKey
-} from '../src/ts/03a-store';
+import { findDomainById, getCacheRevToken, setActiveDateKey, setState, state } from '../src/ts/03a-store';
 import {
   addCivilMonthsClamped,
   expandCalendarEventInRange,
@@ -471,7 +502,7 @@ export interface EkagraCoreBridgeContract {
   readonly storageScope: StorageScope;
   readonly storage: StorageEngine;
   readonly noteRepo: NoteRepo;
-  readonly timer: TimerState;
+  readonly timer: Readonly<TimerState>;
   readonly shellUi: ShellUi;
   readonly focusUi: FocusUi;
   readonly insightsUi: InsightsUi;
@@ -492,12 +523,27 @@ export interface EkagraCoreBridgeContract {
   sanitizeDay(raw: unknown): DayRecord;
   sanitizeFloorUnit(raw: unknown): FloorUnit;
   sanitizeModeCalc(raw: unknown): ModeCalcType;
-  setAppVoice(nextVoice: AppVoice | string): void;
-  setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode: DayMode | 'reset' | string | null): boolean;
+  setAppVoice(nextVoice: AppVoice): void;
+  setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode: DayMode | 'reset' | null): boolean;
   createGoalFromModal(): boolean;
   wireEvents(): void;
   readonly sampleGoalType?: GoalRecord;
 }
+
+type IsAssignable<A, B> = [A] extends [B] ? true : false;
+type AssertTrue<T extends true> = T;
+export type BrandedIdNominalCheck = [
+  AssertTrue<IsAssignable<GoalId, DomainId> extends false ? true : false>,
+  AssertTrue<IsAssignable<DomainId, GoalId> extends false ? true : false>,
+  AssertTrue<IsAssignable<BlockId, EventId> extends false ? true : false>,
+  AssertTrue<IsAssignable<IsoDateKey, GoalId> extends false ? true : false>,
+  AssertTrue<IsAssignable<string, GoalId> extends false ? true : false>,
+  AssertTrue<IsAssignable<string, IsoDateKey> extends false ? true : false>,
+  AssertTrue<IsAssignable<GoalId, NonNullable<ReturnType<typeof dataId>>>>,
+  AssertTrue<IsAssignable<IsoDateKey, NonNullable<ReturnType<typeof dataId>>> extends false ? true : false>,
+  AssertTrue<IsAssignable<IsoDateKey, NonNullable<ReturnType<typeof attrId>>> extends false ? true : false>,
+  AssertTrue<IsAssignable<Parameters<typeof findDomainById>, [goalId: GoalId, domainId: DomainId, s?: WorkspaceState]>>
+];
 
 export const ekagraTestBridge = {
 
@@ -547,6 +593,19 @@ export const ekagraTestBridge = {
   makeId,
   timestampToLocalDayMin,
   formatCsvCell,
+  byId,
+  byInput,
+  bySelect,
+  byTextArea,
+  byButton,
+  dataId,
+  attrId,
+  dataDateKey,
+  attrDateKey,
+  onInput,
+  onTextAreaInput,
+  onChange,
+  onSelectChange,
   eventEl,
   closestFromEvent,
   shouldDeferDomRefresh,

@@ -1,8 +1,25 @@
+import type { AnchoredFocusBlock, NavSnapshot, TrackCycle } from '../../src/ts/types/index.ts';
+import {
+  asAnchored,
+  asNavSnapshot,
+  asRaw,
+  at,
+  blkId,
+  cycId,
+  domId,
+  evtId,
+  historyState,
+  iso,
+  must,
+  navState,
+  noteKey
+} from '../types.ts';
+import type { SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: Live wireEvents() Flows (15a/15b) & Rendered DOM Tree Verification
  */
-export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, getMockEl, makeEl }) {
-  test('55a. Core wireEvents() (15a-events-core.js): header prefs, Data modal, backdrop/Esc close, keyboard shortcuts & input guard', () => {
+export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, getMockEl, makeEl }: SuiteContext): void {
+  test('55a. Core wireEvents() (15a-events-core.ts): header prefs, Data modal, backdrop/Esc close, keyboard shortcuts & input guard', () => {
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(EP.localDateKey());
     EP.wireEvents();
@@ -59,13 +76,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     ctx.document.dispatchEvent({ type: 'visibilitychange' });
   });
 
-  test('55b. Temporal wireEvents() (15b-events-temporal.js) & rendered SVG DOM inspection: Dayline Key/tabs, Point marker click/Enter & Plan 3-way editor', () => {
+  test('55b. Temporal wireEvents() (15b-events-temporal.ts) & rendered SVG DOM inspection: Dayline Key/tabs, Point marker click/Enter & Plan 3-way editor', () => {
     const todayKey = EP.localDateKey();
     const s = EP.createDefaultState();
-    const g0 = s.goals[0];
-    const d0 = g0.domains[0];
+    const g0 = at(s.goals, 0);
+    const d0 = at(g0.domains, 0);
     s.calendar.evt_live_pt = {
-      id: 'evt_live_pt',
+      id: evtId('evt_live_pt'),
       title: 'Submission Deadline',
       kind: 'milestone',
       timeMode: 'point',
@@ -80,7 +97,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       sourceTag: null,
       updatedAt: Date.now()
     };
-    const nowTs = EP.parseIsoDate(todayKey).getTime() + 10 * 3600000;
+    const nowTs = must(EP.parseIsoDate(todayKey)).getTime() + 10 * 3600000;
     s.days[todayKey] = EP.sanitizeDay({
       blocks: [
         { id: 'blk_dom_done', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: d0.id, intent: 'Morning pass', posture: 'seated', plannedMin: 25, startAt: nowTs - 1500000, endAt: nowTs, actualMin: 25, source: 'timer', rating: 4 },
@@ -95,7 +112,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // 1) Inspect ACTUAL rendered SVG DOM tree inside #dayline-ribbon-host
     const ribbonHost = getMockEl('dayline-ribbon-host');
     assert.equal(ribbonHost.childElementCount, 1);
-    const pointMarker = ribbonHost.querySelector('[data-dl-point-id="evt_live_pt"]');
+    const pointMarker = must(ribbonHost.querySelector('[data-dl-point-id="evt_live_pt"]'));
     assert.ok(pointMarker);
     assert.equal(pointMarker.getAttribute('role'), 'button');
     assert.equal(pointMarker.getAttribute('tabindex'), '0');
@@ -104,7 +121,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(ribbonHost.querySelectorAll('[data-dl-block-id]').length, 2);
 
     // 2) Bubbling click & Enter keydown on rendered point diamond invokes inspectDaylinePointMarker() toast on Focus
-    const diamond = pointMarker.querySelector('.dl-point-diamond');
+    const diamond = must(pointMarker.querySelector('.dl-point-diamond'));
     diamond.click();
     assert.ok(getMockEl('toast').textContent.includes('17:00'));
     assert.ok(getMockEl('toast').textContent.includes('Submission Deadline'));
@@ -132,7 +149,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.planUi.mode, 'month');
     assert.equal(EP.planUi.dayTab, 'hours');
     const studioHost = getMockEl('plan-studio-host');
-    const studioPt = studioHost.querySelector('[data-dl-point-id="evt_live_pt"]');
+    const studioPt = must(studioHost.querySelector('[data-dl-point-id="evt_live_pt"]'));
     assert.ok(studioPt);
     assert.ok(studioPt.querySelector('.dl-point-lbl'));
 
@@ -172,21 +189,33 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     let vtCount = 0;
     ctx.document.startViewTransition = (cb) => { vtCount += 1; cb(); return { finished: Promise.resolve() }; };
 
-    const navListeners = [];
-    const navEntries = [];
+    interface MockNavEntry {
+      index: number;
+      key: string;
+      url: string;
+      getState: () => unknown;
+      _setState: (next: unknown) => void;
+    }
+    const navListeners: Array<(ev: unknown) => void> = [];
+    const navEntries: MockNavEntry[] = [];
     let curIdx = 0;
-    const makeEntry = (idx, st) => ({
+    const makeEntry = (idx: number, st: unknown): MockNavEntry => ({
       index: idx,
       key: `nav_k_${idx}`,
       url: ctx.location.href,
       getState: () => (st ? structuredClone(st) : undefined),
-      _setState(next) { st = next ? structuredClone(next) : undefined; }
+      _setState(next: unknown) { st = next ? structuredClone(next) : undefined; }
     });
     navEntries.push(makeEntry(0, null));
 
-    const fireNavEvent = (type, targetIdx, info = undefined, opts = {}) => {
-      const targetEntry = navEntries[targetIdx];
-      let interceptedHandler = null;
+    const fireNavEvent = (
+      type: string,
+      targetIdx: number,
+      info: unknown = undefined,
+      opts: { canIntercept?: boolean; downloadRequest?: unknown; formData?: unknown; hasUAVisualTransition?: boolean } = {}
+    ): boolean => {
+      const targetEntry = at(navEntries, targetIdx);
+      let interceptedHandler: (() => void) | null = null;
       const ev = {
         navigationType: type,
         canIntercept: opts.canIntercept !== false,
@@ -199,29 +228,30 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
           sameDocument: true,
           getState: () => targetEntry.getState()
         },
-        intercept({ handler }) { interceptedHandler = handler; }
+        intercept({ handler }: { handler: () => void }) { interceptedHandler = handler; }
       };
       for (const fn of navListeners.slice()) fn(ev);
-      if (interceptedHandler) {
+      const runIntercept = interceptedHandler as (() => void) | null;
+      if (runIntercept) {
         curIdx = targetIdx;
-        interceptedHandler();
+        runIntercept();
         return true;
       }
       return false;
     };
 
     ctx.navigation = {
-      get currentEntry() { return navEntries[curIdx]; },
+      get currentEntry() { return at(navEntries, curIdx); },
       entries: () => navEntries.slice(),
       addEventListener(t, fn) { if (t === 'navigate') navListeners.push(fn); },
       removeEventListener(t, fn) {
         const i = navListeners.indexOf(fn);
         if (t === 'navigate' && i >= 0) navListeners.splice(i, 1);
       },
-      updateCurrentEntry({ state: nextState }) { navEntries[curIdx]._setState(nextState); },
+      updateCurrentEntry({ state: nextState }) { at(navEntries, curIdx)._setState(nextState); },
       navigate(_url, { state: nextState, history: mode, info } = {}) {
         if (mode === 'replace') {
-          navEntries[curIdx]._setState(nextState);
+          at(navEntries, curIdx)._setState(nextState);
           return { committed: Promise.resolve(), finished: Promise.resolve() };
         }
         const nextIdx = curIdx + 1;
@@ -238,7 +268,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     try {
       assert.equal(EP.initAppNavigation(), 'navigation');
-      assert.equal(ctx.navigation.currentEntry.getState().view, 'focus');
+      assert.equal(navState(ctx).view, 'focus');
 
       // 1) Reload & download events are never intercepted
       assert.equal(fireNavEvent('reload', 0), false);
@@ -248,7 +278,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.setWorkspaceView('plan');
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().view, 'plan');
+      assert.equal(navState(ctx).view, 'plan');
 
       EP.setPlanMode('week');
       EP.flushAppNav();
@@ -284,8 +314,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.setPlanMode('month');
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planMode, 'month');
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, shiftedWeekDate);
+      assert.equal(navState(ctx).planMode, 'month');
+      assert.equal(navState(ctx).planDate, shiftedWeekDate);
       EP.jumpPlanToday();
       EP.flushAppNav();
       assert.equal(curIdx, 1);
@@ -298,12 +328,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.selectPlanDate(hoursD2, false);
       EP.flushAppNav();
       assert.equal(curIdx, 2);
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, hoursD2);
+      assert.equal(navState(ctx).planDate, hoursD2);
       EP.setPlanDayTab('agenda');
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planDayTab, 'agenda');
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, hoursD2);
+      assert.equal(navState(ctx).planDayTab, 'agenda');
+      assert.equal(navState(ctx).planDate, hoursD2);
 
       // Closing Hours via selectPlanDate(..., { dayTab: 'agenda' }) also pops cleanly without pushing a duplicate entry
       EP.setPlanDayTab('hours');
@@ -312,8 +342,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.selectPlanDate(todayKey, false, { dayTab: 'agenda' });
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planDayTab, 'agenda');
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, todayKey);
+      assert.equal(navState(ctx).planDayTab, 'agenda');
+      assert.equal(navState(ctx).planDate, todayKey);
       EP.jumpPlanToday();
       EP.flushAppNav();
       assert.equal(curIdx, 1);
@@ -322,15 +352,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.shiftPlanPeriod(1);
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, EP.planUi.selectedDateKey);
+      assert.equal(navState(ctx).planDate, EP.planUi.selectedDateKey);
       EP.openCalendarEventEditor(null, EP.planUi.selectedDateKey);
       EP.flushAppNav();
       assert.equal(curIdx, 2);
       EP.jumpPlanToday();
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, todayKey);
-      assert.equal(ctx.navigation.currentEntry.getState().planEditor, null);
+      assert.equal(navState(ctx).planDate, todayKey);
+      assert.equal(navState(ctx).planEditor, null);
 
       // Selecting another date while an editor is open pops the editor entry & updates base date cleanly
       const otherNavDate = EP.dateKeyOffset(todayKey, 2);
@@ -340,8 +370,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.selectPlanDate(otherNavDate, false);
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planDate, otherNavDate);
-      assert.equal(ctx.navigation.currentEntry.getState().planEditor, null);
+      assert.equal(navState(ctx).planDate, otherNavDate);
+      assert.equal(navState(ctx).planEditor, null);
       EP.jumpPlanToday();
       EP.flushAppNav();
 
@@ -352,16 +382,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.openPlanSketchEditor(600, todayKey);
       EP.flushAppNav();
       assert.equal(curIdx, 2);
-      assert.equal(ctx.navigation.currentEntry.getState().planEditor, 'sketch');
+      assert.equal(navState(ctx).planEditor, 'sketch');
       EP.openCalendarEventEditor(null, todayKey);
       EP.flushAppNav();
       assert.equal(curIdx, 2);
-      assert.equal(ctx.navigation.currentEntry.getState().planEditor, 'event');
+      assert.equal(navState(ctx).planEditor, 'event');
       // Clicking a Week slot while an editor is already open also replaces rather than stacking a 3rd entry
       EP.selectPlanDate(EP.dateKeyOffset(todayKey, 1), false, { sketchStartMin: 660 });
       EP.flushAppNav();
       assert.equal(curIdx, 2);
-      assert.equal(ctx.navigation.currentEntry.getState().planEditor, 'sketch');
+      assert.equal(navState(ctx).planEditor, 'sketch');
       EP.closePlanSketchEditor();
       EP.flushAppNav();
       assert.equal(curIdx, 1);
@@ -369,18 +399,18 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.flushAppNav();
 
       // Deleting an actively edited event pops the editor's history entry cleanly
-      const delEvtId = 'evt_nav_del';
-      EP.getState().calendar[delEvtId] = EP.sanitizeCalendarEvent({
+      const delEvtId = evtId('evt_nav_del');
+      EP.getState().calendar[delEvtId] = must(EP.sanitizeCalendarEvent({
         id: delEvtId, title: 'Temp Anchor', startDate: todayKey, endDate: todayKey,
         timeMode: 'allDay', startMin: null, endMin: null, kind: 'anchor', source: 'local'
-      });
+      }));
       EP.openCalendarEventEditor(delEvtId, todayKey);
       EP.flushAppNav();
       assert.equal(curIdx, 2);
       assert.equal(EP.deleteCalendarEvent(delEvtId), true);
       EP.flushAppNav();
       assert.equal(curIdx, 1);
-      assert.equal(ctx.navigation.currentEntry.getState().planEditor, null);
+      assert.equal(navState(ctx).planEditor, null);
 
       // Flush pending VT microtasks so activeViewTransition is false, then prove hasUAVisualTransition suppresses duplicate startViewTransition on Plan -> Focus
       await Promise.resolve();
@@ -405,7 +435,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
       // Selecting a Notes Search hit in another tab pops the Search entry cleanly and updates the base Notes entry
       const searchDiaryKey = EP.dateKeyOffset(todayKey, -2);
-      EP.noteRepo.save(`diary:${searchDiaryKey}`, 'Unique nav jump needle', true);
+      EP.noteRepo.save(noteKey(`diary:${searchDiaryKey}`), 'Unique nav jump needle', true);
       EP.toggleNotesSearch(true);
       EP.flushAppNav();
       assert.equal(curIdx, 2);
@@ -418,9 +448,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       assert.equal(curIdx, 1);
       assert.equal(EP.notesUi.searchOpen, false);
       assert.equal(EP.notesUi.tab, 'diary');
-      assert.equal(ctx.navigation.currentEntry.getState().notesTab, 'diary');
-      assert.equal(ctx.navigation.currentEntry.getState().notesDiaryDate, searchDiaryKey);
-      assert.equal(ctx.navigation.currentEntry.getState().notesSearch, false);
+      assert.equal(navState(ctx).notesTab, 'diary');
+      assert.equal(navState(ctx).notesDiaryDate, searchDiaryKey);
+      assert.equal(navState(ctx).notesSearch, false);
       EP.setNotesTab('scratch');
       EP.flushAppNav();
 
@@ -428,7 +458,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       const pastDiaryKey = EP.dateKeyOffset(todayKey, -3);
       EP.setDiaryDate(pastDiaryKey);
       EP.flushAppNav();
-      assert.equal(ctx.navigation.currentEntry.getState().notesDiaryDate, pastDiaryKey);
+      assert.equal(navState(ctx).notesDiaryDate, pastDiaryKey);
       assert.equal(fireNavEvent('traverse', 0), true);
       assert.equal(getMockEl('notes-drawer').hidden, true);
       assert.equal(fireNavEvent('traverse', 1), true);
@@ -441,7 +471,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       assert.ok(secondGoalDomId);
       EP.openNotesDrawer('domain', null, secondGoalDomId);
       EP.flushAppNav();
-      assert.equal(ctx.navigation.currentEntry.getState().notesDomainId, secondGoalDomId);
+      assert.equal(navState(ctx).notesDomainId, secondGoalDomId);
       assert.equal(fireNavEvent('traverse', 0), true);
       assert.equal(getMockEl('notes-drawer').hidden, true);
       assert.equal(fireNavEvent('traverse', 1), true);
@@ -485,7 +515,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.flushAppNav();
       assert.equal(curIdx, 2);
       const plateJumpBtn = makeEl('', 'BUTTON');
-      plateJumpBtn.dataset.gmOpenPlateGoal = EP.getState().goals[0].id;
+      plateJumpBtn.dataset.gmOpenPlateGoal = at(EP.getState().goals, 0).id;
       getMockEl('gm-archive-gallery').replaceChildren(plateJumpBtn);
       plateJumpBtn.click();
       EP.flushAppNav();
@@ -521,7 +551,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
       // Part B: History API fallback (when window.navigation is unavailable)
       ctx.navigation = undefined;
-      const histStack = [];
+      const histStack: unknown[] = [];
       let histIdx = -1;
       const origHist = ctx.history;
       ctx.history = {
@@ -567,11 +597,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
         EP.jumpPlanToday();
         EP.flushAppNav();
         assert.equal(histIdx, 1);
-        assert.equal(ctx.history.state.planDate, todayKey);
-        assert.equal(ctx.history.state.planEditor, null);
+        assert.equal(historyState(ctx).planDate, todayKey);
+        assert.equal(historyState(ctx).planEditor, null);
 
         // Async History API back() during dateSyncedPop: stack updates synchronously and rapid follow-up flushAppNav() defers until popstate settles
-        const pendingPopCallbacks = [];
+        const pendingPopCallbacks: Array<() => void> = [];
         const syncBackFn = ctx.history.back;
         ctx.history.back = () => {
           if (histIdx <= 0) return;
@@ -594,12 +624,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
           assert.equal(EP.flushAppNav(), false);
           assert.equal(histIdx, 1);
           // Once popstate settles, queued flushAppNav() runs cleanly and pushes Insights onto the synced stack
-          pendingPopCallbacks.shift()();
+          must(pendingPopCallbacks.shift())();
           await Promise.resolve();
           assert.equal(histIdx, 2);
-          assert.equal(ctx.history.state.view, 'insights');
-          assert.equal(histStack[1].planDate, todayKey);
-          assert.equal(histStack[1].planEditor, null);
+          assert.equal(historyState(ctx).view, 'insights');
+          assert.equal(asNavSnapshot(at(histStack, 1)).planDate, todayKey);
+          assert.equal(asNavSnapshot(at(histStack, 1)).planEditor, null);
         } finally {
           ctx.history.back = syncBackFn;
         }
@@ -631,16 +661,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.isValidIsoDate('2000-02-29'), true);
     assert.equal(EP.isValidIsoDate('2026-13-01'), false);
     assert.equal(EP.isValidIsoDate('bad-date'), false);
-    assert.equal(EP.dateKeyOffset('2024-02-28', 1), '2024-02-29');
-    assert.equal(EP.dateKeyOffset('2024-03-01', -1), '2024-02-29');
-    assert.equal(EP.daysUntil('2024-03-01', '2024-02-28'), 2);
-    assert.equal(EP.daysUntil('2026-03-01', '2026-02-28'), 1);
+    assert.equal(EP.dateKeyOffset(iso('2024-02-28'), 1), '2024-02-29');
+    assert.equal(EP.dateKeyOffset(iso('2024-03-01'), -1), '2024-02-29');
+    assert.equal(EP.daysUntil(iso('2024-03-01'), iso('2024-02-28')), 2);
+    assert.equal(EP.daysUntil(iso('2026-03-01'), iso('2026-02-28')), 1);
 
     // 2) Same-month date selection reuses existing Month grid DOM nodes in-place (zero cell rebuild)
     EP.setWorkspaceView('plan');
     const grid = getMockEl('plan-month-grid');
     const firstCellRef = grid.children[0];
-    const otherKey = EP.getMonthGridDates(todayKey).find((c) => c.inMonth && c.dateKey !== todayKey)?.dateKey;
+    const otherKey = must(EP.getMonthGridDates(todayKey).find((c) => c.inMonth && c.dateKey !== todayKey)?.dateKey);
     assert.ok(firstCellRef && otherKey);
     EP.selectPlanDate(otherKey, false);
     assert.equal(grid.children[0], firstCellRef);
@@ -666,7 +696,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.setWorkspaceView('plan');
     EP.setPlanMode('month');
     const hzHost = getMockEl('plan-horizon-host');
-    const hzSvgRef = hzHost.children[0];
+    const hzSvgRef = at(hzHost.children, 0);
     assert.ok(hzSvgRef);
     assert.equal(EP.openCalendarEventEditor(null, todayKey), true);
     assert.equal(EP.planUi.eventFormOpen, true);
@@ -680,26 +710,26 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.togglePlanHorizon(true), true);
     assert.equal(hzHost.children[0], hzSvgRef); // Horizon SVG reused across collapse/re-expand
     // Horizon Minimap: distinct current-month (.hz-cur-month) & active-period (.hz-active-band) shades, in-place glide across month shifts, full-column month jump, tab-preserving marker click & Goal row shortcut
-    const curMonthShade = hzSvgRef.querySelector('.hz-cur-month');
-    const activeBand = hzSvgRef.querySelector('.hz-active-band');
+    const curMonthShade = must(hzSvgRef.querySelector('.hz-cur-month'));
+    const activeBand = must(hzSvgRef.querySelector('.hz-active-band'));
     const activeCap = hzSvgRef.querySelector('.hz-active-cap');
     assert.ok(curMonthShade && activeBand && activeCap);
     const weekBandW = Number(activeBand.getAttribute('width'));
     const monthHits = hzHost.querySelectorAll('.hz-month-hit[data-hz-open-month]');
     assert.equal(monthHits.length, 6);
     // Clicking the 2nd month column while in Week mode jumps to that month in Month mode, resets open editor & glides the band in-place without rebuilding the SVG
-    monthHits[1].click();
+    at(monthHits, 1).click();
     assert.equal(EP.planUi.mode, 'month');
     assert.equal(EP.planUi.eventFormOpen, false);
     assert.equal(hzHost.children[0], hzSvgRef);
     assert.ok(Number(activeBand.getAttribute('width')) > weekBandW);
     assert.notEqual(activeBand.getAttribute('x'), curMonthShade.getAttribute('x'));
     // Clicking current month column returns to todayKey while preserving SVG identity
-    monthHits[0].click();
+    at(monthHits, 0).click();
     assert.equal(EP.planUi.selectedDateKey, todayKey);
     assert.equal(hzHost.children[0], hzSvgRef);
     // Clicking a Horizon left-gutter Goal row opens Goal Manager directly to that Goal
-    const hzGoalRow = hzHost.querySelector('[data-hz-open-goal]');
+    const hzGoalRow = must(hzHost.querySelector('[data-hz-open-goal]'));
     assert.ok(hzGoalRow);
     hzGoalRow.click();
     assert.equal(getMockEl('goal-manager-modal').hidden, false);
@@ -718,7 +748,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(wkLedger.children.length, 8);
     const wkAxisRef = wkLedger.children[0];
     const wkDates = EP.getWeekDates(todayKey);
-    const wkAlt = wkDates.find((d) => d !== todayKey) || wkDates[0];
+    const wkAlt = wkDates.find((d) => d !== todayKey) || at(wkDates, 0);
     EP.selectPlanDate(todayKey, false);
     assert.equal(wkLedger.children[0], wkAxisRef);
     assert.equal(hzHost.children[0], hzSvgRef);
@@ -734,22 +764,22 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(feeds1, feeds2);
     const ratedDay = EP.sanitizeDay({
       blocks: [
-        { id: 'blk_r1', kind: 'focus', state: 'inscribed', goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, plannedMin: 25, startAt: 1700000000000, endAt: 1700001500000, actualMin: 25, posture: 'seated', source: 'timer', rating: 5 },
-        { id: 'blk_r2', kind: 'focus', state: 'inscribed', goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, plannedMin: 25, startAt: 1700002000000, endAt: 1700003500000, actualMin: 25, posture: 'seated', source: 'timer', rating: 4 }
+        { id: 'blk_r1', kind: 'focus', state: 'inscribed', goalId: at(s.goals, 0).id, domainId: at(at(s.goals, 0).domains, 0).id, plannedMin: 25, startAt: 1700000000000, endAt: 1700001500000, actualMin: 25, posture: 'seated', source: 'timer', rating: 5 },
+        { id: 'blk_r2', kind: 'focus', state: 'inscribed', goalId: at(s.goals, 0).id, domainId: at(at(s.goals, 0).domains, 0).id, plannedMin: 25, startAt: 1700002000000, endAt: 1700003500000, actualMin: 25, posture: 'seated', source: 'timer', rating: 4 }
       ]
     });
     assert.equal(EP.getDaySummary(ratedDay).avgRating, 4.5);
 
     // 6) In-place Plan editor mount preserves real sheet-slot DOM attachment on timing-mode toggles & pure-integer Month/Week grids cover leap Feb
-    const febLeap = EP.getMonthGridDates('2024-02-15');
+    const febLeap = EP.getMonthGridDates(iso('2024-02-15'));
     assert.ok(febLeap.some((c) => c.dateKey === '2024-02-29' && c.inMonth));
-    assert.equal(EP.getWeekDates('2024-02-29')[0], '2024-02-26');
+    assert.equal(EP.getWeekDates(iso('2024-02-29'))[0], '2024-02-26');
     getMockEl('plan-day-sheet').append(getMockEl('plan-agenda-pane'));
     EP.setPlanMode('month');
     EP.setPlanDayTab('agenda');
     assert.equal(EP.openCalendarEventEditor(null, todayKey), true);
     const evtForm = getMockEl('plan-event-editor');
-    const origParent = evtForm.parentElement;
+    const origParent = must(evtForm.parentElement);
     assert.ok(origParent);
     assert.equal(origParent.dataset.planSlot, 'editor');
     assert.notEqual(origParent.id, 'plan-editors-dock');
@@ -766,12 +796,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     }
 
     // 7) O(7) countTrackWeekDays matches computeCycleStats.weekDays & computeGoalCompletionStats memoizes cleanly
-    const trk = EP.getState().goals.find((g) => g.kind === 'track');
-    const cy = { id: 'cyc_perf', name: 'Sprint', startDate: EP.getWeekDates(todayKey)[0], endDate: '', weeklyTargetDays: 4, weeklyTargetBlocks: 8, status: 'active', pattaSnapshot: null };
+    const trk = must(EP.getState().goals.find((g) => g.kind === 'track'));
+    const cy: TrackCycle = { id: cycId('cyc_perf'), name: 'Sprint', startDate: at(EP.getWeekDates(todayKey), 0), endDate: '', weeklyTargetDays: 4, weeklyTargetBlocks: 8, status: 'active', closedAt: null, pattaSnapshot: null };
     const stNow = EP.getState();
     stNow.days[todayKey] = EP.sanitizeDay({
       blocks: [
-        { id: 'blk_trk_1', kind: 'focus', state: 'inscribed', goalId: trk.id, domainId: trk.domains[0].id, plannedMin: 25, startAt: 1700000000000, endAt: 1700001500000, actualMin: 25, posture: 'seated', source: 'timer', rating: 5 }
+        { id: 'blk_trk_1', kind: 'focus', state: 'inscribed', goalId: trk.id, domainId: at(trk.domains, 0).id, plannedMin: 25, startAt: 1700000000000, endAt: 1700001500000, actualMin: 25, posture: 'seated', source: 'timer', rating: 5 }
       ]
     });
     assert.equal(EP.countTrackWeekDays(stNow, trk.id, cy, todayKey), 1);
@@ -790,14 +820,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.settingsUi.seasonsOpen, false);
 
     const foot = getMockEl('plan-sheet-foot');
-    const hlInp = foot.querySelector('[data-plan-headline-date]');
+    const hlInp = must(foot.querySelector('[data-plan-headline-date]'));
     assert.ok(hlInp);
     const revBeforeNoop = EP.storage.getRev('days');
     foot.dispatchEvent({ type: 'focusout', target: hlInp, bubbles: true });
     assert.equal(EP.storage.getRev('days'), revBeforeNoop);
     hlInp.value = 'Quiet focused day';
     foot.dispatchEvent({ type: 'input', target: hlInp, bubbles: true });
-    assert.equal(EP.getState().days[hlInp.dataset.planHeadlineDate]?.headline, 'Quiet focused day');
+    assert.equal(EP.getState().days[hlInp.dataset.planHeadlineDate || '']?.headline, 'Quiet focused day');
     assert.equal(foot.querySelector('[data-plan-headline-status]')?.textContent, 'Saved');
     // Same-date Plan re-render reuses the live headline <input> in-place and preserves focus/status
     ctx.document.activeElement = hlInp;
@@ -819,24 +849,23 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     const restDay = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     restDay.blocks.push({
-      id: 'blk_rest_inv', kind: 'rest', state: 'inscribed',
-      goalId: null, domainId: null, intent: 'Walk', posture: 'seated',
-      bucket: null, plannedStartMin: null, plannedMin: 5,
+      id: blkId('blk_rest_inv'), kind: 'rest', state: 'inscribed',
+      intent: 'Walk', plannedMin: 5,
       startAt: 1700004000000, endAt: 1700004300000, actualMin: 5,
-      source: 'timer', rating: null, ref: null
+      source: 'timer'
     });
     EP.shellUi.dirtyViews.clear();
-    assert.equal(EP.removeRestBlock(todayKey, 'blk_rest_inv'), true);
+    assert.equal(EP.removeRestBlock(todayKey, blkId('blk_rest_inv')), true);
     assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
 
-    EP.getState().days[past2Key].blocks.push({
-      id: 'blk_past_sk', kind: 'focus', state: 'anchored',
-      goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, intent: 'Old plan', posture: 'seated',
+    must(EP.getState().days[past2Key]).blocks.push({
+      id: blkId('blk_past_sk'), kind: 'focus', state: 'anchored',
+      goalId: at(s.goals, 0).id, domainId: at(at(s.goals, 0).domains, 0).id, intent: 'Old plan', posture: 'seated',
       bucket: null, plannedStartMin: 600, plannedMin: 25,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.shellUi.dirtyViews.clear();
-    assert.equal(EP.removePlanDateBlock(past2Key, 'blk_past_sk'), true);
+    assert.equal(EP.removePlanDateBlock(past2Key, blkId('blk_past_sk')), true);
     assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
 
     EP.shellUi.dirtyViews.clear();
@@ -848,9 +877,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     // Loading a planned block from Plan with switchToFocus switches directly to Focus and marks Plan dirty if goal activated
     const todayRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
-    const stagedBlk = {
-      id: 'blk_load_plan_1', kind: 'focus', state: 'anchored',
-      goalId: s.goals[0].id, domainId: s.goals[0].domains[0].id, intent: 'Direct switch', posture: 'seated',
+    const stagedBlk: AnchoredFocusBlock = {
+      id: blkId('blk_load_plan_1'), kind: 'focus', state: 'anchored',
+      goalId: at(s.goals, 0).id, domainId: at(at(s.goals, 0).domains, 0).id, intent: 'Direct switch', posture: 'seated',
       bucket: null, plannedStartMin: 660, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
@@ -861,15 +890,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     // 9b) Non-clickable inspector Dayline SVG point marker inserts zero coerced "false" text nodes
     const ptState = EP.createDefaultState();
-    ptState.calendar.evt_insp_pt = EP.sanitizeCalendarEvent({
+    ptState.calendar.evt_insp_pt = must(EP.sanitizeCalendarEvent({
       id: 'evt_insp_pt', title: 'Exam Cutoff', startDate: todayKey, endDate: todayKey,
       timeMode: 'point', startMin: 600, endMin: null, kind: 'milestone', source: 'local'
-    });
+    }));
     const inspProj = EP.getDayProjection(ptState, todayKey);
     const inspSvg = EP.renderDaylineSvg({ stateRef: ptState, dateKey: todayKey, projection: inspProj, density: 'inspector', interactive: false });
-    const ptGroup = inspSvg.querySelector('.dl-point-marker');
+    const ptGroup = must(inspSvg.querySelector('.dl-point-marker'));
     assert.ok(ptGroup);
-    assert.equal(ptGroup.children.every((ch) => ch !== false && String(ch) !== 'false'), true);
+    assert.equal(Array.from(ptGroup.children).every((ch) => (ch as unknown) !== false && String(ch) !== 'false'), true);
 
     // 10) Abortable noteRepo.search bails immediately when shouldContinue returns false
     EP.noteRepo.save('scratch', 'Unique performance test needle alpha', true);
@@ -883,12 +912,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     parentEl.dataset.testDelegate = 'ok';
     const childEl = makeEl('evt-child', 'SPAN');
     parentEl.append(childEl);
-    assert.equal(EP.eventEl({ target: childEl }), childEl);
-    assert.equal(EP.eventEl({ target: ctx.document }), null);
-    assert.equal(EP.eventEl({ target: { tagName: 'DIV' } }), null);
+    assert.equal(EP.eventEl(asRaw<Event>({ target: childEl })), childEl);
+    assert.equal(EP.eventEl(asRaw<Event>({ target: ctx.document })), null);
+    assert.equal(EP.eventEl(asRaw<Event>({ target: { tagName: 'DIV' } })), null);
     assert.equal(EP.eventEl(null), null);
-    assert.equal(EP.closestFromEvent({ target: childEl }, '[data-test-delegate]'), parentEl);
-    assert.equal(EP.closestFromEvent({ target: ctx.document }, '[data-test-delegate]'), null);
+    assert.equal(EP.closestFromEvent(asRaw<Event>({ target: childEl }), '[data-test-delegate]'), parentEl);
+    assert.equal(EP.closestFromEvent(asRaw<Event>({ target: ctx.document }), '[data-test-delegate]'), null);
     assert.equal(EP.closestFromEvent(undefined, '[data-test-delegate]'), null);
   });
 
@@ -906,23 +935,23 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const dlBtn = makeEl('dl-tap-btn', 'BUTTON');
     streamPanel.append(dlBtn);
     ctx.document.activeElement = dlBtn;
-    assert.equal(EP.shouldDeferDomRefresh(streamPanel), false);
+    assert.equal(EP.shouldDeferDomRefresh(asRaw<HTMLElement>(streamPanel)), false);
     const dlInp = getMockEl('dl-intent-input');
     streamPanel.append(dlInp);
     ctx.document.activeElement = dlInp;
-    assert.equal(EP.shouldDeferDomRefresh(streamPanel), true);
+    assert.equal(EP.shouldDeferDomRefresh(asRaw<HTMLElement>(streamPanel)), true);
     ctx.document.activeElement = null;
 
     // 2) Overnight rollover on pageshow wakes calendar guard, rolls activeDateKey to today, clears idle staged block & re-renders
     const todayRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     todayRec.blocks.push({
-      id: 'blk_staged_overnight', kind: 'focus', state: 'anchored',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      id: blkId('blk_staged_overnight'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       intent: 'Yesterday plan', posture: 'seated', bucket: null,
       plannedStartMin: 600, plannedMin: 45,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
-    assert.equal(EP.loadPlannedBlockIntoFocus('blk_staged_overnight'), true);
+    assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_staged_overnight')), true);
     assert.equal(EP.timer.activeBlockId, 'blk_staged_overnight');
     assert.equal(EP.timer.overrideFocusMin, 45);
     EP.setActiveDateKey(yestKey);
@@ -985,8 +1014,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.setWorkspaceView('focus');
     const curRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     curRec.blocks.push({
-      id: 'blk_list_pulse', kind: 'focus', state: 'anchored',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      id: blkId('blk_list_pulse'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       intent: 'Early passed sketch', posture: 'seated', bucket: null,
       plannedStartMin: 0, plannedMin: 25,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
@@ -1009,23 +1038,23 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.setWorkspaceView('plan');
     EP.setPlanMode('week');
     const wkLedger2 = getMockEl('plan-week-ledger');
-    const firstWkScroll = wkLedger2.querySelector('.dl-svg-scroll');
+    const firstWkScroll = must(wkLedger2.querySelector('.dl-svg-scroll'));
     assert.ok(firstWkScroll);
     firstWkScroll.scrollLeft = 120;
-    EP.planUi.selectedBlockId = 'blk_force_week_rebuild';
+    EP.planUi.selectedBlockId = blkId('blk_force_week_rebuild');
     EP.renderDaylinePulse(true);
-    const nextWkScroll = wkLedger2.querySelector('.dl-svg-scroll');
+    const nextWkScroll = must(wkLedger2.querySelector('.dl-svg-scroll'));
     assert.notEqual(nextWkScroll, firstWkScroll);
     assert.equal(nextWkScroll.scrollLeft, 120);
     EP.planUi.selectedBlockId = null;
 
     EP.setPlanMode('month');
     const agendaEl = getMockEl('plan-agenda-pane');
-    const firstAgendaScroll = agendaEl.querySelector('.dl-svg-scroll');
+    const firstAgendaScroll = must(agendaEl.querySelector('.dl-svg-scroll'));
     assert.ok(firstAgendaScroll);
     firstAgendaScroll.scrollLeft = 95;
     EP.renderDaylinePulse(true);
-    const nextAgendaScroll = agendaEl.querySelector('.dl-svg-scroll');
+    const nextAgendaScroll = must(agendaEl.querySelector('.dl-svg-scroll'));
     assert.notEqual(nextAgendaScroll, firstAgendaScroll);
     assert.equal(nextAgendaScroll.scrollLeft, 95);
 
@@ -1034,10 +1063,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const wkScrollNodes = Array.from(wkLedger2.querySelectorAll('.dl-svg-scroll'));
     assert.ok(wkScrollNodes.length >= 3);
     wkScrollNodes.forEach((n) => { n.scrollLeft = 140; });
-    wkScrollNodes[2].scrollLeft = 65;
-    EP.planUi.selectedBlockId = 'blk_force_midscroll_left';
+    at(wkScrollNodes, 2).scrollLeft = 65;
+    EP.planUi.selectedBlockId = blkId('blk_force_midscroll_left');
     EP.renderDaylinePulse(true);
-    assert.equal(wkLedger2.querySelector('.dl-svg-scroll').scrollLeft, 65);
+    assert.equal(must(wkLedger2.querySelector('.dl-svg-scroll')).scrollLeft, 65);
     EP.planUi.selectedBlockId = null;
 
     EP.planUi.cursorDateKey = EP.dateKeyOffset(todayKey, -14);
@@ -1087,27 +1116,27 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const dragHost = getMockEl('dayline-ribbon-host');
     const dragRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     dragRec.blocks.push({
-      id: 'blk_drag_lpc', kind: 'focus', state: 'anchored',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      id: blkId('blk_drag_lpc'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       intent: 'Drag cancel test', posture: 'seated', bucket: null,
       plannedStartMin: 600, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.renderTodayDayline();
-    const dragSvg = dragHost.querySelector('svg');
-    const dragBlkEl = dragSvg.querySelector('[data-dl-block-id="blk_drag_lpc"]');
+    const dragSvg = must(dragHost.querySelector('svg'));
+    const dragBlkEl = must(dragSvg.querySelector('[data-dl-block-id="blk_drag_lpc"]'));
     assert.ok(dragBlkEl);
     dragHost.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 7, clientX: 100, clientY: 20, target: dragBlkEl });
     dragHost.dispatchEvent({ type: 'pointermove', pointerId: 7, clientX: 160, clientY: 20, target: dragBlkEl });
     assert.equal(dragBlkEl.classList.contains('is-dragging'), true);
     dragHost.dispatchEvent({ type: 'lostpointercapture', pointerId: 7, target: dragHost });
     assert.equal(dragBlkEl.classList.contains('is-dragging'), false);
-    assert.equal(dragRec.blocks.find((b) => b.id === 'blk_drag_lpc').plannedStartMin, 600);
+    assert.equal(asAnchored(dragRec.blocks.find((b) => b.id === 'blk_drag_lpc')).plannedStartMin, 600);
     // Phantom mouse drag released outside hostEl (< 5px before capture) cancels cleanly when buttons === 0
     dragHost.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 8, pointerType: 'mouse', buttons: 1, clientX: 100, clientY: 20, target: dragBlkEl });
     dragHost.dispatchEvent({ type: 'pointermove', pointerId: 8, pointerType: 'mouse', buttons: 0, clientX: 160, clientY: 20, target: dragBlkEl });
     assert.equal(dragBlkEl.classList.contains('is-dragging'), false);
-    assert.equal(dragRec.blocks.find((b) => b.id === 'blk_drag_lpc').plannedStartMin, 600);
+    assert.equal(asAnchored(dragRec.blocks.find((b) => b.id === 'blk_drag_lpc')).plannedStartMin, 600);
 
     // 11) Notes domain <select> preserves existing DOM nodes when unchanged or focused, and Plan setDateDayMode(today) marks Focus dirty lazily
     EP.openNotesDrawer('domain');
@@ -1136,18 +1165,18 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       accentToken: 'slate', domains: [{ id: 'dom_trk_read', name: 'Essays', defaultPosture: 'seated' }]
     }], EP.getState().workspace.activeGoalContextId);
     EP.getState().goals = compNorm.goals;
-    const compTrack = compNorm.goals.find((g) => g.id === 'trk_comp_live');
+    const compTrack = must(compNorm.goals.find((g) => g.id === 'trk_comp_live'));
     assert.ok(compTrack && compTrack.status === 'active');
     const compDayRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     compDayRec.blocks.push({
-      id: 'blk_comp_load', kind: 'focus', state: 'anchored',
-      goalId: compTrack.id, domainId: 'dom_trk_read',
+      id: blkId('blk_comp_load'), kind: 'focus', state: 'anchored',
+      goalId: compTrack.id, domainId: domId('dom_trk_read'),
       intent: 'Evening chapter', posture: 'seated', bucket: null,
       plannedStartMin: 1140, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.shellUi.dirtyViews.clear();
-    assert.equal(EP.loadPlannedBlockIntoFocus('blk_comp_load'), true);
+    assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_comp_load')), true);
     assert.equal(EP.getState().workspace.activeGoalContextId, compTrack.id);
     assert.equal(EP.shellUi.dirtyViews.has('insights'), true);
     assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
@@ -1231,7 +1260,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.activateGoal(compTrack.id);
     EP.setPosture('seated');
     assert.equal(EP.dispatchTimer('START'), true);
-    assert.equal(EP.toggleDomainPosture(compTrack.id, 'dom_trk_read'), true);
+    assert.equal(EP.toggleDomainPosture(compTrack.id, domId('dom_trk_read')), true);
     assert.ok(getMockEl('dayline-ribbon-host').querySelector('.dl-blk-live .dl-stand-tick'));
     EP.resetTimer({ resetPhase: true });
 
@@ -1239,14 +1268,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.setWorkspaceView('focus');
     const yestRecRate = EP.getState().days[yestKey] || (EP.getState().days[yestKey] = EP.sanitizeDay({}));
     yestRecRate.blocks.unshift({
-      id: 'blk_cross_mid_rate', kind: 'focus', state: 'inscribed',
-      goalId: compTrack.id, domainId: 'dom_trk_read', intent: 'Late night block', posture: 'seated',
+      id: blkId('blk_cross_mid_rate'), kind: 'focus', state: 'inscribed',
+      goalId: compTrack.id, domainId: domId('dom_trk_read'), intent: 'Late night block', posture: 'seated',
       bucket: null, plannedStartMin: null, plannedMin: 25,
       startAt: Date.now() - 1800000, endAt: Date.now() - 300000, actualMin: 25,
       source: 'timer', rating: null, ref: null
     });
-    EP.timer.phase = 'rest';
-    EP.timer.lastLoggedDayKey = yestKey;
+    patchTimer({ phase: 'rest' });
+    patchTimer({ lastLoggedDayKey: yestKey });
     EP.renderRestView();
     assert.equal(EP.getRestRatingDayKey(), yestKey);
     EP.setSessionRating(0, 4, EP.getRestRatingDayKey());
@@ -1254,22 +1283,22 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.resetTimer({ resetPhase: true });
 
     // Archiving active Focus Domain clears staged planned block, updates Right Panel posture & refreshes open Dayline composer
-    const archGoal = EP.getState().goals[0];
+    const archGoal = at(EP.getState().goals, 0);
     EP.activateGoal(archGoal.id);
-    const domA = archGoal.domains[0];
-    const domB = archGoal.domains.find((d) => !d.archived && d.id !== domA.id);
+    const domA = at(archGoal.domains, 0);
+    const domB = must(archGoal.domains.find((d) => !d.archived && d.id !== domA.id));
     assert.ok(domA && domB);
     domA.defaultPosture = 'seated';
     domB.defaultPosture = 'standing';
     assert.equal(EP.selectDomain(domA.id), true);
     const stageDay = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     stageDay.blocks.push({
-      id: 'blk_arch_stage', kind: 'focus', state: 'anchored',
+      id: blkId('blk_arch_stage'), kind: 'focus', state: 'anchored',
       goalId: archGoal.id, domainId: domA.id, intent: 'Staged for domA', posture: 'seated',
       bucket: null, plannedStartMin: 720, plannedMin: 50,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
-    assert.equal(EP.loadPlannedBlockIntoFocus('blk_arch_stage'), true);
+    assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_arch_stage')), true);
     assert.equal(EP.timer.activeBlockId, 'blk_arch_stage');
     assert.equal(EP.timer.overrideFocusMin, 50);
     assert.equal(EP.openDaylineComposer(780), true);
@@ -1287,15 +1316,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // 15) getActiveDateKey() defers midnight invalidation off the synchronous action stack, and Focus Dayline pointerdown reads data-dl-date without triggering rollover
     EP.setWorkspaceView('focus');
     const dragHostMid = getMockEl('dayline-ribbon-host');
-    EP.getState().days[todayKey].blocks.push({
-      id: 'blk_mid_drag', kind: 'focus', state: 'anchored',
+    must(EP.getState().days[todayKey]).blocks.push({
+      id: blkId('blk_mid_drag'), kind: 'focus', state: 'anchored',
       goalId: archGoal.id, domainId: domB.id, intent: 'Midnight drag check', posture: 'seated',
       bucket: null, plannedStartMin: 840, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.renderTodayDayline();
-    const midSvg = dragHostMid.querySelector('svg');
-    const midBlkEl = midSvg.querySelector('[data-dl-block-id="blk_mid_drag"]');
+    const midSvg = must(dragHostMid.querySelector('svg'));
+    const midBlkEl = must(midSvg.querySelector('[data-dl-block-id="blk_mid_drag"]'));
     assert.ok(midBlkEl);
     EP.setActiveDateKey(yestKey);
     dragHostMid.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 12, clientX: 100, clientY: 20, target: midBlkEl });
@@ -1324,10 +1353,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const metaEvt = getMockEl('plan-evt-meta');
     assert.equal(metaEvt.textContent, '');
     const firstGoalOpt = goalSelEvt.children[0];
-    goalSelEvt.value = EP.getState().goals[0].id;
+    goalSelEvt.value = at(EP.getState().goals, 0).id;
     goalSelEvt.dispatchEvent({ type: 'change', bubbles: true });
     assert.equal(goalSelEvt.children[0], firstGoalOpt);
-    assert.ok(metaEvt.textContent.includes(EP.getState().goals[0].name));
+    assert.ok(metaEvt.textContent.includes(at(EP.getState().goals, 0).name));
     enDateEvt.value = EP.dateKeyOffset(todayKey, 2);
     enDateEvt.dispatchEvent({ type: 'change', bubbles: true });
     assert.ok(metaEvt.textContent.includes('Multi-day'));
@@ -1337,12 +1366,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.closeCalendarEventEditor();
 
     const origRaf = ctx.requestAnimationFrame;
-    const queuedRafs = [];
+    const queuedRafs: Array<(ts: number) => void> = [];
     ctx.requestAnimationFrame = (cb) => { queuedRafs.push(cb); return queuedRafs.length; };
     try {
       EP.setPlanMode('week');
       const wkEl = getMockEl('plan-week-ledger');
-      const oldScroller = wkEl.querySelector('.dl-svg-scroll');
+      const oldScroller = must(wkEl.querySelector('.dl-svg-scroll'));
       assert.ok(oldScroller);
       oldScroller.scrollLeft = 180;
       oldScroller.dispatchEvent({ type: 'scroll', bubbles: true });
@@ -1350,8 +1379,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       // Shift to next week before the queued rAF executes -> sets dataset.weekScrollReset = '1'
       EP.shiftPlanPeriod(1);
       assert.equal(wkEl.dataset.weekScrollReset, '1');
-      while (queuedRafs.length > 0) queuedRafs.shift()();
-      assert.equal(wkEl.querySelector('.dl-svg-scroll').scrollLeft, 0);
+      while (queuedRafs.length > 0) must(queuedRafs.shift())(0);
+      assert.equal(must(wkEl.querySelector('.dl-svg-scroll')).scrollLeft, 0);
       assert.equal(wkEl.dataset.weekScrollReset, undefined);
     } finally {
       ctx.requestAnimationFrame = origRaf;
@@ -1363,15 +1392,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     delete detachHost.dataset.suppressClick;
     const detachRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     detachRec.blocks.push({
-      id: 'blk_drag_detach', kind: 'focus', state: 'anchored',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      id: blkId('blk_drag_detach'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       intent: 'Detach drag test', posture: 'seated', bucket: null,
       plannedStartMin: 720, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.renderTodayDayline();
-    const oldDragSvg = detachHost.querySelector('svg');
-    const oldDragBlk = oldDragSvg.querySelector('[data-dl-block-id="blk_drag_detach"]');
+    const oldDragSvg = must(detachHost.querySelector('svg'));
+    const oldDragBlk = must(oldDragSvg.querySelector('[data-dl-block-id="blk_drag_detach"]'));
     assert.ok(oldDragBlk);
     detachHost.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 19, clientX: 100, clientY: 20, target: oldDragBlk });
     // Simulate a minute pulse replacing the SVG before the pointer moves >= 5px
@@ -1380,11 +1409,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     detachHost.dispatchEvent({ type: 'pointermove', pointerId: 19, clientX: 170, clientY: 20, target: detachHost });
     assert.equal(oldDragBlk.classList.contains('is-dragging'), false);
     assert.equal(detachHost.dataset.suppressClick, undefined);
-    assert.equal(detachRec.blocks.find((b) => b.id === 'blk_drag_detach')?.plannedStartMin, 720);
+    assert.equal(asAnchored(detachRec.blocks.find((b) => b.id === 'blk_drag_detach')).plannedStartMin, 720);
 
     // Secondary pointerdown during an active moved drag must not overwrite dragState or strand .is-dragging
-    const curDragSvg = detachHost.querySelector('svg');
-    const curDragBlk = curDragSvg.querySelector('[data-dl-block-id="blk_drag_detach"]');
+    const curDragSvg = must(detachHost.querySelector('svg'));
+    const curDragBlk = must(curDragSvg.querySelector('[data-dl-block-id="blk_drag_detach"]'));
     assert.ok(curDragBlk);
     detachHost.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 21, clientX: 100, clientY: 20, target: curDragBlk });
     detachHost.dispatchEvent({ type: 'pointermove', pointerId: 21, clientX: 140, clientY: 20, target: curDragBlk });
@@ -1396,7 +1425,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // Off-view loadPlannedBlockIntoFocus() without switchToFocus marks 'focus' dirty lazily
     EP.setWorkspaceView('plan');
     EP.shellUi.dirtyViews.clear();
-    assert.equal(EP.loadPlannedBlockIntoFocus('blk_drag_detach'), true);
+    assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_drag_detach')), true);
     assert.equal(EP.shellUi.activeView, 'plan');
     assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
     EP.resetTimer({ resetPhase: true });
@@ -1405,19 +1434,19 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // 18) iPadOS scroll/pointercancel/resume/online wake, wake non-input bypass, minute-aligned guard, surgical Focus/Plan pulses, wide ribbon centering & single-row Week Today patch
     const origSetTimeout18 = ctx.setTimeout;
     const origClearTimeout18 = ctx.clearTimeout;
-    const scheduledTimeouts = [];
-    const clearedTimeoutIds = new Set();
+    const scheduledTimeouts: Array<{ id: number; fn: (...args: unknown[]) => void; ms: number | undefined }> = [];
+    const clearedTimeoutIds = new Set<number>();
     let nextTimeoutId18 = 500;
     ctx.setTimeout = (fn, ms) => {
       const id = ++nextTimeoutId18;
       scheduledTimeouts.push({ id, fn, ms });
       return id;
     };
-    ctx.clearTimeout = (id) => { clearedTimeoutIds.add(id); };
+    ctx.clearTimeout = (id) => { if (id !== undefined) clearedTimeoutIds.add(id); };
     try {
       // Minute-aligned guard schedules <= 60050ms timeout and clears it cleanly on stop
       EP.startCalendarGuard(true);
-      const minTimer = scheduledTimeouts.find((t) => t.ms >= 50 && t.ms <= 60050);
+      const minTimer = must(scheduledTimeouts.find((t) => typeof t.ms === 'number' && t.ms >= 50 && t.ms <= 60050));
       assert.ok(minTimer);
       EP.stopCalendarGuard();
       assert.equal(clearedTimeoutIds.has(minTimer.id), true);
@@ -1428,7 +1457,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
         EP.stopCalendarGuard();
         EP.setActiveDateKey(yestKey);
         ctx.document.dispatchEvent({ type: wakeType, target: ctx.document.body });
-        const wakeTask = scheduledTimeouts.find((t) => t.ms === 0);
+        const wakeTask = must(scheduledTimeouts.find((t) => t.ms === 0));
         assert.ok(wakeTask);
         wakeTask.fn();
         assert.equal(EP.getActiveDateKey(), todayKey);
@@ -1453,10 +1482,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     fvBtn.matches = (sel) => sel === ':focus-visible';
     streamPanel.append(fvBtn);
     ctx.document.activeElement = fvBtn;
-    assert.equal(EP.shouldDeferDomRefresh(streamPanel, false), true);
-    assert.equal(EP.shouldDeferDomRefresh(streamPanel, true), false);
+    assert.equal(EP.shouldDeferDomRefresh(asRaw<HTMLElement>(streamPanel), false), true);
+    assert.equal(EP.shouldDeferDomRefresh(asRaw<HTMLElement>(streamPanel), true), false);
     ctx.document.activeElement = getMockEl('dl-intent-input');
-    assert.equal(EP.shouldDeferDomRefresh(streamPanel, true), true);
+    assert.equal(EP.shouldDeferDomRefresh(asRaw<HTMLElement>(streamPanel), true), true);
     fvBtn.remove();
     ctx.document.activeElement = null;
 
@@ -1490,8 +1519,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // Plan Agenda pulse preserves #plan-sheet-head/#plan-sheet-bar, shows "earlier" + "Shift" (marking Focus dirty lazily), and Plan Week single-row Today pulse skips sibling rows
     const pastPlanRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     pastPlanRec.blocks.push({
-      id: 'blk_plan_past_due', kind: 'focus', state: 'anchored',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      id: blkId('blk_plan_past_due'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       intent: 'Past due Plan block', posture: 'seated', bucket: null,
       plannedStartMin: 0, plannedMin: 25,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
@@ -1508,18 +1537,18 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const planNowMin = new Date().getHours() * 60 + new Date().getMinutes();
     if (planNowMin >= 1 && EP.getState().config.dayCutoffMin === 0) {
       EP.shellUi.dirtyViews.clear();
-      const shiftBtn = getMockEl('plan-agenda-pane').querySelector('[data-plan-shift-block-id="blk_plan_past_due"]');
+      const shiftBtn = must(getMockEl('plan-agenda-pane').querySelector('[data-plan-shift-block-id="blk_plan_past_due"]'));
       assert.ok(shiftBtn);
       shiftBtn.click();
-      assert.ok(pastPlanRec.blocks.find((b) => b.id === 'blk_plan_past_due').plannedStartMin > 0);
+      assert.ok(asAnchored(pastPlanRec.blocks.find((b) => b.id === 'blk_plan_past_due')).plannedStartMin > 0);
       assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
     }
 
     EP.setPlanMode('week');
     const wkLed18 = getMockEl('plan-week-ledger');
     const wkRows18 = Array.from(wkLed18.querySelectorAll('[data-plan-week-date]'));
-    const todayWkRow = wkRows18.find((r) => r.dataset.planWeekDate === todayKey);
-    const otherWkRow = wkRows18.find((r) => r.dataset.planWeekDate !== todayKey);
+    const todayWkRow = must(wkRows18.find((r) => r.dataset.planWeekDate === todayKey));
+    const otherWkRow = must(wkRows18.find((r) => r.dataset.planWeekDate !== todayKey));
     assert.ok(todayWkRow && otherWkRow);
     const todayWkSvgBefore = todayWkRow.querySelector('svg');
     const otherWkSvgBefore = otherWkRow.querySelector('svg');
@@ -1533,13 +1562,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     // 19) Coalesced focusout pulse, Plan headline overnight rollover protection, force-pulse with open editor, scoped suppressClick, cutoff-aware completion plate & Escape unwind
     const origSetTimeout19 = ctx.setTimeout;
-    const focusoutJobs19 = [];
+    const focusoutJobs19: Array<(...args: unknown[]) => void> = [];
     ctx.setTimeout = (fn, ms) => { if (ms === 0) focusoutJobs19.push(fn); return focusoutJobs19.length + 900; };
     try {
       getMockEl('today-dayline-card').dispatchEvent({ type: 'focusout', target: getMockEl('today-dayline-card') });
       getMockEl('main-view-plan').dispatchEvent({ type: 'focusout', target: getMockEl('main-view-plan') });
       assert.equal(focusoutJobs19.length, 1);
-      focusoutJobs19.shift()();
+      must(focusoutJobs19.shift())();
     } finally {
       ctx.setTimeout = origSetTimeout19;
     }
@@ -1548,7 +1577,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.setPlanMode('month');
     EP.selectPlanDate(todayKey, false);
     const planFoot19 = getMockEl('plan-sheet-foot');
-    const planHl19 = planFoot19.querySelector('[data-plan-headline-date]');
+    const planHl19 = must(planFoot19.querySelector('[data-plan-headline-date]'));
     assert.ok(planHl19);
     ctx.document.activeElement = planHl19;
     planHl19.value = 'Unsaved overnight Plan headline';
@@ -1579,7 +1608,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // agendaPane.dataset.suppressClick does NOT swallow clicks on #plan-sheet-head / #plan-sheet-bar
     const agPane19 = getMockEl('plan-agenda-pane');
     agPane19.dataset.suppressClick = '1';
-    const hoursTabBtn19 = getMockEl('plan-sheet-head').querySelector('[data-plan-day-tab="hours"]');
+    const hoursTabBtn19 = must(getMockEl('plan-sheet-head').querySelector('[data-plan-day-tab="hours"]'));
     assert.ok(hoursTabBtn19);
     hoursTabBtn19.click();
     assert.equal(EP.planUi.dayTab, 'hours');
@@ -1589,7 +1618,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // Escape disarms Goal Manager confirmDeleteId and Focus session delete/rating before closing modal or exiting Zen
     EP.setWorkspaceView('focus');
     EP.openGoalManager(false);
-    EP.gm.confirmDeleteId = EP.getState().goals[0].id;
+    EP.gm.confirmDeleteId = at(EP.getState().goals, 0).id;
     ctx.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: ctx.document.body });
     assert.equal(EP.gm.confirmDeleteId, null);
     assert.equal(getMockEl('goal-manager-modal').hidden, false);
@@ -1606,41 +1635,31 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const prevCut19 = EP.getState().config.dayCutoffMin;
     EP.getState().config.dayCutoffMin = 180; // 03:00 cutoff
     const earlyAmTs = new Date(2026, 11, 25, 1, 30, 0).getTime();
-    const plateEl19 = EP.buildCompletionPlate(EP.getState().goals[0], null, { closedAt: earlyAmTs });
-    assert.ok(plateEl19.textContent.includes(EP.formatDateNice('2026-12-24', false)));
+    const plateEl19 = EP.buildCompletionPlate(at(EP.getState().goals, 0), null, { closedAt: earlyAmTs });
+    assert.ok(String(plateEl19.textContent || '').includes(EP.formatDateNice(iso('2026-12-24'), false)));
     EP.getState().config.dayCutoffMin = prevCut19;
 
     // 20) iPadOS 'interrupted' AudioContext resume & chime scheduling, clearSessionDeleteArm() timeout cleanup, applyNavSnapshot() midnight rollover & 90-day tide tooltip
     const origAudioCtx20 = ctx.window.AudioContext;
     let resumeCalls20 = 0;
     let oscStarts20 = 0;
-    let createdMockCtx20 = null;
-    ctx.window.AudioContext = function MockAudioContext() {
-      this.state = 'interrupted';
-      this.currentTime = 1.0;
-      this.destination = {};
-      this.resume = () => {
+    const createdMockCtx20: { current: { state: string } | null } = { current: null };
+    ctx.window.AudioContext = class MockAudioContext {
+      state = 'interrupted';
+      currentTime = 1.0;
+      destination = {};
+      constructor() { createdMockCtx20.current = this; }
+      resume(): { then: (cb: () => void) => { catch: () => void }; catch: () => void } {
         resumeCalls20 += 1;
         this.state = 'running';
-        return {
-          then: (cb) => { cb(); return { catch: () => {} }; },
-          catch: () => {}
-        };
-      };
-      this.createOscillator = () => ({
-        type: '',
-        frequency: { setValueAtTime: () => {} },
-        connect: () => {},
-        disconnect: () => {},
-        start: () => { oscStarts20 += 1; },
-        stop: () => {}
-      });
-      this.createGain = () => ({
-        gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
-        connect: () => {},
-        disconnect: () => {}
-      });
-      createdMockCtx20 = this;
+        return { then: (cb) => { cb(); return { catch: () => {} }; }, catch: () => {} };
+      }
+      createOscillator(): Record<string, unknown> {
+        return { type: '', frequency: { setValueAtTime: () => {} }, connect: () => {}, disconnect: () => {}, start: () => { oscStarts20 += 1; }, stop: () => {} };
+      }
+      createGain(): Record<string, unknown> {
+        return { gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: () => {}, disconnect: () => {} };
+      }
     };
     try {
       EP.getState().device.chime = true;
@@ -1648,36 +1667,36 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       assert.equal(resumeCalls20, 1);
       assert.equal(oscStarts20, 2);
     } finally {
-      if (createdMockCtx20) createdMockCtx20.state = 'closed';
+      if (createdMockCtx20.current) createdMockCtx20.current.state = 'closed';
       ctx.window.AudioContext = origAudioCtx20;
     }
 
     // clearSessionDeleteArm() clears active 4s timer on Escape, and off-view Insights expiry marks dirtyViews lazily
     const origSetTimeout20 = ctx.setTimeout;
     const origClearTimeout20 = ctx.clearTimeout;
-    const delTimers20 = [];
-    const clearedDelTimers20 = new Set();
+    const delTimers20: Array<{ id: number; fn: (...args: unknown[]) => void; ms: number | undefined }> = [];
+    const clearedDelTimers20 = new Set<number>();
     let nextDelId20 = 1200;
     ctx.setTimeout = (fn, ms) => {
       const id = ++nextDelId20;
       delTimers20.push({ id, fn, ms });
       return id;
     };
-    ctx.clearTimeout = (id) => { clearedDelTimers20.add(id); };
+    ctx.clearTimeout = (id) => { if (id !== undefined) clearedDelTimers20.add(id); };
     try {
       const delDay20 = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
       const delEndAt20 = Date.now();
       delDay20.blocks.push({
-        id: 'blk_del_arm_20', kind: 'focus', state: 'inscribed',
-        goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
-        intent: 'Arm test', posture: 'seated', plannedMin: 25,
-        startAt: delEndAt20 - 25 * 60000, endAt: delEndAt20, actualMin: 25, source: 'timer', rating: 4
+        id: blkId('blk_del_arm_20'), kind: 'focus', state: 'inscribed',
+        goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+        intent: 'Arm test', posture: 'seated', bucket: null, plannedStartMin: null, plannedMin: 25,
+        startAt: delEndAt20 - 25 * 60000, endAt: delEndAt20, actualMin: 25, source: 'timer', rating: 4, ref: null
       });
       EP.setWorkspaceView('focus');
       const delIdx20 = EP.getInscribedFocusBlocks(delDay20).findIndex((b) => b.id === 'blk_del_arm_20');
       assert.ok(delIdx20 >= 0);
       EP.handleSessionDeleteClick(delIdx20, `${todayKey}:blk_del_arm_20`);
-      const armT1 = delTimers20.find((t) => t.ms === 4000);
+      const armT1 = must(delTimers20.find((t) => t.ms === 4000));
       assert.ok(armT1);
       ctx.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: ctx.document.body });
       assert.equal(clearedDelTimers20.has(armT1.id), true);
@@ -1685,7 +1704,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
       delTimers20.length = 0;
       EP.handleSessionDeleteClick(delIdx20, `${todayKey}:blk_del_arm_20`);
-      const armT2 = delTimers20.find((t) => t.ms === 4000);
+      const armT2 = must(delTimers20.find((t) => t.ms === 4000));
       assert.ok(armT2);
       EP.setWorkspaceView('insights');
       EP.shellUi.dirtyViews.clear();
@@ -1717,7 +1736,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.getActiveDateKey(), todayKey);
 
     // 21) classifyNavTransition() parity, single-render applyNavSnapshot() into open Plan editor & single-shot minute guard
-    const mkNavSnap = (over = {}) => ({
+    const mkNavSnap = (over: Partial<NavSnapshot> = {}): NavSnapshot => ({
       __epNav: 1, view: 'plan', focusMode: false,
       planMode: 'month', planDayTab: 'agenda', planDate: todayKey, planCursor: todayKey,
       planEditor: null, modal: null, notesTab: null, notesDiaryDate: null,
@@ -1730,6 +1749,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     deepEq(EP.classifyNavTransition('pop-if-match', editPlanSnap, basePlanSnap, mkNavSnap({ planDate: yestKey, planCursor: yestKey })), { action: 'pop', dateSyncedPop: true });
     deepEq(EP.classifyNavTransition('replace', basePlanSnap, null, editPlanSnap), { action: 'replace', dateSyncedPop: false });
     deepEq(EP.classifyNavTransition('push', basePlanSnap, null, editPlanSnap), { action: 'push', dateSyncedPop: false });
+    assert.equal(EP.applyNavSnapshot({ __epNav: 1 }), false);
+    assert.equal(EP.applyNavSnapshot({ __epNav: 1, view: 42 }), false);
+    deepEq(EP.classifyNavTransition('push', { __epNav: 1 }, null, basePlanSnap), { action: 'push', dateSyncedPop: false });
 
     // applyNavSnapshot() into an open Plan editor renders Plan exactly once (both same-view and cross-view)
     EP.setWorkspaceView('plan');
@@ -1760,7 +1782,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     const origClearTimeout21 = ctx.clearTimeout;
     const origSetInterval21 = ctx.setInterval;
     const origClearInterval21 = ctx.clearInterval;
-    const minTimeouts21 = [];
+    const minTimeouts21: Array<{ id: number; fn: (...args: unknown[]) => void; ms: number | undefined }> = [];
     let minClears21 = 0;
     let minSeq21 = 1500;
     ctx.setTimeout = (fn, ms) => { const id = ++minSeq21; minTimeouts21.push({ id, fn, ms }); return id; };
@@ -1770,7 +1792,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     try {
       EP.startCalendarGuard(true);
       assert.equal(minTimeouts21.length, 1);
-      const firstCb21 = minTimeouts21.shift().fn;
+      const firstCb21 = must(minTimeouts21.shift()).fn;
       minClears21 = 0;
       firstCb21();
       assert.equal(minTimeouts21.length, 1);
@@ -1788,14 +1810,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.focusUi.daylineMode = 'stream';
     const pulseDay22 = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     pulseDay22.blocks.push({
-      id: 'blk_pulse_sel_22', kind: 'focus', state: 'anchored',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
-      intent: 'Sub-panel defer check', posture: 'seated', plannedStartMin: 600, plannedMin: 25
+      id: blkId('blk_pulse_sel_22'), kind: 'focus', state: 'anchored',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      intent: 'Sub-panel defer check', posture: 'seated', bucket: null, plannedStartMin: 600, plannedMin: 25,
+      startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
-    EP.focusUi.daylineSelectedId = 'blk_pulse_sel_22';
+    EP.focusUi.daylineSelectedId = blkId('blk_pulse_sel_22');
     EP.renderTodayDayline();
     const selBar22 = getMockEl('dayline-selection-bar');
-    const selBtn22 = selBar22.querySelector('button');
+    const selBtn22 = must(selBar22.querySelector('button'));
     assert.ok(selBtn22);
     selBtn22.matches = (s) => s === ':focus-visible';
     ctx.document.activeElement = selBtn22;
@@ -1816,10 +1839,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.setPlanMode('month');
       EP.selectPlanDate(todayKey, false);
       EP.setPlanDayTab('hours');
-      EP.planUi.selectedBlockId = 'blk_pulse_sel_22';
+      EP.planUi.selectedBlockId = blkId('blk_pulse_sel_22');
       EP.renderPlanView();
       const studioSel22 = getMockEl('plan-studio-selection');
-      const studioSelBtn22 = studioSel22.querySelector('button');
+      const studioSelBtn22 = must(studioSel22.querySelector('button'));
       assert.ok(studioSelBtn22);
       studioSelBtn22.matches = (s) => s === ':focus-visible';
       ctx.document.activeElement = studioSelBtn22;
@@ -1837,17 +1860,17 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     // Plan block selection clears armed 2-tap session delete
     pulseDay22.blocks.push({
-      id: 'blk_plan_arm_22', kind: 'focus', state: 'inscribed',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
-      intent: 'Plan arm clear check', posture: 'seated', plannedMin: 25,
-      startAt: Date.now() - 25 * 60000, endAt: Date.now(), actualMin: 25, source: 'timer', rating: 4
+      id: blkId('blk_plan_arm_22'), kind: 'focus', state: 'inscribed',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      intent: 'Plan arm clear check', posture: 'seated', bucket: null, plannedStartMin: null, plannedMin: 25,
+      startAt: Date.now() - 25 * 60000, endAt: Date.now(), actualMin: 25, source: 'timer', rating: 4, ref: null
     });
     EP.setPlanDayTab('agenda');
     EP.renderPlanView();
     const insIdx22 = EP.getInscribedFocusBlocks(pulseDay22).findIndex((b) => b.id === 'blk_plan_arm_22');
     EP.handleSessionDeleteClick(insIdx22, `${todayKey}:blk_plan_arm_22`, todayKey);
     assert.equal(EP.focusUi.confirmDeleteSessionKey, `${todayKey}:blk_plan_arm_22`);
-    const planSelRow22 = getMockEl('plan-agenda-pane').querySelector('[data-plan-select-block]');
+    const planSelRow22 = must(getMockEl('plan-agenda-pane').querySelector('[data-plan-select-block]'));
     assert.ok(planSelRow22);
     planSelRow22.click();
     assert.equal(EP.focusUi.confirmDeleteSessionKey, null);
@@ -1855,7 +1878,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // 23) Interval Drawer #btn-focus-inc steps default state.config.focusMin & detaches staged block, while stage #btn-nudge-plus nudges staged override
     EP.setWorkspaceView('focus');
     EP.setDurations(25, 5);
-    assert.equal(EP.stageTimerForBlock('blk_p3_drawer_vs_hero', 45), true);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_p3_drawer_vs_hero'), 45), true);
     getMockEl('btn-nudge-plus').click();
     assert.equal(EP.timer.overrideFocusMin, 50);
     assert.equal(EP.timer.activeBlockId, 'blk_p3_drawer_vs_hero');
@@ -1868,7 +1891,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     EP.setDurations(25, 5);
 
     // 24) va109: Typing multi-digit focus duration does not detach staged block mid-keystroke; Recovery modal locks controls in read-only mode
-    assert.equal(EP.stageTimerForBlock('blk_p3_drawer_vs_hero', 45), true);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_p3_drawer_vs_hero'), 45), true);
     const fInp = getMockEl('input-focus-min');
     fInp.value = '3';
     fInp.dispatchEvent({ type: 'input', bubbles: true });
@@ -1891,8 +1914,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // Rapid applyThemeSurface() cancels prior theme-switching rAF and cleans up cleanly
     const origRaf24 = ctx.requestAnimationFrame;
     const origCancelRaf24 = ctx.cancelAnimationFrame;
-    const themeRafs24 = [];
-    const cancelledRafs24 = [];
+    const themeRafs24: Array<{ id: number; fn: (ts: number) => void }> = [];
+    const cancelledRafs24: number[] = [];
     let rafSeq24 = 700;
     ctx.requestAnimationFrame = (fn) => { const id = ++rafSeq24; themeRafs24.push({ id, fn }); return id; };
     ctx.cancelAnimationFrame = (id) => { cancelledRafs24.push(id); };
@@ -1900,8 +1923,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
       EP.applyThemeSurface('dark', false, 100);
       assert.equal(ctx.document.documentElement.classList.contains('theme-switching'), true);
       EP.applyThemeSurface('dark', true, 100);
-      assert.equal(cancelledRafs24.includes(themeRafs24[0].id), true);
-      themeRafs24[themeRafs24.length - 1].fn();
+      assert.equal(cancelledRafs24.includes(at(themeRafs24, 0).id), true);
+      at(themeRafs24, themeRafs24.length - 1).fn(0);
       assert.equal(ctx.document.documentElement.classList.contains('theme-switching'), false);
     } finally {
       ctx.requestAnimationFrame = origRaf24;
@@ -1922,13 +1945,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
 
     const beadDay25 = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     beadDay25.blocks.push({
-      id: 'blk_bead_edit_25', kind: 'focus', state: 'bead',
-      goalId: EP.getState().goals[0].id, domainId: EP.getState().goals[0].domains[0].id,
+      id: blkId('blk_bead_edit_25'), kind: 'focus', state: 'bead',
+      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
       intent: 'Bead edit slot check', posture: 'seated', bucket: 'evening',
       plannedStartMin: null, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
-    assert.equal(EP.openPlanSketchEditor(null, todayKey, 'blk_bead_edit_25'), true);
+    assert.equal(EP.openPlanSketchEditor(null, todayKey, blkId('blk_bead_edit_25')), true);
     assert.equal(getMockEl('plan-sk-start-time').value, EP.formatMinAsClock(EP.getDefaultSketchStartMin()));
     EP.closePlanSketchEditor();
 
@@ -1967,7 +1990,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
     // Enter overtime off-view via TICK without mutating hidden Focus DOM synchronously
     EP.shellUi.dirtyViews.clear();
-    EP.timer.accumulatedMs = EP.timer.targetSec * 1000 + 2000;
+    patchTimer({ accumulatedMs: EP.timer.targetSec * 1000 + 2000 });
     EP.tickTimer();
     assert.equal(EP.timer.status, 'overtime');
     assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
@@ -1980,41 +2003,45 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, ctx, get
     // 25d) iPadOS wake & synchronous pointerup warm 'interrupted' AudioContext and settle timer before Dayline pulse
     const origAudioCtx25 = ctx.window.AudioContext;
     let wakeResume25 = 0;
-    let wakeMockCtx25 = null;
-    ctx.window.AudioContext = function MockWakeAudioCtx() {
-      this.state = 'interrupted';
-      this.currentTime = 0;
-      this.destination = {};
-      this.resume = () => {
+    const wakeMockCtx25: { current: { state: string } | null } = { current: null };
+    ctx.window.AudioContext = class MockWakeAudioCtx {
+      state = 'interrupted';
+      currentTime = 0;
+      destination = {};
+      constructor() { wakeMockCtx25.current = this; }
+      resume(): { then: (cb: () => void) => { catch: () => void }; catch: () => void } {
         wakeResume25 += 1;
         this.state = 'running';
         return { then: (cb) => { cb(); return { catch: () => {} }; }, catch: () => {} };
-      };
-      this.createOscillator = () => ({ type: '', frequency: { setValueAtTime: () => {} }, connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} });
-      this.createGain = () => ({ gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: () => {}, disconnect: () => {} });
-      wakeMockCtx25 = this;
+      }
+      createOscillator(): Record<string, unknown> {
+        return { type: '', frequency: { setValueAtTime: () => {} }, connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} };
+      }
+      createGain(): Record<string, unknown> {
+        return { gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: () => {}, disconnect: () => {} };
+      }
     };
     try {
       EP.setWorkspaceView('focus');
       EP.getState().device.chime = true;
       EP.setTimerEndBehavior('overtime');
       assert.equal(EP.dispatchTimer('START'), true);
-      if (wakeMockCtx25) wakeMockCtx25.state = 'interrupted';
+      if (wakeMockCtx25.current) wakeMockCtx25.current.state = 'interrupted';
       wakeResume25 = 0;
       EP.stopCalendarGuard();
       ctx.document.hidden = false;
       ctx.window.dispatchEvent({ type: 'pageshow' });
       assert.ok(wakeResume25 >= 1);
-      assert.equal(wakeMockCtx25.state, 'running');
+      assert.equal(must(wakeMockCtx25.current).state, 'running');
       // Synchronous pointerup gesture also warms 'interrupted' AudioContext without waiting for setTimeout
-      wakeMockCtx25.state = 'interrupted';
+      must(wakeMockCtx25.current).state = 'interrupted';
       wakeResume25 = 0;
       ctx.document.dispatchEvent({ type: 'pointerup', target: ctx.document.body });
       assert.equal(wakeResume25, 1);
-      assert.equal(wakeMockCtx25.state, 'running');
+      assert.equal(must(wakeMockCtx25.current).state, 'running');
       EP.resetTimer({ resetPhase: true });
     } finally {
-      if (wakeMockCtx25) wakeMockCtx25.state = 'closed';
+      if (wakeMockCtx25.current) wakeMockCtx25.current.state = 'closed';
       ctx.window.AudioContext = origAudioCtx25;
     }
 

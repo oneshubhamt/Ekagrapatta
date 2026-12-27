@@ -1,18 +1,21 @@
+import type { GoalStatus, TrackItem } from '../../src/ts/types/index.ts';
+import { asGoal, asTrack, at, blkId, domId, evtId, goalId, must } from '../types.ts';
+import type { SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: Goal & Track Lifecycle, Phases, Completion Plate & Soft-Terminal Guard
  */
-export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }) {
+export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }: SuiteContext): void {
   function seedLifecycleFixture() {
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
-    const g0 = s.goals[0];
-    const g1 = s.goals[1]; // track
-    const g2 = s.goals[2]; // planned goal
-    const endAt = EP.parseIsoDate(todayKey).getTime() + 10 * 3600000;
+    const g0 = asGoal(at(s.goals, 0));
+    const g1 = asTrack(at(s.goals, 1)); // track
+    const g2 = asGoal(at(s.goals, 2)); // planned goal
+    const endAt = must(EP.parseIsoDate(todayKey)).getTime() + 10 * 3600000;
     s.days[todayKey] = EP.sanitizeDay({
       blocks: [
-        { id: 'blk_lc_1', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: g0.domains[0].id, intent: 'Chapter 1', plannedMin: 45, startAt: endAt - 45 * 60000, endAt, actualMin: 45, posture: 'seated', source: 'timer', rating: 5 },
-        { id: 'blk_lc_2', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: g0.domains[0].id, intent: 'Partial warmup', plannedMin: 25, startAt: endAt + 10 * 60000, endAt: endAt + 20 * 60000, actualMin: 10, posture: 'standing', source: 'partial', rating: 4 }
+        { id: 'blk_lc_1', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: at(g0.domains, 0).id, intent: 'Chapter 1', plannedMin: 45, startAt: endAt - 45 * 60000, endAt, actualMin: 45, posture: 'seated', source: 'timer', rating: 5 },
+        { id: 'blk_lc_2', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: at(g0.domains, 0).id, intent: 'Partial warmup', plannedMin: 25, startAt: endAt + 10 * 60000, endAt: endAt + 20 * 60000, actualMin: 10, posture: 'standing', source: 'partial', rating: 4 }
       ]
     });
     EP.setState(s);
@@ -23,7 +26,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
   test('46a. Goal 5-state non-color glyphs & Goal Phases CRUD, chronological sort and horizon markers', () => {
     const { todayKey, g0 } = seedLifecycleFixture();
 
-    const glyphs = new Set(['active', 'planned', 'paused', 'completed', 'retired'].map((st) => EP.getGoalStatusMeta(st).glyph));
+    const statuses: readonly GoalStatus[] = ['active', 'planned', 'paused', 'completed', 'retired'];
+    const glyphs = new Set(statuses.map((st) => EP.getGoalStatusMeta(st).glyph));
     assert.equal(glyphs.size, 5);
 
     EP.gm.selectedGoalId = g0.id;
@@ -36,8 +40,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       getMockEl('gm-phase-note').value = 'Build core fluency';
       assert.equal(EP.saveGoalPhase(), true);
       assert.equal(g0.phases.length, 1);
-      const ph1 = g0.phases[0];
-      const curPh = EP.getCurrentGoalPhase(g0, todayKey);
+      const ph1 = at(g0.phases, 0);
+      const curPh = must(EP.getCurrentGoalPhase(g0, todayKey));
       assert.ok(curPh);
       assert.equal(curPh.phase.id, ph1.id);
       assert.equal(curPh.index, 0);
@@ -62,9 +66,9 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       getMockEl('gm-phase-note').value = '';
       assert.equal(EP.saveGoalPhase(), true);
       assert.equal(g0.phases.length, 2);
-      assert.equal(g0.phases[0].name, 'Pre-Work');
-      assert.equal(g0.phases[1].name, 'Core Foundation');
-      assert.equal(EP.deleteGoalPhase(g0.phases[0].id), true);
+      assert.equal(at(g0.phases, 0).name, 'Pre-Work');
+      assert.equal(at(g0.phases, 1).name, 'Core Foundation');
+      assert.equal(EP.deleteGoalPhase(at(g0.phases, 0).id), true);
 
       assert.equal(EP.deleteGoalPhase(ph1.id), true);
       assert.equal(g0.phases.length, 0);
@@ -81,8 +85,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       EP.gm.selectedGoalId = g2.id;
       assert.equal(EP.pauseSelectedGoal(resumeIso, 'Resume after sprint'), true);
       assert.equal(g2.status, 'paused');
-      assert.equal(g2.pauseState.resumeDate, resumeIso);
-      assert.equal(g2.pauseState.note, 'Resume after sprint');
+      assert.equal(must(g2.pauseState).resumeDate, resumeIso);
+      assert.equal(must(g2.pauseState).note, 'Resume after sprint');
 
       assert.equal(EP.setSelectedGoalPlanned(), true);
       assert.equal(g2.status, 'planned');
@@ -95,20 +99,21 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.pauseSelectedGoal(resumeIso, 'Short breather'), true);
       assert.equal(g0.status, 'paused');
       assert.notEqual(EP.getState().workspace.activeGoalContextId, g0.id);
-      const nextCtxGoal = EP.getState().goals.find((item) => item.id === EP.getState().workspace.activeGoalContextId);
+      const nextCtxGoal = must(EP.getState().goals.find((item) => item.id === EP.getState().workspace.activeGoalContextId));
       assert.ok(getMockEl('dl-composer-context').textContent.includes(nextCtxGoal.name));
       EP.closeDaylineComposer();
 
       // Complete g0 freezes pattaSnapshot computed directly from days (45+10=55m, 1 full block, 1 active day)
       assert.equal(EP.completeSelectedGoal('Solid cycle complete.'), true);
       assert.equal(g0.status, 'completed');
-      assert.ok(g0.pattaSnapshot);
-      assert.equal('closedAt' in g0.pattaSnapshot, false);
-      assert.ok(g0.closedAt > 0);
-      assert.equal(g0.pattaSnapshot.totalMinutes, 55);
-      assert.equal(g0.pattaSnapshot.totalBlocks, 1);
-      assert.equal(g0.pattaSnapshot.activeDays, 1);
-      assert.equal(g0.pattaSnapshot.reflection, 'Solid cycle complete.');
+      const snap0 = must(g0.pattaSnapshot);
+      assert.ok(snap0);
+      assert.equal('closedAt' in snap0, false);
+      assert.ok((g0.closedAt ?? 0) > 0);
+      assert.equal(snap0.totalMinutes, 55);
+      assert.equal(snap0.totalBlocks, 1);
+      assert.equal(snap0.activeDays, 1);
+      assert.equal(snap0.reflection, 'Solid cycle complete.');
       assert.equal(getMockEl('gm-completion-plate').hidden, false);
 
       // Completed Goal locks kind-switch and Phase editing until restored
@@ -126,7 +131,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
 
       // Unreferenced retired goal g2 CAN be 2-tap hard-deleted & clears dangling calendar[].goalId links
       EP.getState().calendar.evt_g2_link = {
-        id: 'evt_g2_link', title: 'Linked Exam', kind: 'milestone', timeMode: 'allDay',
+        id: evtId('evt_g2_link'), title: 'Linked Exam', kind: 'milestone', timeMode: 'allDay',
         startDate: todayKey, endDate: todayKey, startMin: null, endMin: null,
         recurrence: null, goalId: g2.id, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
       };
@@ -136,7 +141,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.deleteSelectedGoal(), false);
       assert.equal(EP.deleteSelectedGoal(), true);
       assert.equal(EP.getState().goals.some((item) => item.id === g2.id), false);
-      assert.equal(EP.getState().calendar.evt_g2_link.goalId, null);
+      assert.equal(must(EP.getState().calendar.evt_g2_link).goalId, null);
       delete EP.getState().calendar.evt_g2_link;
 
       // Completed goal hides Set Active and requires confirmation before clearing frozen pattaSnapshot
@@ -224,19 +229,19 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
   test('51a. Pass B2 Companion Tracks (max 2, context-safe eviction), Hairline Accent picker & Drift exemption', () => {
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
-    const g0 = s.goals[0]; // North Star Goal
-    const t1 = s.goals[1]; // Daily Reading (track)
-    const t2 = {
-      id: 'track_fitness', kind: 'track', name: 'Mobility Practice', accentToken: 'plum',
+    const g0 = at(s.goals, 0); // North Star Goal
+    const t1 = at(s.goals, 1); // Daily Reading (track)
+    const t2: TrackItem = {
+      id: goalId('track_fitness'), kind: 'track', name: 'Mobility Practice', accentToken: 'plum', sortOrder: 3, createdAt: 0,
       startDate: '', targetDate: '', tentative: 'Ongoing', status: 'planned',
       pauseState: null, closedAt: null, updatedAt: 0, phases: [], cycles: [], pattaSnapshot: null,
-      domains: [{ id: 'dom_mob_1', name: 'Stretch', defaultPosture: 'standing', archived: false }]
+      domains: [{ id: domId('dom_mob_1'), name: 'Stretch', defaultPosture: 'standing', archived: false }]
     };
-    const t3 = {
-      id: 'track_music', kind: 'track', name: 'Instrument', accentToken: 'clay',
+    const t3: TrackItem = {
+      id: goalId('track_music'), kind: 'track', name: 'Instrument', accentToken: 'clay', sortOrder: 4, createdAt: 0,
       startDate: '', targetDate: '', tentative: 'Ongoing', status: 'planned',
       pauseState: null, closedAt: null, updatedAt: 0, phases: [], cycles: [], pattaSnapshot: null,
-      domains: [{ id: 'dom_mus_1', name: 'Scales', defaultPosture: 'seated', archived: false }]
+      domains: [{ id: domId('dom_mus_1'), name: 'Scales', defaultPosture: 'seated', archived: false }]
     };
     s.goals.push(t2, t3);
     EP.setState(s);
@@ -273,11 +278,11 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     assert.equal(getMockEl('phase-dot').getAttribute('data-accent'), 'amber');
 
     // Logging time against an active Companion Track does NOT trigger Strategy Drift warning
-    const endAt = EP.parseIsoDate(todayKey).getTime() + 11 * 3600000;
+    const endAt = must(EP.parseIsoDate(todayKey)).getTime() + 11 * 3600000;
     EP.getState().days[todayKey] = EP.sanitizeDay({
       blocks: [{
         id: 'blk_comp_1', kind: 'focus', state: 'inscribed',
-        goalId: t1.id, domainId: t1.domains[0].id, intent: 'Book chapter',
+        goalId: t1.id, domainId: at(t1.domains, 0).id, intent: 'Book chapter',
         plannedMin: 30, startAt: endAt - 30 * 60000, endAt, actualMin: 30, posture: 'standing', source: 'timer', rating: 5
       }]
     });
@@ -307,11 +312,11 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
   test('51b. Pass B2 Track Cycles CRUD/Closure, Warm Pause Handoffs & Completed Archive Gallery', () => {
     const { todayKey, g0, g1 } = seedLifecycleFixture();
     // Add focus block on Track g1 so cycle stats & last touched domain are non-empty
-    const endAt = EP.parseIsoDate(todayKey).getTime() + 14 * 3600000;
-    EP.getState().days[todayKey].blocks.push({
-      id: 'blk_cy_1', kind: 'focus', state: 'inscribed',
-      goalId: g1.id, domainId: g1.domains[1].id, intent: 'Take notes',
-      plannedMin: 30, startAt: endAt - 30 * 60000, endAt, actualMin: 30, posture: 'seated', source: 'timer', rating: 4
+    const endAt = must(EP.parseIsoDate(todayKey)).getTime() + 14 * 3600000;
+    must(EP.getState().days[todayKey]).blocks.push({
+      id: blkId('blk_cy_1'), kind: 'focus', state: 'inscribed',
+      goalId: g1.id, domainId: at(g1.domains, 1).id, intent: 'Take notes', bucket: null, plannedStartMin: null,
+      plannedMin: 30, startAt: endAt - 30 * 60000, endAt, actualMin: 30, posture: 'seated', source: 'timer', rating: 4, ref: null
     });
 
     getMockEl('goal-manager-modal').hidden = false;
@@ -327,7 +332,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.saveTrackCycle(), true);
       assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
       assert.equal(g1.cycles.length, 1);
-      const cy = g1.cycles[0];
+      const cy = at(g1.cycles, 0);
       assert.equal(EP.getActiveTrackCycle(g1)?.id, cy.id);
       const cyStats = EP.computeCycleStats(EP.getState(), g1, cy, todayKey);
       assert.equal(cyStats.totalMinutes, 30);
@@ -344,11 +349,12 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.openCloseTrackCyclePanel(cy.id), true);
       assert.equal(EP.closeTrackCycle(cy.id, 'Steady reading rhythm.'), true);
       assert.equal(cy.status, 'closed');
-      assert.ok(cy.pattaSnapshot);
-      assert.equal('closedAt' in cy.pattaSnapshot, false);
-      assert.ok(cy.closedAt > 0);
-      assert.equal(cy.pattaSnapshot.totalMinutes, 30);
-      assert.equal(cy.pattaSnapshot.reflection, 'Steady reading rhythm.');
+      const cySnap = must(cy.pattaSnapshot);
+      assert.ok(cySnap);
+      assert.equal('closedAt' in cySnap, false);
+      assert.ok((cy.closedAt ?? 0) > 0);
+      assert.equal(cySnap.totalMinutes, 30);
+      assert.equal(cySnap.reflection, 'Steady reading rhythm.');
       assert.equal(EP.openTrackCycleEditor(cy.id), false); // closed snapshot locked
 
       // Complete Goal g0 so gallery has both a Completed Goal plate & a Closed Track Cycle plate
@@ -386,12 +392,12 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.pauseSelectedGoal(resumeDay, 'Paused at page 120'), true);
       const cues = EP.getWarmPauseCuesForDate(EP.getState(), resumeDay, todayKey);
       assert.equal(cues.length, 1);
-      assert.equal(cues[0].note, 'Paused at page 120');
-      assert.equal(EP.findLastTouchedDomainForGoal(EP.getState(), g1)?.id, g1.domains[1].id);
+      assert.equal(at(cues, 0).note, 'Paused at page 120');
+      assert.equal(EP.findLastTouchedDomainForGoal(EP.getState(), g1)?.id, at(g1.domains, 1).id);
       EP.openPlanForDate(resumeDay, 'day');
       assert.equal(EP.openGoalLastDomainNote(g1.id), true);
       assert.equal(EP.notesUi.tab, 'domain');
-      assert.equal(EP.notesUi.pinnedDomainId, g1.domains[1].id);
+      assert.equal(EP.notesUi.pinnedDomainId, at(g1.domains, 1).id);
       EP.closeModal('notes-drawer');
       assert.equal(EP.resumeGoalFromPlan(g1.id), true);
       assert.equal(g1.status, 'active');

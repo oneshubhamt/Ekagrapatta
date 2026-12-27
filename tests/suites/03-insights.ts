@@ -1,10 +1,13 @@
+import type { GoalRecord } from '../../src/ts/types/index.ts';
+import { asRaw, at, iso, must, ruleId } from '../types.ts';
+import type { SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: Longitudinal Insights, Weekly Recap, Usual Band, Focus Quality & Rollover
  */
-export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockEl, makeEl }) {
+export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: SuiteContext): void {
   test('4. computeInsights empty state has zero NaN and calm building defaults', () => {
     const s = EP.createDefaultState();
-    const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    const ins = EP.computeInsights(s, '30d', iso('2026-12-19'), 90);
     assert.equal(ins.totalMinutes, 0);
     assert.equal(ins.usualBand.ready, false);
     assert.equal(ins.usualBand.sampleDays, 0);
@@ -15,35 +18,35 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.ok(ins.synthesis.text.length > 0);
     // Engaged day with 0 blocks (guardrails checked only) still yields non-empty synthesis
     s.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
-    const insEngaged = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    const insEngaged = EP.computeInsights(s, '30d', iso('2026-12-19'), 90);
     assert.equal(insEngaged.engagedDays, 1);
     assert.ok(insEngaged.synthesis.text.includes('Workspace cues active'));
     s.config.voice = 'direct';
-    const insDirect = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    const insDirect = EP.computeInsights(s, '30d', iso('2026-12-19'), 90);
     assert.ok(insDirect.synthesis.text.includes('Guardrails active'));
     // Orphaned historical friction keys (removed rules) do NOT inflate active cue counts, engagedDays, or Habit Correlations
     const sOrph = EP.createDefaultState();
-    sOrph.config.frictionRules = [{ id: 'cue_keep', text: 'Keep' }, { id: 'cue_keep2', text: 'Keep 2' }];
+    sOrph.config.frictionRules = [{ id: ruleId('cue_keep'), text: 'Keep' }, { id: ruleId('cue_keep2'), text: 'Keep 2' }];
     sOrph.days['2026-12-19'] = EP.sanitizeDay({ friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true }, blocks: [] });
-    const insOrph = EP.computeInsights(sOrph, '30d', '2026-12-19', 90);
+    const insOrph = EP.computeInsights(sOrph, '30d', iso('2026-12-19'), 90);
     assert.equal(insOrph.engagedDays, 0);
     assert.equal(insOrph.synthesis.text.includes('Workspace cues active'), false);
     assert.ok(insOrph.synthesis.text.includes('Quiet rear-view mirror ready'));
     assert.equal(insOrph.correlations.highFric.days, 0);
     assert.equal(insOrph.correlations.lowFric.days, 0);
     // Even on an active focus day, removed friction rules do not push the day into highFric correlations
-    const gOrph = sOrph.goals[0];
+    const gOrph = at(sOrph.goals, 0);
     const endOrph = new Date('2026-12-19T10:00:00').getTime();
     sOrph.days['2026-12-19'] = EP.sanitizeDay({
       friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true },
       blocks: [{
         id: 'blk_orph_1', kind: 'focus', state: 'inscribed',
-        goalId: gOrph.id, domainId: gOrph.domains[0].id,
+        goalId: gOrph.id, domainId: at(gOrph.domains, 0).id,
         plannedMin: 25, startAt: endOrph - 1500000, endAt: endOrph, actualMin: 25, posture: 'seated', source: 'timer'
       }]
     });
     sOrph.clock.seq += 1;
-    const insOrphBlk = EP.computeInsights(sOrph, '30d', '2026-12-19', 90);
+    const insOrphBlk = EP.computeInsights(sOrph, '30d', iso('2026-12-19'), 90);
     assert.equal(insOrphBlk.engagedDays, 1);
     assert.equal(insOrphBlk.correlations.highFric.days, 0);
     assert.equal(insOrphBlk.correlations.lowFric.days, 1);
@@ -51,9 +54,9 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
 
   test('5. computeInsights Weekly Recap, 14d Usual Band (p25-p75), and Focus Quality', () => {
     const s = EP.createDefaultState();
-    const g = s.goals[0];
-    const d0 = g.domains[0];
-    const sample = [
+    const g = at(s.goals, 0);
+    const d0 = at(g.domains, 0);
+    const sample: Array<[string, number, number, number, boolean, number, 'seated' | 'standing', number]> = [
       ['2026-12-06', 60, 2, 4, true, 3, 'seated', 9],
       ['2026-12-08', 80, 3, 4, false, 2, 'seated', 15],
       ['2026-12-10', 100, 4, 4, true, 4, 'standing', 9],
@@ -81,7 +84,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
         floorLocked: { value: floor, unit: 'blocks' }, napFree, headline: `Headline ${k}`, blocks: dayBlocks
       });
     }
-    const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    const ins = EP.computeInsights(s, '30d', iso('2026-12-19'), 90);
     assert.equal(ins.weeklyRecap.thisWeek.minutes, 610);
     assert.equal(ins.weeklyRecap.prevWeek.minutes, 360);
     assert.equal(ins.weeklyRecap.deltaMinutes, 250);
@@ -96,15 +99,15 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(ins.usualBand.status, 'above');
     assert.equal(ins.focusQuality.ratedCount, 9);
     // Raw averages with ratingCount >= 2: 10:00–12:00 (4.5, n=2) > 08:00–10:00 (4.3, n=6).
-    assert.equal(ins.focusQuality.bestHour.span, '10:00–12:00');
+    assert.equal(must(ins.focusQuality.bestHour).span, '10:00–12:00');
     assert.equal(ins.focusQuality.byPosture.standing.count, 5);
     assert.equal(ins.focusQuality.byNap.napTaken.count, 1);
   });
 
   test('9. Insights: single-target drift, New vs Stale, weekdayProfile, domain quality, synthesis', () => {
     const s = EP.createDefaultState();
-    const parked = s.goals[2];
-    const pDom = parked.domains[0];
+    const parked = at(s.goals, 2);
+    const pDom = at(parked.domains, 0);
     const endAt = new Date('2026-12-19T14:30:00').getTime();
     s.days['2026-12-19'] = EP.sanitizeDay({
       dayMode: 'standard', napFree: true,
@@ -116,26 +119,26 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
         actualMin: 15, posture: 'standing', source: 'timer', rating: 4
       }]
     });
-    const ins = EP.computeInsights(s, '30d', '2026-12-19', 90);
+    const ins = EP.computeInsights(s, '30d', iso('2026-12-19'), 90);
     assert.equal(ins.avgBlockMin, 15);
     assert.equal(ins.sourceMix.timer.count, 1);
     assert.equal(ins.synthesis.tone, 'terra');
     assert.ok(ins.synthesis.text.includes('parked targets'));
     assert.equal(ins.staleness.every((d) => d.isUnstarted && !d.isStale), true);
     assert.equal(ins.recentHeadlines.length, 1);
-    assert.equal(ins.recentHeadlines[0].headline, 'Quick chapter skim');
+    assert.equal(at(ins.recentHeadlines, 0).headline, 'Quick chapter skim');
     assert.equal(ins.focusQuality.byDomain.length, 1);
-    assert.equal(ins.focusQuality.byDomain[0].avgRating, 4);
+    assert.equal(at(ins.focusQuality.byDomain, 0).avgRating, 4);
     assert.equal(ins.weekdayProfile.length, 7);
-    const sat = ins.weekdayProfile.find((w) => w.key === '6');
+    const sat = must(ins.weekdayProfile.find((w) => w.key === '6'));
     assert.equal(sat.avgMinutes, 15);
   });
 
   test('13. Midnight rollover clears chart pins & roving focus helper', () => {
-    EP.insightsUi.selectedHeatKey = '2026-12-18';
-    EP.insightsUi.pinnedBaseKey = '2026-12-18';
+    EP.insightsUi.selectedHeatKey = iso('2026-12-18');
+    EP.insightsUi.pinnedBaseKey = iso('2026-12-18');
     EP.insightsUi.pinnedRhythmKey = '4';
-    EP.setActiveDateKey('2020-01-01');
+    EP.setActiveDateKey(iso('2020-01-01'));
     EP.checkMidnightRollover();
     assert.equal(EP.insightsUi.selectedHeatKey, null);
     assert.equal(EP.insightsUi.pinnedBaseKey, null);
@@ -143,16 +146,16 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
 
     const tabs = [makeEl('a'), makeEl('b'), makeEl('c')];
     const attrs = tabs.map((t) => {
-      const map = {};
+      const map: Record<string, string | number | boolean> = {};
       t.setAttribute = (k, v) => { map[k] = v; };
       t.focus = () => { map._focused = true; };
       return map;
     });
-    EP.setRovingFocus(tabs, 99, true);
-    assert.equal(attrs[0].tabindex, '-1');
-    assert.equal(attrs[1].tabindex, '-1');
-    assert.equal(attrs[2].tabindex, '0');
-    assert.equal(attrs[2]._focused, true);
+    EP.setRovingFocus(asRaw<HTMLElement[]>(tabs), 99, true);
+    assert.equal(at(attrs, 0).tabindex, '-1');
+    assert.equal(at(attrs, 1).tabindex, '-1');
+    assert.equal(at(attrs, 2).tabindex, '0');
+    assert.equal(at(attrs, 2)._focused, true);
   });
 
   test('27. Module-aware Insights synthesis, Settings disabled states & warning-only #storage-pill lifecycle', async () => {
@@ -160,29 +163,29 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     const s0 = EP.createDefaultState();
     s0.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
     s0.device.railModules = { posture: true, cues: false, sleep: true };
-    const insNoCues = EP.computeInsights(s0, '30d', '2026-12-19', 90);
+    const insNoCues = EP.computeInsights(s0, '30d', iso('2026-12-19'), 90);
     assert.equal(insNoCues.synthesis.text.includes('Workspace cues active'), false);
     assert.ok(insNoCues.synthesis.text.includes('Quiet rear-view mirror ready'));
 
     const sHeadlineOnly = EP.createDefaultState();
     sHeadlineOnly.days['2026-12-19'] = EP.sanitizeDay({ headline: 'Just reflecting', blocks: [] });
-    const insHeadlineOnly = EP.computeInsights(sHeadlineOnly, '30d', '2026-12-19', 90);
+    const insHeadlineOnly = EP.computeInsights(sHeadlineOnly, '30d', iso('2026-12-19'), 90);
     assert.equal(insHeadlineOnly.synthesis.text.includes('Workspace cues active'), false);
 
     const sSleep = EP.createDefaultState();
-    const g = sSleep.goals[0];
-    const d0 = g.domains[0];
-    const mkBlk = (id, endAt, rating) => ({ id, kind: 'focus', state: 'inscribed', goalId: g.id, domainId: d0.id, plannedMin: 25, startAt: endAt - 1500000, endAt, actualMin: 25, posture: 'seated', source: 'timer', rating });
+    const g = at(sSleep.goals, 0);
+    const d0 = at(g.domains, 0);
+    const mkBlk = (id: string, endAt: number, rating: number | null) => ({ id, kind: 'focus', state: 'inscribed', goalId: g.id, domainId: d0.id, plannedMin: 25, startAt: endAt - 1500000, endAt, actualMin: 25, posture: 'seated', source: 'timer', rating });
     const ts17 = new Date(2026, 11, 17, 15, 0).getTime();
     const ts9 = new Date(2026, 11, 18, 9, 15).getTime();
     const ts9b = new Date(2026, 11, 19, 9, 30).getTime();
     sSleep.days['2026-12-17'] = EP.sanitizeDay({ napFree: false, blocks: [mkBlk('b17a', ts17, 2)] });
     sSleep.days['2026-12-18'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b18a', ts9, 5), mkBlk('b18b', ts9 + 1800000, null), mkBlk('b18c', ts9 + 3600000, null)] });
     sSleep.days['2026-12-19'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b19a', ts9b, 5), mkBlk('b19b', ts9b + 1800000, null), mkBlk('b19c', ts9b + 3600000, null)] });
-    const insSleepOn = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
+    const insSleepOn = EP.computeInsights(sSleep, '30d', iso('2026-12-19'), 90);
     assert.ok(insSleepOn.synthesis.text.includes('nap-free days average'));
     sSleep.device.railModules = { posture: true, cues: true, sleep: false };
-    const insSleepOff = EP.computeInsights(sSleep, '30d', '2026-12-19', 90);
+    const insSleepOff = EP.computeInsights(sSleep, '30d', iso('2026-12-19'), 90);
     assert.equal(insSleepOff.synthesis.text.includes('nap-free'), false);
     assert.ok(insSleepOff.synthesis.text.includes('sharpest focus around'));
 
@@ -217,19 +220,25 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
     assert.ok(getMockEl('data-storage-status').textContent.includes('In-Memory Only'));
 
-    const makeMockIdb = (metaMap, goalsRec = []) => {
-      let connRef = null;
+    const makeMockIdb = (metaMap: Record<string, unknown>, goalsRec: GoalRecord[] = []) => {
+      let connRef: { onversionchange?: () => void } | null = null;
       const api = {
         open() {
-          const req = {};
-          const conn = {
+          const req: { result?: unknown; onsuccess?: () => void } = {};
+          const conn: {
+            onversionchange?: () => void;
+            objectStoreNames: { contains: () => boolean };
+            createObjectStore: () => Record<string, unknown>;
+            close: () => void;
+            transaction: () => unknown;
+          } = {
             objectStoreNames: { contains: () => true },
             createObjectStore() { return {}; },
             close() {},
             transaction() {
-              const tx = {};
-              const mkStore = (name) => ({
-                get(k) { return { result: name === 'meta' ? (metaMap[k] || null) : null }; },
+              const tx: { objectStore?: (name: string) => unknown; oncomplete?: () => void } = {};
+              const mkStore = (name: string) => ({
+                get(k: string) { return { result: name === 'meta' ? (metaMap[k] || null) : null }; },
                 getAll() { return { result: name === 'goals' ? goalsRec : [] }; },
                 put() {},
                 clear() {}
@@ -247,7 +256,7 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
           return req;
         }
       };
-      return { api, closeConn: () => { if (connRef && connRef.onversionchange) connRef.onversionchange(); } };
+      return { api, closeConn: () => { if (connRef?.onversionchange) connRef.onversionchange(); } };
     };
 
     const healthyBase = EP.createDefaultState();
@@ -280,28 +289,28 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
     const yestKey = EP.dateKeyOffset(todayKey, -1);
-    const g0 = s.goals[0];
-    const t1 = s.goals[1];
+    const g0 = at(s.goals, 0);
+    const t1 = at(s.goals, 1);
     t1.status = 'active';
 
-    const yestBase = EP.parseIsoDate(yestKey).getTime();
+    const yestBase = must(EP.parseIsoDate(yestKey)).getTime();
     s.days[yestKey] = EP.sanitizeDay({
       blocks: [
         {
           id: 'blk_pa_1', kind: 'focus', state: 'inscribed',
-          goalId: g0.id, domainId: g0.domains[0].id, intent: 'Draft proof',
+          goalId: g0.id, domainId: at(g0.domains, 0).id, intent: 'Draft proof',
           posture: 'seated', bucket: null, plannedStartMin: 540, plannedMin: 25,
           startAt: yestBase + 545 * 60000, endAt: yestBase + 575 * 60000,
           actualMin: 30, source: 'timer', rating: 5
         },
         {
           id: 'blk_pa_left', kind: 'focus', state: 'anchored',
-          goalId: g0.id, domainId: g0.domains[0].id, intent: 'Unstarted slot',
+          goalId: g0.id, domainId: at(g0.domains, 0).id, intent: 'Unstarted slot',
           posture: 'seated', bucket: null, plannedStartMin: 900, plannedMin: 25
         },
         {
           id: 'blk_pa_bead_past', kind: 'focus', state: 'bead',
-          goalId: g0.id, domainId: g0.domains[0].id, intent: 'Guilt-free floating bead',
+          goalId: g0.id, domainId: at(g0.domains, 0).id, intent: 'Guilt-free floating bead',
           posture: 'seated', bucket: 'afternoon', plannedStartMin: null, plannedMin: 25
         },
         {
@@ -313,12 +322,12 @@ export function registerSuite({ test, assert, deepEq, EP, ctx, lsStore, getMockE
       ]
     });
 
-    const todayBase = EP.parseIsoDate(todayKey).getTime();
+    const todayBase = must(EP.parseIsoDate(todayKey)).getTime();
     s.days[todayKey] = EP.sanitizeDay({
       blocks: [
         {
           id: 'blk_pa_2', kind: 'focus', state: 'inscribed',
-          goalId: t1.id, domainId: t1.domains[0].id, intent: 'Book chapter',
+          goalId: t1.id, domainId: at(t1.domains, 0).id, intent: 'Book chapter',
           posture: 'standing', bucket: null, plannedStartMin: null, plannedMin: 25,
           startAt: todayBase + 600 * 60000, endAt: todayBase + 625 * 60000,
           actualMin: 25, source: 'timer', rating: 4

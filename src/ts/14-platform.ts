@@ -246,11 +246,11 @@ function getNavigationApi(): EpNavigation | null {
 }
 
 function isNavSnapshot(val: unknown): val is NavSnapshot {
-  return isRecord(val) && val.__epNav === 1;
+  return isRecord(val) && val.__epNav === 1 && typeof val.view === 'string';
 }
 
 function isFallbackNavHistoryState(val: unknown): val is FallbackNavHistoryState {
-  return isRecord(val) && val.__epNav === 1 && typeof val.__epIdx === 'number';
+  return isRecord(val) && val.__epNav === 1 && typeof val.view === 'string' && typeof val.__epIdx === 'number';
 }
 
 function captureNavSnapshot(): NavSnapshot {
@@ -364,8 +364,8 @@ export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: 
     if (shellUi.activeView !== nextView) {
       const opened = willOpenPlanEditor ? openRestoredPlanEditor() : false;
       const focusRestoredEditor = opened ? (): void => {
-        byId(snap.planEditor === 'event' ? 'plan-event-editor' : 'plan-sketch-editor')?.scrollIntoView?.({ behavior: 'auto', block: 'nearest' });
-        byId(snap.planEditor === 'event' ? 'plan-evt-title' : 'plan-sk-intent')?.focus();
+        byId(snap.planEditor === 'event' ? 'plan-event-editor' : 'plan-sketch-editor').scrollIntoView?.({ behavior: 'auto', block: 'nearest' });
+        byId(snap.planEditor === 'event' ? 'plan-evt-title' : 'plan-sk-intent').focus();
       } : null;
       setWorkspaceView(nextView, focusRestoredEditor);
     } else if (willOpenPlanEditor) {
@@ -422,7 +422,7 @@ export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: 
   }
 }
 
-export function classifyNavTransition(intent: NavIntent | string, curSnap: unknown, prevSnap: unknown, nextSnap: NavSnapshot): NavTransitionDecision {
+export function classifyNavTransition(intent: NavIntent, curSnap: unknown, prevSnap: unknown, nextSnap: NavSnapshot): NavTransitionDecision {
   if (isNavSnapshot(curSnap) && navSnapshotsEqual(curSnap, nextSnap)) {
     return { action: 'noop', dateSyncedPop: false };
   }

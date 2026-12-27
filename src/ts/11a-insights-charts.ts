@@ -26,19 +26,19 @@ import {
   sanitizeFloorUnit
 } from './03-schema';
 import { state } from './03a-store';
+import { insightsUi } from './06-runtime';
+import { getEnergyTideClass } from './08a-dayline';
 import type {
   BaselineDayItem,
   CorrelationStatBucket,
   HeatmapDayItem,
   HourBucketItem,
   InsightsResult,
+  IsoDateKey,
   RatingBucketSummary,
   RecentHeadlineItem,
   WeekdayProfileItem
-} from './04-analytics';
-import { insightsUi } from './06-runtime';
-import { getEnergyTideClass } from './08a-dayline';
-import type { IsoDateKey } from './types/index';
+} from './types/index';
 
 export interface InsightsChartCache {
   heatmapMap: Map<IsoDateKey, HeatmapDayItem>;
@@ -263,7 +263,11 @@ export function renderKpiVisuals(data: InsightsResult): void {
   byId('ins-kpi-dots').replaceChildren(...sparkDays.map((d) =>
     el('span', {
       className: 'kpi-dot' + (d.floorMet ? ' is-met' : ((d.blocks > 0 || d.minutes > 0) ? ' is-partial' : '')),
-      title: d.isRestDay ? `${formatDateNice(d.key, true)}: Rest Day` : `${formatDateNice(d.key, true)}: ${formatFloorRatio(d.done, d.floor, d.floorUnit)} ${d.floorUnit === 'minutes' ? 'floor' : 'blocks'}${d.blocks === 0 && d.minutes > 0 && d.floorUnit !== 'minutes' ? ` (${formatDurationCompact(d.minutes)} partial)` : ''}`
+      title: d.isRestDay
+        ? `${formatDateNice(d.key, true)}: Rest Day`
+        : `${formatDateNice(d.key, true)}: ${formatFloorRatio(d.done, d.floor, d.floorUnit)} `
+          + `${d.floorUnit === 'minutes' ? 'floor' : 'blocks'}`
+          + `${d.blocks === 0 && d.minutes > 0 && d.floorUnit !== 'minutes' ? ` (${formatDurationCompact(d.minutes)} partial)` : ''}`
     })
   ));
 }

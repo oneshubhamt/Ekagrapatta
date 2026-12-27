@@ -42,8 +42,20 @@ import {
   runViewTransition, syncFocusIfActive, syncRecoveryModalReadOnly, syncWorkspaceDom
 } from './12-render-shell';
 import type {
-  Block, DomainId, DomainRecord, GoalId, GoalRecord, IsoDateKey,
-  ModalId, NoteKey, NoteRecord, NotesUi, Posture, SyncHint, WorkspaceState
+  Block,
+  DomainId,
+  DomainRecord,
+  GoalId,
+  GoalRecord,
+  IsoDateKey,
+  ModalId,
+  NoteKey,
+  NoteRecord,
+  NotesUi,
+  Posture,
+  RuleId,
+  SyncHint,
+  WorkspaceState
 } from './types/index';
 
 export interface CloseModalOptions {
@@ -92,7 +104,7 @@ export function openModal(
   document.body.classList.add('modal-open');
   if (typeof onBeforeFocus === 'function') onBeforeFocus();
   const preferred = focusSelector ? modal.querySelector<HTMLElement>(focusSelector) : null;
-  const preferredDisabled = Boolean(preferred && 'disabled' in preferred && (preferred as { disabled?: boolean }).disabled);
+  const preferredDisabled = Boolean(preferred && 'disabled' in preferred && preferred.disabled);
   const target = (preferred && !preferredDisabled && !preferred.hidden && preferred.offsetParent !== null)
     ? preferred
     : (getVisibleFocusables(modal)[0] || null);
@@ -178,7 +190,7 @@ export function openNotesDrawer(
   }
 }
 
-export function setNotesTab(nextTab: NotesUi['tab'] | string): boolean {
+export function setNotesTab(nextTab: NotesUi['tab']): boolean {
   const clean: NotesUi['tab'] = (nextTab === 'domain' || nextTab === 'diary') ? nextTab : 'scratch';
   if (notesUi.tab === clean) return false;
   void noteRepo.flush();
@@ -221,6 +233,7 @@ export function shiftDiaryDate(delta: number, savedOnly = false): boolean {
     const savedDates = noteRepo.listKeys()
       .filter((k) => k.startsWith('diary:'))
       .map((k) => k.slice(6))
+      .filter(isValidIsoDate)
       .sort();
     const target = dir < 0
       ? savedDates.filter((d) => d < cur).pop()
@@ -527,7 +540,7 @@ export function setIntentText(rawVal: string, immediate = true): boolean {
   return true;
 }
 
-export function toggleFrictionRule(ruleId: string, checked: boolean): boolean {
+export function toggleFrictionRule(ruleId: RuleId, checked: boolean): boolean {
   const key = getActiveDateKey();
   const next = Boolean(checked);
   const ok = storage.mutateDay(key, () => {
@@ -761,22 +774,22 @@ export function handleSessionDeleteClick(idx: number, rowKey: string, dayKeyOver
   clearSessionDeleteArm();
   focusUi.ratingSessionKey = null;
   const targetId = target.id;
-  const removedRef: { blk: Block | null } = { blk: null };
-  storage.mutateDay(key, () => {
+  const res = storage.mutateDayWith<Block | null>(key, () => {
     const rec = ensureDay(state, key);
     const pos = rec.blocks.findIndex((b) => b.id === targetId);
-    if (pos < 0) return;
-    removedRef.blk = rec.blocks.splice(pos, 1)[0] || null;
+    if (pos < 0) return null;
+    const blk = rec.blocks.splice(pos, 1)[0] || null;
     if (!rec.floorPinned && getInscribedFocusBlocks(rec).length === 0) {
       rec.floorLocked = null;
     }
+    return blk;
   }, { immediate: true });
 
   if (planUi.selectedBlockId === targetId) planUi.selectedBlockId = null;
   if (focusUi.daylineSelectedId === targetId) focusUi.daylineSelectedId = null;
   syncFocusIfActive(renderDayViews);
-  if (removedRef.blk) {
-    const removed = removedRef.blk;
+  if (res.mutated && res.value) {
+    const removed = res.value;
     const mins = removed.state === 'inscribed' ? removed.actualMin : removed.plannedMin;
     emitBlockLifecycle('block:deleted', { dateKey: key, block: removed });
     showToast(key === todayKey

@@ -10,6 +10,7 @@ import type {
   GoalLookupResult,
   GoalRecord,
   IsoDateKey,
+  NullableSlots,
   StoreHooks,
   StoreRevName,
   WorkspaceState
@@ -26,17 +27,14 @@ export function setActiveDateKey(next: IsoDateKey): void {
   activeDateKey = next;
 }
 
-const storeHooks: StoreHooks = {
+const storeHooks: NullableSlots<StoreHooks> = {
   getRev: null,
   listNoteKeys: null,
   hasNoteKey: null
 };
 
-export function registerStoreHooks(partial: Partial<StoreHooks> | null | undefined): void {
-  if (!partial || typeof partial !== 'object') return;
-  if (typeof partial.getRev === 'function') storeHooks.getRev = partial.getRev;
-  if (typeof partial.listNoteKeys === 'function') storeHooks.listNoteKeys = partial.listNoteKeys;
-  if (typeof partial.hasNoteKey === 'function') storeHooks.hasNoteKey = partial.hasNoteKey;
+export function registerStoreHooks(hooks: StoreHooks): void {
+  Object.assign(storeHooks, hooks);
 }
 
 function isLiveStoreState(s: WorkspaceState | null | undefined): boolean {
@@ -53,9 +51,9 @@ export function getCacheRevToken(
   storeNames: StoreRevName | readonly StoreRevName[]
 ): string {
   if (isLiveStoreState(s)) {
-    return Array.isArray(storeNames)
-      ? storeNames.map((name) => getStoreRevForState(s, name)).join(':')
-      : String(getStoreRevForState(s, storeNames as StoreRevName));
+    return typeof storeNames === 'string'
+      ? String(getStoreRevForState(s, storeNames))
+      : storeNames.map((name) => getStoreRevForState(s, name)).join(':');
   }
   return `snap:${s?.clock?.seq ?? -1}:${s?.clock?.updatedAt ?? 0}`;
 }
@@ -81,7 +79,7 @@ export const findDomainById = (
 };
 
 export function resolveBlockLabels(
-  blk: { goalId?: GoalId; domainId?: DomainId },
+  blk: { goalId?: GoalId | ''; domainId?: DomainId | '' },
   s: WorkspaceState = state,
   goalMap: Map<GoalId, GoalRecord> | null = null,
   domainMap: Map<string, DomainRecord> | null = null

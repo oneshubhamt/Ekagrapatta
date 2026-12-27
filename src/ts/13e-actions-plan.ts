@@ -6,8 +6,19 @@ import {
   DAY_MODE_META, MAX_BLOCKS_PER_DAY, MAX_CALENDAR_EVENTS
 } from './01-constants';
 import {
-  clampInt, dateKeyOffset, formatDateNice, formatMinAsClock, fromLogicalDayMin,
-  getCivilWeekday, isOneOf, isValidIsoDate, makeId, parseClockToMin
+  brandId,
+  clampInt,
+  dateKeyOffset,
+  formatDateNice,
+  formatIsoParts,
+  formatMinAsClock,
+  fromLogicalDayMin,
+  getCivilWeekday,
+  isOneOf,
+  isValidIsoDate,
+  makeId,
+  parseClockToMin,
+  parseIsoParts
 } from './02a-utils-pure';
 import { byId, byIdOrNull, byInput, bySelect, downloadFile } from './02b-dom';
 import { compareCalendarEventPriority, createEmptyDay, sanitizeDayWindow, sanitizeRecurrence } from './03-schema';
@@ -27,8 +38,17 @@ import { invalidateViews, runViewTransition, setWorkspaceView } from './12-rende
 import { ensureWritable, flushPendingRemoteSync } from './13a-actions-focus';
 import { deletePlannedBlock, upsertPlannedBlock } from './13d-actions-dayline';
 import type {
-  BlockId, CalendarEvent, CalendarEventKind, CalendarTimeMode, DayMode,
-  EventId, IsoDateKey, PlannedFocusBlock, RecurrenceRule
+  BlockBucket,
+  BlockId,
+  CalendarEvent,
+  CalendarEventKind,
+  CalendarTimeMode,
+  DayMode,
+  EventId,
+  GoalId,
+  IsoDateKey,
+  PlannedFocusBlock,
+  RecurrenceRule
 } from './types/index';
 
 export interface SelectPlanDateOptions {
@@ -55,7 +75,7 @@ export function inspectDaylinePointMarker(evtId: EventId, openEditorIfWritable =
   return true;
 }
 
-export function expandPlanStudioWindow(edge: 'earlier' | 'later' | string, stepMin = 120): boolean {
+export function expandPlanStudioWindow(edge: 'earlier' | 'later', stepMin = 120): boolean {
   const step = clampInt(stepMin, 60, 360, 120);
   const { ctx, floorMin, maxEnd, win } = resolvePlanStudioWindow(getPlanSelectedKey());
   if (edge === 'earlier') {
@@ -108,7 +128,7 @@ function renderPlanWithTransition(vtType: string, afterRender: (() => void) | nu
   else { run(false); if (typeof onSettled === 'function') onSettled(); }
 }
 
-export function setPlanMode(nextMode: 'month' | 'week' | 'day' | string): boolean {
+export function setPlanMode(nextMode: 'month' | 'week' | 'day'): boolean {
   if (nextMode === 'day') {
     const targetMode: 'month' | 'week' = planUi.mode === 'week' ? 'week' : 'month';
     const changed = planUi.mode !== targetMode || planUi.dayTab !== 'hours';
@@ -132,7 +152,7 @@ export function setPlanMode(nextMode: 'month' | 'week' | 'day' | string): boolea
   return true;
 }
 
-export function setPlanDayTab(nextTab: 'agenda' | 'hours' | string): boolean {
+export function setPlanDayTab(nextTab: 'agenda' | 'hours'): boolean {
   const clean: 'agenda' | 'hours' = nextTab === 'hours' ? 'hours' : 'agenda';
   if (planUi.dayTab === clean) return false;
   planUi.dayTab = clean;
@@ -179,7 +199,7 @@ export function togglePlanTools(force: boolean | null = null): boolean {
   return planUi.toolsOpen;
 }
 
-export function setPlanStampMode(mode: DayMode | 'reset' | string | null): boolean {
+export function setPlanStampMode(mode: DayMode | 'reset' | null): boolean {
   if (!ensureWritable()) return false;
   const next: DayMode | 'reset' | null =
     (mode === 'reset' || isOneOf(DAY_MODES, mode)) ? (planUi.stampMode === mode ? null : mode) : null;
@@ -206,9 +226,9 @@ export function fillOpenPocketWithBlocks(dateKey: IsoDateKey, startMin: number, 
   if (count <= 0) { showToast(`Daily limit of ${MAX_BLOCKS_PER_DAY} blocks reached.`); return 0; }
   const goal = getActiveGoal();
   const dom = getActiveDomain();
-  const addRef = { count: 0 };
-  const ok = storage.mutateDay(key, () => {
+  const res = storage.mutateDayWith(key, () => {
     const day = ensureDay(state, key);
+    let added = 0;
     for (let i = 0; i < count; i += 1) {
       if (day.blocks.length >= MAX_BLOCKS_PER_DAY) break;
       const blkStart = s + i * stride;
@@ -219,13 +239,15 @@ export function fillOpenPocketWithBlocks(dateKey: IsoDateKey, startMin: number, 
         plannedStartMin: fromLogicalDayMin(blkStart), plannedMin: focusMin,
         startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
       });
-      addRef.count += 1;
+      added += 1;
     }
+    return added;
   }, { immediate: true });
-  if (!ok || addRef.count === 0) return 0;
+  const addedCount = res.mutated ? res.value : 0;
+  if (addedCount === 0) return 0;
   invalidateViews(key < activeDateKey ? ['focus', 'plan', 'insights'] : ['focus', 'plan']);
-  showToast(`Filled pocket with ${addRef.count}× ${focusMin}m ${dom.name} ${addRef.count === 1 ? 'block' : 'blocks'}.`);
-  return addRef.count;
+  showToast(`Filled pocket with ${addedCount}× ${focusMin}m ${dom.name} ${addedCount === 1 ? 'block' : 'blocks'}.`);
+  return addedCount;
 }
 
 export function importIcsText(rawText: string, fileName = 'import.ics'): ImportIcsSummary {
@@ -368,8 +390,15 @@ export function selectPlanDate(dateKey: IsoDateKey, openHours = false, opts: Sel
   const weekChanged = planUi.mode === 'week' && prevMode === 'week' && getWeekDates(prevCursor)[0] !== getWeekDates(dateKey)[0];
   const vt = (monthChanged || weekChanged) ? (dateKey > prevCursor ? 'plan-next' : 'plan-prev') : '';
   const onSettled = hasSketch
-    ? (): void => { byIdOrNull('plan-sketch-editor')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); byIdOrNull('plan-sk-intent')?.focus(); }
-    : (opts.selectedBlockId ? (): void => { byIdOrNull('plan-day-sheet')?.querySelector?.('.plan-stream-row.is-selected')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); } : null);
+    ? (): void => {
+        byIdOrNull('plan-sketch-editor')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        byIdOrNull('plan-sk-intent')?.focus();
+      }
+    : (opts.selectedBlockId
+        ? (): void => {
+            byIdOrNull('plan-day-sheet')?.querySelector?.('.plan-stream-row.is-selected')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+          }
+        : null);
   renderPlanWithTransition(vt, null, onSettled);
   if (!opts.skipNavSync) {
     const openedHours = planUi.dayTab === 'hours' && prevDayTab !== 'hours';
@@ -406,7 +435,9 @@ export function shiftPlanPeriod(delta: number): boolean {
     nextKey = dateKeyOffset(cur, dir * 7);
     planUi.selectedDateKey = nextKey;
   } else {
-    const baseFirst = `${(isValidIsoDate(cur) ? cur : todayKey).slice(0, 7)}-01`;
+    const baseCur = isValidIsoDate(cur) ? cur : todayKey;
+    const bp = parseIsoParts(baseCur);
+    const baseFirst: IsoDateKey = bp ? formatIsoParts(bp.year, bp.month, 1) : baseCur;
     nextKey = addCivilMonthsClamped(baseFirst, dir) || cur;
     planUi.selectedDateKey = nextKey.slice(0, 7) === todayKey.slice(0, 7) ? todayKey : nextKey;
   }
@@ -432,7 +463,7 @@ export function jumpPlanToday(): boolean {
   return true;
 }
 
-export function setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode: DayMode | 'reset' | string | null): boolean {
+export function setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode: DayMode | 'reset' | null): boolean {
   if (!ensureWritable()) return false;
   const cleanKey = isValidIsoDate(dateKey) ? dateKey : getPlanSelectedKey();
   const existing = state.days[cleanKey] || null;
@@ -445,7 +476,9 @@ export function setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode:
   const ok = storage.mutateDay(cleanKey, () => {
     const day = ensureDay(state, cleanKey);
     const hasLogged = getInscribedFocusBlocks(day).length > 0;
-    day.dayMode = mode; day.floorPinned = false; day.floorLocked = null;
+    day.dayMode = mode;
+    day.floorPinned = false;
+    day.floorLocked = null;
     if (hasLogged) { const r = resolveDayRhythm(state, cleanKey, day); day.floorLocked = { value: r.floor, unit: r.unit }; }
   }, { immediate: true });
   if (!ok) return false;
@@ -494,7 +527,7 @@ export function openCalendarEventEditor(evtId: EventId | null = null, dateKey: I
   return true;
 }
 
-export function setPlanEventTimeMode(nextMode: CalendarTimeMode | string): boolean {
+export function setPlanEventTimeMode(nextMode: CalendarTimeMode): boolean {
   const clean: CalendarTimeMode = isOneOf(CALENDAR_TIME_MODES, nextMode) ? nextMode : 'interval';
   if (planUi.evtDraftTimeMode === clean) return false;
   planUi.evtDraftTimeMode = clean;
@@ -522,9 +555,17 @@ export function closeCalendarEventEditor(): void {
 export function saveCalendarEvent(): boolean {
   if (!ensureWritable()) return false;
   const title = byInput('plan-evt-title').value.trim().slice(0, 80);
-  if (!title) { showToast('Enter a title for this calendar event.'); byId('plan-evt-title').focus(); return false; }
+  if (!title) {
+    showToast('Enter a title for this calendar event.');
+    byId('plan-evt-title').focus();
+    return false;
+  }
   const rawStartDate = byInput('plan-evt-start-date').value;
-  if (!isValidIsoDate(rawStartDate)) { showToast('Choose a valid start date.'); byId('plan-evt-start-date').focus(); return false; }
+  if (!isValidIsoDate(rawStartDate)) {
+    showToast('Choose a valid start date.');
+    byId('plan-evt-start-date').focus();
+    return false;
+  }
   const timeMode: CalendarTimeMode = isOneOf(CALENDAR_TIME_MODES, planUi.evtDraftTimeMode) ? planUi.evtDraftTimeMode : 'interval';
   const rawEndDate = byInput('plan-evt-end-date').value;
   const endDate = timeMode === 'point' ? rawStartDate : ((isValidIsoDate(rawEndDate) && rawEndDate >= rawStartDate) ? rawEndDate : rawStartDate);
@@ -561,10 +602,11 @@ export function saveCalendarEvent(): boolean {
     });
   }
   const rawGoalId = bySelect('plan-evt-goal').value;
-  const goalId = (rawGoalId && findGoalById(rawGoalId)) ? rawGoalId : null;
+  const linkedGoal = rawGoalId ? findGoalById(brandId<GoalId>(rawGoalId)) : null;
+  const goalId: GoalId | null = linkedGoal ? linkedGoal.id : null;
   const base = {
     id: evtId, title, kind, startDate: rawStartDate, endDate, recurrence, goalId,
-    source: (prevEvt?.source === 'ics' ? 'ics' : 'local') as 'local' | 'ics',
+    source: prevEvt?.source === 'ics' ? ('ics' as const) : ('local' as const),
     externalUid: prevEvt?.externalUid || null, sourceTag: prevEvt?.sourceTag || null, updatedAt: Date.now()
   };
   const rec: CalendarEvent = timeMode === 'point'
@@ -572,7 +614,11 @@ export function saveCalendarEvent(): boolean {
     : (timeMode === 'interval'
         ? { ...base, timeMode: 'interval', startMin: startMin ?? 540, endMin: endMin ?? 600 }
         : { ...base, timeMode: 'allDay', startMin: null, endMin: null });
-  if (!storage.mutateCalendar(() => { state.calendar ||= {}; state.calendar[evtId] = rec; }, { calendarId: evtId, immediate: true })) return false;
+  const ok = storage.mutateCalendar(() => {
+    state.calendar ||= {};
+    state.calendar[evtId] = rec;
+  }, { calendarId: evtId, immediate: true });
+  if (!ok) return false;
   resetPlanEventFormState();
   const curSel = getPlanSelectedKey();
   const keepsCurSel = rec.recurrence
@@ -610,7 +656,10 @@ export function deleteCalendarEvent(evtId: EventId): boolean {
   const existing = state.calendar?.[evtId];
   if (!existing) return false;
   const title = existing.title;
-  if (!storage.mutateCalendar(() => { delete state.calendar[evtId]; }, { deletedCalendarId: evtId, immediate: true })) return false;
+  const ok = storage.mutateCalendar(() => {
+    delete state.calendar[evtId];
+  }, { deletedCalendarId: evtId, immediate: true });
+  if (!ok) return false;
   const closedEditor = planUi.editingEventId === evtId;
   if (closedEditor) resetPlanEventFormState();
   invalidateViews(['plan', 'focus']);
@@ -629,7 +678,10 @@ export function openPlanSketchEditor(startMin: number | null = null, dateKey: Is
     ? getDefaultSketchStartMin()
     : Math.max(540, sanitizeDayWindow(state.config.dayWindow, state.config.dayCutoffMin).dayStartMin);
   if (editBlockId) {
-    if (isBlockLiveActive(editBlockId)) { showToast('Finish or reset the active timer before editing this block.'); return false; }
+    if (isBlockLiveActive(editBlockId)) {
+      showToast('Finish or reset the active timer before editing this block.');
+      return false;
+    }
     const existing = (state.days[selKey]?.blocks || []).find(
       (b): b is PlannedFocusBlock => b.kind === 'focus' && b.id === editBlockId && (b.state === 'anchored' || b.state === 'bead')
     );
@@ -640,8 +692,7 @@ export function openPlanSketchEditor(startMin: number | null = null, dateKey: Is
     planUi.editingBlockId = existing.id;
     planUi.sketchDraftKind = existing.state === 'bead' ? 'bead' : 'anchored';
     planUi.sketchDraftBucket = isOneOf(BLOCK_BUCKETS, existing.bucket) ? existing.bucket : 'anytime';
-    planUi.sketchDraftStartMin = (typeof existing.plannedStartMin === 'number' && Number.isInteger(existing.plannedStartMin))
-      ? existing.plannedStartMin : defaultStart;
+    planUi.sketchDraftStartMin = existing.state === 'anchored' ? existing.plannedStartMin : defaultStart;
     byInput('plan-sk-duration').value = String(clampInt(existing.plannedMin, 5, 180, 25));
     byInput('plan-sk-intent').value = existing.intent || '';
     invalidateViews(['plan']);
@@ -679,7 +730,8 @@ export function savePlanSketch(): boolean {
   const key = getPlanSelectedKey();
   const editId = planUi.editingBlockId;
   const isBead = planUi.sketchDraftKind === 'bead';
-  const bucket = bySelect('plan-sk-bucket-select')?.value || planUi.sketchDraftBucket || 'anytime';
+  const rawBucket = bySelect('plan-sk-bucket-select').value;
+  const bucket: BlockBucket = isOneOf(BLOCK_BUCKETS, rawBucket) ? rawBucket : (planUi.sketchDraftBucket || 'anytime');
   const res = upsertPlannedBlock({
     dateKey: key, kindMode: isBead ? 'bead' : 'anchored', bucket,
     startRaw: byInput('plan-sk-start-time').value, durRaw: byInput('plan-sk-duration').value,

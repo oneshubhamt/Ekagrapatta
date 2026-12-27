@@ -69,7 +69,7 @@ export interface PlanUi {
   eventFormOpen: boolean;
   evtMoreOpen: boolean;
   editingEventId: EventId | null;
-  evtDraftGoalId: GoalId | null;
+  evtDraftGoalId: GoalId | '' | null;
   evtDraftTimeMode: CalendarTimeMode;
   evtRecWeekdays: number[];
   sketchFormOpen: boolean;
@@ -86,7 +86,7 @@ export interface InsightsUi {
   domainScope: 'active' | 'all';
   heatSpan: 30 | 90;
   selectedHeatKey: IsoDateKey | null;
-  pinnedBaseKey: string | null;
+  pinnedBaseKey: IsoDateKey | null;
   pinnedRhythmKey: string | null;
   rhythmTab: 'hour' | 'weekday';
 }
@@ -94,11 +94,11 @@ export interface InsightsUi {
 export interface GmUi {
   viewMode: 'manage' | 'archive';
   creating: boolean;
-  selectedGoalId: GoalId;
+  selectedGoalId: GoalId | '';
   newKind: GoalKind;
   addDomainPosture: Posture;
   renamingDomainId: DomainId | null;
-  confirmDeleteId: string | null;
+  confirmDeleteId: GoalId | null;
   pauseOpen: boolean;
   completeOpen: boolean;
   phaseFormOpen: boolean;
@@ -139,8 +139,8 @@ export interface DataUi {
 
 export interface MlUi {
   dateKey: IsoDateKey | null;
-  goalId: GoalId;
-  domainId: DomainId;
+  goalId: GoalId | '';
+  domainId: DomainId | '';
   minutes: number;
   posture: Posture;
   rating: BlockRating | null;
@@ -148,7 +148,7 @@ export interface MlUi {
 
 /* --- Workspace Views Registry --- */
 
-export interface WorkspaceViewConfig {
+interface WorkspaceViewConfig {
   panelId: string;
   tabId: string;
   allowFocusMode: boolean;
@@ -160,7 +160,7 @@ export type WorkspaceViewsRegistry = Record<WorkspaceViewId, WorkspaceViewConfig
 /* --- Navigation API / History Fallback Contracts --- */
 
 export type NavIntent = 'push' | 'replace' | 'pop-if-match';
-export type NavTransitionAction = 'noop' | 'pop' | 'replace' | 'push';
+type NavTransitionAction = 'noop' | 'pop' | 'replace' | 'push';
 
 export interface NavTransitionDecision {
   action: NavTransitionAction;

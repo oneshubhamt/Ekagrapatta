@@ -3,6 +3,9 @@
  * ========================================================================= */
 export type * from './ids';
 export type * from './schema';
+export type * from './calendar';
+export type * from './selectors';
+export type * from './analytics';
 export type * from './storage';
 export type * from './ui';
 export type * from './platform';

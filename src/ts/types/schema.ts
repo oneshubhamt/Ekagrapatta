@@ -29,7 +29,7 @@ export type BlockSource = 'timer' | 'manual' | 'recovery' | 'partial';
 export type BlockRating = 1 | 2 | 3 | 4 | 5;
 export type CalendarEventKind = 'anchor' | 'milestone' | 'external' | 'blockout';
 export type CalendarTimeMode = 'interval' | 'point' | 'allDay';
-export type CalendarEventSource = 'local' | 'ics';
+type CalendarEventSource = 'local' | 'ics';
 export type RecurrenceFreq = 'daily' | 'weekly' | 'monthly' | 'yearly';
 export type AppVoice = 'calm' | 'direct';
 export type TimerEndBehavior = 'overtime' | 'auto';
@@ -129,8 +129,8 @@ export interface MetaConfig {
 }
 
 export interface MetaWorkspace {
-  activeGoalContextId: GoalId;
-  activeDomainId: DomainId;
+  activeGoalContextId: GoalId | '';
+  activeDomainId: DomainId | '';
 }
 
 export interface MetaLocal {
@@ -253,8 +253,8 @@ export interface RestBlock {
 interface FocusBlockBase {
   id: BlockId;
   kind: 'focus';
-  goalId: GoalId;
-  domainId: DomainId;
+  goalId: GoalId | '';
+  domainId: DomainId | '';
   intent: string;
   posture: Posture;
   plannedMin: number;
@@ -264,7 +264,7 @@ interface FocusBlockBase {
 export interface BeadFocusBlock extends FocusBlockBase {
   state: 'bead';
   bucket: BlockBucket;
-  plannedStartMin: number | null;
+  plannedStartMin: null;
   startAt: null;
   endAt: null;
   actualMin: null;
@@ -274,8 +274,8 @@ export interface BeadFocusBlock extends FocusBlockBase {
 
 export interface AnchoredFocusBlock extends FocusBlockBase {
   state: 'anchored';
-  bucket: BlockBucket | null;
-  plannedStartMin: number | null;
+  bucket: null;
+  plannedStartMin: number;
   startAt: null;
   endAt: null;
   actualMin: null;
@@ -333,7 +333,7 @@ interface CalendarEventBase {
   updatedAt: number;
 }
 
-export interface AllDayCalendarEvent extends CalendarEventBase {
+interface AllDayCalendarEvent extends CalendarEventBase {
   timeMode: 'allDay';
   startMin: null;
   endMin: null;
@@ -353,7 +353,7 @@ export interface PointCalendarEvent extends CalendarEventBase {
 
 export type CalendarEvent = AllDayCalendarEvent | IntervalCalendarEvent | PointCalendarEvent;
 
-export interface CalendarOccurrenceMeta {
+interface CalendarOccurrenceMeta {
   occurrenceDate: IsoDateKey;
   isOccurrence: boolean;
 }
@@ -372,8 +372,8 @@ export interface WorkspaceState {
   local: MetaLocal;
   device: DevicePrefs;
   goals: GoalRecord[];
-  days: Record<IsoDateKey, DayRecord>;
-  calendar: Record<EventId, CalendarEvent>;
+  days: Record<string, DayRecord>;
+  calendar: Record<string, CalendarEvent>;
 }
 
 /* --- Notes & Projections --- */
@@ -514,8 +514,8 @@ export interface WorkspaceSnapshot {
   };
   blocks: Array<{
     id: BlockId;
-    goalId: GoalId;
-    domainId: DomainId;
+    goalId: GoalId | '';
+    domainId: DomainId | '';
     startAt: number | null;
     endAt: number | null;
     actualMin: number;
@@ -553,8 +553,8 @@ export interface PersistedBlock {
   kind: 'focus' | 'rest';
   state: BlockState;
   plannedMin: number;
-  goalId?: GoalId;
-  domainId?: DomainId;
+  goalId?: GoalId | '';
+  domainId?: DomainId | '';
   posture?: Posture;
   intent?: string;
   bucket?: BlockBucket;
@@ -588,7 +588,7 @@ export interface BackupPayloadV5 {
     workspace: MetaWorkspace;
   };
   goals: GoalRecord[];
-  days: Record<IsoDateKey, PersistedDayRecord>;
-  calendar: Record<EventId, CalendarEvent>;
+  days: Record<string, PersistedDayRecord>;
+  calendar: Record<string, CalendarEvent>;
   notes: Record<string, NoteRecord>;
 }

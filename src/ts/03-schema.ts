@@ -10,8 +10,10 @@ import {
   CALM_FRICTION_RULES,
   DAY_MODES,
   DEFAULT_DAY_WINDOW,
+  DEFAULT_DOMAIN_ID,
   DEFAULT_FLOOR_MODES,
   DEFAULT_FLOOR_OFFSETS,
+  DEFAULT_GOAL_ID,
   DEFAULT_RHYTHM_WEEK,
   DESIGN_CRAFT_KEYS,
   DIRECT_FRICTION_RULES,
@@ -39,6 +41,7 @@ import {
 } from './01-constants';
 import type { StarterGoalSeed } from './01-constants';
 import {
+  brandId,
   clampInt,
   getLogicalDateKey,
   isOneOf,
@@ -54,21 +57,26 @@ import type {
   AccentToken,
   Block,
   BlockBucket,
+  BlockId,
   BlockRef,
   BlockSource,
   BlockState,
   CalendarEvent,
   CalendarEventKind,
   CalendarTimeMode,
+  CycleId,
   DayRecord,
   DayWindow,
   DefaultRhythmProfile,
   DesignCraft,
   DevicePrefs,
+  DomainId,
   DomainRecord,
+  EventId,
   FloorLocked,
   FloorUnit,
   FrictionRule,
+  GoalId,
   GoalItem,
   GoalKind,
   GoalPhase,
@@ -85,14 +93,18 @@ import type {
   PattaSnapshot,
   PattaSnapshotDomain,
   PauseState,
+  PhaseId,
   Posture,
   RailModules,
   RailState,
   RecurrenceRule,
   RestActivity,
+  RestActivityId,
   RhythmProfile,
   RhythmSeason,
   RhythmWeek,
+  RuleId,
+  SeasonId,
   TextScale,
   TimerEndBehavior,
   TrackCycle,
@@ -111,7 +123,7 @@ export function sanitizeAccentToken(raw: unknown, kind: unknown): AccentToken {
 function sanitizePauseState(rawPause: unknown): PauseState | null {
   if (!isRecord(rawPause)) return null;
   const pausedAt = clampInt(rawPause.pausedAt, 0, Number.MAX_SAFE_INTEGER, 0);
-  const resumeDate = isValidIsoDate(rawPause.resumeDate) ? String(rawPause.resumeDate) : '';
+  const resumeDate: IsoDateKey | '' = isValidIsoDate(rawPause.resumeDate) ? rawPause.resumeDate : '';
   const note = typeof rawPause.note === 'string' ? rawPause.note.trim().slice(0, 160) : '';
   if (!pausedAt && !resumeDate && !note) return null;
   return { pausedAt: pausedAt || Date.now(), resumeDate, note };
@@ -150,8 +162,8 @@ function sanitizeGoalPhases(rawPhases: unknown): GoalPhase[] {
     let id = cleanSafeId(p.id, '', 'phs');
     while (seen.has(id)) id = makeId('phs');
     seen.add(id);
-    const startDate = isValidIsoDate(p.startDate) ? String(p.startDate) : '';
-    const rawEnd = isValidIsoDate(p.endDate) ? String(p.endDate) : '';
+    const startDate: IsoDateKey | '' = isValidIsoDate(p.startDate) ? p.startDate : '';
+    const rawEnd: IsoDateKey | '' = isValidIsoDate(p.endDate) ? p.endDate : '';
     const endDate = (startDate && rawEnd && rawEnd < startDate) ? startDate : rawEnd;
     out.push({
       id,
@@ -175,8 +187,8 @@ function sanitizeTrackCycles(rawCycles: unknown): TrackCycle[] {
     let id = cleanSafeId(cy.id, '', 'cyc');
     while (seen.has(id)) id = makeId('cyc');
     seen.add(id);
-    const startDate = isValidIsoDate(cy.startDate) ? String(cy.startDate) : '';
-    const rawEnd = isValidIsoDate(cy.endDate) ? String(cy.endDate) : '';
+    const startDate: IsoDateKey | '' = isValidIsoDate(cy.startDate) ? cy.startDate : '';
+    const rawEnd: IsoDateKey | '' = isValidIsoDate(cy.endDate) ? cy.endDate : '';
     const endDate = (startDate && rawEnd && rawEnd < startDate) ? startDate : rawEnd;
     const status = cy.status === 'closed' ? 'closed' : 'active';
     out.push({
@@ -209,8 +221,8 @@ export function cloneGoal(g: GoalRecord | StarterGoalSeed): GoalRecord {
     status,
     sortOrder: clampInt(g.sortOrder, 0, 100000, 0),
     createdAt: clampInt('createdAt' in g ? g.createdAt : 0, 0, Number.MAX_SAFE_INTEGER, 0),
-    startDate: g.startDate || '',
-    targetDate: g.targetDate || '',
+    startDate: g.startDate || ('' as const),
+    targetDate: g.targetDate || ('' as const),
     tentative: g.tentative || '',
     pauseState: g.pauseState ? { ...g.pauseState } : null,
     closedAt: g.closedAt ? clampInt(g.closedAt, 0, Number.MAX_SAFE_INTEGER, null) : null,
@@ -256,7 +268,7 @@ export function sanitizeDayCutoff(raw: unknown): number {
   return clampInt(raw, 0, MAX_DAY_CUTOFF_MIN, 0);
 }
 
-export function sanitizeDayWindow(raw: unknown, cutoffMin: unknown = 0): DayWindow {
+export function sanitizeDayWindow(raw: unknown, cutoffMin: number | null | undefined = 0): DayWindow {
   const src = isRecord(raw) ? raw : {};
   const cut = sanitizeDayCutoff(cutoffMin);
   const maxEnd = 1440 + cut;
@@ -378,8 +390,8 @@ export function sanitizeRhythmSeasons(rawSeasons: unknown, fallbackUnit: FloorUn
     if (!isRecord(sn)) continue;
     const name = String(sn.name || '').trim().slice(0, 48);
     if (!name || !isValidIsoDate(sn.startDate) || !isValidIsoDate(sn.endDate)) continue;
-    const startDate = String(sn.startDate);
-    const endDate = String(sn.endDate) < startDate ? startDate : String(sn.endDate);
+    const startDate: IsoDateKey = sn.startDate;
+    const endDate: IsoDateKey = sn.endDate < startDate ? startDate : sn.endDate;
     let id = cleanSafeId(sn.id, '', 'sea');
     while (seenIds.has(id)) id = makeId('sea');
     seenIds.add(id);
@@ -482,8 +494,8 @@ export function createDefaultState(): WorkspaceState {
       frictionRules: null
     },
     workspace: {
-      activeGoalContextId: firstGoal ? firstGoal.id : 'goal_primary',
-      activeDomainId: firstDom ? firstDom.id : 'dom_pri_core'
+      activeGoalContextId: firstGoal ? firstGoal.id : DEFAULT_GOAL_ID,
+      activeDomainId: firstDom ? firstDom.id : DEFAULT_DOMAIN_ID
     },
     local: {
       lastBackupAt: 0,
@@ -506,6 +518,15 @@ export function createDefaultState(): WorkspaceState {
   };
 }
 
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'goal' | 'track'): GoalId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'dom'): DomainId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'blk'): BlockId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'evt'): EventId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'phs'): PhaseId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'cyc'): CycleId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'sea'): SeasonId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'cue' | 'rule'): RuleId;
+function cleanSafeId(rawId: unknown, fallbackId: string, prefix: 'rest'): RestActivityId;
 function cleanSafeId(rawId: unknown, fallbackId: string, prefix: string): string {
   const candidate = String(rawId || fallbackId || '').trim().slice(0, 48);
   return /^[a-zA-Z0-9_-]{1,48}$/.test(candidate) ? candidate : makeId(prefix);
@@ -564,8 +585,8 @@ export function sanitizeGoal(
   const status: GoalStatus = isOneOf(GOAL_STATUSES, raw.status) ? raw.status : 'planned';
   const createdAt = clampInt(raw.createdAt, 0, Number.MAX_SAFE_INTEGER, 0);
   const updatedAt = clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, createdAt);
-  const startDate = isValidIsoDate(raw.startDate) ? String(raw.startDate) : '';
-  const targetDate = isValidIsoDate(raw.targetDate) ? String(raw.targetDate) : '';
+  const startDate: IsoDateKey | '' = isValidIsoDate(raw.startDate) ? raw.startDate : '';
+  const targetDate: IsoDateKey | '' = isValidIsoDate(raw.targetDate) ? raw.targetDate : '';
   const isTerminal = status === 'completed' || status === 'retired';
 
   const base = {
@@ -609,8 +630,8 @@ function sortGoalsDeterministically(list: GoalRecord[]): GoalRecord[] {
 
 export function normalizeGoalActiveInvariants(
   goals: GoalRecord[],
-  preferredContextId = ''
-): { goals: GoalRecord[]; activeGoalContextId: string } {
+  preferredContextId: GoalId | '' = ''
+): { goals: GoalRecord[]; activeGoalContextId: GoalId | '' } {
   sortGoalsDeterministically(goals);
   const openGoals = goals.filter((g) => g.kind === 'goal' && g.status !== 'completed' && g.status !== 'retired');
   let primaryGoal = openGoals.find((g) => g.id === preferredContextId && g.status === 'active')
@@ -647,20 +668,20 @@ export function normalizeGoalActiveInvariants(
     }
   }
 
-  const activeIds = new Set<string>([
+  const activeIds = new Set<GoalId>([
     ...(primaryGoal ? [primaryGoal.id] : []),
     ...activeTracks.map((t) => t.id)
   ]);
-  const fallbackActiveId = primaryGoal ? primaryGoal.id : (activeTracks[0]?.id ?? goals[0]?.id ?? '');
-  const activeGoalContextId = activeIds.has(preferredContextId) ? preferredContextId : fallbackActiveId;
+  const fallbackActiveId: GoalId | '' = primaryGoal ? primaryGoal.id : (activeTracks[0]?.id ?? goals[0]?.id ?? '');
+  const activeGoalContextId: GoalId | '' = (preferredContextId && activeIds.has(preferredContextId)) ? preferredContextId : fallbackActiveId;
 
   return { goals, activeGoalContextId };
 }
 
 export function sanitizeGoals(
   rawGoals: unknown,
-  preferredContextId = ''
-): { goals: GoalRecord[]; activeGoalContextId: string } {
+  preferredContextId: GoalId | '' = ''
+): { goals: GoalRecord[]; activeGoalContextId: GoalId | '' } {
   const seenGoalIds = new Set<string>();
   const seenDomIds = new Set<string>();
   const out: GoalRecord[] = [];
@@ -805,7 +826,12 @@ export function sanitizeBlock(raw: unknown, seenIds: Set<string> | null = null):
   const blkState: BlockState = kind === 'rest' ? 'inscribed' : (isOneOf(BLOCK_STATES, raw.state) ? raw.state : 'inscribed');
   const plannedMin = clampInt(raw.plannedMin, 1, 240, kind === 'rest' ? 5 : 25);
   const intent = String(raw.intent || '').trim().slice(0, 100);
-  const computeInscribedTiming = (): { startAt: number | null; endAt: number | null; actualMin: number; source: BlockSource } => {
+  const computeInscribedTiming = (): {
+    startAt: number | null;
+    endAt: number | null;
+    actualMin: number;
+    source: BlockSource;
+  } => {
     const endAt = clampInt(raw.endAt, 0, Number.MAX_SAFE_INTEGER, 0) || null;
     const actualMin = clampInt(raw.actualMin, 1, 240, plannedMin);
     let startAt = clampInt(raw.startAt, 0, Number.MAX_SAFE_INTEGER, 0) || null;
@@ -834,12 +860,14 @@ export function sanitizeBlock(raw: unknown, seenIds: Set<string> | null = null):
   const plannedStartMin = (raw.plannedStartMin !== null && raw.plannedStartMin !== undefined && raw.plannedStartMin !== '')
     ? clampInt(raw.plannedStartMin, 0, 1439, null)
     : null;
-  const goalId = String(raw.goalId || '').slice(0, 48);
-  const domainId = String(raw.domainId || '').slice(0, 48);
+  const rawGoalId = String(raw.goalId || '').slice(0, 48);
+  const rawDomainId = String(raw.domainId || '').slice(0, 48);
+  const goalId: GoalId | '' = rawGoalId ? brandId<GoalId>(rawGoalId) : '';
+  const domainId: DomainId | '' = rawDomainId ? brandId<DomainId>(rawDomainId) : '';
   const posture: Posture = raw.posture === 'standing' ? 'standing' : 'seated';
   const ref = sanitizeBlockRef(raw.ref);
 
-  if (blkState === 'bead') {
+  if (blkState === 'bead' || (blkState === 'anchored' && plannedStartMin === null)) {
     return {
       id,
       kind: 'focus',
@@ -849,7 +877,7 @@ export function sanitizeBlock(raw: unknown, seenIds: Set<string> | null = null):
       intent,
       posture,
       bucket: bucket || 'anytime',
-      plannedStartMin,
+      plannedStartMin: null,
       plannedMin,
       startAt: null,
       endAt: null,
@@ -859,7 +887,7 @@ export function sanitizeBlock(raw: unknown, seenIds: Set<string> | null = null):
       ref
     };
   }
-  if (blkState === 'anchored') {
+  if (blkState === 'anchored' && plannedStartMin !== null) {
     return {
       id,
       kind: 'focus',
@@ -868,7 +896,7 @@ export function sanitizeBlock(raw: unknown, seenIds: Set<string> | null = null):
       domainId,
       intent,
       posture,
-      bucket,
+      bucket: null,
       plannedStartMin,
       plannedMin,
       startAt: null,
@@ -941,14 +969,14 @@ export function sanitizeRecurrence(raw: unknown): RecurrenceRule | null {
   const byWeekday = Array.isArray(raw.byWeekday)
     ? Array.from(new Set(raw.byWeekday.map((n: unknown) => clampInt(n, 0, 6, -1)).filter((n) => n >= 0 && n <= 6))).sort((a, b) => a - b)
     : [];
-  const exDates = Array.isArray(raw.exDates)
-    ? Array.from(new Set(raw.exDates.filter((d): d is IsoDateKey => isValidIsoDate(d)).map(String))).slice(0, 200)
+  const exDates: IsoDateKey[] = Array.isArray(raw.exDates)
+    ? Array.from(new Set(raw.exDates.filter((d): d is IsoDateKey => isValidIsoDate(d)))).slice(0, 200)
     : [];
   return {
     freq,
     interval: clampInt(raw.interval, 1, 12, 1),
     byWeekday,
-    until: isValidIsoDate(raw.until) ? String(raw.until) : '',
+    until: isValidIsoDate(raw.until) ? raw.until : '',
     exDates
   };
 }
@@ -962,14 +990,15 @@ export function sanitizeCalendarEvent(raw: unknown, seenIds: Set<string> | null 
     while (seenIds.has(id)) id = makeId('evt');
     seenIds.add(id);
   }
-  const startDate = String(raw.startDate);
+  const startDate: IsoDateKey = raw.startDate;
   const timeMode: CalendarTimeMode = isOneOf(CALENDAR_TIME_MODES, raw.timeMode) ? raw.timeMode : 'interval';
-  const rawEndDate = isValidIsoDate(raw.endDate) ? String(raw.endDate) : startDate;
-  const endDate = timeMode === 'point'
+  const rawEndDate: IsoDateKey = isValidIsoDate(raw.endDate) ? raw.endDate : startDate;
+  const endDate: IsoDateKey = timeMode === 'point'
     ? startDate
     : (rawEndDate < startDate ? startDate : rawEndDate);
-  const goalId = (typeof raw.goalId === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(raw.goalId)) ? raw.goalId : null;
+  const goalId: GoalId | null = (typeof raw.goalId === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(raw.goalId)) ? brandId<GoalId>(raw.goalId) : null;
   const evtKind: CalendarEventKind = isOneOf(CALENDAR_EVENT_KINDS, raw.kind) ? raw.kind : 'anchor';
+  const evtSource: 'local' | 'ics' = raw.source === 'ics' ? 'ics' : 'local';
   const base = {
     id,
     title,
@@ -978,7 +1007,7 @@ export function sanitizeCalendarEvent(raw: unknown, seenIds: Set<string> | null 
     endDate,
     recurrence: sanitizeRecurrence(raw.recurrence),
     goalId,
-    source: (raw.source === 'ics' ? 'ics' : 'local') as 'local' | 'ics',
+    source: evtSource,
     externalUid: (typeof raw.externalUid === 'string' && raw.externalUid.trim()) ? raw.externalUid.trim().slice(0, 128) : null,
     sourceTag: (typeof raw.sourceTag === 'string' && raw.sourceTag.trim()) ? raw.sourceTag.trim().slice(0, 64) : null,
     updatedAt: clampInt(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0)
@@ -1013,7 +1042,7 @@ export function compareCalendarEventPriority(
     || a.id.localeCompare(b.id);
 }
 
-export function sanitizeCalendar(rawCalendar: unknown, cutoffMin: unknown = 0): Record<string, CalendarEvent> {
+export function sanitizeCalendar(rawCalendar: unknown, cutoffMin: number | null | undefined = 0): Record<string, CalendarEvent> {
   const out: Record<string, CalendarEvent> = {};
   const items: unknown[] = Array.isArray(rawCalendar)
     ? rawCalendar
@@ -1035,11 +1064,11 @@ export function sanitizeCalendar(rawCalendar: unknown, cutoffMin: unknown = 0): 
 }
 
 export function isValidNoteKey(key: unknown): key is NoteKey {
-  const str = String(key || '');
-  return str === SCRATCH_KEY
-    || /^domain:[a-zA-Z0-9_-]{1,48}$/.test(str)
-    || /^goal:[a-zA-Z0-9_-]{1,48}$/.test(str)
-    || (str.startsWith('diary:') && isValidIsoDate(str.slice(6)));
+  if (typeof key !== 'string') return false;
+  return key === SCRATCH_KEY
+    || /^domain:[a-zA-Z0-9_-]{1,48}$/.test(key)
+    || /^goal:[a-zA-Z0-9_-]{1,48}$/.test(key)
+    || (key.startsWith('diary:') && isValidIsoDate(key.slice(6)));
 }
 
 export function sanitizeNote(key: unknown, raw: unknown): NoteRecord | null {
@@ -1161,7 +1190,7 @@ export function sanitizeState(raw: unknown): WorkspaceState {
   if (!isRecord(raw)) return def;
 
   const rawWs = isRecord(raw.workspace) ? raw.workspace : {};
-  const preferredCtxId = typeof rawWs.activeGoalContextId === 'string' ? rawWs.activeGoalContextId : '';
+  const preferredCtxId: GoalId | '' = (typeof rawWs.activeGoalContextId === 'string' && rawWs.activeGoalContextId) ? brandId<GoalId>(rawWs.activeGoalContextId) : '';
   const { goals, activeGoalContextId } = sanitizeGoals(raw.goals, preferredCtxId);
   const clock = sanitizeClockMeta(raw.clock);
   const config = sanitizeConfigMeta(raw.config);
@@ -1170,7 +1199,7 @@ export function sanitizeState(raw: unknown): WorkspaceState {
   const ctxDom = ctxGoal ? (ctxGoal.domains.find((d) => d.id === workspace.activeDomainId) || ctxGoal.domains[0]) : undefined;
   const local = sanitizeLocalMeta(raw.local, config.restActivities, ctxDom?.defaultPosture || 'seated');
   const device = sanitizeDevicePrefs(raw.device, def.device);
-  const days: Record<IsoDateKey, DayRecord> = {};
+  const days: Record<string, DayRecord> = {};
   if (isRecord(raw.days)) {
     for (const [k, v] of Object.entries(raw.days)) {
       if (isValidIsoDate(k)) days[k] = sanitizeDay(v);
@@ -1195,7 +1224,7 @@ export const isGoalTerminal = (g: Pick<GoalRecord, 'status'> | null | undefined)
 export function getBlockDayInterval(
   blk: Block | null | undefined,
   dateKey: IsoDateKey,
-  cutoffMin: unknown = 0
+  cutoffMin: number | null | undefined = 0
 ): { startMin: number; endMin: number } | null {
   if (!blk || (blk.kind !== 'focus' && blk.kind !== 'rest') || !isValidIsoDate(dateKey)) return null;
   const cut = sanitizeDayCutoff(cutoffMin);
@@ -1214,7 +1243,7 @@ export function getBlockDayInterval(
     const endMin = Math.max(startMin + 1, Math.min(maxEnd, rawEnd));
     return { startMin, endMin };
   }
-  if (blk.state === 'anchored' && blk.plannedStartMin !== null && Number.isInteger(blk.plannedStartMin)) {
+  if (blk.state === 'anchored') {
     const startMin = Math.max(0, Math.min(maxEnd - 1, toLogicalDayMin(blk.plannedStartMin, cut)));
     const dur = Math.max(1, Number(blk.plannedMin) || 25);
     const endMin = Math.min(maxEnd, startMin + dur);

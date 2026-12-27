@@ -14,7 +14,7 @@ import {
   dayNumToIso,
   daysBetweenIso,
   formatDurationCompact,
-  getCivilWeekday,
+  getCivilWeekdayKey,
   getShortMonthName,
   getShortWeekdayName,
   isOneOf,
@@ -52,29 +52,37 @@ import {
   isDayFloorMet,
   resolveDayRhythm
 } from './03c-selectors';
-import type { DayFloorProgress } from './03c-selectors';
 import type {
-  AccentToken,
+  BaselineDayItem,
+  CorrelationStatBucket,
+  DayFloorProgress,
   DayMode,
   DayRecord,
   DaySummary,
+  DomainAllocItem,
   DomainId,
   DomainRecord,
-  EnergyTide,
-  FloorUnit,
+  DomainStalenessItem,
+  GoalAllocItem,
   GoalId,
-  GoalKind,
   GoalRecord,
-  GoalStatus,
+  HeatmapDayItem,
+  HourBucketItem,
+  InsightsResult,
   IsoDateKey,
-  Posture,
+  LedgerDayItem,
+  PeriodSynthesis,
+  RatingBucketSummary,
+  RecentHeadlineItem,
   ResolvedDayRhythm,
-  WeekdayKey,
-  WorkspaceSnapshot,
+  UsualBand,
+  WeekRecapBucket,
+  WeekdayProfileItem,
+  WeeklyRecap,
   WorkspaceState
 } from './types/index';
 
-export interface CivilDayInspection {
+interface CivilDayInspection {
   key: IsoDateKey;
   parts: IsoParts | null;
   jsDow: number;
@@ -84,172 +92,7 @@ export interface CivilDayInspection {
   prog: DayFloorProgress;
 }
 
-export interface LedgerDayItem {
-  key: IsoDateKey;
-  isToday: boolean;
-  dow: string;
-  dayNum: number;
-  blocks: number;
-  floor: number;
-  floorUnit: FloorUnit;
-  done: number;
-  focusMinutes: number;
-  isRestDay: boolean;
-  floorMet: boolean;
-  hasActivity: boolean;
-  napFree: boolean;
-  recoveryWins: number;
-}
-
-export interface HeatmapDayItem {
-  key: IsoDateKey;
-  dow: number;
-  monthShort: string;
-  dayNum: number;
-  isToday: boolean;
-  blocks: number;
-  done: number;
-  floor: number;
-  floorUnit: FloorUnit;
-  minutes: number;
-  isRestDay: boolean;
-  floorMet: boolean;
-  level: number;
-  napFree: boolean | null;
-  recoveryWins: number;
-  avgRating: number | null;
-  headline: string;
-}
-
-export interface BaselineDayItem {
-  key: IsoDateKey;
-  dowShort: string;
-  monthShort: string;
-  dayNum: number;
-  isToday: boolean;
-  blocks: number;
-  done: number;
-  minutes: number;
-  floor: number;
-  floorUnit: FloorUnit;
-  isRestDay: boolean;
-  floorMet: boolean;
-}
-
-export interface WeekRecapBucket {
-  minutes: number;
-  blocks: number;
-  floorsMet: number;
-  activeDays: number;
-  restDays: number;
-}
-
-export interface WeeklyRecap {
-  thisWeek: WeekRecapBucket;
-  prevWeek: WeekRecapBucket;
-  deltaMinutes: number;
-  deltaFloors: number;
-}
-
-export interface UsualBand {
-  ready: boolean;
-  sampleDays: number;
-  p25: number | null;
-  p50: number | null;
-  p75: number | null;
-  weekAvgMin: number;
-  status: 'building' | 'idle' | 'above' | 'below' | 'inside';
-}
-
-export interface DomainStalenessItem {
-  id: DomainId;
-  name: string;
-  defaultPosture: Posture;
-  lastKey: IsoDateKey | null;
-  daysAgo: number | null;
-  isUnstarted: boolean;
-  isStale: boolean;
-}
-
-export interface GoalAllocItem {
-  id: string;
-  name: string;
-  kind: GoalKind;
-  status: GoalStatus;
-  accentToken: AccentToken;
-  minutes: number;
-  blocks: number;
-}
-
-export interface DomainAllocItem {
-  id: string;
-  domainId: string;
-  goalId: string;
-  goalName: string;
-  name: string;
-  minutes: number;
-  blocks: number;
-  ratingSum: number;
-  ratingCount: number;
-  avgRating: number | null;
-}
-
-export interface HourBucketItem {
-  idx: number;
-  label: string;
-  span: string;
-  focus: number;
-  recovery: number;
-  minutes: number;
-  ratingSum: number;
-  ratingCount: number;
-  avgRating: number | null;
-}
-
-export interface CorrelationStatBucket {
-  days: number;
-  blocks: number;
-  minutes: number;
-}
-
-export interface RatingBucketSummary {
-  count: number;
-  avg: number | null;
-}
-
-export interface WeekdayProfileItem {
-  key: WeekdayKey;
-  short: string;
-  name: string;
-  days: number;
-  targetDays: number;
-  activeDays: number;
-  floorsMet: number;
-  minutes: number;
-  blocks: number;
-  scheduledMode: DayMode;
-  configuredFloor: number;
-  configuredUnit: FloorUnit;
-  isCustomFloor: boolean;
-  avgMinutes: number;
-  avgBlocks: number;
-  floorHitPct: number | null;
-}
-
-export interface RecentHeadlineItem {
-  key: IsoDateKey;
-  headline: string;
-  blocks: number;
-  done: number;
-  floor: number;
-  floorUnit: FloorUnit;
-  minutes: number;
-  isRestDay: boolean;
-  floorMet: boolean;
-  avgRating: number | null;
-}
-
-export interface PeriodSynthesisContext {
+interface PeriodSynthesisContext {
   totalBlocks: number;
   totalMinutes: number;
   avgBlockMin: number;
@@ -264,86 +107,6 @@ export interface PeriodSynthesisContext {
   bestQualityHour: HourBucketItem | null;
   qualCount: number;
   staleness: DomainStalenessItem[];
-}
-
-export interface PeriodSynthesis {
-  text: string;
-  tone: 'neutral' | 'sage' | 'terra';
-}
-
-export interface InsightsResult {
-  rangeKey: string;
-  startKey: IsoDateKey;
-  todayIso: IsoDateKey;
-  spanDays: number;
-  totalMinutes: number;
-  totalBlocks: number;
-  totalStanding: number;
-  seatedBlocks: number;
-  standingMinutes: number;
-  seatedMinutes: number;
-  totalRecoveryWins: number;
-  engagedDays: number;
-  floorTargetDays: number;
-  floorMetDays: number;
-  floorHitPct: number | null;
-  currentStreak: number;
-  bestStreak: number;
-  goalAlloc: GoalAllocItem[];
-  domainAlloc: DomainAllocItem[];
-  sessionMinsTotal: number;
-  heatmapDays: HeatmapDayItem[];
-  heatSpan: 30 | 90;
-  heatFloorsMet: number;
-  hourBuckets: HourBucketItem[];
-  correlations: {
-    napFree: CorrelationStatBucket;
-    napTaken: CorrelationStatBucket;
-    highFric: CorrelationStatBucket;
-    lowFric: CorrelationStatBucket;
-  };
-  avgBlockMin: number;
-  partialCount: number;
-  sourceMix: {
-    timer: { count: number; minutes: number };
-    manual: { count: number; minutes: number };
-    recovery: { count: number; minutes: number };
-  };
-  weeklyRecap: WeeklyRecap;
-  usualBand: UsualBand;
-  last14Days: BaselineDayItem[];
-  weekdayProfile: WeekdayProfileItem[];
-  recentHeadlines: RecentHeadlineItem[];
-  focusQuality: {
-    ratedCount: number;
-    avgRating: number | null;
-    dist: number[];
-    byPosture: { standing: RatingBucketSummary; seated: RatingBucketSummary };
-    byNap: { napFree: RatingBucketSummary; napTaken: RatingBucketSummary };
-    bySource: { timer: RatingBucketSummary; manual: RatingBucketSummary; recovery: RatingBucketSummary };
-    byDomain: DomainAllocItem[];
-    bestHour: HourBucketItem | null;
-  };
-  plannedActual: {
-    inscribedCount: number;
-    plannedMinutes: number;
-    actualMinutes: number;
-    varianceMinutes: number;
-    completionRatioPct: number | null;
-    overtimeCount: number;
-    overtimeMinutes: number;
-    sketchedDone: number;
-    sketchedPendingPast: number;
-    sketchedAdherencePct: number | null;
-    avgStartShiftMin: number | null;
-    restBlocksCount: number;
-    restMinutesTotal: number;
-  };
-  energyTide: EnergyTide;
-  workspaceSnapshot: WorkspaceSnapshot;
-  staleness: DomainStalenessItem[];
-  synthesis: PeriodSynthesis;
-  activeGoal: GoalRecord;
 }
 
 const countActiveFriction = (rec: DayRecord | null | undefined, validRuleIds: Set<string> | null = null): number => {
@@ -619,7 +382,8 @@ function buildPeriodSynthesis(s: WorkspaceState, ctx: PeriodSynthesisContext): P
   const synthParts: string[] = [];
   let synthTone: PeriodSynthesis['tone'] = 'neutral';
   const activeFocusIds = getActiveFocusGoalIds(s);
-  const activeFocusMins = goalAlloc.reduce((acc, g) => acc + (activeFocusIds.has(g.id) ? g.minutes : 0), 0);
+  const activeFocusKeys = new Set<string>(activeFocusIds);
+  const activeFocusMins = goalAlloc.reduce((acc, g) => acc + (activeFocusKeys.has(g.id) ? g.minutes : 0), 0);
   const activeGoalPct = sessionMinsTotal > 0 ? Math.round((activeFocusMins / sessionMinsTotal) * 100) : null;
 
   if (totalMinutes === 0 && totalBlocks === 0) {
@@ -716,7 +480,13 @@ export function computeInsights(
   const dayCount = Object.keys(s?.days || {}).length;
   const daysRev = getCacheRevToken(s, 'days');
   const revToken = getCacheRevToken(s, ['days', 'goals', 'config', 'workspace', 'device']);
-  const sig = `${revToken}|${rangeKey}|${todayIso}|${heatSpan === 30 ? 30 : 90}|${s?.config?.voice || 'calm'}|${s?.config?.dayCutoffMin ?? 0}|${s?.workspace?.activeGoalContextId || ''}|${s?.config?.floorUnit || 'blocks'}|${mods.posture ? 1 : 0}${mods.cues ? 1 : 0}${mods.sleep ? 1 : 0}|${dayCount}|${s?.goals?.length || 0}|${s?.config?.seasons?.length || 0}`;
+  const sig = [
+    revToken, rangeKey, todayIso, heatSpan === 30 ? 30 : 90,
+    s?.config?.voice || 'calm', s?.config?.dayCutoffMin ?? 0,
+    s?.workspace?.activeGoalContextId || '', s?.config?.floorUnit || 'blocks',
+    `${mods.posture ? 1 : 0}${mods.cues ? 1 : 0}${mods.sleep ? 1 : 0}`,
+    dayCount, s?.goals?.length || 0, s?.config?.seasons?.length || 0
+  ].join('|');
   if (insightsCache.stateRef === s && insightsCache.sig === sig && insightsCache.value) {
     return insightsCache.value;
   }
@@ -852,7 +622,7 @@ export function computeInsights(
       fricBucket.blocks += dayBlocks;
       fricBucket.minutes += dayMins;
 
-      const wdEntry = isValidIsoDate(k) ? weekdayMap.get(String(getCivilWeekday(k)) as WeekdayKey) : null;
+      const wdEntry = isValidIsoDate(k) ? weekdayMap.get(getCivilWeekdayKey(k)) : null;
       if (wdEntry) {
         wdEntry.days += 1;
         if (!dayRhythm.isZeroRest) wdEntry.targetDays += 1;

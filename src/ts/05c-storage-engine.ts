@@ -7,12 +7,7 @@ import {
   SCHEMA_VERSION,
   STARTER_GOALS
 } from './01-constants';
-import {
-  clampInt,
-  dateKeyOffset,
-  isValidIsoDate,
-  localDateKey
-} from './02a-utils-pure';
+import { brandId, clampInt, dateKeyOffset, isValidIsoDate, localDateKey } from './02a-utils-pure';
 import {
   cloneCalendarEvent,
   cloneGoal,
@@ -64,6 +59,7 @@ import type {
   MutateDayOptions,
   MutateGoalsOptions,
   MutateLocalOptions,
+  MutateResult,
   MutateWorkspaceOptions,
   NoteRepo,
   PersistedDayRecord,
@@ -162,6 +158,13 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
   let onStatusChange: ((label: string, warn: boolean) => void) | null = null;
   let onNotice: ((msg: string) => void) | null = null;
   let onWorkspaceReplaced: ((payload: WorkspaceReplacedPayload) => void) | null = null;
+  const emptyRecord = (): Record<string, unknown> => ({});
+  const runWithConn = <T>(
+    fn: (conn: IDBDatabase) => Promise<T>,
+    initialDb: IDBDatabase | null = null
+  ): Promise<{ conn: IDBDatabase; value: T }> =>
+    transport.runWithDbRetry(async (conn) => ({ conn, value: await fn(conn) }), initialDb);
+
   let lastStatus: StorageStatus = { label: 'Storage: Connecting IndexedDB…', warn: false };
   let lastReadOnlyNotifyAt = 0;
   let lastBroadcastSeq = 0;
@@ -290,9 +293,9 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     const goalById = new Map<GoalId, GoalRecord>(state.goals.map((g) => [g.id, g]));
     const goalIds = inFlight.replaceAll ? state.goals.map((g) => g.id) : Array.from(inFlight.goals);
     const delGoalIds = inFlight.replaceAll ? [] : Array.from(inFlight.deletedGoals).filter((id) => !goalById.has(id));
-    const dayKeys = inFlight.replaceAll ? Object.keys(state.days) : Array.from(inFlight.days);
+    const dayKeys: IsoDateKey[] = inFlight.replaceAll ? Object.keys(state.days).filter(isValidIsoDate) : Array.from(inFlight.days);
     const delDayKeys = inFlight.replaceAll ? [] : Array.from(inFlight.deletedDays).filter((k) => !state.days[k]);
-    const calIds = inFlight.replaceAll ? Object.keys(state.calendar) : Array.from(inFlight.calendar);
+    const calIds: EventId[] = inFlight.replaceAll ? Object.values(state.calendar).map((evt) => evt.id) : Array.from(inFlight.calendar);
     const delCalIds = inFlight.replaceAll ? [] : Array.from(inFlight.deletedCalendar).filter((id) => !state.calendar[id]);
     const writeConfig = inFlight.replaceAll || inFlight.config;
     const writeWorkspace = inFlight.replaceAll || inFlight.workspace;
@@ -409,11 +412,11 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
   }
   const flushLocalNow = (): Promise<boolean> => transport.withStorageLock(() => flushLocalNowUnlocked());
 
-  function addKeysToSet(
-    target: Set<string>,
-    opposite: Set<string> | null,
-    rawList: readonly string[] | null | undefined,
-    singleVal: string | null | undefined
+  function addKeysToSet<T extends string>(
+    target: Set<T>,
+    opposite: Set<T> | null,
+    rawList: readonly T[] | null | undefined,
+    singleVal: T | null | undefined
   ): void {
     if (singleVal) {
       target.add(singleVal);
@@ -454,16 +457,16 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     return true;
   }
 
-  function commitSyncMutation(fn: () => void, spec: SyncMutationSpec = {}): boolean {
-    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+  function commitSyncMutation<R>(fn: () => R, spec: SyncMutationSpec = {}): MutateResult<R> {
+    if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
     const dayKey = spec.dayKey || null;
     if (mode === 'idb' && !allDaysHydrated && daysWindowCutoff && dayKey && dayKey < daysWindowCutoff) {
       void ensureAllDaysHydrated();
       emitNotice('Loading full history for older dates — try again in a moment.');
-      return false;
+      return { mutated: false, value: undefined };
     }
 
-    if (fn) fn();
+    const value = fn();
 
     const hasGoalOps = Boolean(spec.goalId || (Array.isArray(spec.goalIds) && spec.goalIds.length > 0) || spec.deletedGoalId);
     const hasCalOps = Boolean(
@@ -471,7 +474,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       || spec.deletedCalendarId || (Array.isArray(spec.deletedCalendarIds) && spec.deletedCalendarIds.length > 0)
     );
     const hasAnyTarget = Boolean(spec.config || spec.workspace || spec.local || dayKey || hasGoalOps || hasCalOps);
-    if (!hasAnyTarget) return false;
+    if (!hasAnyTarget) return { mutated: false, value: undefined };
 
     state.clock.seq += 1;
     state.clock.updatedAt = Date.now();
@@ -512,7 +515,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
 
     if (mode !== 'idb') {
       emitStateCommitted();
-      return true;
+      return { mutated: true, value };
     }
 
     if (spec.immediate) {
@@ -524,7 +527,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
         if (hydrated && hasDirtyBag(pending)) void flushNow();
       }, 180);
     }
-    return true;
+    return { mutated: true, value };
   }
 
   function mutateConfig(fn: () => void, opts: MutateConfigOptions = {}): boolean {
@@ -533,7 +536,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       local: Boolean(opts.local),
       dayKey: opts.dayKey || null,
       immediate: Boolean(opts.immediate)
-    });
+    }).mutated;
   }
 
   function mutateWorkspace(fn: () => void, opts: MutateWorkspaceOptions = {}): boolean {
@@ -542,18 +545,22 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       local: Boolean(opts.local),
       goalIds: opts.goalIds,
       immediate: Boolean(opts.immediate)
-    });
+    }).mutated;
   }
 
-  function mutateDay(dayKey: IsoDateKey, fn: () => void, opts: MutateDayOptions = {}): boolean {
-    if (!dayKey) return false;
+  function mutateDayWith<R>(dayKey: IsoDateKey, fn: () => R, opts: MutateDayOptions = {}): MutateResult<R> {
+    if (!dayKey) return { mutated: false, value: undefined };
     return commitSyncMutation(fn, {
       dayKey,
       immediate: Boolean(opts.immediate)
     });
   }
 
-  function mutateGoals(fn: () => void, opts: MutateGoalsOptions = {}): boolean {
+  function mutateDay(dayKey: IsoDateKey, fn: () => void, opts: MutateDayOptions = {}): boolean {
+    return mutateDayWith(dayKey, fn, opts).mutated;
+  }
+
+  function mutateGoalsWith<R>(fn: () => R, opts: MutateGoalsOptions = {}): MutateResult<R> {
     return commitSyncMutation(fn, {
       goalId: opts.goalId,
       goalIds: opts.goalIds,
@@ -565,6 +572,10 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     });
   }
 
+  function mutateGoals(fn: () => void, opts: MutateGoalsOptions = {}): boolean {
+    return mutateGoalsWith(fn, opts).mutated;
+  }
+
   function mutateCalendar(fn: () => void, opts: MutateCalendarOptions = {}): boolean {
     return commitSyncMutation(fn, {
       calendarId: opts.calendarId,
@@ -572,7 +583,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       deletedCalendarId: opts.deletedCalendarId,
       deletedCalendarIds: opts.deletedCalendarIds,
       immediate: Boolean(opts.immediate)
-    });
+    }).mutated;
   }
 
   async function replaceAll(nextState: WorkspaceState = state, nextNotes: unknown = undefined): Promise<boolean> {
@@ -614,9 +625,8 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       emitWorkspaceReplaced({ source: 'replaceAll', committed: true, hasNotes: nextNotes !== undefined });
       return true;
     }
-    const swapRef = { swapped: false };
-    const committed = await transport.withStorageLock(async () => {
-      if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+    const { swapped, committed } = await transport.withStorageLock(async () => {
+      if (isReadOnlyMode()) { notifyReadOnly(); return { swapped: false, committed: false }; }
       let diskNotesUpdatedAt = 0;
       if (hydrated) {
         try {
@@ -625,10 +635,9 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
         } catch (_err) { /* ignore — flushNowUnlocked handles DB reopen */ }
       }
       applySwap(diskNotesUpdatedAt);
-      swapRef.swapped = true;
-      return hydrated ? flushNowUnlocked() : true;
+      return { swapped: true, committed: hydrated ? await flushNowUnlocked() : true };
     });
-    if (swapRef.swapped) {
+    if (swapped) {
       emitWorkspaceReplaced({ source: 'replaceAll', committed: Boolean(committed), hasNotes: nextNotes !== undefined });
     }
     return committed;
@@ -678,11 +687,11 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
 
   async function enterReadOnlyFromCoreSnapshot(opened: IDBDatabase | null, snap: IdbCoreSnapshot): Promise<void> {
     if (opened && snap.windowedDays && snap.daysCutoff) {
-      const olderDays = await transport.readOlderDaysIdb(opened, snap.daysCutoff).catch(() => ({} as Record<string, unknown>));
+      const olderDays = await transport.readOlderDaysIdb(opened, snap.daysCutoff).catch(emptyRecord);
       snap.days = { ...olderDays, ...snap.days };
     }
     const roNotes = opened
-      ? await transport.readNotesIdb(opened).catch(() => ({} as Record<string, unknown>))
+      ? await transport.readNotesIdb(opened).catch(emptyRecord)
       : {};
     enterReadOnlyFromSnapshot(opened, snap, roNotes);
   }
@@ -825,12 +834,11 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
   async function hydrateUnlocked(): Promise<void> {
     const localDev = readDevicePrefs();
     try {
-      const dbRef: { conn: IDBDatabase | null } = { conn: null };
       const bootCutoff = dateKeyOffset(localDateKey(), -(DAYS_BOOT_WINDOW_DAYS + 1));
-      const snap = await transport.runWithDbRetry((conn) => { dbRef.conn = conn; return transport.readIdbCore(conn, bootCutoff); });
+      const { conn: opened, value: snap } = await runWithConn((c) => transport.readIdbCore(c, bootCutoff));
 
       if (snap.clock && typeof snap.clock.version === 'number' && snap.clock.version > SCHEMA_VERSION) {
-        await enterReadOnlyFromCoreSnapshot(dbRef.conn, snap);
+        await enterReadOnlyFromCoreSnapshot(opened, snap);
         return;
       }
 
@@ -912,34 +920,38 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     );
   }
 
-  async function syncFromRemoteUnlocked(
-    hint: SyncHint | null = null,
-    metaOut: { replaced: WorkspaceReplacedPayload | null } | null = null
-  ): Promise<boolean> {
-    if (!hydrated || mode === 'readonly') return false;
+  interface RemoteSyncOutcome {
+    updated: boolean;
+    replaced: WorkspaceReplacedPayload | null;
+  }
+
+  async function syncFromRemoteUnlocked(hint: SyncHint | null = null): Promise<RemoteSyncOutcome> {
+    const unchanged: RemoteSyncOutcome = { updated: false, replaced: null };
+    const changed: RemoteSyncOutcome = { updated: true, replaced: null };
+    if (!hydrated || mode === 'readonly') return unchanged;
     if (hint?.kind === 'device') {
       const dev = readDevicePrefs();
-      if (!dev) return false;
+      if (!dev) return unchanged;
       state.device = sanitizeDevicePrefs(dev, state.device);
       revs.device += 1;
-      return true;
+      return changed;
     }
     if (hint?.kind === 'local') {
-      if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return false;
+      if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return unchanged;
       try {
         const rawLocal = await transport.runWithDbRetry((conn) => transport.readLocalMetaIdb(conn));
-        if (!rawLocal) return false;
+        if (!rawLocal) return unchanged;
         const prevJson = JSON.stringify(extractMetaLocal(state));
         const defPos = getActiveDomain(state)?.defaultPosture || 'seated';
         state.local = sanitizeLocalMeta(rawLocal, state.config.restActivities, defPos);
-        return JSON.stringify(extractMetaLocal(state)) !== prevJson;
+        return JSON.stringify(extractMetaLocal(state)) !== prevJson ? changed : unchanged;
       } catch (_err) {
-        return false;
+        return unchanged;
       }
     }
-    if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return false;
+    if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return unchanged;
     try {
-      const dbRef: { conn: IDBDatabase | null } = { conn: null };
+      let opened: IDBDatabase | null = null;
       const ch = hint?.changed;
       const isNotesHint = hint?.kind === 'notes';
       const hintSeq = typeof hint?.seq === 'number' && Number.isInteger(hint.seq) ? hint.seq : null;
@@ -953,24 +965,25 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       );
 
       if (canUseTargeted && hint && ch) {
-        const patch = await transport.runWithDbRetry((conn) => {
-          dbRef.conn = conn;
-          return transport.readIdbKeys(conn, ch, notesApi.isIndexHydrated());
-        });
-        if (!patch.clock) return false;
+        const patchRes = await runWithConn((c) => transport.readIdbKeys(c, ch, notesApi.isIndexHydrated()));
+        opened = patchRes.conn;
+        const patch = patchRes.value;
+        if (!patch.clock) return unchanged;
         if (typeof patch.clock.version === 'number' && patch.clock.version > SCHEMA_VERSION) {
-          const fullSnap = await transport.runWithDbRetry((conn) => {
-            dbRef.conn = conn;
-            return transport.readIdbCore(conn);
-          }, dbRef.conn);
-          const roNotes = await transport.runWithDbRetry((conn) => {
-            dbRef.conn = conn;
-            return transport.readNotesIdb(conn);
-          }, dbRef.conn).catch(() => ({} as Record<string, unknown>));
-          enterReadOnlyFromSnapshot(dbRef.conn, fullSnap, roNotes);
-          return true;
+          const fullRes = await runWithConn((c) => transport.readIdbCore(c), opened);
+          opened = fullRes.conn;
+          let roNotes: Record<string, unknown> = {};
+          try {
+            const notesRes = await runWithConn((c) => transport.readNotesIdb(c), opened);
+            opened = notesRes.conn;
+            roNotes = notesRes.value;
+          } catch (_err) {
+            roNotes = emptyRecord();
+          }
+          enterReadOnlyFromSnapshot(opened, fullRes.value, roNotes);
+          return changed;
         }
-        if (patch.clock.version !== SCHEMA_VERSION) return false;
+        if (patch.clock.version !== SCHEMA_VERSION) return unchanged;
 
         const metaSeq = Number(patch.clock.seq) || 0;
         const contiguous = isNotesHint
@@ -981,7 +994,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
           const seqNewer = metaSeq > state.clock.seq || (Number(patch.clock.updatedAt) || 0) > state.clock.updatedAt;
           const notesTsNewer = (Number(patch.clock.notesUpdatedAt) || 0) > state.clock.notesUpdatedAt;
           const notesTouched = patch.notes.length > 0;
-          if (!seqNewer && !notesTsNewer && !notesTouched) return false;
+          if (!seqNewer && !notesTsNewer && !notesTouched) return unchanged;
 
           state.clock.seq = metaSeq;
           state.clock.updatedAt = Math.max(state.clock.updatedAt, Number(patch.clock.updatedAt) || 0);
@@ -1015,8 +1028,9 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
                 nextGoals.splice(idx, 1);
               }
             }
-            const patchCtx = typeof patch.workspace?.activeGoalContextId === 'string' ? patch.workspace.activeGoalContextId : '';
-            const prefCtx = patchCtx || state.workspace.activeGoalContextId;
+            const rawPatchCtx = typeof patch.workspace?.activeGoalContextId === 'string' ? patch.workspace.activeGoalContextId : '';
+            const patchCtx: GoalId | '' = rawPatchCtx ? brandId<GoalId>(rawPatchCtx) : '';
+            const prefCtx: GoalId | '' = patchCtx || state.workspace.activeGoalContextId;
             const norm = normalizeGoalActiveInvariants(nextGoals.length > 0 ? nextGoals : cloneGoals(STARTER_GOALS), prefCtx);
             state.goals = norm.goals;
             state.workspace.activeGoalContextId = norm.activeGoalContextId;
@@ -1066,23 +1080,22 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
           notesInt.applyRemoteNotePatch(patch.notes);
 
           lastBroadcastSeq = state.clock.seq;
-          return true;
+          return changed;
         }
       }
 
       const isReplaceAllHint = Boolean(hint?.changed?.replaceAll);
       const forceFullDays = Boolean(allDaysHydrated || isReplaceAllHint || olderDaysPromise);
-      const snap = await transport.runWithDbRetry((conn) => {
-        dbRef.conn = conn;
-        return transport.readIdbCore(conn, forceFullDays ? null : daysWindowCutoff);
-      }, dbRef.conn);
-      if (!snap.clock) return false;
+      const snapRes = await runWithConn((c) => transport.readIdbCore(c, forceFullDays ? null : daysWindowCutoff), opened);
+      opened = snapRes.conn;
+      const snap = snapRes.value;
+      if (!snap.clock) return unchanged;
       if (typeof snap.clock.version === 'number' && snap.clock.version > SCHEMA_VERSION) {
-        await enterReadOnlyFromCoreSnapshot(dbRef.conn, snap);
-        return true;
+        await enterReadOnlyFromCoreSnapshot(opened, snap);
+        return changed;
       }
-      if (snap.clock.version !== SCHEMA_VERSION) return false;
-      const notesChanged = await notesInt.reconcileRemoteFullNotes(dbRef.conn);
+      if (snap.clock.version !== SCHEMA_VERSION) return unchanged;
+      const notesChanged = await notesInt.reconcileRemoteFullNotes(opened);
       const localDev = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(state));
       const prevDevJson = JSON.stringify(extractDevicePrefs(state));
       const prevLocalJson = JSON.stringify(extractMetaLocal(state));
@@ -1091,35 +1104,35 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       const localChanged = JSON.stringify(extractMetaLocal(next)) !== prevLocalJson;
       const seqNewer = next.clock.seq > state.clock.seq || next.clock.updatedAt > state.clock.updatedAt;
       const notesTsNewer = next.clock.notesUpdatedAt > state.clock.notesUpdatedAt;
-      if (!isReplaceAllHint && !seqNewer && !notesTsNewer && !notesChanged && !deviceChanged && !localChanged) return false;
+      if (!isReplaceAllHint && !seqNewer && !notesTsNewer && !notesChanged && !deviceChanged && !localChanged) return unchanged;
       const nextAllDays = forceFullDays || !snap.windowedDays;
       const nextCutoff = nextAllDays ? null : (snap.daysCutoff || daysWindowCutoff);
       resetDeferredDaysState(nextAllDays, nextCutoff);
       setState(next);
       bumpAllRevs(true);
       lastBroadcastSeq = state.clock.seq;
-      if (metaOut) {
-        metaOut.replaced = {
+      return {
+        updated: true,
+        replaced: {
           source: isReplaceAllHint ? 'remote-replaceAll' : 'remote-full',
           committed: true,
           hasNotes: Boolean(notesChanged || notesTsNewer)
-        };
-      }
-      return true;
+        }
+      };
     } catch (_err) {
-      return false;
+      return unchanged;
     }
   }
   const syncFromRemote = async (hint: SyncHint | null = null): Promise<boolean> => {
-    const metaOut: { replaced: WorkspaceReplacedPayload | null } = { replaced: null };
-    const updated = await transport.withStorageLock(() => syncFromRemoteUnlocked(hint, metaOut));
-    if (updated && metaOut.replaced) emitWorkspaceReplaced(metaOut.replaced);
-    return updated;
+    const outcome = await transport.withStorageLock(() => syncFromRemoteUnlocked(hint));
+    if (outcome.updated && outcome.replaced) emitWorkspaceReplaced(outcome.replaced);
+    return outcome.updated;
   };
 
   const api: StorageEngine = {
     hydrate, ensureAllDaysHydrated,
-    mutateDevice, mutateLocal, mutateConfig, mutateWorkspace, mutateDay, mutateGoals, mutateCalendar, replaceAll,
+    mutateDevice, mutateLocal, mutateConfig, mutateWorkspace,
+    mutateDay, mutateDayWith, mutateGoals, mutateGoalsWith, mutateCalendar, replaceAll,
     flushPending, notes: notesApi,
     requestPersistence, syncFromRemote,
     broadcastTimerStart: transport.broadcastTimerStart,

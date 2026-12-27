@@ -6,11 +6,7 @@ import {
   SCRATCH_KEY,
   getVoiceCopy
 } from './01-constants';
-import {
-  formatDateNice,
-  formatTimeFromTs,
-  isValidIsoDate
-} from './02a-utils-pure';
+import { brandId, formatDateNice, formatTimeFromTs, isValidIsoDate } from './02a-utils-pure';
 import {
   byButton,
   byId,
@@ -44,7 +40,9 @@ import {
 } from './06-runtime';
 import { renderClockTick } from './08b-render-focus';
 import type {
+  DomainId,
   DomainRecord,
+  GoalId,
   GoalRecord,
   IsoDateKey,
   NoteKey,
@@ -203,10 +201,11 @@ function renderNotesSearchHits(rawHits: readonly NoteSearchHit[], rawQuery: stri
     let diaryDate = '';
     if (key.startsWith('domain:')) {
       domainId = key.slice(7);
-      const ctx = findDomainContext(domainId);
+      const ctx = domainId ? findDomainContext(brandId<DomainId>(domainId)) : null;
       title = ctx ? `${ctx.goal.name} · ${ctx.domain.name}` : key;
     } else if (key.startsWith('goal:')) {
-      const g = findGoalById(key.slice(5));
+      const rawGoalId = key.slice(5);
+      const g = rawGoalId ? findGoalById(brandId<GoalId>(rawGoalId)) : null;
       title = g ? `${g.name} · Strategy Note` : key;
     } else if (key.startsWith('diary:')) {
       diaryDate = key.slice(6);

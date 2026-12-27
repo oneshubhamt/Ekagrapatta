@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va123 — Behavioral Test Harness (Node 24+)
+ * Ekagra Patta va130 — Typed Behavioral Test Harness (Node 24+)
  * -----------------------------------------------------------------------
  * Bundles tests/harness-entry.ts in memory via esbuild and runs it inside an
  * isolated vm context with a lightweight DOM tree / selector / event-bubbling
  * mock, while smoke-verifying the compiled dist/pwa/index.html bundle (syntax
  * parse, zero __EKAGRA__ leakage, and HTML ID/tag tree extraction) across 8
- * domain test suites:
+ * strictly typed domain test suites:
  *   - 01-schema-storage : Schema v5 cadence-split meta, device prefs, IDB delta-patch, windowed boot, noteRepo, backups
  *   - 02-timer          : Elapsed-anchored Timer FSM, partial blocks, Overtime/Auto-finish, Rest Rituals
  *   - 03-insights       : Weekly Recap, 14d p25-p75 Usual Band, Focus Quality, staleness & synthesis
@@ -17,8 +17,8 @@
  *   - 08-events         : Live wireEvents() DOM click/keydown/delegation flows & rendered SVG/DOM tree verification
  *
  * Usage:
- *   node tests/behavioral.mjs                      # Run all suites
- *   node tests/behavioral.mjs --filter <pattern>   # Run matching tests only (case-insensitive substring)
+ *   node tests/behavioral.ts                      # Run all suites
+ *   node tests/behavioral.ts --filter <pattern>   # Run matching tests only (case-insensitive substring)
  */
 
 import assert from 'node:assert/strict';
@@ -27,14 +27,42 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { registerSuite as registerSuite1 } from './suites/01-schema-storage.mjs';
-import { registerSuite as registerSuite2 } from './suites/02-timer.mjs';
-import { registerSuite as registerSuite3 } from './suites/03-insights.mjs';
-import { registerSuite as registerSuite4 } from './suites/04-ui-actions.mjs';
-import { registerSuite as registerSuite5 } from './suites/05-dayline.mjs';
-import { registerSuite as registerSuite6 } from './suites/06-lifecycle.mjs';
-import { registerSuite as registerSuite7 } from './suites/07-plan.mjs';
-import { registerSuite as registerSuite8 } from './suites/08-events.mjs';
+import type { TimerState } from '../src/ts/types/index.ts';
+import type {
+  MockClassListLike,
+  MockDomRect,
+  MockElementLike,
+  MockEventInit,
+  MockEventListener,
+  MockEventObject,
+  MockStyleLike,
+  RegisterSuiteFn,
+  SandboxContext,
+  SuiteContext
+} from './types.ts';
+import { registerSuite as registerSuite1 } from './suites/01-schema-storage.ts';
+import { registerSuite as registerSuite2 } from './suites/02-timer.ts';
+import { registerSuite as registerSuite3 } from './suites/03-insights.ts';
+import { registerSuite as registerSuite4 } from './suites/04-ui-actions.ts';
+import { registerSuite as registerSuite5 } from './suites/05-dayline.ts';
+import { registerSuite as registerSuite6 } from './suites/06-lifecycle.ts';
+import { registerSuite as registerSuite7 } from './suites/07-plan.ts';
+import { registerSuite as registerSuite8 } from './suites/08-events.ts';
+
+interface VmSandbox {
+  lsStore: Map<string, string>;
+  docListeners: Map<string, MockEventListener[]>;
+  winListeners: Map<string, MockEventListener[]>;
+  domMap: Map<string, MockElement>;
+  ctx: SandboxContext;
+  getMockEl: (id: string) => MockElement;
+  defaultDocQuerySelector: (sel: string) => MockElement | null;
+  defaultDocQuerySelectorAll: (sel: string) => MockElement[];
+  defaultWinAdd: (type: string, fn: MockEventListener) => void;
+  defaultWinRemove: (type: string, fn: MockEventListener) => void;
+  defaultDocAdd: (type: string, fn: MockEventListener) => void;
+  defaultDocRemove: (type: string, fn: MockEventListener) => void;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const htmlPath = path.resolve(__dirname, '..', 'dist', 'pwa', 'index.html');
@@ -42,7 +70,8 @@ const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
 assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/pwa/index.html');
-const appScript = scriptMatches[1][1];
+const prePaintScript = scriptMatches[0]?.[1] || '';
+const appScript = scriptMatches[1]?.[1] || '';
 assert.equal(appScript.includes('__EKAGRA__'), false, 'Production dist/pwa/index.html must not contain __EKAGRA__ test hooks');
 new vm.Script(appScript, { filename: 'dist/pwa/index.html' });
 
@@ -60,14 +89,14 @@ const bundledHarness = buildSync({
 const coreCode = bundledHarness.outputFiles?.[0]?.text || '';
 assert.ok(coreCode.length > 0, 'esbuild failed to bundle tests/harness-entry.ts');
 
-let activeSandbox = null;
+let activeSandbox: VmSandbox | null = null;
 
-const kebabToCamel = (s) => s.replace(/-([a-z0-9])/g, (_m, c) => c.toUpperCase());
+const kebabToCamel = (s: string): string => s.replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
 
-function readNodeAttr(node, attr) {
+function readNodeAttr(node: MockElement, attr: string): string | null {
   if (attr === 'id') return node.id || null;
   if (attr === 'class') return node.className || null;
-  if (Object.prototype.hasOwnProperty.call(node._attrs, attr)) return node._attrs[attr];
+  if (Object.prototype.hasOwnProperty.call(node._attrs, attr)) return node._attrs[attr] ?? null;
   if (attr.startsWith('data-')) {
     const dk = kebabToCamel(attr.slice(5));
     if (Object.prototype.hasOwnProperty.call(node.dataset, dk) && node.dataset[dk] !== undefined) {
@@ -77,7 +106,7 @@ function readNodeAttr(node, attr) {
   return null;
 }
 
-function matchesSimpleSelector(node, rawSel) {
+function matchesSimpleSelector(node: MockElement | null | undefined, rawSel: string): boolean {
   const sel = rawSel.trim();
   if (!sel || !node || typeof node !== 'object') return false;
   if (sel === '*') return true;
@@ -90,7 +119,7 @@ function matchesSimpleSelector(node, rawSel) {
       if (!node.classList.contains(part.slice(1))) return false;
     } else if (part[0] === '[') {
       const m = /^\[([a-zA-Z0-9_:-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]$/.exec(part);
-      if (!m) return false;
+      if (!m || !m[1]) return false;
       const val = readNodeAttr(node, m[1]);
       if (val === null) return false;
       const expected = m[2] ?? m[3] ?? m[4];
@@ -102,19 +131,22 @@ function matchesSimpleSelector(node, rawSel) {
   return true;
 }
 
-function matchesSelector(node, selector) {
+function matchesSelector(node: MockElement | null | undefined, selector: string): boolean {
   if (!selector || typeof selector !== 'string') return false;
   for (const branch of selector.split(',')) {
     const trimmed = branch.trim();
     if (!trimmed) continue;
     const tokens = trimmed.split(/\s+/);
-    if (tokens.length === 1) {
-      if (matchesSimpleSelector(node, tokens[0])) return true;
-    } else if (matchesSimpleSelector(node, tokens[tokens.length - 1])) {
-      let cur = node.parentElement;
+    const firstTok = tokens[0];
+    const lastTok = tokens[tokens.length - 1];
+    if (tokens.length === 1 && firstTok) {
+      if (matchesSimpleSelector(node, firstTok)) return true;
+    } else if (lastTok && matchesSimpleSelector(node, lastTok)) {
+      let cur = node?.parentElement || null;
       let idx = tokens.length - 2;
       while (cur && idx >= 0) {
-        if (matchesSimpleSelector(cur, tokens[idx])) idx -= 1;
+        const tok = tokens[idx];
+        if (tok && matchesSimpleSelector(cur, tok)) idx -= 1;
         cur = cur.parentElement;
       }
       if (idx < 0) return true;
@@ -123,8 +155,8 @@ function matchesSelector(node, selector) {
   return false;
 }
 
-function createEventObject(typeOrEv, target) {
-  const base = typeof typeOrEv === 'string' ? { type: typeOrEv, bubbles: true } : { ...typeOrEv };
+function createEventObject(typeOrEv: string | MockEventInit, target: unknown): MockEventObject {
+  const base: MockEventInit = typeof typeOrEv === 'string' ? { type: typeOrEv, bubbles: true } : { ...typeOrEv };
   let stopped = false;
   return {
     bubbles: true,
@@ -138,29 +170,30 @@ function createEventObject(typeOrEv, target) {
   };
 }
 
-function dispatchToListenerMap(map, ev, currentTarget) {
+function dispatchToListenerMap(map: Map<string, MockEventListener[]>, ev: MockEventObject, currentTarget: unknown): void {
   const list = map.get(ev.type);
   if (!list || list.length === 0) return;
   ev.currentTarget = currentTarget;
   for (const fn of list.slice()) fn.call(currentTarget, ev);
 }
 
-function resolveMockParent(el) {
+function resolveMockParent(el: MockElement): MockElement | null {
   if (el.parentElement) return el.parentElement;
   const map = el._sandbox?.domMap || activeSandbox?.domMap;
   if (map && el.id && HTML_ID_PARENT.has(el.id)) {
     let pid = HTML_ID_PARENT.get(el.id);
     while (pid && !map.has(pid)) pid = HTML_ID_PARENT.get(pid);
-    return pid ? map.get(pid) : null;
+    return pid ? (map.get(pid) ?? null) : null;
   }
   return null;
 }
 
-class MockStyle {
-  constructor() { this._props = new Map(); }
-  setProperty(name, value) { this._props.set(String(name), String(value ?? '')); }
-  getPropertyValue(name) { return this._props.get(String(name)) || ''; }
-  removeProperty(name) {
+class MockStyle implements MockStyleLike {
+  readonly _props = new Map<string, string>();
+  width?: string;
+  setProperty(name: string, value: string | number | null | undefined): void { this._props.set(String(name), String(value ?? '')); }
+  getPropertyValue(name: string): string { return this._props.get(String(name)) || ''; }
+  removeProperty(name: string): string {
     const key = String(name);
     const prev = this._props.get(key) || '';
     this._props.delete(key);
@@ -168,11 +201,11 @@ class MockStyle {
   }
 }
 
-class MockClassList {
-  constructor() { this._set = new Set(); }
-  add(...cs) { for (const c of cs) if (c) this._set.add(c); }
-  remove(...cs) { for (const c of cs) this._set.delete(c); }
-  toggle(c, force) {
+class MockClassList implements MockClassListLike {
+  readonly _set = new Set<string>();
+  add(...cs: string[]): void { for (const c of cs) if (c) this._set.add(c); }
+  remove(...cs: string[]): void { for (const c of cs) this._set.delete(c); }
+  toggle(c: string, force?: boolean): boolean {
     if (!c) return false;
     if (force === undefined) {
       if (this._set.has(c)) { this._set.delete(c); return false; }
@@ -183,73 +216,86 @@ class MockClassList {
     else this._set.delete(c);
     return Boolean(force);
   }
-  contains(c) { return this._set.has(c); }
+  contains(c: string): boolean { return this._set.has(c); }
 }
 
-class MockElement {
-  constructor(id = '', tag = 'DIV', sandbox = activeSandbox) {
+class MockElement implements MockElementLike {
+  _sandbox: VmSandbox | null;
+  id: string;
+  tagName: string;
+  hidden = false;
+  value = '';
+  title = '';
+  placeholder = '';
+  checked = false;
+  disabled = false;
+  readOnly = false;
+  focused = false;
+  maxLength?: number;
+  tabIndex?: number;
+  href?: string;
+  download?: string;
+  type?: string;
+  isContentEditable?: boolean;
+  offsetParent?: MockElement | null;
+  offsetHeight?: number;
+  files?: ArrayLike<unknown>;
+  parentElement: MockElement | null = null;
+  children: MockElement[] = [];
+  _nodes: Array<MockElement | string> = [];
+  _textVal = '';
+  dataset: Record<string, string | undefined> = {};
+  style: MockStyle = new MockStyle();
+  scrollLeft = 0;
+  scrollWidth = 0;
+  clientWidth = 0;
+  _attrs: Record<string, string> = {};
+  _listeners: Map<string, MockEventListener[]> | null = null;
+  classList: MockClassList = new MockClassList();
+
+  constructor(id = '', tag = 'DIV', sandbox: VmSandbox | null = activeSandbox) {
     this._sandbox = sandbox;
     this.id = id;
     this.tagName = String(tag || 'DIV').toUpperCase();
-    this.hidden = false;
-    this.value = '';
-    this.title = '';
-    this.placeholder = '';
-    this.checked = false;
-    this.disabled = false;
-    this.readOnly = false;
-    this.focused = false;
-    this.parentElement = null;
-    this.children = [];
-    this._nodes = [];
-    this._textVal = '';
-    this.dataset = {};
-    this.style = new MockStyle();
-    this.scrollLeft = 0;
-    this.scrollWidth = 0;
-    this.clientWidth = 0;
-    this._attrs = {};
-    this._listeners = null;
-    this.classList = new MockClassList();
   }
-  get className() { return Array.from(this.classList._set).join(' '); }
-  set className(v) {
+  get className(): string { return Array.from(this.classList._set).join(' '); }
+  set className(v: string) {
     const s = this.classList._set;
     s.clear();
     for (const tok of String(v || '').trim().split(/\s+/)) {
       if (tok) s.add(tok);
     }
   }
-  get childElementCount() { return this.children.length; }
-  get textContent() {
+  get childElementCount(): number { return this.children.length; }
+  get textContent(): string {
     if (this._nodes.length === 0) return this._textVal;
     return this._nodes.map((n) => (typeof n === 'string' ? n : n.textContent)).join('');
   }
-  set textContent(v) {
+  set textContent(v: string) {
     this._textVal = String(v ?? '');
     for (const c of this.children) if (c.parentElement === this) c.parentElement = null;
     this.children.length = 0;
     this._nodes.length = 0;
   }
-  setAttribute(k, v) {
+  setAttribute(k: string, v: string | number | boolean): void {
     const sv = String(v);
     this._attrs[k] = sv;
     if (k === 'class') this.className = sv;
     else if (k === 'id') this.id = sv;
     else if (k.startsWith('data-')) this.dataset[kebabToCamel(k.slice(5))] = sv;
   }
-  getAttribute(k) { return readNodeAttr(this, k); }
-  hasAttribute(k) { return readNodeAttr(this, k) !== null; }
-  removeAttribute(k) {
+  getAttribute(k: string): string | null { return readNodeAttr(this, k); }
+  hasAttribute(k: string): boolean { return readNodeAttr(this, k) !== null; }
+  removeAttribute(k: string): void {
     delete this._attrs[k];
     if (k === 'class') this.classList._set.clear();
     else if (k.startsWith('data-')) delete this.dataset[kebabToCamel(k.slice(5))];
   }
-  append(...items) {
+  append(...items: Array<MockElementLike | string | number | false | null | undefined>): void {
     for (const item of items) {
       if (item === null || item === undefined || item === false) continue;
-      if (typeof item === 'object') {
-        if (item.parentElement && typeof item.remove === 'function') item.remove();
+      if (item instanceof MockElement) {
+        if (item.parentElement) item.remove();
         item.parentElement = this;
         this.children.push(item);
         this._nodes.push(item);
@@ -258,15 +304,15 @@ class MockElement {
       }
     }
   }
-  appendChild(item) { this.append(item); return item; }
-  replaceChildren(...items) {
+  appendChild<T extends MockElementLike>(item: T): T { this.append(item); return item; }
+  replaceChildren(...items: Array<MockElementLike | string | number | false | null | undefined>): void {
     for (const c of this.children) if (c.parentElement === this) c.parentElement = null;
     this.children.length = 0;
     this._nodes.length = 0;
     this._textVal = '';
     this.append(...items);
   }
-  remove() {
+  remove(): void {
     const p = this.parentElement;
     if (!p) return;
     const ci = p.children.indexOf(this);
@@ -275,22 +321,22 @@ class MockElement {
     if (ni >= 0) p._nodes.splice(ni, 1);
     this.parentElement = null;
   }
-  addEventListener(type, fn) {
+  addEventListener(type: string, fn: MockEventListener): void {
     if (typeof fn !== 'function') return;
     if (!this._listeners) this._listeners = new Map();
     let list = this._listeners.get(type);
     if (!list) { list = []; this._listeners.set(type, list); }
     if (!list.includes(fn)) list.push(fn);
   }
-  removeEventListener(type, fn) {
+  removeEventListener(type: string, fn: MockEventListener): void {
     const list = this._listeners?.get(type);
     if (!list) return;
     const idx = list.indexOf(fn);
     if (idx >= 0) list.splice(idx, 1);
   }
-  dispatchEvent(typeOrEv) {
+  dispatchEvent(typeOrEv: string | MockEventInit): boolean {
     const ev = createEventObject(typeOrEv, this);
-    let cur = this;
+    let cur: MockElement | null = this;
     while (cur) {
       if (cur._listeners) dispatchToListenerMap(cur._listeners, ev, cur);
       if (!ev.bubbles || ev._isStopped()) break;
@@ -303,84 +349,90 @@ class MockElement {
     }
     return !ev.defaultPrevented;
   }
-  click() { this.dispatchEvent({ type: 'click', bubbles: true }); }
-  focus() { this.focused = true; }
-  blur() { this.focused = false; }
-  select() {}
-  setSelectionRange() {}
-  scrollIntoView() {}
-  setPointerCapture() {}
-  releasePointerCapture() {}
-  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
-  matches(sel) { return matchesSelector(this, sel); }
-  closest(sel) {
-    let cur = this;
+  click(): void { this.dispatchEvent({ type: 'click', bubbles: true }); }
+  focus(): void { this.focused = true; }
+  blur(): void { this.focused = false; }
+  select(): void {}
+  setSelectionRange(): void {}
+  scrollIntoView(): void {}
+  setPointerCapture(): void {}
+  releasePointerCapture(): void {}
+  getBoundingClientRect(): MockDomRect { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  matches(sel: string): boolean { return matchesSelector(this, sel); }
+  closest(sel: string): MockElement | null {
+    let cur: MockElement | null = this;
     while (cur) {
       if (matchesSelector(cur, sel)) return cur;
       cur = resolveMockParent(cur);
     }
     return null;
   }
-  contains(other) {
-    let cur = other;
+  contains(other: MockElementLike | null | undefined): boolean {
+    let cur: MockElement | null = other instanceof MockElement ? other : null;
     while (cur) {
       if (cur === this) return true;
       cur = resolveMockParent(cur);
     }
     return false;
   }
-  querySelectorAll(sel) {
-    const out = [];
-    const walk = (parent) => {
+  querySelectorAll(sel: string): MockElement[] {
+    const out: MockElement[] = [];
+    const walk = (parent: MockElement): void => {
       for (const ch of parent.children) {
         if (matchesSelector(ch, sel)) out.push(ch);
-        if (ch.children && ch.children.length > 0) walk(ch);
+        if (ch.children.length > 0) walk(ch);
       }
     };
     walk(this);
     return out;
   }
-  querySelector(sel) {
+  querySelector(sel: string): MockElement | null {
     const stack = this.children.slice().reverse();
     while (stack.length > 0) {
       const ch = stack.pop();
+      if (!ch) continue;
       if (matchesSelector(ch, sel)) return ch;
-      if (ch.children && ch.children.length > 0) {
-        for (let i = ch.children.length - 1; i >= 0; i -= 1) stack.push(ch.children[i]);
+      if (ch.children.length > 0) {
+        for (let i = ch.children.length - 1; i >= 0; i -= 1) {
+          const nested = ch.children[i];
+          if (nested) stack.push(nested);
+        }
       }
     }
     return null;
   }
 }
 
-const makeEl = (id = '', tag = 'DIV', sandbox = activeSandbox) => new MockElement(id, tag, sandbox);
+const makeEl = (id = '', tag = 'DIV', sandbox: VmSandbox | null = activeSandbox): MockElement =>
+  new MockElement(id, tag, sandbox);
 
 const htmlSkeleton = html
   .replace(/<style>[\s\S]*?<\/style>/g, '<style></style>')
   .replace(/<script>[\s\S]*?<\/script>/g, '<script></script>');
-const VALID_HTML_TAGS = new Map();
-const HTML_ID_PARENT = new Map();
+const VALID_HTML_TAGS = new Map<string, string>();
+const HTML_ID_PARENT = new Map<string, string>();
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 {
-  const tagStack = [];
-  const idStack = [];
+  const tagStack: Array<{ tag: string; id: string | null }> = [];
+  const idStack: string[] = [];
   for (const m of htmlSkeleton.matchAll(/<(\/)?([a-zA-Z0-9-]+)([^>]*)>/g)) {
     const isClose = Boolean(m[1]);
-    const tag = m[2].toLowerCase();
+    const tag = (m[2] || '').toLowerCase();
     const attrs = m[3] || '';
     if (isClose) {
       while (tagStack.length > 0) {
         const popped = tagStack.pop();
-        if (popped.id) idStack.pop();
-        if (popped.tag === tag) break;
+        if (popped?.id) idStack.pop();
+        if (popped?.tag === tag) break;
       }
       continue;
     }
     const idM = /\bid="([a-zA-Z0-9_-]+)"/.exec(attrs);
-    const id = idM ? idM[1] : null;
+    const id = idM?.[1] ?? null;
     if (id) {
       VALID_HTML_TAGS.set(id, tag.toUpperCase());
-      if (idStack.length > 0) HTML_ID_PARENT.set(id, idStack[idStack.length - 1]);
+      const parentId = idStack[idStack.length - 1];
+      if (parentId) HTML_ID_PARENT.set(id, parentId);
     }
     const selfClosing = attrs.endsWith('/') || VOID_TAGS.has(tag);
     if (!selfClosing) {
@@ -391,89 +443,92 @@ const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'i
 }
 const VALID_HTML_IDS = new Set(VALID_HTML_TAGS.keys());
 const MODAL_MOCK_IDS = new Set(['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'data-modal', 'recovery-modal', 'settings-modal']);
-const defaultAddListener = (map) => (type, fn) => {
+
+const defaultAddListener = (map: Map<string, MockEventListener[]>) => (type: string, fn: MockEventListener): void => {
   if (typeof fn !== 'function') return;
-  if (!map.has(type)) map.set(type, []);
-  const list = map.get(type);
+  let list = map.get(type);
+  if (!list) { list = []; map.set(type, list); }
   if (!list.includes(fn)) list.push(fn);
 };
-const defaultRemoveListener = (map) => (type, fn) => {
+const defaultRemoveListener = (map: Map<string, MockEventListener[]>) => (type: string, fn: MockEventListener): void => {
   const list = map.get(type);
   if (!list) return;
   const idx = list.indexOf(fn);
   if (idx >= 0) list.splice(idx, 1);
 };
-const defaultLocationReload = () => {};
+const defaultLocationReload = (): void => {};
 
-function createVmSandbox() {
-  const lsStore = new Map();
-  const docListeners = new Map();
-  const winListeners = new Map();
-  const domMap = new Map();
-  const sandbox = { lsStore, docListeners, winListeners, domMap, ctx: null, getMockEl: null };
+function createVmSandbox(): VmSandbox {
+  const lsStore = new Map<string, string>();
+  const docListeners = new Map<string, MockEventListener[]>();
+  const winListeners = new Map<string, MockEventListener[]>();
+  const domMap = new Map<string, MockElement>();
+  let sandboxRef: VmSandbox | null = null;
 
-  const getMockEl = (id) => {
+  const getMockEl = (id: string): MockElement => {
     assert.ok(VALID_HTML_IDS.has(id), `Mock DOM requested unknown HTML id: #${id}`);
-    if (!domMap.has(id)) {
-      const el = makeEl(id, VALID_HTML_TAGS.get(id) || 'DIV', sandbox);
+    let el = domMap.get(id);
+    if (!el) {
+      el = makeEl(id, VALID_HTML_TAGS.get(id) || 'DIV', sandboxRef);
       if (MODAL_MOCK_IDS.has(id)) el.hidden = true;
       domMap.set(id, el);
     }
-    return domMap.get(id);
+    return el;
   };
-  sandbox.getMockEl = getMockEl;
 
-  const defaultDocQuerySelectorAll = (sel) => {
-    const out = [];
-    const seen = new Set();
-    const collect = (node) => {
+  const defaultDocQuerySelectorAll = (sel: string): MockElement[] => {
+    const out: MockElement[] = [];
+    const seen = new Set<MockElement>();
+    const collect = (node: MockElement | null | undefined): void => {
       if (!node || seen.has(node)) return;
       seen.add(node);
       if (matchesSelector(node, sel)) out.push(node);
-      for (const ch of (node.children || [])) collect(ch);
+      for (const ch of node.children) collect(ch);
     };
     for (const node of domMap.values()) collect(node);
     return out;
   };
-  const defaultDocQuerySelector = (sel) => defaultDocQuerySelectorAll(sel)[0] || null;
+  const defaultDocQuerySelector = (sel: string): MockElement | null => defaultDocQuerySelectorAll(sel)[0] || null;
   const defaultWinAdd = defaultAddListener(winListeners);
   const defaultWinRemove = defaultRemoveListener(winListeners);
   const defaultDocAdd = defaultAddListener(docListeners);
   const defaultDocRemove = defaultRemoveListener(docListeners);
 
+  const htmlEl = makeEl('html', 'HTML', null);
+  const bodyEl = makeEl('body', 'BODY', null);
   const ctx = {
-    console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, Promise, URLSearchParams, crypto: globalThis.crypto,
+    console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, Promise, URLSearchParams, crypto: globalThis.crypto,
     location: { href: 'https://ekagrapatta.web.app/', origin: 'https://ekagrapatta.web.app', search: '', pathname: '/', hash: '', protocol: 'https:', hostname: 'ekagrapatta.web.app', reload: defaultLocationReload },
-    history: { state: null, pushState(s) { this.state = s; }, replaceState(s) { this.state = s; }, back() {} },
+    history: { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} },
     isSecureContext: true,
     matchMedia: () => ({ matches: false }),
     addEventListener: defaultWinAdd,
     removeEventListener: defaultWinRemove,
-    dispatchEvent(typeOrEv) {
+    dispatchEvent(typeOrEv: string | MockEventInit): boolean {
       const ev = createEventObject(typeOrEv, ctx);
       dispatchToListenerMap(winListeners, ev, ctx);
       return !ev.defaultPrevented;
     },
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     localStorage: {
-      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
-      setItem: (k, v) => { lsStore.set(k, String(v)); },
-      removeItem: (k) => { lsStore.delete(k); }
+      getItem: (k: string) => (lsStore.has(k) ? (lsStore.get(k) ?? null) : null),
+      setItem: (k: string, v: string) => { lsStore.set(k, String(v)); },
+      removeItem: (k: string) => { lsStore.delete(k); }
     },
     document: {
       title: '',
       hidden: false,
       activeElement: null,
-      documentElement: makeEl('html', 'HTML', sandbox),
-      body: makeEl('body', 'BODY', sandbox),
-      getElementById: (id) => (VALID_HTML_IDS.has(id) ? getMockEl(id) : null),
-      createElement: (tag) => makeEl('', tag, sandbox),
-      createElementNS: (_ns, tag) => makeEl('', tag, sandbox),
+      documentElement: htmlEl,
+      body: bodyEl,
+      getElementById: (id: string) => (VALID_HTML_IDS.has(id) ? getMockEl(id) : null),
+      createElement: (tag: string) => makeEl('', tag, sandboxRef),
+      createElementNS: (_ns: string, tag: string) => makeEl('', tag, sandboxRef),
       querySelector: defaultDocQuerySelector,
       querySelectorAll: defaultDocQuerySelectorAll,
       addEventListener: defaultDocAdd,
       removeEventListener: defaultDocRemove,
-      dispatchEvent(typeOrEv) {
+      dispatchEvent(typeOrEv: string | MockEventInit): boolean {
         const ev = createEventObject(typeOrEv, ctx.document);
         dispatchToListenerMap(docListeners, ev, ctx.document);
         if (ev.bubbles && !ev._isStopped()) dispatchToListenerMap(winListeners, ev, ctx);
@@ -485,40 +540,42 @@ function createVmSandbox() {
     Element: MockElement,
     HTMLElement: MockElement,
     HTMLButtonElement: Object.defineProperty(function HTMLButtonElement() {}, Symbol.hasInstance, {
-      value: (x) => x instanceof MockElement && x.tagName === 'BUTTON'
+      value: (x: unknown) => x instanceof MockElement && x.tagName === 'BUTTON'
     }),
     HTMLInputElement: Object.defineProperty(function HTMLInputElement() {}, Symbol.hasInstance, {
-      value: (x) => x instanceof MockElement && x.tagName === 'INPUT'
+      value: (x: unknown) => x instanceof MockElement && x.tagName === 'INPUT'
     }),
     HTMLTextAreaElement: Object.defineProperty(function HTMLTextAreaElement() {}, Symbol.hasInstance, {
-      value: (x) => x instanceof MockElement && x.tagName === 'TEXTAREA'
+      value: (x: unknown) => x instanceof MockElement && x.tagName === 'TEXTAREA'
     }),
     HTMLSelectElement: Object.defineProperty(function HTMLSelectElement() {}, Symbol.hasInstance, {
-      value: (x) => x instanceof MockElement && x.tagName === 'SELECT'
+      value: (x: unknown) => x instanceof MockElement && x.tagName === 'SELECT'
     }),
     SVGElement: MockElement,
     SVGSVGElement: Object.defineProperty(function SVGSVGElement() {}, Symbol.hasInstance, {
-      value: (x) => x instanceof MockElement && x.tagName === 'SVG'
+      value: (x: unknown) => x instanceof MockElement && x.tagName === 'SVG'
     }),
-    URL: Object.assign(function MockURL(input, base) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
-    Blob: function Blob(parts) { this.parts = parts; },
-    window: null
-  };
+    URL: Object.assign(function MockURL(input: string | URL, base?: string | URL) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
+    Blob: class MockBlob { parts: unknown; constructor(parts: unknown) { this.parts = parts; } },
+    window: null as unknown as SandboxContext,
+    globalThis: null as unknown as SandboxContext
+  } as SandboxContext;
   ctx.window = ctx;
   ctx.globalThis = ctx;
-  sandbox.ctx = ctx;
-  sandbox.defaultDocQuerySelector = defaultDocQuerySelector;
-  sandbox.defaultDocQuerySelectorAll = defaultDocQuerySelectorAll;
-  sandbox.defaultWinAdd = defaultWinAdd;
-  sandbox.defaultWinRemove = defaultWinRemove;
-  sandbox.defaultDocAdd = defaultDocAdd;
-  sandbox.defaultDocRemove = defaultDocRemove;
+
+  const sandbox: VmSandbox = {
+    lsStore, docListeners, winListeners, domMap, ctx, getMockEl,
+    defaultDocQuerySelector, defaultDocQuerySelectorAll,
+    defaultWinAdd, defaultWinRemove, defaultDocAdd, defaultDocRemove
+  };
+  sandboxRef = sandbox;
+  htmlEl._sandbox = sandbox;
+  bodyEl._sandbox = sandbox;
   return sandbox;
 }
 
 // Production dist/pwa/index.html direct DOM boot smoke check (pre-paint script + compiled 16-bootstrap.ts IIFE)
-async function runProdBootSmokeTest() {
-  const prePaintScript = scriptMatches[0][1];
+async function runProdBootSmokeTest(): Promise<void> {
   const boot = createVmSandbox();
   const prevSandbox = activeSandbox;
   activeSandbox = boot;
@@ -531,7 +588,7 @@ async function runProdBootSmokeTest() {
 
     vm.runInNewContext(appScript, boot.ctx, { filename: 'dist/pwa/index.html#app' });
     assert.equal(boot.ctx.__EKAGRA__, undefined, 'Production dist/pwa/index.html must not mount __EKAGRA__');
-    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    for (let i = 0; i < 6; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
 
     assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Production boot must preserve persisted dark theme');
     assert.equal(boot.ctx.document.documentElement.classList.contains('grayscale-mode'), true, 'Production boot must preserve persisted grayscale');
@@ -567,17 +624,18 @@ const {
 } = mainSandbox;
 
 vm.runInNewContext(coreCode, ctx);
-const EP = ctx.__EKAGRA__;
-assert.ok(EP, 'Test harness export failed to mount');
+const epMounted = ctx.__EKAGRA__;
+assert.ok(epMounted, 'Test harness export failed to mount');
+const EP = epMounted;
 
-const suite = [];
-function test(name, fn) {
+const suite: Array<{ name: string; fn: () => void | Promise<void> }> = [];
+function test(name: string, fn: () => void | Promise<void>): void {
   suite.push({ name, fn });
 }
 
 // Normalize VM-realm plain objects into host realm so assert/strict deepEqual passes.
-const deepEq = (actual, expected) => assert.deepEqual(structuredClone(actual), expected);
-function withReadOnly(fn) {
+const deepEq = (actual: unknown, expected: unknown): void => assert.deepEqual(structuredClone(actual), expected);
+function withReadOnly<T>(fn: () => T): T {
   const origGetMode = EP.storage.getMode;
   EP.storage.getMode = () => 'readonly';
   try {
@@ -586,18 +644,24 @@ function withReadOnly(fn) {
     EP.storage.getMode = origGetMode;
   }
 }
+function patchTimer(patch: Partial<TimerState>): void {
+  Object.assign(EP.timer, patch);
+}
 
-const harness = { test, assert, deepEq, withReadOnly, EP, ctx, lsStore, getMockEl, makeEl };
-registerSuite1(harness);
-registerSuite2(harness);
-registerSuite3(harness);
-registerSuite4(harness);
-registerSuite5(harness);
-registerSuite6(harness);
-registerSuite7(harness);
-registerSuite8(harness);
+const harness: SuiteContext = { test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl, makeEl };
+const suiteRegistrars: readonly RegisterSuiteFn[] = [
+  registerSuite1,
+  registerSuite2,
+  registerSuite3,
+  registerSuite4,
+  registerSuite5,
+  registerSuite6,
+  registerSuite7,
+  registerSuite8
+];
+for (const register of suiteRegistrars) register(harness);
 
-function resetTestEnv() {
+function resetTestEnv(): void {
   EP.teardownAppNavigation();
   EP.noteRepo.reset();
   domMap.clear();
@@ -605,7 +669,7 @@ function resetTestEnv() {
   winListeners.clear();
   lsStore.clear();
   ctx.navigation = undefined;
-  ctx.history = { state: null, pushState(s) { this.state = s; }, replaceState(s) { this.state = s; }, back() {} };
+  ctx.history = { state: null, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} };
   ctx.addEventListener = defaultWinAdd;
   ctx.removeEventListener = defaultWinRemove;
   ctx.location.reload = defaultLocationReload;
@@ -672,7 +736,8 @@ let filterStr = '';
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i];
-  if (arg === '--filter' && i + 1 < argv.length) { filterStr = argv[++i]; }
+  if (!arg) continue;
+  if (arg === '--filter' && i + 1 < argv.length) { filterStr = argv[++i] || ''; }
   else if (arg.startsWith('--filter=')) { filterStr = arg.slice(9); }
   else if (!arg.startsWith('-')) { filterStr = arg; }
 }
@@ -686,7 +751,7 @@ if (selected.length === 0) {
 }
 
 let passed = 0;
-const failures = [];
+const failures: Array<{ name: string; err: unknown; ms: number }> = [];
 const tStartAll = performance.now();
 for (const { name, fn } of selected) {
   const t0 = performance.now();
@@ -703,9 +768,10 @@ const totalMs = Math.round(performance.now() - tStartAll);
 
 if (failures.length > 0) {
   for (const { name, err, ms } of failures) {
-    console.error(`\nFAIL [${Math.round(ms)}ms]: ${name}\n${err?.stack || err}`);
+    const stack = (err && typeof err === 'object' && 'stack' in err) ? String(err.stack) : String(err);
+    console.error(`\nFAIL [${Math.round(ms)}ms]: ${name}\n${stack}`);
   }
-  console.error(`\nBehavioral JS tests failed: ${passed}/${selected.length} passed (${failures.length} failed, ${totalMs}ms)`);
+  console.error(`\nBehavioral TS tests failed: ${passed}/${selected.length} passed (${failures.length} failed, ${totalMs}ms)`);
   process.exit(1);
 }
-console.log(`Behavioral JS tests passed: ${passed}/${selected.length}${filterNeedle ? ` (filter: "${filterStr}")` : ''} (${totalMs}ms)`);
+console.log(`Behavioral TS tests passed: ${passed}/${selected.length}${filterNeedle ? ` (filter: "${filterStr}")` : ''} (${totalMs}ms)`);

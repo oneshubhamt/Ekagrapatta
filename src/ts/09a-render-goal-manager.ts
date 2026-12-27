@@ -40,13 +40,9 @@ import {
   getGoalStatusMeta,
   orderedGoalsList
 } from './03c-selectors';
-import type { GoalCompletionStats } from './03c-selectors';
 import { storage } from './05c-storage-engine';
 import { gm } from './06-runtime';
-import type {
-  GoalRecord,
-  PattaSnapshot
-} from './types/index';
+import type { GoalCompletionStats, GoalRecord, PattaSnapshot } from './types/index';
 
 export interface CompletionPlateOptions {
   snapOverride?: PattaSnapshot | null;

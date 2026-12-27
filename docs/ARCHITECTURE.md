@@ -16,7 +16,7 @@ flowchart LR
   bld["build.py (Python 3 + esbuild IIFE)"]
   pwa["src/pwa/ (manifest, sw, icons)"]
   out["dist/pwa/ (index.html, manifest, sw.js, icons)"]
-  qa["tsc --noEmit + build.py QA + tests/qa_full.py + tests/behavioral.mjs"]
+  qa["tsc --noEmit + build.py QA + tests/qa_full.py + tests/behavioral.ts"]
 
   tpl --> bld
   css --> bld
@@ -35,8 +35,8 @@ flowchart LR
 ```text
 package.json                 # Minimal devDependencies (typescript@^7.1, esbuild@^0.28, @types/node@^24; zero runtime deps)
 package-lock.json            # Deterministic lockfile for reproducible `npm ci` builds
-tsconfig.json                # Strict browser TS 7.1 config (types: [], strict, noUncheckedIndexedAccess, noImplicitReturns)
-tsconfig.tests.json          # Scoped test TS config (extends tsconfig.json, types: ["node"])
+tsconfig.json                # Strict browser TS 7.1 config (types: [], strict, noUncheckedIndexedAccess, noImplicitReturns, verbatimModuleSyntax, erasableSyntaxOnly)
+tsconfig.tests.json          # Scoped test TS config (extends tsconfig.json, types: ["node"], allowImportingTsExtensions)
 build.py                     # Canonical orchestrator: tsc -> esbuild IIFE -> PWA assembler, CSP sync & QA (--check)
 firebase.json                # Firebase Hosting config (serves dist/pwa with SHA-256 CSP, Trusted Types, COOP & cache headers)
 .firebaserc                  # Default Firebase project alias (ekagrapatta)
@@ -53,22 +53,22 @@ src/
 │   ├── 07-insights.css      # View switcher, KPIs, heatmaps, charts, quality, correlations
 │   ├── 07b-temporal.css     # Shared Dayline SVG/ribbon/Studio, Stream|List, Focus Veil filament, [data-accent] styles
 │   └── 08-responsive.css    # Coarse-pointer targets, iOS 16px guard, 959px/680px/420px breakpoints
-└── ts/                      # 100% strict TypeScript ES modules (33 runtime modules 01..16 + 6 type modules in types/)
-    ├── types/               # Pure canonical Schema v5, Storage, UI & Platform TypeScript contracts (zero runtime bytes)
-    ├── 01-constants.ts      # APP_VERSION, SCHEMA_VERSION, schema caps, storage keys, presets, defaults, voice copy
-    ├── 02a-utils-pure.ts    # Pure DOM-free utilities: isRecord, isOneOf, isValidRating, lsGet/lsSet/lsDel, civil math, formatters, CSV & CSPRNG makeId()
-    ├── 02b-dom.ts           # Typed DOM/SVG builders (byId, byIdOrNull, byInput/bySelect/byTextArea/byButton, onClick/onInput/onChange, eventEl/closestEl/closestFromEvent, shouldDeferDomRefresh, getVisibleFocusables, el, svgEl, buildRatingPills)
-    ├── 03-schema.ts         # Schema v5 grouped 8-slot state, unknown-typed sanitizers, discriminated unions, isGoalTerminal() & getBlockDayInterval()
+└── ts/                      # 100% strict TypeScript ES modules (33 runtime modules 01..16 + 9 type modules in types/)
+    ├── types/               # 9 pure zero-runtime-byte TS modules (ids [Brand<T, B>], schema, calendar, selectors, analytics, storage, ui, platform, index)
+    ├── 01-constants.ts      # APP_VERSION, SCHEMA_VERSION, schema caps, storage keys, static branded seeds, presets, defaults, voice copy
+    ├── 02a-utils-pure.ts    # Pure DOM-free utilities: isRecord, isOneOf, brandId, isValidRating, lsGet/lsSet/lsDel, civil math, formatters, CSV & prefix-overloaded CSPRNG makeId()
+    ├── 02b-dom.ts           # Runtime-checked DOM/SVG builders (byId/byIdAs, byInput/bySelect/byTextArea/byButton, onClick/onInput/onTextAreaInput/onChange/onSelectChange, EntityBrandedId dataId/attrId, validated dataDateKey/attrDateKey, eventEl/closestEl/closestFromEvent, shouldDeferDomRefresh, getVisibleFocusables, el, svgEl, buildRatingPills)
+    ├── 03-schema.ts         # Schema v5 grouped 8-slot state, unknown-typed sanitizers, strict isValidNoteKey(), discriminated unions, isGoalTerminal() & getBlockDayInterval()
     ├── 03a-store.ts         # DOM-free sole exported live let store (state/setState, activeDateKey/setActiveDateKey), storeHooks, getCacheRevToken() & strict non-nullable goal/domain lookups
     ├── 03b-calendar.ts      # Pure standalone calendar engine: civil math, RRULE/EXDATE expansion, generic packOverlapLanes, open pockets & RFC 5545 .ics
     ├── 03c-selectors.ts     # Pure v5 selectors, getDayProjection() & privacy-safe buildWorkspaceSnapshot()
     ├── 04-analytics.ts      # buildLedgerDays, computePercentile, computeInsights (recap, band, rhythm, quality, drift)
-    ├── 05a-storage-idb.ts   # Parameterized StorageScope, entity extractors, raw IDB v5 primitives, runWithDbRetry(), Web Locks & BroadcastChannel transport (zero DOM imports)
+    ├── 05a-storage-idb.ts   # Parameterized StorageScope, entity extractors, raw IDB v5 primitives, isRawNoteRow(), runWithDbRetry(), Web Locks & BroadcastChannel transport (zero DOM imports)
     ├── 05b-note-repo.ts     # Dedicated noteRepo factory (bounded 32-entry LRU, pre-index delete safety, streaming openCursor search/export; zero DOM imports)
-    ├── 05c-storage-engine.ts # Storage engine orchestrator (typed lanes, per-store revisions, 90d windowed boot, delta sync, onWriteIdle; zero DOM imports)
-    ├── 06-runtime.ts        # Partitioned UI stores (shellUi, focusUi, insightsUi, planUi, gm, notesUi, settingsUi, dataUi, mlUi), minute-aligned calendar guard, armSessionDelete/clearSessionDeleteArm, runtimeHooks & onBlockEvent()
+    ├── 05c-storage-engine.ts # Storage engine orchestrator (typed lanes + mutateDayWith/mutateGoalsWith MutateResult<R>, per-store revisions, 90d windowed boot, delta sync, onWriteIdle; zero DOM imports)
+    ├── 06-runtime.ts        # Partitioned UI stores (shellUi, focusUi, insightsUi, planUi, gm, notesUi, settingsUi, dataUi, mlUi), minute-aligned calendar guard, armSessionDelete/clearSessionDeleteArm, layer-group runtimeHooks & discriminated onBlockEvent()
     ├── 06b-platform-cues.ts # Leaf browser hardware cues: Screen Wake Lock & Web Audio chime with WebKit 'interrupted' recovery
-    ├── 07-timer.ts          # Elapsed-anchored Timer FSM (TIMER_TRANSITIONS), timerHooks, stepDefaultFocus/stepFocus, 10%/80% partial blocks, non-evicting daily block cap, activeBlockId & reload restore
+    ├── 07-timer.ts          # Elapsed-anchored Timer FSM (TIMER_TRANSITIONS, Readonly<TimerState>), layer-group timerHooks, stepDefaultFocus/stepFocus, 10%/80% partial blocks, non-evicting daily block cap, activeBlockId & reload restore
     ├── 08a-dayline.ts       # Reusable pure-SVG Dayline engine (Ribbon/Studio/Inspector), Energy Tide gutter, Rest spacers, Unscheduled strip, Stream|List & surgical sub-panel pulse deferral
     ├── 08b-render-focus.ts  # Clock ticks/colon pulse, unified stage chrome, Zen mode, Rest Ritual drawer, Goal Strip, floor/panel/log & posture pill
     ├── 09a-render-goal-manager.ts # Goal/Track & Domain Manager renderer (5-state lifecycle, Phases, Cycles, Warm Pause & Completed Archive plates)
@@ -84,14 +84,15 @@ src/
     ├── 13c-actions-goals.ts # Goal/Track & Domain 5-state lifecycle, Companion Tracks, Accent picker, Phases/Cycles CRUD & Archive/Warm-Pause actions
     ├── 13d-actions-dayline.ts # Focus Dayline sketching, drag/resize/nudge timing, shift-forward & load-into-Focus actions
     ├── 13e-actions-plan.ts  # Plan calendar navigation, Horizon minimap, RFC 5545 .ics import/export & Event/Sketch CRUD actions
-    ├── 14-platform.ts       # Browser platform orchestration: launch params, Navigation API + History fallback (classifyNavTransition, isFallbackNavHistoryState, async dateSyncedPop sync), Trusted Types SW & PWA lifecycle
+    ├── 14-platform.ts       # Browser platform orchestration: launch params, Navigation API + History fallback (isNavSnapshot, isFallbackNavHistoryState, classifyNavTransition, async dateSyncedPop sync), Trusted Types SW & PWA lifecycle
     ├── 15a-events-core.ts   # Unidirectional core event wiring (Header, Timer, Notes, Goals, Guardrails, Settings, Global wake/resume & lifecycle)
     ├── 15b-events-temporal.ts # Unidirectional temporal event wiring (Dayline drag/resize, Plan calendar & Insights charts)
     └── 16-bootstrap.ts      # Wires events, hydrates device prefs synchronously before first render, launch params, PWA init, Navigation API init, calendar guard & guarded hydrate()
 tests/
-├── harness-entry.ts         # Standalone TS test entry importing 01..15b and mounting all 403 __EKAGRA__ exports (verified by tsconfig.tests.json)
-├── behavioral.mjs           # Node 24+ VM behavioral test harness (bundles harness-entry.ts in-memory via esbuild + smoke-checks pure dist/pwa/index.html)
-├── suites/                  # Domain-grouped behavioral test suites (01-schema-storage..08-events; 79 tests)
+├── harness-entry.ts         # Standalone TS test entry importing 01..15b and mounting all 416 __EKAGRA__ exports (verified by tsconfig.tests.json)
+├── types.ts                 # Shared strict TS contracts (MockElementLike, SandboxContext, SuiteContext, RegisterSuiteFn) + runtime-checked narrowers (must, at, asNavSnapshot, navState, historyState), brand helpers & bounded asRaw<T>
+├── behavioral.ts            # Native Node 24+ TypeScript VM behavioral test harness (bundles harness-entry.ts in-memory via esbuild + smoke-boots dist/pwa/index.html)
+├── suites/                  # Strictly typed domain-grouped behavioral test suites (01-schema-storage.ts..08-events.ts; 79 tests)
 └── qa_full.py               # Zero-dependency domain-grouped full QA suite (invoked by build.py --check)
 ```
 
@@ -119,13 +120,13 @@ All charts and micro-visuals are pure inline SVG constructed safely via `svgEl()
 ## 4. Runtime & static QA invariants
 
 `python3 build.py --check` enforces all of the following on `dist/pwa/` and `src/`:
-- **Strict TypeScript (`tsc --noEmit`):** Enforces `strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`, zero `any`, zero `@ts-ignore`/`@ts-expect-error`, and zero `!` non-null assertions across both `tsconfig.json` (`types: []`) and `tsconfig.tests.json` (`types: ["node"]`).
+- **Strict TypeScript (`tsc --noEmit`):** Enforces `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noImplicitReturns`, `noFallthroughCasesInSwitch`, `noUnusedLocals`, `noUnusedParameters`, `isolatedModules`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, zero `any`, zero `@ts-ignore`/`@ts-expect-error`, and zero `!` non-null assertions across all 53 `.ts` files (`tsconfig.json` with `types: []` and `tsconfig.tests.json` with `types: ["node"]` + `allowImportingTsExtensions: true`), alongside nominal branded IDs (`Brand<T, B>`), runtime-checked DOM getters/event wrappers, `MutateResult<R>` zero-box mutators, and a bounded `asRaw` test-adapter ceiling.
 - **Bundle & HTML integrity:** Exactly 1 `<style>` block and 2 `<script>` blocks (pre-paint theme hint + standalone `esbuild` IIFE with zero `__EKAGRA__` test hooks), balanced HTML tags, zero duplicate DOM IDs, valid `aria-controls`/`aria-labelledby`/`for` targets, and no nested interactive elements.
 - **Zero external runtime surface & strict CSP:** Only `http://www.w3.org/2000/svg` is permitted as a URL; zero inline `on*=` or `style=` attributes; Firebase Hosting enforces `Cross-Origin-Opener-Policy: same-origin`, build-time SHA-256 script/style CSP hashes (zero `'unsafe-inline'`), and `require-trusted-types-for 'script'; trusted-types ekagrapatta-sw` with `getSwScriptUrl()` guarding `serviceWorker.register()`.
 - **Safe DOM & JS hygiene:** Zero `.innerHTML`, `.outerHTML`, `insertAdjacentHTML`, `eval()`, `new Function()`, `document.write()`, `importScripts()`, or string-eval timers; 100% strict equality (`===`/`!==`); zero `EventTarget` narrowing traps in `15a`/`15b`; and balanced delimiters across the compiled bundle and all TS/test files.
-- **Native ESM DAG & boundary discipline:** Cohesive concern-based modules (33 TS runtime / 6 TS type / 9 CSS, zero legacy `src/js/`), verified directly against ES `import` statements (`0` circular Tarjan SCCs, `0` upward filename-order edges, `0` unresolved relative imports, `0` cross-file top-level `let` writes, `03a-store.ts` sole module exporting live `let` bindings), DOM-free core/storage modules (`02a`, `03a`, `05a`, `05b`, `05c`), 100% persistence-free renderers (`08a`..`12`), and unidirectional `events -> actions` boundaries (`15a`/`15b`).
+- **Native ESM DAG & boundary discipline:** Cohesive concern-based modules (`33` TS runtime / `9` TS type / `9` CSS, zero legacy `src/js/`), verified directly against ES `import` statements (`0` circular Tarjan SCCs, `0` upward filename-order edges, `0` unresolved relative imports, `0` unimported value exports, `0` cross-file top-level `let` writes, `03a-store.ts` sole module exporting live `let` bindings), DOM-free core/storage modules (`02a`, `03a`, `05a`, `05b`, `05c`), 100% persistence-free renderers (`08a`..`12`), and unidirectional `events -> actions` boundaries (`15a`/`15b`).
 - **Zero dead code & strict storage boundary:** `tsc` + `esbuild` tree-shaking plus static QA forbid unused/undefined CSS vars, unused CSS classes, and retired shims; enforces exactly one `localStorage.setItem(` call (inside `lsSet`) restricted to `storageScope.liveKey` and `storageScope.devicePrefsKey`.
-- **Version alignment & Full QA (`tests/qa_full.py`):** Verifies `APP_VERSION` alignment (Settings badge, SW cache tag, test targets), `MODAL_IDS` vs. `role="dialog"` symmetry (`6` dialogs), schema extractor symmetry, `data-*` delegate parity (`106` delegates), bidirectional `__EKAGRA__` test export parity (`403` exports in `tests/harness-entry.ts`), 368-check WCAG AA contrast across Day/Night/Grayscale (min `4.89:1`), PWA manifest/icon/SW/CSP/Firebase checks, and runs `tests/behavioral.mjs` (`79` tests across 8 suites) automatically when `node` is on `PATH`.
+- **Version alignment & Full QA (`tests/qa_full.py`):** Verifies `APP_VERSION` alignment (Settings badge, SW cache tag, test targets), `MODAL_IDS` vs. `role="dialog"` symmetry (`6` dialogs), schema extractor symmetry, `data-*` delegate parity (`106` delegates), bidirectional `__EKAGRA__` test export parity (`416` exports in `tests/harness-entry.ts`), 368-check WCAG AA contrast across Day/Night/Grayscale (min `4.89:1`), PWA manifest/icon/SW/CSP/Firebase checks, and runs `tests/behavioral.ts` (`79` tests across 8 suites) automatically when `node` is on `PATH`.
 
 ---
 
