@@ -10,10 +10,12 @@ import {
   IDB_NAME,
   IDB_VERSION,
   LIVE_KEY,
+  MAX_PROFILES,
   META_CLOCK_KEY,
   META_CONFIG_KEY,
   META_LOCAL_KEY,
   META_WORKSPACE_KEY,
+  PROFILES_KEY,
   SCHEMA_VERSION,
   STORAGE_LOCK_NAME,
   STORE_CALENDAR,
@@ -25,15 +27,18 @@ import {
   TIMER_PROBE_MS
 } from './01-constants';
 import {
-  brandId,
   clampInt,
   isOneOf,
   isRecord,
   isValidIsoDate,
   isValidRating,
+  lsDel,
   lsGet,
   lsSet,
-  makeId
+  makeId,
+  parseEntityId,
+  typedEntries,
+  typedValues
 } from './02a-utils-pure';
 import {
   cloneFrictionRules,
@@ -53,115 +58,54 @@ import {
   sanitizeTimerEndBehavior
 } from './03-schema';
 import type {
-  Block,
-  CalendarEvent,
-  DayRecord,
+  BrandedId,
   DevicePrefs,
   DomainId,
   EventId,
+  FrictionMap,
   GoalId,
-  GoalRecord,
+  IdbCommitBatch,
+  IdbCoreSnapshot,
+  IdbKeyPatch,
+  IdbTransport,
   IsoDateKey,
   NoteKey,
   NoteRecord,
+  NoteWriteOp,
+  NotesMap,
   PersistedBlock,
   PersistedDayRecord,
   PersistedMetaClock,
   PersistedMetaConfig,
   PersistedMetaLocal,
   PersistedMetaWorkspace,
+  ProfileEntry,
+  ProfileRegistry,
+  ReadonlyBlock,
+  ReadonlyDayRecord,
+  ReadonlyWorkspaceState,
   StorageScope,
   SyncChangedSummary,
   SyncCommitKind,
   SyncHint,
   TimerStartedMessage,
-  WorkspaceState
+  Unsubscribe
 } from './types/index';
 
-export interface IdbCoreSnapshot {
-  clock: Record<string, unknown> | null;
-  config: Record<string, unknown> | null;
-  workspace: Record<string, unknown> | null;
-  local: Record<string, unknown> | null;
-  goals: unknown[];
-  days: Record<string, unknown>;
-  calendar: Record<string, unknown>;
-  windowedDays: boolean;
-  daysCutoff: IsoDateKey | null;
-}
-
-export interface IdbKeyPatch {
-  clock: Record<string, unknown> | null;
-  config: Record<string, unknown> | null;
-  workspace: Record<string, unknown> | null;
-  local: Record<string, unknown> | null;
-  goals: Array<[string, unknown]>;
-  days: Array<[string, unknown]>;
-  calendar: Array<[string, unknown]>;
-  notes: Array<[string, unknown]>;
-}
-
-export interface IdbCommitBatch {
-  replaceAll: boolean;
-  clock: PersistedMetaClock | null;
-  config: PersistedMetaConfig | null;
-  workspace: PersistedMetaWorkspace | null;
-  local: PersistedMetaLocal | null;
-  goals: GoalRecord[];
-  deletedGoals: string[];
-  days: PersistedDayRecord[];
-  deletedDays: IsoDateKey[];
-  calendar: CalendarEvent[];
-  deletedCalendar: string[];
-  notes: NoteRecord[] | null;
-}
-
-export interface NoteWriteOp {
-  key: NoteKey;
-  rec: NoteRecord | null;
-}
-
-export interface IdbTransport {
-  readonly scope: StorageScope;
-  getTabId(): string;
-  ensureSyncChannel(): BroadcastChannel | null;
-  broadcastCommit(kind: SyncCommitKind, changed: SyncChangedSummary, prevSeq: number, commitSeq: number): void;
-  broadcastTimerStart(phase: 'focus' | 'rest'): void;
-  probeRemoteActiveTimer(targetTabId?: string, timeoutMs?: number): Promise<boolean>;
-  setRemoteSyncListener(fn: ((hint: SyncHint) => void) | null): void;
-  setRemoteTimerListener(fn: ((msg: TimerStartedMessage) => void) | null): void;
-  setTimerActiveProvider(fn: (() => boolean) | null): void;
-  withStorageLock<T>(fn: () => Promise<T> | T): Promise<T>;
-  closeDbSafe(conn?: IDBDatabase | null): void;
-  resetDbIfClosed(conn: IDBDatabase | null, err: unknown): boolean;
-  runWithDbRetry<T>(fn: (conn: IDBDatabase) => Promise<T>, initialDb?: IDBDatabase | null): Promise<T>;
-  ensureDb(): Promise<IDBDatabase>;
-  readIdbCore(d: IDBDatabase, daysCutoff?: IsoDateKey | null): Promise<IdbCoreSnapshot>;
-  readOlderDaysIdb(d: IDBDatabase, cutoffDate: IsoDateKey): Promise<Record<string, unknown>>;
-  iterateNotesIdb(
-    d: IDBDatabase,
-    onRecord: (row: { key: string; body?: unknown; updatedAt?: unknown }) => void,
-    shouldContinue?: (() => boolean) | null
-  ): Promise<void>;
-  readNotesIdb(d: IDBDatabase): Promise<Record<string, unknown>>;
-  readNoteKeysIdb(d: IDBDatabase): Promise<NoteKey[]>;
-  readNoteIdb(d: IDBDatabase, key: string): Promise<unknown>;
-  readIdbKeys(d: IDBDatabase, changed: SyncChangedSummary, includeNotes?: boolean): Promise<IdbKeyPatch>;
-  commitIdb(d: IDBDatabase, batch: IdbCommitBatch): Promise<number>;
-  commitNotesIdb(d: IDBDatabase, ops: readonly NoteWriteOp[], minNotesUpdatedAt?: number, fallbackSeq?: number): Promise<number>;
-  readClockMetaIdb(d: IDBDatabase): Promise<Record<string, unknown> | null>;
-  readLocalMetaIdb(d: IDBDatabase): Promise<Record<string, unknown> | null>;
-  commitLocalIdb(d: IDBDatabase, localRec: PersistedMetaLocal): Promise<void>;
+export function normalizeProfileId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
 }
 
 export function createStorageScope(profileId = ''): StorageScope {
-  const clean = String(profileId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+  const clean = normalizeProfileId(profileId);
   return Object.freeze({
     profileId: clean,
     dbName: clean ? `${IDB_NAME}_${clean}` : IDB_NAME,
     dbVersion: IDB_VERSION,
     liveKey: clean ? `ekagrapatta.v${SCHEMA_VERSION}.${clean}.live` : LIVE_KEY,
     devicePrefsKey: DEVICE_PREFS_KEY,
+    profilesKey: PROFILES_KEY,
     lockName: clean ? `ekagrapatta.v${SCHEMA_VERSION}.${clean}.storage` : STORAGE_LOCK_NAME,
     syncChannelName: clean ? `ekagrapatta.v${SCHEMA_VERSION}.${clean}.sync` : SYNC_CHANNEL_NAME
   });
@@ -169,7 +113,135 @@ export function createStorageScope(profileId = ''): StorageScope {
 
 export const storageScope: StorageScope = createStorageScope();
 
-export function extractMetaClock(s: WorkspaceState | null | undefined): PersistedMetaClock {
+function createDefaultProfileEntry(now = 0): ProfileEntry {
+  return { id: '', label: 'Default', email: null, createdAt: now, lastActiveAt: now };
+}
+
+function sanitizeProfileEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase().slice(0, 120);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? clean : null;
+}
+
+export function sanitizeProfileRegistry(raw: unknown): ProfileRegistry {
+  const src = isRecord(raw) ? raw : {};
+  const listRaw = Array.isArray(src['profiles']) ? src['profiles'] : [];
+  const seen = new Set<string>();
+  const profiles: ProfileEntry[] = [];
+  for (const item of listRaw) {
+    if (!isRecord(item) || profiles.length >= MAX_PROFILES) continue;
+    const id = normalizeProfileId(item['id']);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const fallbackLbl = id ? id : 'Default';
+    const label = typeof item['label'] === 'string' && item['label'].trim()
+      ? item['label'].trim().slice(0, 40)
+      : fallbackLbl;
+    profiles.push({
+      id,
+      label,
+      email: sanitizeProfileEmail(item['email']),
+      createdAt: clampInt(item['createdAt'], 0, Number.MAX_SAFE_INTEGER, 0),
+      lastActiveAt: clampInt(item['lastActiveAt'], 0, Number.MAX_SAFE_INTEGER, 0)
+    });
+  }
+  if (!seen.has('')) {
+    if (profiles.length >= MAX_PROFILES) profiles.pop();
+    profiles.unshift(createDefaultProfileEntry(0));
+  }
+  const rawActive = normalizeProfileId(src['activeProfileId']);
+  const activeProfileId = profiles.some((p) => p.id === rawActive) ? rawActive : '';
+  return { activeProfileId, profiles };
+}
+
+export function readProfileRegistry(): ProfileRegistry {
+  try {
+    const raw = lsGet(storageScope.profilesKey);
+    if (!raw) return sanitizeProfileRegistry(null);
+    return sanitizeProfileRegistry(JSON.parse(raw));
+  } catch (_err) {
+    return sanitizeProfileRegistry(null);
+  }
+}
+
+export function writeProfileRegistry(reg: ProfileRegistry): boolean {
+  const clean = sanitizeProfileRegistry(reg);
+  const payload = JSON.stringify(clean);
+  if (lsGet(storageScope.profilesKey) === payload) return true;
+  return lsSet(storageScope.profilesKey, payload);
+}
+
+export function registerProfileEntry(
+  label: string,
+  email: string | null = null,
+  preferredId = ''
+): ProfileEntry | null {
+  const reg = readProfileRegistry();
+  if (reg.profiles.length >= MAX_PROFILES) return null;
+  const cleanLabel = String(label || '').trim().slice(0, 40);
+  if (!cleanLabel) return null;
+  const preferred = normalizeProfileId(preferredId);
+  let id = preferred && !reg.profiles.some((p) => p.id === preferred) ? preferred : makeId('prof');
+  while (reg.profiles.some((p) => p.id === id)) id = makeId('prof');
+  const now = Date.now();
+  const entry: ProfileEntry = {
+    id,
+    label: cleanLabel,
+    email: sanitizeProfileEmail(email),
+    createdAt: now,
+    lastActiveAt: now
+  };
+  reg.profiles.push(entry);
+  writeProfileRegistry(reg);
+  return entry;
+}
+
+export function renameProfileEntry(profileId: string, label: string): boolean {
+  const cleanId = normalizeProfileId(profileId);
+  const cleanLabel = String(label || '').trim().slice(0, 40);
+  if (!cleanLabel) return false;
+  const reg = readProfileRegistry();
+  const target = reg.profiles.find((p) => p.id === cleanId);
+  if (!target) return false;
+  if (target.label === cleanLabel) return true;
+  target.label = cleanLabel;
+  writeProfileRegistry(reg);
+  return true;
+}
+
+export function removeProfileEntry(profileId: string): boolean {
+  const cleanId = normalizeProfileId(profileId);
+  if (!cleanId) return false;
+  const reg = readProfileRegistry();
+  if (reg.activeProfileId === cleanId) return false;
+  const idx = reg.profiles.findIndex((p) => p.id === cleanId);
+  if (idx < 0) return false;
+  reg.profiles.splice(idx, 1);
+  writeProfileRegistry(reg);
+  const removedScope = createStorageScope(cleanId);
+  lsDel(removedScope.liveKey);
+  try {
+    const idb = typeof globalThis !== 'undefined' ? globalThis.indexedDB : null;
+    if (idb && typeof idb.deleteDatabase === 'function') idb.deleteDatabase(removedScope.dbName);
+  } catch (_err) { /* best-effort orphan IDB cleanup */ }
+  return true;
+}
+
+export function setActiveProfileId(profileId: string): ProfileRegistry {
+  const cleanId = normalizeProfileId(profileId);
+  const reg = readProfileRegistry();
+  const target = reg.profiles.find((p) => p.id === cleanId);
+  if (target) {
+    reg.activeProfileId = cleanId;
+    target.lastActiveAt = Date.now();
+  } else {
+    reg.activeProfileId = '';
+  }
+  writeProfileRegistry(reg);
+  return reg;
+}
+
+export function extractMetaClock(s: ReadonlyWorkspaceState | null | undefined): PersistedMetaClock {
   const c = s?.clock;
   return {
     key: META_CLOCK_KEY,
@@ -180,7 +252,7 @@ export function extractMetaClock(s: WorkspaceState | null | undefined): Persiste
   };
 }
 
-export function extractMetaConfig(s: WorkspaceState | null | undefined): PersistedMetaConfig {
+export function extractMetaConfig(s: ReadonlyWorkspaceState | null | undefined): PersistedMetaConfig {
   const cfg = s?.config;
   const dayCutoffMin = sanitizeDayCutoff(cfg?.dayCutoffMin);
   return {
@@ -201,16 +273,16 @@ export function extractMetaConfig(s: WorkspaceState | null | undefined): Persist
   };
 }
 
-export function extractMetaWorkspace(s: WorkspaceState | null | undefined): PersistedMetaWorkspace {
+export function extractMetaWorkspace(s: ReadonlyWorkspaceState | null | undefined): PersistedMetaWorkspace {
   const ws = s?.workspace;
   return {
     key: META_WORKSPACE_KEY,
-    activeGoalContextId: ws?.activeGoalContextId ?? '',
-    activeDomainId: ws?.activeDomainId ?? ''
+    activeGoalContextId: ws?.activeGoalContextId ?? null,
+    activeDomainId: ws?.activeDomainId ?? null
   };
 }
 
-export function extractMetaLocal(s: WorkspaceState | null | undefined): PersistedMetaLocal {
+export function extractMetaLocal(s: ReadonlyWorkspaceState | null | undefined): PersistedMetaLocal {
   const loc = s?.local;
   return {
     key: META_LOCAL_KEY,
@@ -221,7 +293,7 @@ export function extractMetaLocal(s: WorkspaceState | null | undefined): Persiste
   };
 }
 
-export function extractDevicePrefs(s: WorkspaceState | null | undefined): DevicePrefs {
+export function extractDevicePrefs(s: ReadonlyWorkspaceState | null | undefined): DevicePrefs {
   const dev = s?.device;
   return {
     theme: dev?.theme === 'dark' ? 'dark' : 'light',
@@ -234,24 +306,33 @@ export function extractDevicePrefs(s: WorkspaceState | null | undefined): Device
   };
 }
 
-export function readDevicePrefs(): Record<string, unknown> | null {
+export function readDevicePrefs(): Partial<DevicePrefs> | null {
   try {
     const raw = lsGet(storageScope.devicePrefsKey);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return isRecord(parsed) ? parsed : null;
+    if (!isRecord(parsed)) return null;
+    const out: Partial<DevicePrefs> = {};
+    if (parsed['theme'] === 'dark' || parsed['theme'] === 'light') out.theme = parsed['theme'];
+    if (typeof parsed['grayscale'] === 'boolean') out.grayscale = parsed['grayscale'];
+    if (parsed['textScale'] !== undefined) out.textScale = sanitizeTextScale(parsed['textScale']);
+    if (typeof parsed['chime'] === 'boolean') out.chime = parsed['chime'];
+    if (parsed['railState'] !== undefined) out.railState = sanitizeRailState(parsed['railState']);
+    if (isRecord(parsed['railModules'])) out.railModules = sanitizeRailModules(parsed['railModules']);
+    if (isRecord(parsed['designCraft'])) out.designCraft = sanitizeDesignCraft(parsed['designCraft']);
+    return out;
   } catch (_err) {
     return null;
   }
 }
 
-export function writeDevicePrefs(prefs: unknown): boolean {
+export function writeDevicePrefs(prefs: DevicePrefs): boolean {
   const payload = JSON.stringify(sanitizeDevicePrefs(prefs));
   if (lsGet(storageScope.devicePrefsKey) === payload) return true;
   return lsSet(storageScope.devicePrefsKey, payload);
 }
 
-export function extractBlock(b: Block): PersistedBlock {
+function extractBlock(b: ReadonlyBlock): PersistedBlock {
   const isRest = b.kind === 'rest';
   const blkState = isOneOf(BLOCK_STATES, b.state) ? b.state : 'inscribed';
   const rec: PersistedBlock = {
@@ -261,10 +342,10 @@ export function extractBlock(b: Block): PersistedBlock {
     plannedMin: clampInt(b.plannedMin, 1, 240, isRest ? 5 : 25)
   };
   if (b.kind === 'focus') {
-    const gId = String(b.goalId || '').slice(0, 48);
-    const dId = String(b.domainId || '').slice(0, 48);
-    rec.goalId = gId ? brandId<GoalId>(gId) : '';
-    rec.domainId = dId ? brandId<DomainId>(dId) : '';
+    const cleanG = parseEntityId<GoalId>(b.goalId);
+    const cleanD = parseEntityId<DomainId>(b.domainId);
+    if (cleanG) rec.goalId = cleanG;
+    if (cleanD) rec.domainId = cleanD;
     rec.posture = b.posture === 'standing' ? 'standing' : 'seated';
   }
   if (typeof b.intent === 'string' && b.intent) rec.intent = b.intent;
@@ -287,7 +368,7 @@ export function extractBlock(b: Block): PersistedBlock {
   return rec;
 }
 
-export function extractDay(date: IsoDateKey, d: DayRecord): PersistedDayRecord {
+export function extractDay(date: IsoDateKey, d: ReadonlyDayRecord): PersistedDayRecord {
   const rec: PersistedDayRecord = {
     date,
     updatedAt: clampInt(d.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0)
@@ -301,8 +382,8 @@ export function extractDay(date: IsoDateKey, d: DayRecord): PersistedDayRecord {
   if (d.napFree === false) rec.napFree = false;
   const headline = typeof d.headline === 'string' ? d.headline.trim().slice(0, 300) : '';
   if (headline) rec.headline = headline;
-  const friction: Record<string, true> = {};
-  for (const [k, v] of Object.entries(d.friction || {})) {
+  const friction: FrictionMap = {};
+  for (const [k, v] of typedEntries(d.friction)) {
     if (v === true) friction[k] = true;
   }
   if (Object.keys(friction).length > 0) rec.friction = friction;
@@ -311,9 +392,9 @@ export function extractDay(date: IsoDateKey, d: DayRecord): PersistedDayRecord {
   return rec;
 }
 
-export function extractNotesList(notesMap: Record<string, NoteRecord> | null | undefined): NoteRecord[] {
+export function extractNotesList(notesMap: NotesMap | null | undefined): NoteRecord[] {
   const out: NoteRecord[] = [];
-  for (const rec of Object.values(notesMap || {})) {
+  for (const rec of typedValues(notesMap)) {
     if (rec && rec.key && rec.body && rec.body.trim()) {
       out.push({ key: rec.key, body: rec.body, updatedAt: clampInt(rec.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0) });
     }
@@ -328,51 +409,62 @@ function readStringArray(raw: unknown): string[] | undefined {
   return raw.filter((item): item is string => typeof item === 'string');
 }
 
+function readEntityIdArray<T extends Exclude<BrandedId, IsoDateKey>>(raw: unknown): T[] | undefined {
+  const arr = readStringArray(raw);
+  if (!arr) return undefined;
+  const out: T[] = [];
+  for (const item of arr) {
+    const id = parseEntityId<T>(item);
+    if (id !== null) out.push(id);
+  }
+  return out;
+}
+
 function parseSyncChangedSummary(raw: unknown): SyncChangedSummary | undefined {
   if (!isRecord(raw)) return undefined;
   const out: SyncChangedSummary = {};
-  if (typeof raw.device === 'boolean') out.device = raw.device;
-  if (typeof raw.config === 'boolean') out.config = raw.config;
-  if (typeof raw.workspace === 'boolean') out.workspace = raw.workspace;
-  if (typeof raw.local === 'boolean') out.local = raw.local;
-  if (typeof raw.replaceAll === 'boolean') out.replaceAll = raw.replaceAll;
-  const goals = readStringArray(raw.goals)?.map((id) => brandId<GoalId>(id));
+  if (typeof raw['device'] === 'boolean') out.device = raw['device'];
+  if (typeof raw['config'] === 'boolean') out.config = raw['config'];
+  if (typeof raw['workspace'] === 'boolean') out.workspace = raw['workspace'];
+  if (typeof raw['local'] === 'boolean') out.local = raw['local'];
+  if (typeof raw['replaceAll'] === 'boolean') out.replaceAll = raw['replaceAll'];
+  const goals = readEntityIdArray<GoalId>(raw['goals']);
   if (goals) out.goals = goals;
-  const deletedGoals = readStringArray(raw.deletedGoals)?.map((id) => brandId<GoalId>(id));
+  const deletedGoals = readEntityIdArray<GoalId>(raw['deletedGoals']);
   if (deletedGoals) out.deletedGoals = deletedGoals;
-  const days = readStringArray(raw.days)?.filter(isValidIsoDate);
+  const days = readStringArray(raw['days'])?.filter(isValidIsoDate);
   if (days) out.days = days;
-  const deletedDays = readStringArray(raw.deletedDays)?.filter(isValidIsoDate);
+  const deletedDays = readStringArray(raw['deletedDays'])?.filter(isValidIsoDate);
   if (deletedDays) out.deletedDays = deletedDays;
-  const calendar = readStringArray(raw.calendar)?.map((id) => brandId<EventId>(id));
+  const calendar = readEntityIdArray<EventId>(raw['calendar']);
   if (calendar) out.calendar = calendar;
-  const deletedCalendar = readStringArray(raw.deletedCalendar)?.map((id) => brandId<EventId>(id));
+  const deletedCalendar = readEntityIdArray<EventId>(raw['deletedCalendar']);
   if (deletedCalendar) out.deletedCalendar = deletedCalendar;
-  const notes = readStringArray(raw.notes)?.filter(isValidNoteKey);
+  const notes = readStringArray(raw['notes'])?.filter(isValidNoteKey);
   if (notes) out.notes = notes;
   return out;
 }
 
 function parseSyncHint(msg: Record<string, unknown>): SyncHint | null {
-  if (msg.type !== 'committed') return null;
-  const kind: SyncCommitKind = isOneOf(SYNC_COMMIT_KINDS, msg.kind) ? msg.kind : 'state';
+  if (msg['type'] !== 'committed') return null;
+  const kind: SyncCommitKind = isOneOf(SYNC_COMMIT_KINDS, msg['kind']) ? msg['kind'] : 'state';
   const hint: SyncHint = { type: 'committed', kind };
-  if (typeof msg.tabId === 'string') hint.tabId = msg.tabId;
-  if (typeof msg.prevSeq === 'number') hint.prevSeq = msg.prevSeq;
-  if (typeof msg.seq === 'number') hint.seq = msg.seq;
-  if (typeof msg.ts === 'number') hint.ts = msg.ts;
-  const changed = parseSyncChangedSummary(msg.changed);
+  if (typeof msg['tabId'] === 'string') hint.tabId = msg['tabId'];
+  if (typeof msg['prevSeq'] === 'number') hint.prevSeq = msg['prevSeq'];
+  if (typeof msg['seq'] === 'number') hint.seq = msg['seq'];
+  if (typeof msg['ts'] === 'number') hint.ts = msg['ts'];
+  const changed = parseSyncChangedSummary(msg['changed']);
   if (changed) hint.changed = changed;
   return hint;
 }
 
 function parseTimerStartedMessage(msg: Record<string, unknown>): TimerStartedMessage | null {
-  if (msg.type !== 'timer-started') return null;
+  if (msg['type'] !== 'timer-started') return null;
   return {
     type: 'timer-started',
-    tabId: typeof msg.tabId === 'string' ? msg.tabId : '',
-    phase: msg.phase === 'rest' ? 'rest' : 'focus',
-    ts: typeof msg.ts === 'number' ? msg.ts : 0
+    tabId: typeof msg['tabId'] === 'string' ? msg['tabId'] : '',
+    phase: msg['phase'] === 'rest' ? 'rest' : 'focus',
+    ts: typeof msg['ts'] === 'number' ? msg['ts'] : 0
   };
 }
 
@@ -388,10 +480,17 @@ function idbGetAllKeys(store: IDBObjectStore): IDBRequest<unknown[]> {
   return store.getAllKeys() as IDBRequest<unknown[]>;
 }
 
-export function createIdbTransport(scope: StorageScope = storageScope): IdbTransport {
-  let db: IDBDatabase | null = null;
-  let openingDbPromise: Promise<IDBDatabase> | null = null;
-  let localLockChain: Promise<unknown> = Promise.resolve();
+function createSyncChannelBridge(scope: StorageScope): {
+  getTabId: () => string;
+  ensureSyncChannel: () => BroadcastChannel | null;
+  broadcastCommit: (kind: SyncCommitKind, changed: SyncChangedSummary, prevSeq: number, commitSeq: number) => void;
+  broadcastTimerStart: (phase: 'focus' | 'rest') => void;
+  probeRemoteActiveTimer: (targetTabId?: string, timeoutMs?: number) => Promise<boolean>;
+  setRemoteSyncListener: (fn: ((hint: SyncHint) => void) | null) => Unsubscribe;
+  setRemoteTimerListener: (fn: ((msg: TimerStartedMessage) => void) | null) => Unsubscribe;
+  setTimerActiveProvider: (fn: (() => boolean) | null) => Unsubscribe;
+  dispose: () => void;
+} {
   const tabId = makeId('tab');
   let syncChannel: BroadcastChannel | null = null;
   const pendingTimerProbes = new Map<string, (alive: boolean) => void>();
@@ -405,22 +504,22 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
       const ch = new BroadcastChannel(scope.syncChannelName);
       syncChannel = ch;
       ch.onmessage = (ev: unknown) => {
-        const msg = isRecord(ev) ? ev.data : null;
-        if (!isRecord(msg) || msg.tabId === tabId) return;
-        if (msg.type === 'committed') {
+        const msg = isRecord(ev) ? ev['data'] : null;
+        if (!isRecord(msg) || msg['tabId'] === tabId) return;
+        if (msg['type'] === 'committed') {
           const hint = parseSyncHint(msg);
           if (hint && onRemoteSync) onRemoteSync(hint);
-        } else if (msg.type === 'timer-started') {
+        } else if (msg['type'] === 'timer-started') {
           const timerMsg = parseTimerStartedMessage(msg);
           if (timerMsg && onRemoteTimerStart) onRemoteTimerStart(timerMsg);
-        } else if (msg.type === 'timer-ping') {
-          const targetTabId = typeof msg.targetTabId === 'string' ? msg.targetTabId : '';
+        } else if (msg['type'] === 'timer-ping') {
+          const targetTabId = typeof msg['targetTabId'] === 'string' ? msg['targetTabId'] : '';
           if (isLocalTimerRunning() && (!targetTabId || targetTabId === tabId)) {
-            const probeId = typeof msg.probeId === 'string' ? msg.probeId : '';
+            const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
             try { ch.postMessage({ type: 'timer-alive', tabId, probeId }); } catch (_err) { /* ignore */ }
           }
-        } else if (msg.type === 'timer-alive') {
-          const probeId = typeof msg.probeId === 'string' ? msg.probeId : '';
+        } else if (msg['type'] === 'timer-alive') {
+          const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
           const finish = probeId ? pendingTimerProbes.get(probeId) : null;
           if (finish) finish(true);
         }
@@ -465,7 +564,47 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
     });
   }
 
-  async function withStorageLock<T>(fn: () => Promise<T> | T): Promise<T> {
+  return {
+    getTabId: () => tabId,
+    ensureSyncChannel,
+    broadcastCommit,
+    broadcastTimerStart,
+    probeRemoteActiveTimer,
+    setRemoteSyncListener: (fn) => {
+      const prev = onRemoteSync;
+      onRemoteSync = typeof fn === 'function' ? fn : null;
+      ensureSyncChannel();
+      return () => { onRemoteSync = prev; };
+    },
+    setRemoteTimerListener: (fn) => {
+      const prev = onRemoteTimerStart;
+      onRemoteTimerStart = typeof fn === 'function' ? fn : null;
+      ensureSyncChannel();
+      return () => { onRemoteTimerStart = prev; };
+    },
+    setTimerActiveProvider: (fn) => {
+      const prev = isLocalTimerRunning;
+      isLocalTimerRunning = typeof fn === 'function' ? fn : () => false;
+      ensureSyncChannel();
+      return () => { isLocalTimerRunning = prev; };
+    },
+    dispose: () => {
+      for (const finish of Array.from(pendingTimerProbes.values())) finish(false);
+      pendingTimerProbes.clear();
+      if (syncChannel) {
+        try { syncChannel.onmessage = null; syncChannel.close(); } catch (_err) { /* ignore */ }
+        syncChannel = null;
+      }
+      onRemoteSync = null;
+      onRemoteTimerStart = null;
+      isLocalTimerRunning = () => false;
+    }
+  };
+}
+
+function createStorageLockRunner(scope: StorageScope): <T>(fn: () => Promise<T> | T) => Promise<T> {
+  let localLockChain: Promise<unknown> = Promise.resolve();
+  return async function withStorageLock<T>(fn: () => Promise<T> | T): Promise<T> {
     const run = async (): Promise<T> => {
       const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
       if (locks && typeof locks.request === 'function') {
@@ -485,7 +624,17 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
     const next = localLockChain.then(run, run);
     localLockChain = next.catch(() => {});
     return next;
-  }
+  };
+}
+
+function createIdbConnectionManager(scope: StorageScope): {
+  closeDbSafe: (conn?: IDBDatabase | null) => void;
+  resetDbIfClosed: (conn: IDBDatabase | null, err: unknown) => boolean;
+  runWithDbRetry: <T>(fn: (conn: IDBDatabase) => Promise<T>, initialDb?: IDBDatabase | null) => Promise<T>;
+  ensureDb: () => Promise<IDBDatabase>;
+} {
+  let db: IDBDatabase | null = null;
+  let openingDbPromise: Promise<IDBDatabase> | null = null;
 
   function closeDbSafe(conn: IDBDatabase | null = db): void {
     if (!conn) return;
@@ -495,30 +644,14 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
 
   function resetDbIfClosed(conn: IDBDatabase | null, err: unknown): boolean {
     const errObj = isRecord(err) ? err : null;
-    const name = typeof errObj?.name === 'string' ? errObj.name : '';
+    const name = typeof errObj?.['name'] === 'string' ? errObj['name'] : '';
     const isLostConnAbort = (name === 'AbortError' || name === 'UnknownError')
-      && /connection|closed|lost/i.test(String(errObj?.message || ''));
+      && /connection|closed|lost/i.test(String(errObj?.['message'] || ''));
     if (name === 'InvalidStateError' || name === 'TransactionInactiveError' || isLostConnAbort) {
       closeDbSafe(conn);
       return true;
     }
     return false;
-  }
-
-  async function runWithDbRetry<T>(fn: (conn: IDBDatabase) => Promise<T>, initialDb: IDBDatabase | null = null): Promise<T> {
-    const conn = initialDb || await ensureDb();
-    try {
-      return await fn(conn);
-    } catch (err) {
-      if (!resetDbIfClosed(conn, err)) throw err;
-      const fresh = await ensureDb();
-      try {
-        return await fn(fresh);
-      } catch (retryErr) {
-        resetDbIfClosed(fresh, retryErr);
-        throw retryErr;
-      }
-    }
   }
 
   function openDb(): Promise<IDBDatabase> {
@@ -561,316 +694,330 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
     return openingDbPromise;
   }
 
-  function makeDaysKeyRange(kind: 'lower' | 'upper', bound: IsoDateKey | null, open = false): IDBKeyRange | null {
-    if (typeof IDBKeyRange === 'undefined' || !bound) return null;
+  async function runWithDbRetry<T>(fn: (conn: IDBDatabase) => Promise<T>, initialDb: IDBDatabase | null = null): Promise<T> {
+    const conn = initialDb || await ensureDb();
     try {
-      return kind === 'lower' ? IDBKeyRange.lowerBound(bound, open) : IDBKeyRange.upperBound(bound, open);
-    } catch (_err) {
-      return null;
+      return await fn(conn);
+    } catch (err) {
+      if (!resetDbIfClosed(conn, err)) throw err;
+      const fresh = await ensureDb();
+      try {
+        return await fn(fresh);
+      } catch (retryErr) {
+        resetDbIfClosed(fresh, retryErr);
+        throw retryErr;
+      }
     }
   }
 
-  function readIdbCore(d: IDBDatabase, daysCutoff: IsoDateKey | null = null): Promise<IdbCoreSnapshot> {
-    return new Promise<IdbCoreSnapshot>((resolve, reject) => {
-      const tx = d.transaction([STORE_META, STORE_GOALS, STORE_DAYS, STORE_CALENDAR], 'readonly');
-      const ms = tx.objectStore(STORE_META);
-      const ckReq = idbGet(ms, META_CLOCK_KEY);
-      const cfReq = idbGet(ms, META_CONFIG_KEY);
-      const wsReq = idbGet(ms, META_WORKSPACE_KEY);
-      const lcReq = idbGet(ms, META_LOCAL_KEY);
-      const gReq = idbGetAll(tx.objectStore(STORE_GOALS));
-      const dayRange = daysCutoff ? makeDaysKeyRange('lower', daysCutoff, false) : null;
-      const ds = tx.objectStore(STORE_DAYS);
-      const dReq = idbGetAll(ds, dayRange);
-      const cReq = idbGetAll(tx.objectStore(STORE_CALENDAR));
-      tx.oncomplete = () => {
-        const days: Record<string, unknown> = {};
-        for (const row of (Array.isArray(dReq.result) ? dReq.result : [])) {
-          if (isRecord(row) && typeof row.date === 'string') days[row.date] = row;
+  return { closeDbSafe, resetDbIfClosed, runWithDbRetry, ensureDb };
+}
+
+function makeDaysKeyRange(kind: 'lower' | 'upper', bound: IsoDateKey | null, open = false): IDBKeyRange | null {
+  if (typeof IDBKeyRange === 'undefined' || !bound) return null;
+  try {
+    return kind === 'lower' ? IDBKeyRange.lowerBound(bound, open) : IDBKeyRange.upperBound(bound, open);
+  } catch (_err) {
+    return null;
+  }
+}
+
+function readIdbCore(d: IDBDatabase, daysCutoff: IsoDateKey | null = null): Promise<IdbCoreSnapshot> {
+  return new Promise<IdbCoreSnapshot>((resolve, reject) => {
+    const tx = d.transaction([STORE_META, STORE_GOALS, STORE_DAYS, STORE_CALENDAR], 'readonly');
+    const ms = tx.objectStore(STORE_META);
+    const ckReq = idbGet(ms, META_CLOCK_KEY);
+    const cfReq = idbGet(ms, META_CONFIG_KEY);
+    const wsReq = idbGet(ms, META_WORKSPACE_KEY);
+    const lcReq = idbGet(ms, META_LOCAL_KEY);
+    const gReq = idbGetAll(tx.objectStore(STORE_GOALS));
+    const dayRange = daysCutoff ? makeDaysKeyRange('lower', daysCutoff, false) : null;
+    const ds = tx.objectStore(STORE_DAYS);
+    const dReq = idbGetAll(ds, dayRange);
+    const cReq = idbGetAll(tx.objectStore(STORE_CALENDAR));
+    tx.oncomplete = () => {
+      const days: Record<string, unknown> = {};
+      for (const row of (Array.isArray(dReq.result) ? dReq.result : [])) {
+        if (isRecord(row) && typeof row['date'] === 'string') days[row['date']] = row;
+      }
+      const calendar: Record<string, unknown> = {};
+      for (const row of (Array.isArray(cReq.result) ? cReq.result : [])) {
+        if (isRecord(row) && typeof row['id'] === 'string') calendar[row['id']] = row;
+      }
+      resolve({
+        clock: isRecord(ckReq.result) ? ckReq.result : null,
+        config: isRecord(cfReq.result) ? cfReq.result : null,
+        workspace: isRecord(wsReq.result) ? wsReq.result : null,
+        local: isRecord(lcReq.result) ? lcReq.result : null,
+        goals: Array.isArray(gReq.result) ? gReq.result : [],
+        days,
+        calendar,
+        windowedDays: Boolean(dayRange),
+        daysCutoff: dayRange ? daysCutoff : null
+      });
+    };
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB core read failed'));
+  });
+}
+
+function readOlderDaysIdb(d: IDBDatabase, cutoffDate: IsoDateKey): Promise<Record<string, unknown>> {
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const tx = d.transaction([STORE_DAYS], 'readonly');
+    const ds = tx.objectStore(STORE_DAYS);
+    const range = makeDaysKeyRange('upper', cutoffDate, true);
+    const dReq = idbGetAll(ds, range);
+    tx.oncomplete = () => {
+      const days: Record<string, unknown> = {};
+      for (const row of (Array.isArray(dReq.result) ? dReq.result : [])) {
+        if (isRecord(row) && typeof row['date'] === 'string' && (!cutoffDate || row['date'] < cutoffDate)) {
+          days[row['date']] = row;
         }
-        const calendar: Record<string, unknown> = {};
-        for (const row of (Array.isArray(cReq.result) ? cReq.result : [])) {
-          if (isRecord(row) && typeof row.id === 'string') calendar[row.id] = row;
-        }
-        resolve({
-          clock: isRecord(ckReq.result) ? ckReq.result : null,
-          config: isRecord(cfReq.result) ? cfReq.result : null,
-          workspace: isRecord(wsReq.result) ? wsReq.result : null,
-          local: isRecord(lcReq.result) ? lcReq.result : null,
-          goals: Array.isArray(gReq.result) ? gReq.result : [],
-          days,
-          calendar,
-          windowedDays: Boolean(dayRange),
-          daysCutoff: dayRange ? daysCutoff : null
-        });
+      }
+      resolve(days);
+    };
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB older days read failed'));
+  });
+}
+
+function isRawNoteRow(v: unknown): v is { key: string; body?: unknown; updatedAt?: unknown } {
+  return isRecord(v) && typeof v['key'] === 'string';
+}
+
+function iterateNotesIdb(
+  d: IDBDatabase,
+  onRecord: (row: { key: string; body?: unknown; updatedAt?: unknown }) => void,
+  shouldContinue: (() => boolean) | null = null
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const tx = d.transaction([STORE_NOTES], 'readonly');
+    const store = tx.objectStore(STORE_NOTES);
+    let fallbackReq: IDBRequest<unknown[]> | null = null;
+    if (typeof store.openCursor === 'function') {
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor || (shouldContinue && !shouldContinue())) return;
+        const row: unknown = cursor.value;
+        if (isRawNoteRow(row)) onRecord(row);
+        if (!shouldContinue || shouldContinue()) cursor.continue();
       };
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB core read failed'));
-    });
-  }
-
-  function readOlderDaysIdb(d: IDBDatabase, cutoffDate: IsoDateKey): Promise<Record<string, unknown>> {
-    return new Promise<Record<string, unknown>>((resolve, reject) => {
-      const tx = d.transaction([STORE_DAYS], 'readonly');
-      const ds = tx.objectStore(STORE_DAYS);
-      const range = makeDaysKeyRange('upper', cutoffDate, true);
-      const dReq = idbGetAll(ds, range);
-      tx.oncomplete = () => {
-        const days: Record<string, unknown> = {};
-        for (const row of (Array.isArray(dReq.result) ? dReq.result : [])) {
-          if (isRecord(row) && typeof row.date === 'string' && (!cutoffDate || row.date < cutoffDate)) {
-            days[row.date] = row;
-          }
-        }
-        resolve(days);
-      };
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB older days read failed'));
-    });
-  }
-
-  function isRawNoteRow(v: unknown): v is { key: string; body?: unknown; updatedAt?: unknown } {
-    return isRecord(v) && typeof v.key === 'string';
-  }
-
-  function iterateNotesIdb(
-    d: IDBDatabase,
-    onRecord: (row: { key: string; body?: unknown; updatedAt?: unknown }) => void,
-    shouldContinue: (() => boolean) | null = null
-  ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const tx = d.transaction([STORE_NOTES], 'readonly');
-      const store = tx.objectStore(STORE_NOTES);
-      let fallbackReq: IDBRequest<unknown[]> | null = null;
-      if (typeof store.openCursor === 'function') {
-        const req = store.openCursor();
-        req.onsuccess = () => {
-          const cursor = req.result;
-          if (!cursor || (shouldContinue && !shouldContinue())) return;
-          const row: unknown = cursor.value;
+    } else {
+      fallbackReq = idbGetAll(store);
+    }
+    tx.oncomplete = () => {
+      if (fallbackReq) {
+        for (const row of (Array.isArray(fallbackReq.result) ? fallbackReq.result : [])) {
+          if (shouldContinue && !shouldContinue()) break;
           if (isRawNoteRow(row)) onRecord(row);
-          if (!shouldContinue || shouldContinue()) cursor.continue();
-        };
-      } else {
-        fallbackReq = idbGetAll(store);
-      }
-      tx.oncomplete = () => {
-        if (fallbackReq) {
-          for (const row of (Array.isArray(fallbackReq.result) ? fallbackReq.result : [])) {
-            if (shouldContinue && !shouldContinue()) break;
-            if (isRawNoteRow(row)) onRecord(row);
-          }
         }
-        resolve();
-      };
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB notes cursor failed'));
-    });
-  }
-
-  async function readNotesIdb(d: IDBDatabase): Promise<Record<string, unknown>> {
-    const notes: Record<string, unknown> = {};
-    await iterateNotesIdb(d, (row) => { notes[row.key] = row; });
-    return notes;
-  }
-
-  function readNoteKeysIdb(d: IDBDatabase): Promise<NoteKey[]> {
-    return new Promise<NoteKey[]>((resolve, reject) => {
-      const tx = d.transaction([STORE_NOTES], 'readonly');
-      const store = tx.objectStore(STORE_NOTES);
-      const useGetAllKeys = typeof store.getAllKeys === 'function';
-      const req = useGetAllKeys ? idbGetAllKeys(store) : idbGetAll(store);
-      tx.oncomplete = () => {
-        const keys: NoteKey[] = [];
-        for (const item of (Array.isArray(req.result) ? req.result : [])) {
-          const k = useGetAllKeys ? item : (isRecord(item) ? item.key : null);
-          if (isValidNoteKey(k)) keys.push(k);
-        }
-        resolve(keys);
-      };
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB note keys read failed'));
-    });
-  }
-
-  function readNoteIdb(d: IDBDatabase, key: string): Promise<unknown> {
-    return new Promise<unknown>((resolve, reject) => {
-      const tx = d.transaction([STORE_NOTES], 'readonly');
-      const req = idbGet(tx.objectStore(STORE_NOTES), key);
-      tx.oncomplete = () => resolve(req.result || null);
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB note read failed'));
-    });
-  }
-
-  function readIdbKeys(d: IDBDatabase, changed: SyncChangedSummary, includeNotes = false): Promise<IdbKeyPatch> {
-    return new Promise<IdbKeyPatch>((resolve, reject) => {
-      const stores: string[] = [STORE_META];
-      const goalKeys = Array.isArray(changed.goals) ? changed.goals : [];
-      const dayKeys = Array.isArray(changed.days) ? changed.days : [];
-      const calKeys = Array.isArray(changed.calendar) ? changed.calendar : [];
-      const noteKeys = Array.isArray(changed.notes) ? changed.notes : [];
-      const fetchNotes = noteKeys.length > 0 && includeNotes;
-      if (goalKeys.length > 0) stores.push(STORE_GOALS);
-      if (dayKeys.length > 0) stores.push(STORE_DAYS);
-      if (calKeys.length > 0) stores.push(STORE_CALENDAR);
-      if (fetchNotes) stores.push(STORE_NOTES);
-
-      const tx = d.transaction(stores, 'readonly');
-      const ms = tx.objectStore(STORE_META);
-      const ckReq = idbGet(ms, META_CLOCK_KEY);
-      const cfReq = changed.config ? idbGet(ms, META_CONFIG_KEY) : null;
-      const wsReq = changed.workspace ? idbGet(ms, META_WORKSPACE_KEY) : null;
-      const lcReq = changed.local ? idbGet(ms, META_LOCAL_KEY) : null;
-      const gReqs: Array<[string, IDBRequest<unknown>]> = goalKeys.map((id) => [id, idbGet(tx.objectStore(STORE_GOALS), id)]);
-      const dReqs: Array<[string, IDBRequest<unknown>]> = dayKeys.map((k) => [k, idbGet(tx.objectStore(STORE_DAYS), k)]);
-      const cReqs: Array<[string, IDBRequest<unknown>]> = calKeys.map((id) => [id, idbGet(tx.objectStore(STORE_CALENDAR), id)]);
-      const nReqs: Array<[string, IDBRequest<unknown>]> = (fetchNotes ? noteKeys : []).map((k) => [k, idbGet(tx.objectStore(STORE_NOTES), k)]);
-      tx.oncomplete = () => {
-        resolve({
-          clock: isRecord(ckReq.result) ? ckReq.result : null,
-          config: (cfReq && isRecord(cfReq.result)) ? cfReq.result : null,
-          workspace: (wsReq && isRecord(wsReq.result)) ? wsReq.result : null,
-          local: (lcReq && isRecord(lcReq.result)) ? lcReq.result : null,
-          goals: gReqs.map(([id, r]) => [id, r.result || null]),
-          days: dReqs.map(([k, r]) => [k, r.result || null]),
-          calendar: cReqs.map(([id, r]) => [id, r.result || null]),
-          notes: nReqs.map(([k, r]) => [k, r.result || null])
-        });
-      };
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB targeted read failed'));
-    });
-  }
-
-  function applyStorePatch(
-    tx: IDBTransaction,
-    storeName: string,
-    puts: readonly unknown[] | null,
-    deletes: readonly IDBValidKey[] | null,
-    clearFirst = false
-  ): void {
-    const store = tx.objectStore(storeName);
-    if (clearFirst) store.clear();
-    if (Array.isArray(puts)) {
-      for (const rec of puts) {
-        if (rec) store.put(rec);
       }
-    }
-    if (!clearFirst && Array.isArray(deletes)) {
-      for (const id of deletes) store.delete(id);
+      resolve();
+    };
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB notes cursor failed'));
+  });
+}
+
+async function readNotesIdb(d: IDBDatabase): Promise<Record<string, unknown>> {
+  const notes: Record<string, unknown> = {};
+  await iterateNotesIdb(d, (row) => { notes[row.key] = row; });
+  return notes;
+}
+
+function readNoteKeysIdb(d: IDBDatabase): Promise<NoteKey[]> {
+  return new Promise<NoteKey[]>((resolve, reject) => {
+    const tx = d.transaction([STORE_NOTES], 'readonly');
+    const store = tx.objectStore(STORE_NOTES);
+    const useGetAllKeys = typeof store.getAllKeys === 'function';
+    const req = useGetAllKeys ? idbGetAllKeys(store) : idbGetAll(store);
+    tx.oncomplete = () => {
+      const keys: NoteKey[] = [];
+      for (const item of (Array.isArray(req.result) ? req.result : [])) {
+        const k = useGetAllKeys ? item : (isRecord(item) ? item['key'] : null);
+        if (isValidNoteKey(k)) keys.push(k);
+      }
+      resolve(keys);
+    };
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB note keys read failed'));
+  });
+}
+
+function readNoteIdb(d: IDBDatabase, key: string): Promise<unknown> {
+  return new Promise<unknown>((resolve, reject) => {
+    const tx = d.transaction([STORE_NOTES], 'readonly');
+    const req = idbGet(tx.objectStore(STORE_NOTES), key);
+    tx.oncomplete = () => resolve(req.result || null);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB note read failed'));
+  });
+}
+
+function readIdbKeys(d: IDBDatabase, changed: SyncChangedSummary, includeNotes = false): Promise<IdbKeyPatch> {
+  return new Promise<IdbKeyPatch>((resolve, reject) => {
+    const stores: string[] = [STORE_META];
+    const goalKeys = Array.isArray(changed.goals) ? changed.goals : [];
+    const dayKeys = Array.isArray(changed.days) ? changed.days : [];
+    const calKeys = Array.isArray(changed.calendar) ? changed.calendar : [];
+    const noteKeys = Array.isArray(changed.notes) ? changed.notes : [];
+    const fetchNotes = noteKeys.length > 0 && includeNotes;
+    if (goalKeys.length > 0) stores.push(STORE_GOALS);
+    if (dayKeys.length > 0) stores.push(STORE_DAYS);
+    if (calKeys.length > 0) stores.push(STORE_CALENDAR);
+    if (fetchNotes) stores.push(STORE_NOTES);
+
+    const tx = d.transaction(stores, 'readonly');
+    const ms = tx.objectStore(STORE_META);
+    const ckReq = idbGet(ms, META_CLOCK_KEY);
+    const cfReq = changed.config ? idbGet(ms, META_CONFIG_KEY) : null;
+    const wsReq = changed.workspace ? idbGet(ms, META_WORKSPACE_KEY) : null;
+    const lcReq = changed.local ? idbGet(ms, META_LOCAL_KEY) : null;
+    const gReqs: Array<[GoalId, IDBRequest<unknown>]> = goalKeys.map((id) => [id, idbGet(tx.objectStore(STORE_GOALS), id)]);
+    const dReqs: Array<[IsoDateKey, IDBRequest<unknown>]> = dayKeys.map((k) => [k, idbGet(tx.objectStore(STORE_DAYS), k)]);
+    const cReqs: Array<[EventId, IDBRequest<unknown>]> = calKeys.map((id) => [id, idbGet(tx.objectStore(STORE_CALENDAR), id)]);
+    const nReqs: Array<[NoteKey, IDBRequest<unknown>]> = (fetchNotes ? noteKeys : []).map((k) => [k, idbGet(tx.objectStore(STORE_NOTES), k)]);
+    tx.oncomplete = () => {
+      resolve({
+        clock: isRecord(ckReq.result) ? ckReq.result : null,
+        config: (cfReq && isRecord(cfReq.result)) ? cfReq.result : null,
+        workspace: (wsReq && isRecord(wsReq.result)) ? wsReq.result : null,
+        local: (lcReq && isRecord(lcReq.result)) ? lcReq.result : null,
+        goals: gReqs.map(([id, r]) => [id, r.result || null]),
+        days: dReqs.map(([k, r]) => [k, r.result || null]),
+        calendar: cReqs.map(([id, r]) => [id, r.result || null]),
+        notes: nReqs.map(([k, r]) => [k, r.result || null])
+      });
+    };
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB targeted read failed'));
+  });
+}
+
+function applyStorePatch(
+  tx: IDBTransaction,
+  storeName: string,
+  puts: readonly unknown[] | null,
+  deletes: readonly IDBValidKey[] | null,
+  clearFirst = false
+): void {
+  const store = tx.objectStore(storeName);
+  if (clearFirst) store.clear();
+  if (Array.isArray(puts)) {
+    for (const rec of puts) {
+      if (rec) store.put(rec);
     }
   }
-
-  function commitIdb(d: IDBDatabase, batch: IdbCommitBatch): Promise<number> {
-    return new Promise<number>((resolve, reject) => {
-      const stores: string[] = [STORE_META];
-      const touchGoals = batch.replaceAll || batch.goals.length > 0 || batch.deletedGoals.length > 0;
-      const touchDays = batch.replaceAll || batch.days.length > 0 || batch.deletedDays.length > 0;
-      const touchCal = batch.replaceAll || batch.calendar.length > 0 || batch.deletedCalendar.length > 0;
-      const touchNotes = batch.replaceAll && batch.notes !== null;
-      if (touchGoals) stores.push(STORE_GOALS);
-      if (touchDays) stores.push(STORE_DAYS);
-      if (touchCal) stores.push(STORE_CALENDAR);
-      if (touchNotes) stores.push(STORE_NOTES);
-
-      const tx = d.transaction(stores, 'readwrite');
-      const ms = tx.objectStore(STORE_META);
-      let resolvedNotesUpdatedAt = batch.clock ? clampInt(batch.clock.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0) : 0;
-      if (batch.replaceAll) {
-        ms.clear();
-        if (batch.clock) ms.put(batch.clock);
-      } else if (batch.clock) {
-        const batchClock = batch.clock;
-        const ckReq = idbGet(ms, META_CLOCK_KEY);
-        ckReq.onsuccess = () => {
-          const cur = isRecord(ckReq.result) ? ckReq.result : null;
-          const diskNotesUpd = cur ? clampInt(cur.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0) : 0;
-          resolvedNotesUpdatedAt = Math.max(diskNotesUpd, resolvedNotesUpdatedAt);
-          ms.put({ ...batchClock, notesUpdatedAt: resolvedNotesUpdatedAt });
-        };
-      }
-      if (batch.config) ms.put(batch.config);
-      if (batch.workspace) ms.put(batch.workspace);
-      if (batch.local) ms.put(batch.local);
-      if (touchGoals) applyStorePatch(tx, STORE_GOALS, batch.goals, batch.deletedGoals, batch.replaceAll);
-      if (touchDays) applyStorePatch(tx, STORE_DAYS, batch.days, batch.deletedDays, batch.replaceAll);
-      if (touchCal) applyStorePatch(tx, STORE_CALENDAR, batch.calendar, batch.deletedCalendar, batch.replaceAll);
-      if (touchNotes) applyStorePatch(tx, STORE_NOTES, batch.notes, [], true);
-      tx.oncomplete = () => resolve(resolvedNotesUpdatedAt);
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB commit failed'));
-    });
+  if (!clearFirst && Array.isArray(deletes)) {
+    for (const id of deletes) store.delete(id);
   }
+}
 
-  function commitNotesIdb(
-    d: IDBDatabase,
-    ops: readonly NoteWriteOp[],
-    minNotesUpdatedAt = 0,
-    fallbackSeq = 0
-  ): Promise<number> {
-    return new Promise<number>((resolve, reject) => {
-      const tx = d.transaction([STORE_NOTES, STORE_META], 'readwrite');
-      const puts = ops.filter((op): op is { key: NoteKey; rec: NoteRecord } => Boolean(op.rec)).map((op) => op.rec);
-      const deletes = ops.filter((op) => !op.rec).map((op) => op.key);
-      applyStorePatch(tx, STORE_NOTES, puts, deletes, false);
-      const ms = tx.objectStore(STORE_META);
-      let finalNotesUpdatedAt = clampInt(minNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0);
+function commitIdb(d: IDBDatabase, batch: IdbCommitBatch): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const stores: string[] = [STORE_META];
+    const touchGoals = batch.replaceAll || batch.goals.length > 0 || batch.deletedGoals.length > 0;
+    const touchDays = batch.replaceAll || batch.days.length > 0 || batch.deletedDays.length > 0;
+    const touchCal = batch.replaceAll || batch.calendar.length > 0 || batch.deletedCalendar.length > 0;
+    const touchNotes = batch.replaceAll && batch.notes !== null;
+    if (touchGoals) stores.push(STORE_GOALS);
+    if (touchDays) stores.push(STORE_DAYS);
+    if (touchCal) stores.push(STORE_CALENDAR);
+    if (touchNotes) stores.push(STORE_NOTES);
+
+    const tx = d.transaction(stores, 'readwrite');
+    const ms = tx.objectStore(STORE_META);
+    let resolvedNotesUpdatedAt = batch.clock ? clampInt(batch.clock.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0) : 0;
+    if (batch.replaceAll) {
+      ms.clear();
+      if (batch.clock) ms.put(batch.clock);
+    } else if (batch.clock) {
+      const batchClock = batch.clock;
       const ckReq = idbGet(ms, META_CLOCK_KEY);
       ckReq.onsuccess = () => {
         const cur = isRecord(ckReq.result) ? ckReq.result : null;
-        const baseSeq = cur ? clampInt(cur.seq, 0, Number.MAX_SAFE_INTEGER, 0) : fallbackSeq;
-        const baseUpd = cur ? clampInt(cur.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0) : 0;
-        const baseNotesUpd = cur ? clampInt(cur.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0) : 0;
-        finalNotesUpdatedAt = Math.max(baseNotesUpd + 1, finalNotesUpdatedAt, Date.now());
-        ms.put({
-          key: META_CLOCK_KEY,
-          version: SCHEMA_VERSION,
-          seq: baseSeq,
-          updatedAt: baseUpd,
-          notesUpdatedAt: finalNotesUpdatedAt
-        });
+        const diskNotesUpd = cur ? clampInt(cur['notesUpdatedAt'], 0, Number.MAX_SAFE_INTEGER, 0) : 0;
+        resolvedNotesUpdatedAt = Math.max(diskNotesUpd, resolvedNotesUpdatedAt);
+        ms.put({ ...batchClock, notesUpdatedAt: resolvedNotesUpdatedAt });
       };
-      tx.oncomplete = () => resolve(finalNotesUpdatedAt);
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB notes commit failed'));
-    });
-  }
+    }
+    if (batch.config) ms.put(batch.config);
+    if (batch.workspace) ms.put(batch.workspace);
+    if (batch.local) ms.put(batch.local);
+    if (touchGoals) applyStorePatch(tx, STORE_GOALS, batch.goals, batch.deletedGoals, batch.replaceAll);
+    if (touchDays) applyStorePatch(tx, STORE_DAYS, batch.days, batch.deletedDays, batch.replaceAll);
+    if (touchCal) applyStorePatch(tx, STORE_CALENDAR, batch.calendar, batch.deletedCalendar, batch.replaceAll);
+    if (touchNotes) applyStorePatch(tx, STORE_NOTES, batch.notes, [], true);
+    tx.oncomplete = () => resolve(resolvedNotesUpdatedAt);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB commit failed'));
+  });
+}
 
-  function readClockMetaIdb(d: IDBDatabase): Promise<Record<string, unknown> | null> {
-    return new Promise<Record<string, unknown> | null>((resolve, reject) => {
-      const tx = d.transaction([STORE_META], 'readonly');
-      const req = idbGet(tx.objectStore(STORE_META), META_CLOCK_KEY);
-      tx.oncomplete = () => resolve(isRecord(req.result) ? req.result : null);
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB clock read failed'));
-    });
-  }
+function commitNotesIdb(
+  d: IDBDatabase,
+  ops: readonly NoteWriteOp[],
+  minNotesUpdatedAt = 0,
+  fallbackSeq = 0
+): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const tx = d.transaction([STORE_NOTES, STORE_META], 'readwrite');
+    const puts = ops.filter((op): op is { key: NoteKey; rec: NoteRecord } => Boolean(op.rec)).map((op) => op.rec);
+    const deletes = ops.filter((op) => !op.rec).map((op) => op.key);
+    applyStorePatch(tx, STORE_NOTES, puts, deletes, false);
+    const ms = tx.objectStore(STORE_META);
+    let finalNotesUpdatedAt = clampInt(minNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0);
+    const ckReq = idbGet(ms, META_CLOCK_KEY);
+    ckReq.onsuccess = () => {
+      const cur = isRecord(ckReq.result) ? ckReq.result : null;
+      const baseSeq = cur ? clampInt(cur['seq'], 0, Number.MAX_SAFE_INTEGER, 0) : fallbackSeq;
+      const baseUpd = cur ? clampInt(cur['updatedAt'], 0, Number.MAX_SAFE_INTEGER, 0) : 0;
+      const baseNotesUpd = cur ? clampInt(cur['notesUpdatedAt'], 0, Number.MAX_SAFE_INTEGER, 0) : 0;
+      finalNotesUpdatedAt = Math.max(baseNotesUpd + 1, finalNotesUpdatedAt, Date.now());
+      ms.put({
+        key: META_CLOCK_KEY,
+        version: SCHEMA_VERSION,
+        seq: baseSeq,
+        updatedAt: baseUpd,
+        notesUpdatedAt: finalNotesUpdatedAt
+      });
+    };
+    tx.oncomplete = () => resolve(finalNotesUpdatedAt);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB notes commit failed'));
+  });
+}
 
-  function readLocalMetaIdb(d: IDBDatabase): Promise<Record<string, unknown> | null> {
-    return new Promise<Record<string, unknown> | null>((resolve, reject) => {
-      const tx = d.transaction([STORE_META], 'readonly');
-      const req = idbGet(tx.objectStore(STORE_META), META_LOCAL_KEY);
-      tx.oncomplete = () => resolve(isRecord(req.result) ? req.result : null);
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB local read failed'));
-    });
-  }
+function readClockMetaIdb(d: IDBDatabase): Promise<Record<string, unknown> | null> {
+  return new Promise<Record<string, unknown> | null>((resolve, reject) => {
+    const tx = d.transaction([STORE_META], 'readonly');
+    const req = idbGet(tx.objectStore(STORE_META), META_CLOCK_KEY);
+    tx.oncomplete = () => resolve(isRecord(req.result) ? req.result : null);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB clock read failed'));
+  });
+}
 
-  function commitLocalIdb(d: IDBDatabase, localRec: PersistedMetaLocal): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const tx = d.transaction([STORE_META], 'readwrite');
-      tx.objectStore(STORE_META).put(localRec);
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB local commit failed'));
-    });
-  }
+function readLocalMetaIdb(d: IDBDatabase): Promise<Record<string, unknown> | null> {
+  return new Promise<Record<string, unknown> | null>((resolve, reject) => {
+    const tx = d.transaction([STORE_META], 'readonly');
+    const req = idbGet(tx.objectStore(STORE_META), META_LOCAL_KEY);
+    tx.oncomplete = () => resolve(isRecord(req.result) ? req.result : null);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB local read failed'));
+  });
+}
+
+function commitLocalIdb(d: IDBDatabase, localRec: PersistedMetaLocal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const tx = d.transaction([STORE_META], 'readwrite');
+    tx.objectStore(STORE_META).put(localRec);
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IDB local commit failed'));
+  });
+}
+
+export function createIdbTransport(scope: StorageScope = storageScope): IdbTransport {
+  const syncBridge = createSyncChannelBridge(scope);
+  const withStorageLock = createStorageLockRunner(scope);
+  const dbConn = createIdbConnectionManager(scope);
 
   return {
     scope,
-    getTabId: () => tabId,
-    ensureSyncChannel,
-    broadcastCommit,
-    broadcastTimerStart,
-    probeRemoteActiveTimer,
-    setRemoteSyncListener: (fn) => { onRemoteSync = fn; ensureSyncChannel(); },
-    setRemoteTimerListener: (fn) => { onRemoteTimerStart = fn; ensureSyncChannel(); },
-    setTimerActiveProvider: (fn) => { isLocalTimerRunning = typeof fn === 'function' ? fn : () => false; ensureSyncChannel(); },
+    ...syncBridge,
     withStorageLock,
-    closeDbSafe,
-    resetDbIfClosed,
-    runWithDbRetry,
-    ensureDb,
+    ...dbConn,
     readIdbCore,
     readOlderDaysIdb,
     iterateNotesIdb,
@@ -882,6 +1029,10 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
     commitNotesIdb,
     readClockMetaIdb,
     readLocalMetaIdb,
-    commitLocalIdb
+    commitLocalIdb,
+    dispose: () => {
+      syncBridge.dispose();
+      dbConn.closeDbSafe();
+    }
   };
 }

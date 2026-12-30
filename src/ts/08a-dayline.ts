@@ -57,51 +57,36 @@ import {
 import { storage } from './05c-storage-engine';
 import {
   focusUi,
-  registerRuntimeHooks,
   shellUi
 } from './06-runtime';
 import {
   getLiveFocusTimelineSegment,
-  isBlockLiveActive,
-  registerTimerHooks,
-  timer
+  getTimer,
+  isBlockLiveActive
 } from './07-timer';
-import type { LiveFocusTimelineSegment } from './07-timer';
 import type {
   AccentToken,
-  AnchoredFocusBlock,
-  BeadFocusBlock,
   BlockBucket,
   BlockId,
   CrossMidnightSpillover,
   DayProjection,
   DaylineEventSpan,
+  DaylineRenderContext,
+  DaylineWindow,
   EnergyTide,
-  InscribedFocusBlock,
   IsoDateKey,
+  LiveFocusTimelineSegment,
   OpenPocket,
-  PlannedFocusBlock,
   Posture,
-  WorkspaceState
+  ReadonlyAnchoredFocusBlock,
+  ReadonlyBeadFocusBlock,
+  ReadonlyInscribedFocusBlock,
+  ReadonlyPlannedFocusBlock,
+  ReadonlyWorkspaceState
 } from './types/index';
 
-export interface DaylineWindow {
-  startMin: number;
-  endMin: number;
-}
-
-export interface DaylineRenderContext {
-  todayKey: IsoDateKey;
-  nowMs: number;
-  nowMin: number;
-  isToday: boolean;
-  liveSeg: LiveFocusTimelineSegment | null;
-  spillover: CrossMidnightSpillover | null;
-  win: DaylineWindow;
-}
-
 export interface RenderDaylineSvgOptions {
-  stateRef?: WorkspaceState;
+  stateRef?: ReadonlyWorkspaceState;
   dateKey?: IsoDateKey;
   density?: 'ribbon' | 'studio' | 'inspector' | 'week';
   interactive?: boolean;
@@ -190,14 +175,20 @@ export function markPlanPulseRendered(nowMs = Date.now()): void {
   lastPlanPulseKey = buildDaylinePulseKey(nowMs);
 }
 
+export function resetDaylinePulseCache(): void {
+  lastDaylinePulseKey = '';
+  lastPlanPulseKey = '';
+  daylineDragActive = false;
+}
+
 export function isDaylineDragActive(): boolean { return daylineDragActive; }
 export function setDaylineDragActive(active: boolean): void { daylineDragActive = Boolean(active); }
 
-export function registerPlanPulseHandler(fn: PlanPulseHandler | null | undefined): void {
+export function registerPlanPulseHandler(fn: PlanPulseHandler | null): void {
   planPulseHandler = typeof fn === 'function' ? fn : null;
 }
 
-export function registerFocusListPulseHandler(fn: (() => void) | null | undefined): void {
+export function registerFocusListPulseHandler(fn: (() => void) | null): void {
   focusListPulseHandler = typeof fn === 'function' ? fn : null;
 }
 
@@ -237,7 +228,7 @@ export function formatPlannedStartLabel(plannedStartMin: number, cutoffMin: numb
 }
 
 export function isPlannedSketchPassed(
-  blk: PlannedFocusBlock | null | undefined,
+  blk: ReadonlyPlannedFocusBlock | null | undefined,
   dateKey: IsoDateKey,
   todayKey: IsoDateKey,
   nowMin: number,
@@ -250,9 +241,9 @@ export function isPlannedSketchPassed(
 }
 
 export function sortPlannedBlocks(
-  blocks: readonly PlannedFocusBlock[] | null | undefined,
+  blocks: readonly ReadonlyPlannedFocusBlock[] | null | undefined,
   cutoffMin: number | null | undefined = state?.config?.dayCutoffMin
-): PlannedFocusBlock[] {
+): ReadonlyPlannedFocusBlock[] {
   const cut = sanitizeDayCutoff(cutoffMin);
   return [...(blocks || [])].sort((a, b) => {
     const am = a.state === 'anchored' ? toLogicalDayMin(a.plannedStartMin, cut) : 1900;
@@ -262,7 +253,7 @@ export function sortPlannedBlocks(
   });
 }
 
-export function truncateSvgLabel(text: string | null | undefined, maxPx: number): string {
+export function truncateSvgLabel(text: string, maxPx: number): string {
   const clean = String(text || '').trim();
   if (!clean || maxPx < 28) return '';
   const maxChars = Math.max(3, Math.floor(maxPx / 6.6));
@@ -320,7 +311,7 @@ function appendDaylineHatchDef(svg: SVGSVGElement, hatchId: string): void {
 export function buildDaylineRenderContext(
   dateKey: IsoDateKey,
   proj: DayProjection,
-  s: WorkspaceState = state,
+  s: ReadonlyWorkspaceState = state,
   nowMs = Date.now()
 ): DaylineRenderContext {
   const todayKey = activeDateKey;
@@ -667,7 +658,7 @@ export function renderDaylineSvg(opts: RenderDaylineSvgOptions = {}): SVGSVGElem
     }));
   }
 
-  const plannedRenderItems: Array<{ blk: AnchoredFocusBlock; iv: DaylineWindow }> = [];
+  const plannedRenderItems: Array<{ blk: ReadonlyAnchoredFocusBlock; iv: DaylineWindow }> = [];
   for (const blk of sortPlannedBlocks(proj.plannedBlocks, cut)) {
     if (blk.state !== 'anchored') continue;
     if (liveSeg && liveSeg.blockId === blk.id) continue;
@@ -721,7 +712,7 @@ export function renderDaylineSvg(opts: RenderDaylineSvgOptions = {}): SVGSVGElem
     svg.append(restG);
   }
 
-  const inscribedRenderItems: Array<{ blk: InscribedFocusBlock; iv: DaylineWindow }> = [];
+  const inscribedRenderItems: Array<{ blk: ReadonlyInscribedFocusBlock; iv: DaylineWindow }> = [];
   for (const blk of proj.inscribedBlocks) {
     const iv = getBlockDayInterval(blk, dateKey, cut);
     if (iv) inscribedRenderItems.push({ blk, iv });
@@ -820,7 +811,7 @@ export function renderDaylineSvg(opts: RenderDaylineSvgOptions = {}): SVGSVGElem
 }
 
 function buildDaylineUnscheduledStrip(
-  unscheduledBlocks: readonly BeadFocusBlock[] | null | undefined,
+  unscheduledBlocks: readonly ReadonlyBeadFocusBlock[] | null | undefined,
   selectedId: BlockId | null = null,
   readOnly = false
 ): HTMLElement[] | null {
@@ -855,7 +846,7 @@ function buildDaylineUnscheduledStrip(
 }
 
 function buildDaylinePassedStrip(
-  passedBlocks: readonly AnchoredFocusBlock[] | null | undefined,
+  passedBlocks: readonly ReadonlyAnchoredFocusBlock[] | null | undefined,
   readOnly = false
 ): HTMLElement[] | null {
   const first = passedBlocks?.[0];
@@ -1014,15 +1005,8 @@ export function renderDaylineComposer(): void {
 
   const g = getActiveGoal();
   const d = getActiveDomain();
-  if (focusUi.daylineDraftStartMin !== null) {
-    startIn.value = formatMinAsClock(focusUi.daylineDraftStartMin);
-    focusUi.daylineDraftStartMin = null;
-  } else if (!startIn.value) {
+  if (!startIn.value) {
     startIn.value = formatMinAsClock(getDefaultSketchStartMin());
-  }
-  if (focusUi.daylineDraftMin !== null) {
-    durIn.value = String(focusUi.daylineDraftMin);
-    focusUi.daylineDraftMin = null;
   }
   syncDurPresetChips('dl-dur-presets', 'dl-dur-preset', durIn.value, readOnly);
   byId('dl-composer-context').textContent = isEdit ? 'Adjust time, duration, or intent' : `Will use ${g.name} · ${d.name}`;
@@ -1038,15 +1022,15 @@ export function syncDaylineRibbonScroll(
   prevScrollLeft = 0
 ): void {
   if (!scrollEl || !stateEl) return;
-  const sameKey = stateEl.dataset.dlCenteredKey === centerKey;
+  const sameKey = stateEl.dataset['dlCenteredKey'] === centerKey;
   if (sameKey && prevScrollLeft > 0) {
     if (scrollEl.scrollLeft !== prevScrollLeft) scrollEl.scrollLeft = prevScrollLeft;
     return;
   }
   const laidOut = scrollEl.scrollWidth > 0 && scrollEl.clientWidth > 0;
-  if (sameKey && stateEl.dataset.dlCenteredAligned === '1') return;
-  stateEl.dataset.dlCenteredKey = centerKey;
-  stateEl.dataset.dlCenteredAligned = laidOut ? '1' : '0';
+  if (sameKey && stateEl.dataset['dlCenteredAligned'] === '1') return;
+  stateEl.dataset['dlCenteredKey'] = centerKey;
+  stateEl.dataset['dlCenteredAligned'] = laidOut ? '1' : '0';
   if (centerOnNow && scrollEl.scrollWidth > scrollEl.clientWidth && win.endMin > win.startMin) {
     const ratio = Math.max(0, Math.min(1, (nowMin - win.startMin) / (win.endMin - win.startMin)));
     scrollEl.scrollLeft = Math.max(0, Math.round(ratio * scrollEl.scrollWidth - scrollEl.clientWidth / 2));
@@ -1083,7 +1067,7 @@ export function renderTodayDayline(
   const ribbonHost = byId('dayline-ribbon-host');
   if (!deferSection(ribbonHost)) {
     const centerKey = `${activeDateKey}|${ctx.win.startMin}|${ctx.win.endMin}`;
-    const prevLeft = ribbonHost.dataset.dlCenteredKey === centerKey ? ribbonHost.scrollLeft : 0;
+    const prevLeft = ribbonHost.dataset['dlCenteredKey'] === centerKey ? ribbonHost.scrollLeft : 0;
     ribbonHost.replaceChildren(renderDaylineSvg({
       stateRef: state, dateKey: activeDateKey, projection: proj, density: 'ribbon',
       interactive: !readOnly, selectedId: focusUi.daylineSelectedId, ...ctx
@@ -1112,7 +1096,7 @@ export function renderTodayDayline(
   }
   const passedEl = byId('dayline-passed-strip');
   if (!deferSection(passedEl)) {
-    const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b): b is AnchoredFocusBlock => b.state === 'anchored' && isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
+    const passed = sortPlannedBlocks(proj.plannedBlocks).filter((b): b is ReadonlyAnchoredFocusBlock => b.state === 'anchored' && isPlannedSketchPassed(b, activeDateKey, ctx.todayKey, ctx.nowMin));
     const passedContent = buildDaylinePassedStrip(passed, readOnly);
     passedEl.hidden = !passedContent;
     if (passedContent) passedEl.replaceChildren(...passedContent);
@@ -1120,12 +1104,12 @@ export function renderTodayDayline(
   const selBar = byId('dayline-selection-bar');
   if (!deferSection(selBar)) {
     const selNode = buildDaylineSelectionBar(proj, activeDateKey, ctx.todayKey, ctx.nowMin, readOnly);
-    if (!selNode && focusUi.daylineSelectedId) focusUi.daylineSelectedId = null;
+    const effectiveSelId = selNode ? focusUi.daylineSelectedId : null;
     selBar.hidden = !selNode;
     if (selNode) {
-      const selBlk = proj.inscribedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
-        || proj.plannedBlocks.find((b) => b.id === focusUi.daylineSelectedId)
-        || (proj.restBlocks || []).find((b) => b.id === focusUi.daylineSelectedId);
+      const selBlk = proj.inscribedBlocks.find((b) => b.id === effectiveSelId)
+        || proj.plannedBlocks.find((b) => b.id === effectiveSelId)
+        || (proj.restBlocks || []).find((b) => b.id === effectiveSelId);
       selBar.setAttribute('data-accent', selBlk && selBlk.kind === 'focus' ? resolveBlockLabels(selBlk).accentToken : 'sage');
       selBar.replaceChildren(selNode);
     }
@@ -1135,7 +1119,8 @@ export function renderTodayDayline(
 }
 
 export function buildDaylinePulseKey(nowMs = Date.now()): string {
-  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${timer.status}|${timer.phase}|${timer.activeBlockId || ''}|${state.workspace.activeDomainId}|${state.local.posture}|${state.local.intentText}`;
+  const t = getTimer();
+  return `${activeDateKey}|${Math.floor(nowMs / 60000)}|${t.status}|${t.phase}|${t.activeBlockId || ''}|${state.workspace.activeDomainId || ''}|${state.local.posture}|${state.local.intentText}`;
 }
 
 export function renderDaylinePulse(force = false, opts: RenderDaylinePulseOptions = {}): void {
@@ -1164,13 +1149,13 @@ export function renderDaylinePulse(force = false, opts: RenderDaylinePulseOption
 }
 
 export function buildListPlannedRows(
-  plannedBlocks: readonly PlannedFocusBlock[],
+  plannedBlocks: readonly ReadonlyPlannedFocusBlock[],
   todayKey: IsoDateKey,
   nowMin: number,
   readOnly = false
 ): HTMLElement[] {
   const beads = getUnscheduledBeads({ blocks: plannedBlocks });
-  const sorted = sortPlannedBlocks(plannedBlocks).filter((b): b is AnchoredFocusBlock => b.state === 'anchored');
+  const sorted = sortPlannedBlocks(plannedBlocks).filter((b): b is ReadonlyAnchoredFocusBlock => b.state === 'anchored');
   const rows: HTMLElement[] = [];
   if (beads.length > 0) {
     rows.push(el('span', { className: 'dl-list-section-lbl' }, `Unscheduled (${beads.length})`));
@@ -1238,6 +1223,3 @@ export function buildListPlannedRows(
   }
   return rows;
 }
-
-registerRuntimeHooks({ onCalendarGuardTick: (isResume) => renderDaylinePulse(false, { wakeNonInput: Boolean(isResume) }) });
-registerTimerHooks({ renderDaylinePulse, renderTodayDayline });

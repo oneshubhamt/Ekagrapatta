@@ -1,29 +1,27 @@
 /* =========================================================================
  * 6A. MODAL CONTROLLER, NOTES, FOCUS, DAY & GUARDRAIL ACTIONS
  * ========================================================================= */
-import { MAX_BLOCKS_PER_DAY, NOTE_MAX_CHARS, SCRATCH_KEY } from './01-constants';
+import { HEADLINE_DEBOUNCE_MS, MAX_BLOCKS_PER_DAY, NOTE_MAX_CHARS, SCRATCH_KEY } from './01-constants';
 import {
   clampInt, dateKeyOffset, formatDateNice, formatTimeNow,
-  isValidIsoDate, isValidRating, parseClockToMin, parseIsoDate, slugifyName
+  isValidIsoDate, isValidRating, parseClockToMin, parseIsoDate, slugifyName, typedEntries
 } from './02a-utils-pure';
-import { byId, byIdOrNull, byInput, byTextArea, downloadFile, getVisibleFocusables } from './02b-dom';
-import { getFrictionRules, sanitizeDayCutoff } from './03-schema';
+import { byId, byIdOrNull, byIdOrNullAs, byInput, byTextArea, downloadFile, getVisibleFocusables } from './02b-dom';
+import { getFrictionRules, getRestActivities, sanitizeDayCutoff } from './03-schema';
 import { activeDateKey, findDomainById, findGoalById, state } from './03a-store';
 import {
-  domainNoteKey, ensureDay, getActiveDomain, getActiveDomains, getActiveGoal,
+  domainNoteKey, findDomainContext, getActiveDomain, getActiveDomains, getActiveGoal,
   getDayReadOnly, getInscribedFocusBlocks, goalNoteKey, resolveDayRhythm
 } from './03c-selectors';
+import { computeInsights } from './04-analytics';
 import { noteRepo, storage } from './05c-storage-engine';
 import {
-  armSessionDelete, checkMidnightRollover, clearSessionDeleteArm, dataUi,
-  emitBlockLifecycle, focusUi, getActiveDateKey, getLastFocusedModalTrigger,
-  gm, mlUi, notesUi, planUi, registerRuntimeHooks, resetGmSubpanels,
-  setLastFocusedModalTrigger, settingsUi, shellUi, showToast, syncAppNav
+  armSessionDelete, checkMidnightRollover, clearSessionDeleteArm, dataUi, emitBlockLifecycle, focusUi, getActiveDateKey, gm, insightsUi, mlUi, notesUi, planUi, resetGmSubpanels, resetSettingsSubpanels, shellUi, showToast, syncAppNav
 } from './06-runtime';
 import { playChime } from './06b-platform-cues';
 import {
   clearStagedPlannedBlock, getRestRatingDayKey, isTimerRunning, logFocusBlock,
-  registerTimerHooks, syncActiveFocusContext, syncIdleTimerFromState, writeLiveTimer
+  syncActiveFocusContext, syncIdleTimerFromState, writeLiveTimer
 } from './07-timer';
 import { renderDaylineComposer, renderDaylinePulse } from './08a-dayline';
 import {
@@ -33,9 +31,13 @@ import {
 } from './08b-render-focus';
 import { renderManualLogModal } from './09b-render-modals';
 import {
-  getEffectiveNoteTarget, getNotesDiaryDateKey, renderNotesDrawer,
-  renderNotesSearch, renderNotesStatus, resetNotesSearch
+  cancelNotesSearchPending, getEffectiveNoteTarget, getNotesDiaryDateKey, renderNotesDrawer,
+  renderNotesSearch, renderNotesStatus
 } from './10-render-notes';
+import {
+  renderDomainAllocCard, renderHeatmapCard, renderInsightsView,
+  renderRhythmCard, updateHeatmapSelection
+} from './11b-render-insights';
 import { renderPlanView } from './11d-render-plan-sheet';
 import {
   invalidateViews, renderAll, renderFocusWorkspace, renderHeaderControls,
@@ -44,18 +46,20 @@ import {
 import type {
   Block,
   DomainId,
-  DomainRecord,
   GoalId,
-  GoalRecord,
+  InsightsResult,
+  InsightsUi,
   IsoDateKey,
   ModalId,
   NoteKey,
-  NoteRecord,
+  NotesMap,
   NotesUi,
   Posture,
+  ReadonlyDomainRecord,
+  ReadonlyGoalRecord,
+  ReadonlyWorkspaceState,
   RuleId,
-  SyncHint,
-  WorkspaceState
+  SyncHint
 } from './types/index';
 
 export interface CloseModalOptions {
@@ -65,9 +69,14 @@ export interface CloseModalOptions {
 }
 
 interface DomainNoteAppendTarget {
-  goal: GoalRecord;
-  dom: DomainRecord;
+  goal: ReadonlyGoalRecord;
+  dom: ReadonlyDomainRecord;
   destKey: NoteKey;
+}
+
+let lastFocusedModalTrigger: HTMLElement | null = null;
+export function clearLastFocusedModalTrigger(): void {
+  lastFocusedModalTrigger = null;
 }
 
 type AppendDomainNoteResult =
@@ -98,7 +107,7 @@ export function openModal(
     }
   }
   if (!alreadyOpen && !replacedModal) {
-    setLastFocusedModalTrigger(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    lastFocusedModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
   modal.hidden = false;
   document.body.classList.add('modal-open');
@@ -125,20 +134,12 @@ export function closeModal(id: ModalId, opts: CloseModalOptions = {}): void {
   if (!modal || modal.hidden) return;
   if (id === 'notes-drawer' && !opts.skipFlush) void noteRepo.flush();
   modal.hidden = true;
-  if (id === 'settings-modal') {
-    settingsUi.editingRuleId = null;
-    settingsUi.editingRestId = null;
-    settingsUi.ritualsOpen = false;
-    settingsUi.cuesOpen = false;
-    settingsUi.seasonsOpen = false;
-    settingsUi.seasonFormOpen = false;
-    settingsUi.editingSeasonId = null;
-  }
+  if (id === 'settings-modal') resetSettingsSubpanels();
   if (id === 'goal-manager-modal') { resetGmSubpanels(); gm.renamingDomainId = null; gm.confirmDeleteId = null; }
   if (id === 'manual-log-modal') { mlUi.dateKey = null; }
   if (id === 'data-modal') { dataUi.pasteOpen = false; }
   if (id === 'notes-drawer') {
-    delete byTextArea('notes-textarea').dataset.noteKey;
+    delete byTextArea('notes-textarea').dataset['noteKey'];
     resetNotesSearch();
     renderNotesSearch();
     const btn = byId('btn-open-notes');
@@ -150,8 +151,8 @@ export function closeModal(id: ModalId, opts: CloseModalOptions = {}): void {
     if (remoteSyncPending && !opts.skipFocusRestore) void maybeApplyRemoteSync();
   }
   if (!opts.skipFocusRestore) {
-    getLastFocusedModalTrigger()?.focus();
-    setLastFocusedModalTrigger(null);
+    lastFocusedModalTrigger?.focus();
+    lastFocusedModalTrigger = null;
   }
   if (!opts.skipNavSync) syncAppNav('pop-if-match');
 }
@@ -199,6 +200,53 @@ export function setNotesTab(nextTab: NotesUi['tab']): boolean {
   byIdOrNull('notes-textarea')?.focus();
   syncAppNav('replace');
   return true;
+}
+
+export function selectNotesDomain(pickedId: DomainId | null): void {
+  void noteRepo.flush();
+  notesUi.pinnedDomainId = (!pickedId || pickedId === getActiveDomain().id) ? null : pickedId;
+  renderNotesDrawer(true);
+  syncAppNav('replace');
+}
+
+export function jumpNotesToActiveDomain(): void {
+  void noteRepo.flush();
+  notesUi.pinnedDomainId = null;
+  renderNotesDrawer(true);
+  byId('notes-textarea').focus();
+  syncAppNav('replace');
+}
+
+export function openNotesSearchHit(key: NoteKey, domainId: DomainId | null, diaryDate: string): void {
+  void noteRepo.flush();
+  if (key === SCRATCH_KEY) {
+    notesUi.tab = 'scratch';
+  } else if (key.startsWith('diary:')) {
+    const dk = diaryDate || key.slice(6);
+    if (!isValidIsoDate(dk)) return;
+    notesUi.tab = 'diary';
+    notesUi.diaryDateKey = dk === getActiveDateKey() ? null : dk;
+  } else if (key.startsWith('goal:')) {
+    showToast('Goal strategy notes open in a future update — included in backups & exports.');
+    return;
+  } else {
+    if (!domainId || !findDomainContext(domainId)) {
+      showToast('That domain was removed — note is kept for export only.');
+      return;
+    }
+    notesUi.tab = 'domain';
+    notesUi.pinnedDomainId = domainId === getActiveDomain().id ? null : domainId;
+  }
+  resetNotesSearch();
+  renderNotesDrawer(true);
+  byId('notes-textarea').focus();
+  syncAppNav('pop-if-match');
+}
+
+function resetNotesSearch(): void {
+  notesUi.searchOpen = false;
+  notesUi.searchQuery = '';
+  cancelNotesSearchPending();
 }
 
 export function toggleNotesSearch(force: boolean | null = null): boolean {
@@ -311,7 +359,7 @@ export async function moveScratchToActiveDomain(): Promise<void> {
   const goal = getActiveGoal();
   const dom = getActiveDomain();
   const destKey = domainNoteKey(dom.id);
-  const moveBtn = byIdOrNull<HTMLButtonElement>('btn-notes-move');
+  const moveBtn = byIdOrNullAs('btn-notes-move', HTMLButtonElement);
   movingScratch = true;
   if (moveBtn) moveBtn.disabled = true;
   ta.readOnly = true;
@@ -329,7 +377,7 @@ export async function moveScratchToActiveDomain(): Promise<void> {
     if (!res.ok) return;
     if (!noteRepo.save(res.destKey, res.appended, false)) return;
     noteRepo.save(SCRATCH_KEY, remaining, true);
-    delete ta.dataset.noteKey;
+    delete ta.dataset['noteKey'];
     renderNotesDrawer(true);
     showToast(`Appended to ${res.domName} Note.`);
   } finally {
@@ -360,23 +408,27 @@ export async function exportCurrentNoteMd(): Promise<void> {
 }
 
 export function buildAllNotesMarkdown(
-  s: WorkspaceState = state,
+  s: ReadonlyWorkspaceState = state,
   dateKey: IsoDateKey = getActiveDateKey(),
-  notesMap: Record<string, NoteRecord> | null = null
+  notesMap: NotesMap | null = null
 ): string {
-  const notes: Record<string, NoteRecord> = notesMap !== null
-    ? notesMap
-    : (s === state
-        ? Object.fromEntries(
-            noteRepo.listKeys()
-              .map((k): [string, NoteRecord | null] => [k, noteRepo.getCached(k)])
-              .filter((pair): pair is [string, NoteRecord] => pair[1] !== null)
-          )
-        : {});
+  let notes: NotesMap;
+  if (notesMap !== null) {
+    notes = notesMap;
+  } else if (s === state) {
+    const cached: NotesMap = {};
+    for (const k of noteRepo.listKeys()) {
+      const rec = noteRepo.getCached(k);
+      if (rec) cached[k] = rec;
+    }
+    notes = cached;
+  } else {
+    notes = {};
+  }
   const parts: string[] = [`# Ekagra Patta Notes Export (${dateKey})\n`];
   const scratch = notes[SCRATCH_KEY];
   if (scratch && scratch.body.trim()) parts.push(`## Scratchpad\n\n${scratch.body}\n`);
-  const exportedKeys = new Set<string>([SCRATCH_KEY]);
+  const exportedKeys = new Set<NoteKey>([SCRATCH_KEY]);
   for (const g of (s?.goals || [])) {
     const goalBlocks: string[] = [];
     const gk = goalNoteKey(g.id);
@@ -391,8 +443,8 @@ export function buildAllNotesMarkdown(
     }
     if (goalBlocks.length > 0) parts.push(`## ${g.name}\n\n${goalBlocks.join('\n')}`);
   }
-  const diaryEntries = Object.entries(notes)
-    .filter(([k, rec]) => k.startsWith('diary:') && rec && rec.body.trim())
+  const diaryEntries = typedEntries(notes)
+    .filter(([k, rec]) => k.startsWith('diary:') && Boolean(rec.body.trim()))
     .sort((a, b) => b[0].localeCompare(a[0]));
   if (diaryEntries.length > 0) {
     const diaryBlocks = diaryEntries.map(([k, rec]) => {
@@ -403,7 +455,7 @@ export function buildAllNotesMarkdown(
     parts.push(`## Diary Entries\n\n${diaryBlocks.join('\n')}`);
   }
   const extraBlocks: string[] = [];
-  for (const [k, rec] of Object.entries(notes)) {
+  for (const [k, rec] of typedEntries(notes)) {
     if (!exportedKeys.has(k) && rec && rec.body.trim()) extraBlocks.push(`### ${k}\n\n${rec.body}\n`);
   }
   if (extraBlocks.length > 0) parts.push(`## Other Notes\n\n${extraBlocks.join('\n')}`);
@@ -411,7 +463,7 @@ export function buildAllNotesMarkdown(
 }
 
 export async function exportAllNotesMd(): Promise<boolean> {
-  let allNotes: Record<string, NoteRecord>;
+  let allNotes: NotesMap;
   try {
     allNotes = await noteRepo.exportAll();
   } catch (_err) {
@@ -445,7 +497,7 @@ export function flushPendingRemoteSync(): void {
   if (remoteSyncPending) void maybeApplyRemoteSync();
 }
 
-function scheduleWriteIdleRemoteFlush(): void {
+export function scheduleWriteIdleRemoteFlush(): void {
   if (!remoteSyncPending || remoteSyncWriteIdleQueued) return;
   remoteSyncWriteIdleQueued = true;
   Promise.resolve().then(() => {
@@ -490,9 +542,29 @@ export async function maybeApplyRemoteSync(hint: SyncHint | null = null): Promis
   if (updated) {
     syncIdleTimerFromState();
     checkMidnightRollover();
+    reconcileUiSelectionsAfterSync();
     renderAll();
   }
   return updated;
+}
+
+export function reconcileUiSelectionsAfterSync(): void {
+  if (focusUi.daylineSelectedId && !(state.days[activeDateKey]?.blocks?.some((b) => b.id === focusUi.daylineSelectedId))) {
+    focusUi.daylineSelectedId = null;
+  }
+  const planKey = planUi.selectedDateKey || activeDateKey;
+  if (planUi.selectedBlockId && !(state.days[planKey]?.blocks?.some((b) => b.id === planUi.selectedBlockId))) {
+    planUi.selectedBlockId = null;
+  }
+  if (focusUi.restListOpen && getRestActivities(state).length <= 1) {
+    focusUi.restListOpen = false;
+  }
+  if (notesUi.pinnedDomainId && !findDomainContext(notesUi.pinnedDomainId)) {
+    notesUi.pinnedDomainId = null;
+  }
+  if (gm.selectedGoalId && !findGoalById(gm.selectedGoalId)) {
+    gm.selectedGoalId = getActiveGoal().id;
+  }
 }
 
 export function ensureWritable(msg = 'Storage is read-only — changes cannot be saved in an older app version.'): boolean {
@@ -503,21 +575,21 @@ export function ensureWritable(msg = 'Storage is read-only — changes cannot be
 
 export function toggleTheme(): boolean {
   const next = state.device.theme === 'dark' ? 'light' : 'dark';
-  if (!storage.mutateDevice(() => { state.device.theme = next; })) return false;
+  if (!storage.mutateDevice((draft) => { draft.device.theme = next; })) return false;
   renderHeaderControls();
   return true;
 }
 
 export function toggleGrayscale(): boolean {
   const next = !state.device.grayscale;
-  if (!storage.mutateDevice(() => { state.device.grayscale = next; })) return false;
+  if (!storage.mutateDevice((draft) => { draft.device.grayscale = next; })) return false;
   renderHeaderControls();
   return true;
 }
 
 export function toggleChime(): boolean {
   const next = !state.device.chime;
-  if (!storage.mutateDevice(() => { state.device.chime = next; })) return false;
+  if (!storage.mutateDevice((draft) => { draft.device.chime = next; })) return false;
   renderHeaderControls();
   if (next) playChime('rest-done');
   return true;
@@ -525,7 +597,7 @@ export function toggleChime(): boolean {
 
 export function setAutoRest(checked: boolean): boolean {
   const next = Boolean(checked);
-  if (!storage.mutateConfig(() => { state.config.autoRest = next; })) {
+  if (!storage.mutateConfig((draft) => { draft.config.autoRest = next; })) {
     byInput('chk-auto-rest').checked = state.config.autoRest;
     return false;
   }
@@ -534,7 +606,7 @@ export function setAutoRest(checked: boolean): boolean {
 
 export function setIntentText(rawVal: string, immediate = true): boolean {
   const val = String(rawVal || '').slice(0, 100);
-  if (!storage.mutateLocal(() => { state.local.intentText = val; })) return false;
+  if (!storage.mutateLocal((draft) => { draft.local.intentText = val; })) return false;
   syncActiveFocusContext(true, !immediate);
   if (isTimerRunning()) invalidateViews(['plan']);
   return true;
@@ -543,8 +615,8 @@ export function setIntentText(rawVal: string, immediate = true): boolean {
 export function toggleFrictionRule(ruleId: RuleId, checked: boolean): boolean {
   const key = getActiveDateKey();
   const next = Boolean(checked);
-  const ok = storage.mutateDay(key, () => {
-    const day = ensureDay(state, key);
+  if (Boolean(state.days[key]?.friction?.[ruleId]) === next) return false;
+  const ok = storage.mutateDay(key, (day) => {
     if (next) day.friction[ruleId] = true;
     else delete day.friction[ruleId];
   }, { immediate: true });
@@ -560,9 +632,77 @@ export function toggleFrictionRule(ruleId: RuleId, checked: boolean): boolean {
 export function toggleNapFree(): boolean {
   const key = getActiveDateKey();
   const next = !getDayReadOnly(state, key).napFree;
-  if (!storage.mutateDay(key, () => { ensureDay(state, key).napFree = next; }, { immediate: true })) return false;
+  if (!storage.mutateDay(key, (day) => { day.napFree = next; }, { immediate: true })) return false;
   syncFocusIfActive(() => { renderGuardrails(); renderLedger(); });
   invalidateViews(['plan', 'insights']);
+  return true;
+}
+
+interface PendingHeadlineJob {
+  key: IsoDateKey;
+  val: string;
+  skipPlanRender: boolean;
+  onCommitted?: (ok: boolean) => void;
+}
+
+let pendingHeadlineJob: PendingHeadlineJob | null = null;
+let headlineDebounceId: ReturnType<typeof setTimeout> | null = null;
+
+export function hasPendingDayHeadline(onlyKey?: IsoDateKey): boolean {
+  if (!pendingHeadlineJob) return false;
+  return onlyKey ? pendingHeadlineJob.key === onlyKey : true;
+}
+
+export function clearPendingDayHeadline(onlyKey?: IsoDateKey): void {
+  if (onlyKey && pendingHeadlineJob && pendingHeadlineJob.key !== onlyKey) return;
+  if (headlineDebounceId !== null) {
+    clearTimeout(headlineDebounceId);
+    headlineDebounceId = null;
+  }
+  pendingHeadlineJob = null;
+}
+
+export function flushPendingDayHeadline(immediate = true): boolean {
+  if (headlineDebounceId !== null) {
+    clearTimeout(headlineDebounceId);
+    headlineDebounceId = null;
+  }
+  const job = pendingHeadlineJob;
+  if (!job) return false;
+  pendingHeadlineJob = null;
+  const ok = saveDayHeadlineText(job.key, job.val, immediate, job.skipPlanRender);
+  job.onCommitted?.(ok);
+  return ok;
+}
+
+export function scheduleDayHeadlineSave(
+  key: IsoDateKey | null | undefined,
+  rawVal: string,
+  opts: { immediate?: boolean; skipPlanRender?: boolean; onCommitted?: (ok: boolean) => void } = {}
+): boolean {
+  if (storage.getMode() === 'readonly') return false;
+  const cleanKey = isValidIsoDate(key) ? key : getActiveDateKey();
+  const val = String(rawVal || '').trim().slice(0, 300);
+  if (pendingHeadlineJob && pendingHeadlineJob.key !== cleanKey) {
+    flushPendingDayHeadline(true);
+  }
+  if (opts.immediate) {
+    clearPendingDayHeadline(cleanKey);
+    const ok = saveDayHeadlineText(cleanKey, val, true, Boolean(opts.skipPlanRender));
+    opts.onCommitted?.(ok);
+    return ok;
+  }
+  pendingHeadlineJob = {
+    key: cleanKey,
+    val,
+    skipPlanRender: Boolean(opts.skipPlanRender),
+    ...(opts.onCommitted ? { onCommitted: opts.onCommitted } : {})
+  };
+  if (headlineDebounceId !== null) clearTimeout(headlineDebounceId);
+  headlineDebounceId = setTimeout(() => {
+    headlineDebounceId = null;
+    flushPendingDayHeadline(false);
+  }, HEADLINE_DEBOUNCE_MS);
   return true;
 }
 
@@ -575,7 +715,10 @@ export function saveDayHeadlineText(
   if (storage.getMode() === 'readonly') return false;
   const cleanKey = isValidIsoDate(key) ? key : getActiveDateKey();
   const val = String(rawVal || '').trim().slice(0, 300);
-  const ok = storage.mutateDay(cleanKey, () => { ensureDay(state, cleanKey).headline = val; }, { immediate });
+  if (pendingHeadlineJob && pendingHeadlineJob.key === cleanKey) {
+    clearPendingDayHeadline(cleanKey);
+  }
+  const ok = storage.mutateDay(cleanKey, (day) => { day.headline = val; }, { immediate });
   if (ok) {
     const scopes = shellUi.activeView === 'focus'
       ? (['plan', 'insights'] as const)
@@ -624,8 +767,7 @@ export function setSessionRating(idx: number, nextVal: number, dayKeyOverride: I
   if (!isValidRating(clean)) return;
   const targetId = target.id;
   const finalRating = target.rating === clean ? null : clean;
-  storage.mutateDay(key, () => {
-    const rec = ensureDay(state, key);
+  storage.mutateDay(key, (rec) => {
     const blk = rec.blocks.find((b) => b.id === targetId);
     if (blk && blk.kind === 'focus' && blk.state === 'inscribed') blk.rating = finalRating;
   }, { immediate: true });
@@ -718,9 +860,9 @@ export function selectDomain(domainId: DomainId): boolean {
   const goal = getActiveGoal();
   const dom = getActiveDomains(goal).find((d) => d.id === domainId);
   if (!dom) return false;
-  if (!storage.mutateWorkspace(() => {
-    state.workspace.activeDomainId = dom.id;
-    state.local.posture = dom.defaultPosture;
+  if (!storage.mutateWorkspace((draft) => {
+    draft.workspace.activeDomainId = dom.id;
+    draft.local.posture = dom.defaultPosture;
   }, { local: true })) return false;
   const clearedStage = clearStagedPlannedBlock(goal.id, dom.id);
   syncActiveFocusContext();
@@ -738,7 +880,7 @@ export function selectDomain(domainId: DomainId): boolean {
 }
 
 export function setPosture(next: Posture): boolean {
-  if (!storage.mutateLocal(() => { state.local.posture = next; })) return false;
+  if (!storage.mutateLocal((draft) => { draft.local.posture = next; })) return false;
   if (isTimerRunning()) {
     writeLiveTimer();
     if (shellUi.activeView === 'focus') renderDaylinePulse(true);
@@ -774,8 +916,7 @@ export function handleSessionDeleteClick(idx: number, rowKey: string, dayKeyOver
   clearSessionDeleteArm();
   focusUi.ratingSessionKey = null;
   const targetId = target.id;
-  const res = storage.mutateDayWith<Block | null>(key, () => {
-    const rec = ensureDay(state, key);
+  const res = storage.mutateDayWith<Block | null>(key, (rec) => {
     const pos = rec.blocks.findIndex((b) => b.id === targetId);
     if (pos < 0) return null;
     const blk = rec.blocks.splice(pos, 1)[0] || null;
@@ -816,8 +957,7 @@ export function adjustFloor(delta: number): boolean {
   if (dir > 0 && rhythm.floor >= maxVal) return false;
   const nextFloor = Math.min(maxVal, Math.max(minVal, rhythm.floor + dir * step));
   if (nextFloor === rhythm.floor) return false;
-  if (!storage.mutateDay(todayKey, () => {
-    const day = ensureDay(state, todayKey);
+  if (!storage.mutateDay(todayKey, (day) => {
     day.floorLocked = { value: nextFloor, unit };
     day.floorPinned = true;
   }, { immediate: true })) return false;
@@ -831,13 +971,11 @@ export function resetTodayFloorPin(): boolean {
   const todayKey = getActiveDateKey();
   const rec = state.days[todayKey];
   if (!rec || !rec.floorPinned) return false;
-  const ok = storage.mutateDay(todayKey, () => {
-    const day = state.days[todayKey];
-    if (!day) return;
+  const ok = storage.mutateDay(todayKey, (day, read) => {
     day.floorPinned = false;
     day.floorLocked = null;
     if (getInscribedFocusBlocks(day).length > 0) {
-      const r = resolveDayRhythm(state, todayKey, day);
+      const r = resolveDayRhythm(read, todayKey, day);
       day.floorLocked = { value: r.floor, unit: r.unit };
     }
   }, { immediate: true });
@@ -848,11 +986,44 @@ export function resetTodayFloorPin(): boolean {
   return true;
 }
 
-storage.onWriteIdle('remote-sync-retry', scheduleWriteIdleRemoteFlush);
-registerRuntimeHooks({ onInlineEditorClosed: flushPendingRemoteSync });
-registerTimerHooks({
-  closeModal,
-  ensureWritable,
-  maybeApplyRemoteSync,
-  isRemoteSyncPending: hasPendingRemoteSync
-});
+function refreshInsightsCard(cardFn: (data: InsightsResult) => void): void {
+  if (checkMidnightRollover()) return;
+  if (shellUi.dirtyViews.has('insights')) renderInsightsView();
+  else cardFn(computeInsights(state, insightsUi.range, activeDateKey, insightsUi.heatSpan));
+}
+
+export function setInsightsRange(nextRange: InsightsUi['range']): boolean {
+  if (nextRange === insightsUi.range) return false;
+  insightsUi.range = nextRange;
+  insightsUi.pinnedRhythmKey = null;
+  if (!checkMidnightRollover()) renderInsightsView();
+  return true;
+}
+
+export function setInsightsDomainScope(nextScope: InsightsUi['domainScope']): boolean {
+  if (insightsUi.domainScope === nextScope) return false;
+  insightsUi.domainScope = nextScope;
+  refreshInsightsCard(renderDomainAllocCard);
+  return true;
+}
+
+export function setInsightsRhythmTab(nextTab: InsightsUi['rhythmTab']): boolean {
+  if (insightsUi.rhythmTab === nextTab) return false;
+  insightsUi.rhythmTab = nextTab;
+  insightsUi.pinnedRhythmKey = null;
+  refreshInsightsCard(renderRhythmCard);
+  return true;
+}
+
+export function setInsightsHeatSpan(nextSpan: 30 | 90): boolean {
+  if (insightsUi.heatSpan === nextSpan) return false;
+  insightsUi.heatSpan = nextSpan;
+  insightsUi.selectedHeatKey = null;
+  refreshInsightsCard(renderHeatmapCard);
+  return true;
+}
+
+export function selectInsightsHeatKey(heatKey: IsoDateKey): void {
+  insightsUi.selectedHeatKey = heatKey;
+  updateHeatmapSelection(insightsUi.selectedHeatKey);
+}

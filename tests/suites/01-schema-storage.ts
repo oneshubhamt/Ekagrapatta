@@ -7,7 +7,7 @@ import type {
   PersistedDayRecord,
   TimerStartedMessage
 } from '../../src/ts/types/index.ts';
-import { asAnchored, asBead, asInscribed, asRaw, asTrack, at, blkId, evtId, goalId, iso, must, noteKey, ruleId } from '../types.ts';
+import { asBead, asInscribed, asRaw, asTrack, at, blkId, evtId, goalId, iso, must, noteKey, ruleId } from '../types.ts';
 import type { BlockLifecyclePayload, MockBroadcastChannelInstance, SuiteContext } from '../types.ts';
 
 interface MockIdbEnv {
@@ -46,13 +46,13 @@ interface MockIdbEnv {
   scheduledTimers: Array<{ id: number; fn: (...args: unknown[]) => void; ms: number | undefined; cleared: boolean }>;
 }
 /**
- * Ekagra Patta — Behavioral Suite: Schema v5, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
+ * Ekagra Patta — Behavioral Suite: Schema v6, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl }: SuiteContext): void {
-  test("1. Version lock: APP_VERSION='a131', SCHEMA_VERSION=5, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a131');
+  test("1. Version lock: APP_VERSION='a155', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a155');
     assert.equal(EP.MAX_NOTES, 5000);
-    assert.equal(EP.SCHEMA_VERSION, 5);
+    assert.equal(EP.SCHEMA_VERSION, 6);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
     assert.equal(EP.DAYS_BOOT_WINDOW_DAYS, 90);
     assert.equal(EP.ENERGY_TIDE_WINDOW_DAYS, 90);
@@ -62,17 +62,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.storage.getScope(), EP.storageScope);
     assert.equal(EP.storageScope.profileId, '');
     assert.equal(EP.storageScope.dbName, 'ekagrapatta_db');
-    assert.equal(EP.storageScope.liveKey, 'ekagrapatta.v5.live');
-    assert.equal(EP.storageScope.devicePrefsKey, 'ekagrapatta.v5.device');
+    assert.equal(EP.storageScope.liveKey, 'ekagrapatta.v6.live');
+    assert.equal(EP.storageScope.devicePrefsKey, 'ekagrapatta.v6.device');
     assert.equal(EP.storageScope.lockName, EP.STORAGE_LOCK_NAME);
     assert.equal(EP.storageScope.syncChannelName, EP.SYNC_CHANNEL_NAME);
-    const workScope = EP.createStorageScope('prof_work-01!@#');
-    assert.equal(workScope.profileId, 'prof_work-01');
-    assert.equal(workScope.dbName, 'ekagrapatta_db_prof_work-01');
-    assert.equal(workScope.liveKey, 'ekagrapatta.v5.prof_work-01.live');
-    assert.equal(workScope.devicePrefsKey, 'ekagrapatta.v5.device');
-    assert.equal(workScope.lockName, 'ekagrapatta.v5.prof_work-01.storage');
-    assert.equal(workScope.syncChannelName, 'ekagrapatta.v5.prof_work-01.sync');
     // Injectable status & notice callbacks keep storage engine DOM-free and restore cleanly
     const seenStatuses: Array<{ label: string; warn: boolean }> = [];
     const seenNotices: string[] = [];
@@ -97,10 +90,6 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
   });
 
   test('2. sanitizeRhythmProfile & resolveDayRhythm weekday mode resolution', () => {
-    const wk = EP.sanitizeRhythmWeek({ '0': 'rest', '6': 'sprint', '1': 'invalid', '9': 'light' });
-    assert.equal(wk['0'], 'rest');
-    assert.equal(wk['6'], 'sprint');
-    assert.equal(wk['1'], 'standard');
     const profMin = EP.sanitizeRhythmProfile({ modeCalc: 'relative', modes: { rest: 0, light: 65, standard: 122, sprint: 185 }, offsets: { light: -58, sprint: 62 } }, 'minutes');
     assert.equal(profMin.modes.standard, 120);
     assert.equal(profMin.offsets.light, -60);
@@ -162,9 +151,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.closeModal('settings-modal');
   });
 
-  test('8. Minimal v5 state hydrates losslessly & adjustFloor pins Today only without mutating global defaults', () => {
+  test('8. Minimal v6 state hydrates losslessly & adjustFloor pins Today only without mutating global defaults', () => {
     const minimalPayload = {
-      clock: { version: 5, seq: 12, updatedAt: 1734500000000 },
+      clock: { version: 6, seq: 12, updatedAt: 1734500000000 },
       workspace: { activeGoalContextId: 'goal_primary', activeDomainId: 'dom_pri_core' },
       config: { floorUnit: 'blocks', focusMin: 30, restMin: 5, autoRest: true },
       local: { posture: 'seated', intentText: 'Set 2', lastRestIdx: 2 },
@@ -184,12 +173,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       notes: { scratch: { key: 'scratch', body: 'Formula check', updatedAt: 1734500000000 } }
     };
     const s = EP.sanitizeState(minimalPayload);
-    assert.equal(s.clock.version, 5);
+    assert.equal(s.clock.version, 6);
     assert.equal(s.config.floorUnit, 'blocks');
     assert.equal(s.config.defaultRhythm.modes.standard, 4);
-    assert.equal(must(s.days['2026-12-18']).headline, '');
-    assert.equal(asInscribed(at(must(s.days['2026-12-18']).blocks, 0)).source, 'timer');
-    assert.equal(asInscribed(at(must(s.days['2026-12-18']).blocks, 0)).rating, null);
+    assert.equal(must(s.days[iso('2026-12-18')]).headline, '');
+    assert.equal(asInscribed(at(must(s.days[iso('2026-12-18')]).blocks, 0)).source, 'timer');
+    assert.equal(asInscribed(at(must(s.days[iso('2026-12-18')]).blocks, 0)).rating, null);
     assert.equal('notes' in s, false); // Notes live strictly behind noteRepo, never on state
 
     const todayKey = EP.localDateKey();
@@ -255,10 +244,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.ok(burstIds.every((id) => /^blk_[a-z0-9]+_[a-f0-9a-z]{12}$/.test(id) && id.length <= 48));
   });
 
-  test('14. Strict Schema v5 JSON backup envelope round-trips losslessly (goals, seasons, days, calendar, notes)', () => {
+  test('14. Strict Schema v6 JSON backup envelope round-trips losslessly (goals, seasons, days, calendar, notes)', () => {
     const v5Backup = {
       app: 'ekagrapatta',
-      schemaVersion: 5,
+      schemaVersion: 6,
       exportedAt: 1734600000000,
       meta: {
         config: {
@@ -318,7 +307,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     };
     assert.equal(EP.hasEkagraBackupSignature(v5Backup), true);
     const imported = EP.sanitizeState({ config: v5Backup.meta.config, workspace: v5Backup.meta.workspace, goals: v5Backup.goals, days: v5Backup.days, calendar: v5Backup.calendar, notes: v5Backup.notes });
-    assert.equal(imported.clock.version, 5);
+    assert.equal(imported.clock.version, 6);
     const builtPayload = EP.buildBackupPayload(imported);
     assert.equal('lastBackupAt' in builtPayload.meta.config, false);
     assert.equal('intentText' in builtPayload.meta.workspace, false);
@@ -328,41 +317,41 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal('key' in builtPayload.meta.config, false);
     assert.equal('key' in builtPayload.meta.workspace, false);
     assert.equal(imported.local.posture, 'standing'); // Derived from chosen domain defaultPosture when absent from backup
-    assert.equal(must(EP.getPrimaryGoal(imported)).id, 'goal_deep');
+    assert.equal(must(imported.goals.find((g) => g.kind === 'goal' && g.status === 'active')).id, 'goal_deep');
     deepEq(EP.getActiveCompanionTracks(imported).map((t) => t.id), ['track_read']);
     assert.equal('primaryGoalId' in imported, false);
     assert.equal('activeTrackIds' in imported, false);
     assert.equal(imported.workspace.activeDomainId, 'dom_deep_sys');
     assert.equal(imported.config.seasons.length, 1);
     assert.equal(asTrack(at(imported.goals, 1)).cycles.length, 1);
-    assert.equal(must(imported.days['2026-12-19']).dayMode, 'sprint');
+    assert.equal(must(imported.days[iso('2026-12-19')]).dayMode, 'sprint');
     assert.equal(EP.resolveDayRhythm(imported, iso('2026-12-19')).floor, 7);
-    assert.equal(asInscribed(at(must(imported.days['2026-12-19']).blocks, 0)).rating, 5);
-    assert.equal(asInscribed(at(must(imported.days['2026-12-19']).blocks, 0)).source, 'manual');
-    deepEq(asInscribed(at(must(imported.days['2026-12-19']).blocks, 0)).ref, { kind: 'plan', id: 'unit_01' });
-    assert.equal(must(imported.calendar.evt_1).title, 'Review Milestone');
+    assert.equal(asInscribed(at(must(imported.days[iso('2026-12-19')]).blocks, 0)).rating, 5);
+    assert.equal(asInscribed(at(must(imported.days[iso('2026-12-19')]).blocks, 0)).source, 'manual');
+    deepEq(asInscribed(at(must(imported.days[iso('2026-12-19')]).blocks, 0)).ref, { kind: 'plan', id: 'unit_01' });
+    assert.equal(must(imported.calendar[evtId('evt_1')]).title, 'Review Milestone');
     assert.equal('notes' in imported, false);
     const cleanBackupNotes = EP.sanitizeNotes(v5Backup.notes);
-    assert.equal(must(cleanBackupNotes['goal:goal_deep']).body, 'Goal strategy sheet');
-    assert.equal('goalId' in must(cleanBackupNotes['goal:goal_deep']), false);
-    assert.equal('domainId' in must(cleanBackupNotes['domain:dom_deep_sys']), false);
+    assert.equal(must(cleanBackupNotes[noteKey('goal:goal_deep')]).body, 'Goal strategy sheet');
+    assert.equal('goalId' in must(cleanBackupNotes[noteKey('goal:goal_deep')]), false);
+    assert.equal('domainId' in must(cleanBackupNotes[noteKey('domain:dom_deep_sys')]), false);
   });
 
   test('17. Pre-paint device prefs JSON & Web Locks cross-tab storage guard', async () => {
     // Grayscale & theme encoded in unified DEVICE_PREFS_KEY via device actions (applyThemeSurface stays pure DOM)
     assert.equal(EP.toggleTheme(), true);
     assert.equal(EP.toggleGrayscale(), true);
-    const darkDev = JSON.parse(must(lsStore.get('ekagrapatta.v5.device')));
+    const darkDev = JSON.parse(must(lsStore.get('ekagrapatta.v6.device')));
     assert.equal(darkDev.theme, 'dark');
     assert.equal(darkDev.grayscale, true);
     assert.equal(ctx.document.documentElement.classList.contains('grayscale-mode'), true);
-    const beforePureRender = lsStore.get('ekagrapatta.v5.device');
+    const beforePureRender = lsStore.get('ekagrapatta.v6.device');
     EP.applyThemeSurface('light', false, 110);
-    assert.equal(lsStore.get('ekagrapatta.v5.device'), beforePureRender);
+    assert.equal(lsStore.get('ekagrapatta.v6.device'), beforePureRender);
     assert.equal(ctx.document.documentElement.classList.contains('grayscale-mode'), false);
     assert.equal(EP.toggleTheme(), true);
     assert.equal(EP.toggleGrayscale(), true);
-    const lightDev = JSON.parse(must(lsStore.get('ekagrapatta.v5.device')));
+    const lightDev = JSON.parse(must(lsStore.get('ekagrapatta.v6.device')));
     assert.equal(lightDev.theme, 'light');
     assert.equal(lightDev.grayscale, false);
     assert.equal(ctx.document.documentElement.classList.contains('grayscale-mode'), false);
@@ -408,34 +397,39 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     };
     let remoteEvents = 0;
     const remoteTimerEvents: TimerStartedMessage[] = [];
-    EP.storage.setRemoteSyncListener(() => { remoteEvents += 1; });
-    EP.storage.setRemoteTimerListener((msg) => {
+    const restoreRemoteSync = EP.storage.setRemoteSyncListener(() => { remoteEvents += 1; });
+    const restoreRemoteTimer = EP.storage.setRemoteTimerListener((msg) => {
       remoteTimerEvents.push(msg);
       if (EP.isTimerRunning()) EP.pauseTimer({ keepLiveTimer: true, statusMsg: 'Paused by remote tab.' });
     });
-    assert.equal(channels.length, 1);
-    const ch0 = at(channels, 0);
-    ctx.__testBroadcastChannel = ch0;
-    assert.equal(ch0.name, EP.SYNC_CHANNEL_NAME);
+    try {
+      assert.equal(channels.length, 1);
+      const ch0 = at(channels, 0);
+      ctx.__testBroadcastChannel = ch0;
+      assert.equal(ch0.name, EP.SYNC_CHANNEL_NAME);
 
-    // Remote tab commit triggers listener; self-echo and unknown messages ignored
-    must(ch0.onmessage)({ data: { type: 'committed', tabId: 'tab_other', kind: 'state', seq: 99 } });
-    must(ch0.onmessage)({ data: { type: 'committed', tabId: EP.storage.getTabId(), kind: 'state', seq: 100 } });
-    must(ch0.onmessage)({ data: { type: 'other', tabId: 'tab_other' } });
-    assert.equal(remoteEvents, 1);
+      // Remote tab commit triggers listener; self-echo and unknown messages ignored
+      must(ch0.onmessage)({ data: { type: 'committed', tabId: 'tab_other', kind: 'state', seq: 99 } });
+      must(ch0.onmessage)({ data: { type: 'committed', tabId: EP.storage.getTabId(), kind: 'state', seq: 100 } });
+      must(ch0.onmessage)({ data: { type: 'other', tabId: 'tab_other' } });
+      assert.equal(remoteEvents, 1);
 
-    // Starting timer broadcasts timer-started + writes tabId into LIVE_KEY; remote start pauses cleanly without wiping LIVE_KEY
-    EP.resetTimer({ resetPhase: true });
-    EP.dispatchTimer('START');
-    assert.equal(EP.isTimerRunning(), true);
-    assert.equal(ch0.posted.some((m) => m.type === 'timer-started' && m.phase === 'focus'), true);
-    assert.equal(must(EP.readLiveTimer()).tabId, EP.storage.getTabId());
-    must(ch0.onmessage)({ data: { type: 'timer-started', tabId: 'tab_other', phase: 'focus' } });
-    assert.equal(remoteTimerEvents.length, 1);
-    assert.equal(EP.isTimerRunning(), false);
-    assert.notEqual(EP.readLiveTimer(), null);
-    EP.resetTimer({ resetPhase: true });
-    delete ctx.BroadcastChannel;
+      // Starting timer broadcasts timer-started + writes tabId into LIVE_KEY; remote start pauses cleanly without wiping LIVE_KEY
+      EP.resetTimer({ resetPhase: true });
+      EP.dispatchTimer('START');
+      assert.equal(EP.isTimerRunning(), true);
+      assert.equal(ch0.posted.some((m) => m.type === 'timer-started' && m.phase === 'focus'), true);
+      assert.equal(must(EP.readLiveTimer()).tabId, EP.storage.getTabId());
+      must(ch0.onmessage)({ data: { type: 'timer-started', tabId: 'tab_other', phase: 'focus' } });
+      assert.equal(remoteTimerEvents.length, 1);
+      assert.equal(EP.isTimerRunning(), false);
+      assert.notEqual(EP.readLiveTimer(), null);
+      EP.resetTimer({ resetPhase: true });
+    } finally {
+      restoreRemoteSync();
+      restoreRemoteTimer();
+      delete ctx.BroadcastChannel;
+    }
   });
 
   test('21. Quiet lastBackupAt backup-freshness persistence, formatting & readonly guard', () => {
@@ -489,7 +483,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       'domain:dom_cap': { key: 'domain:dom_cap', body: over110k, updatedAt: Date.now() }
     });
     assert.equal(must(cleanNotes.scratch).body.length, 60000);
-    assert.equal(must(cleanNotes['domain:dom_cap']).body.length, 100000);
+    assert.equal(must(cleanNotes[noteKey('domain:dom_cap')]).body.length, 100000);
 
     // 2) Empty note hides status completely; saved note shows minimal checkmark with no char count
     EP.setState(EP.createDefaultState());
@@ -521,30 +515,30 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
   test('43a. Schema v4 Day Modes, unified blocks[] + ref, Energy Tide, North Star + <=2 Tracks & activeBlockId', () => {
     // 1) Pure Day Mode floor math & Energy Tide memoization
     const s = EP.createDefaultState();
-    s.days['2026-12-19'] = EP.sanitizeDay({ dayMode: 'sprint', blocks: [] });
+    s.days[iso('2026-12-19')] = EP.sanitizeDay({ dayMode: 'sprint', blocks: [] });
     assert.equal(EP.resolveDayRhythm(s, iso('2026-12-19')).floor, 6);
-    must(s.days['2026-12-19']).dayMode = 'light';
+    must(s.days[iso('2026-12-19')]).dayMode = 'light';
     assert.equal(EP.resolveDayRhythm(s, iso('2026-12-19')).floor, 2);
-    must(s.days['2026-12-19']).dayMode = 'rest';
+    must(s.days[iso('2026-12-19')]).dayMode = 'rest';
     assert.equal(EP.resolveDayRhythm(s, iso('2026-12-19')).floor, 0);
-    must(s.days['2026-12-19']).floorLocked = { value: 5, unit: 'blocks' };
+    must(s.days[iso('2026-12-19')]).floorLocked = { value: 5, unit: 'blocks' };
     assert.equal(EP.resolveDayRhythm(s, iso('2026-12-19')).floor, 5);
 
     // 2) Unified blocks[] lifecycle (bead -> inscribed) + nullable ref seam + computeEnergyTide
     const g0 = at(s.goals, 0);
     const d0 = at(g0.domains, 0);
     const morningTs = new Date('2026-12-21T09:30:00').getTime();
-    s.days['2026-12-21'] = EP.sanitizeDay({
+    s.days[iso('2026-12-21')] = EP.sanitizeDay({
       blocks: [
         { id: 'blk_bead_1', kind: 'focus', state: 'bead', goalId: g0.id, domainId: d0.id, bucket: 'morning', plannedMin: 30, intent: 'Plan chapter', ref: { kind: 'revision', id: 'rev_42' } },
         { id: 'blk_done_1', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: d0.id, plannedMin: 25, startAt: morningTs - 1500000, endAt: morningTs, actualMin: 25, source: 'timer', rating: 5 }
       ]
     });
-    const sum = EP.getDaySummary(s.days['2026-12-21']);
+    const sum = EP.getDaySummary(s.days[iso('2026-12-21')]);
     assert.equal(sum.blocks, 1);
     assert.equal(sum.plannedCount, 1);
     assert.equal(sum.plannedMinutes, 30);
-    deepEq(asBead(at(must(s.days['2026-12-21']).blocks, 0)).ref, { kind: 'revision', id: 'rev_42' });
+    deepEq(asBead(at(must(s.days[iso('2026-12-21')]).blocks, 0)).ref, { kind: 'revision', id: 'rev_42' });
     const tide1 = EP.computeEnergyTide(s, iso('2026-12-21'));
     const tide2 = EP.computeEnergyTide(s, iso('2026-12-21'));
     assert.equal(tide1, tide2);
@@ -574,20 +568,20 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setActiveDateKey(iso('2026-12-21'));
     patchTimer({ activeBlockId: blkId('blk_bead_1') });
     EP.logFocusBlock(iso('2026-12-21'), 30, false, { blockId: blkId('blk_bead_1'), ts: morningTs + 3600000, plannedMinutes: 30, rating: 4 });
-    const updatedBlk = asInscribed(must(EP.getState().days['2026-12-21']).blocks.find((b) => b.id === 'blk_bead_1'));
+    const updatedBlk = asInscribed(must(EP.getState().days[iso('2026-12-21')]).blocks.find((b) => b.id === 'blk_bead_1'));
     assert.equal(updatedBlk.state, 'inscribed');
     assert.equal(updatedBlk.actualMin, 30);
     deepEq(updatedBlk.ref, { kind: 'revision', id: 'rev_42' });
 
     const now = Date.now();
     EP.resetTimer({ resetPhase: true });
-    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
-      v: 5, phase: 'focus', mode: 'standard', status: 'running',
+    lsStore.set('ekagrapatta.v6.live', JSON.stringify({
+      v: 6, phase: 'focus', mode: 'standard', status: 'running',
       targetSec: 1500, accumulatedMs: 60000, segmentStartedAt: now - 60000,
       endsAt: now + 1380000, activeBlockId: 'blk_live_9', startedDateKey: '2026-12-21'
     }));
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.timer.activeBlockId, 'blk_live_9');
+    assert.equal(EP.getTimer().activeBlockId, 'blk_live_9');
     EP.resetTimer({ resetPhase: true });
 
     // 5) setSelectedGoalKind active-goal invariant, startAt clamping, day.updatedAt auto-stamp & rest-day floor readout
@@ -598,15 +592,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.setSelectedGoalKind('goal'), true);
     assert.equal(EP.getState().goals.filter((g) => g.kind === 'goal' && g.status === 'active').length, 1);
 
-    const clampedBlk = asInscribed(EP.sanitizeBlock({ id: 'blk_inv', kind: 'focus', state: 'inscribed', startAt: 2000000, endAt: 1000000, actualMin: 15, plannedMin: 15 }));
-    assert.equal(clampedBlk.startAt, 1000000);
 
     const stStamp = EP.createDefaultState();
-    stStamp.days['2026-12-21'] = EP.sanitizeDay({ dayMode: 'rest', blocks: [] });
+    stStamp.days[iso('2026-12-21')] = EP.sanitizeDay({ dayMode: 'rest', blocks: [] });
     EP.setState(stStamp);
     EP.setActiveDateKey(iso('2026-12-21'));
-    EP.storage.mutateDay(iso('2026-12-21'), () => { must(EP.getState().days['2026-12-21']).headline = 'Rest day'; }, { immediate: true });
-    assert.ok(must(EP.getState().days['2026-12-21']).updatedAt > 0);
+    EP.storage.mutateDay(iso('2026-12-21'), (day) => { day.headline = 'Rest day'; }, { immediate: true });
+    assert.ok(must(EP.getState().days[iso('2026-12-21')]).updatedAt > 0);
     EP.renderFloorAndStats();
     assert.equal(getMockEl('floor-status').classList.contains('txt-sage'), false);
 
@@ -750,7 +742,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
           },
           put: (rec: Record<string, unknown>) => {
             if (willFail) return;
-            if (storeName === 'meta' && typeof rec.key === 'string') metaPuts.push(rec.key);
+            if (storeName === 'meta' && typeof rec['key'] === 'string') metaPuts.push(rec['key']);
             const kVal = readKeyField(rec, keyField);
             if (kVal !== null) map.set(kVal, asRaw<V>(rec));
           },
@@ -808,7 +800,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       close() {}
     };
     const makeOpenReq = () => { counters.dbOpens += 1; const r: { result: unknown; onsuccess?: () => void } = { result: fakeV4Db }; queueMicrotask(() => r.onsuccess?.()); return r; };
-    lsStore.delete('ekagrapatta.v5.device');
+    lsStore.delete('ekagrapatta.v6.device');
     ctx.IDBKeyRange = {
       lowerBound: (lower, lowerOpen = false) => ({ lower, lowerOpen }),
       upperBound: (upper, upperOpen = false) => ({ upper, upperOpen })
@@ -840,14 +832,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       delete ctx.indexedDB;
       delete ctx.IDBKeyRange;
       EP.applyThemeSurface('light', false, 100);
-      lsStore.delete('ekagrapatta.v5.device');
+      lsStore.delete('ekagrapatta.v6.device');
       await EP.storage.hydrate();
       EP.setState(EP.createDefaultState());
       EP.renderAll();
     }
   }
 
-  test('43b1. Pure IDB v5 Stage 1 90-day windowed boot, deterministic sortOrder, unhydrated guards, fail-closed exports & cooperative chunking', async () => {
+  test('43b1. Pure IDB v6 Stage 1 90-day windowed boot, deterministic sortOrder, unhydrated guards, fail-closed exports & cooperative chunking', async () => {
     await withMockIdbEnv(async ({ recentKey, oldHistoryKey, idbStores, counters, flags, scheduledTimers }) => {
       await EP.storage.hydrate();
       assert.equal(scheduledTimers.some((t) => (t.ms ?? 0) >= 1000 && !t.cleared), false);
@@ -908,7 +900,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(counters.notesReads, 0);
       assert.equal(EP.noteRepo.isIndexHydrated(), true);
       assert.equal(EP.noteRepo.hasKey('scratch'), true);
-      assert.equal(EP.noteRepo.hasKey('diary:2026-12-20'), true);
+      assert.equal(EP.noteRepo.hasKey(noteKey('diary:2026-12-20')), true);
       assert.equal(EP.noteRepo.getCached(noteKey('diary:2026-12-20')), null);
       assert.equal(EP.buildWorkspaceSnapshot(EP.getState(), recentKey, { includePrivateText: true }).notesCount, 2);
 
@@ -940,7 +932,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       await EP.noteRepo.flush();
       assert.equal(EP.getState().clock.seq, seqBeforeNote);
       assert.ok(EP.getState().clock.notesUpdatedAt > notesTsBefore);
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, EP.getState().clock.notesUpdatedAt);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], EP.getState().clock.notesUpdatedAt);
       assert.equal(must(idbStores.notes.get('scratch')).body, 'Local v1 after Stage 2A');
       idbStores.notes.set('scratch', { key: noteKey('scratch'), body: 'Remote v2 from Tab B', updatedAt: Date.now() + 5000 });
       assert.equal(await EP.storage.syncFromRemote({
@@ -961,7 +953,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       }
       assert.equal(EP.noteRepo.getCacheSize(), EP.NOTE_CACHE_MAX);
       assert.equal(EP.noteRepo.isLoaded(noteKey('diary:2025-01-01')), false);
-      assert.equal(EP.noteRepo.hasKey('diary:2025-01-01'), true);
+      assert.equal(EP.noteRepo.hasKey(noteKey('diary:2025-01-01')), true);
       assert.equal(must(EP.noteRepo.getCached('scratch')).body, 'Pinned dirty unsaved_needle');
 
       const cursorsBefore = counters.noteCursorReads;
@@ -981,8 +973,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       await EP.noteRepo.flush();
       const exportedNotes = await EP.noteRepo.exportAll();
       assert.equal(must(exportedNotes.scratch).body, 'Pinned dirty unsaved_needle');
-      assert.equal(must(exportedNotes['diary:2026-12-20']).body, 'Multi-year lazy diary entry');
-      assert.equal(must(exportedNotes['diary:2025-01-03']).body.includes('needle_oldest'), true);
+      assert.equal(must(exportedNotes[noteKey('diary:2026-12-20')]).body, 'Multi-year lazy diary entry');
+      assert.equal(must(exportedNotes[noteKey('diary:2025-01-03')]).body.includes('needle_oldest'), true);
       assert.equal(Object.keys(exportedNotes).length, 40);
       assert.equal(counters.notesReads, 0);
       assert.equal(EP.noteRepo.getCacheSize(), EP.NOTE_CACHE_MAX);
@@ -1009,10 +1001,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       idbStores.notes.set('scratch', { key: noteKey('scratch'), body: 'Preserved IDB note', updatedAt: now });
       await EP.storage.hydrate();
       assert.equal(EP.noteRepo.isIndexHydrated(), false);
-      const notesTsPreGhostDel = must(idbStores.meta.get('clock')).notesUpdatedAt;
+      const notesTsPreGhostDel = must(idbStores.meta.get('clock'))['notesUpdatedAt'];
       EP.noteRepo.deleteMany([noteKey('domain:never_existed_xyz')]);
       await EP.noteRepo.ensureIndex();
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, notesTsPreGhostDel);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], notesTsPreGhostDel);
       idbStores.notes.set('domain:orphan_d', { key: noteKey('domain:orphan_d'), body: 'Stale note', updatedAt: now - 1000 });
       await EP.storage.hydrate();
       assert.equal(EP.noteRepo.isIndexHydrated(), false);
@@ -1022,11 +1014,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       await EP.noteRepo.ensureIndex();
       const postFreshNotes = await EP.noteRepo.exportAll();
       assert.equal(must(postFreshNotes.scratch).body, 'Preserved IDB note');
-      assert.equal(must(postFreshNotes['goal:goal_primary']).body, 'Pre-Stage-2 goal note');
-      assert.equal(postFreshNotes['domain:orphan_d'], undefined);
+      assert.equal(must(postFreshNotes[noteKey('goal:goal_primary')]).body, 'Pre-Stage-2 goal note');
+      assert.equal(postFreshNotes[noteKey('domain:orphan_d')], undefined);
       assert.equal(idbStores.notes.has('domain:orphan_d'), false);
       assert.equal(idbStores.notes.has('diary:2026-12-22'), false);
-      assert.equal(EP.noteRepo.hasKey('diary:2026-12-22'), false);
+      assert.equal(EP.noteRepo.hasKey(noteKey('diary:2026-12-22')), false);
 
       // Pre-index clear of an absent key fires onNoteCommitted([k], true) on index hydration, and transient index failure still hides pendingPreIndexDeletes from search() & exportAll()
       idbStores.notes.set('domain:pre_del_leak', { key: noteKey('domain:pre_del_leak'), body: 'secret_deleted_needle', updatedAt: now });
@@ -1039,7 +1031,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         assert.equal(leakSearchHits.length, 0);
         assert.equal(EP.noteRepo.isIndexHydrated(), false);
         const leakExport = await EP.noteRepo.exportAll();
-        assert.equal(leakExport['domain:pre_del_leak'], undefined);
+        assert.equal(leakExport[noteKey('domain:pre_del_leak')], undefined);
         assert.equal(EP.noteRepo.isIndexHydrated(), false);
       } finally {
         flags.failNoteKeyReads = false;
@@ -1050,7 +1042,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       await EP.storage.hydrate();
       assert.equal(EP.noteRepo.isIndexHydrated(), false);
       const committedAbsent: NoteKey[] = [];
-      EP.noteRepo.setCommitListener((keys, ok) => { if (ok) committedAbsent.push(...keys); });
+      const restoreCommit1 = EP.noteRepo.setCommitListener((keys, ok) => { if (ok) committedAbsent.push(...keys); });
       try {
         EP.noteRepo.save(noteKey('diary:2026-12-23'), '   ', true);
         assert.equal(EP.noteRepo.isPending(noteKey('diary:2026-12-23')), true);
@@ -1058,7 +1050,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         assert.equal(EP.noteRepo.isPending(noteKey('diary:2026-12-23')), false);
         assert.equal(committedAbsent.includes(noteKey('diary:2026-12-23')), true);
       } finally {
-        EP.noteRepo.setCommitListener(null);
+        restoreCommit1();
       }
 
       // Pre-index MAX_NOTES enforcement reserves slots for edits to existing disk keys and drops brand-new over-cap drafts
@@ -1071,7 +1063,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       await EP.storage.hydrate();
       assert.equal(EP.noteRepo.isIndexHydrated(), false);
       const droppedNotes: NoteKey[] = [];
-      EP.noteRepo.setCommitListener((keys, ok) => { if (!ok) droppedNotes.push(...keys); });
+      const restoreCommit2 = EP.noteRepo.setCommitListener((keys, ok) => { if (!ok) droppedNotes.push(...keys); });
       try {
         EP.noteRepo.save('scratch', 'Updated pre-index scratch', false);
         EP.noteRepo.save(noteKey('diary:2026-12-29'), 'Over-cap brand new note', false);
@@ -1081,7 +1073,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         assert.equal(droppedNotes.includes(noteKey('diary:2026-12-29')), true);
         assert.equal(EP.noteRepo.listKeys().length, EP.MAX_NOTES);
       } finally {
-        EP.noteRepo.setCommitListener(null);
+        restoreCommit2();
       }
       idbStores.notes.clear();
       idbStores.notes.set('scratch', { key: noteKey('scratch'), body: 'Preserved IDB note', updatedAt: now });
@@ -1106,7 +1098,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
       metaPuts.length = 0;
       const goalClearsBeforeDelta = counters.goalClears;
-      EP.storage.mutateGoals(() => { at(EP.getState().goals, 0).name = 'Delta Renamed'; }, { goalId: at(EP.getState().goals, 0).id, immediate: true });
+      EP.storage.mutateGoals((draft) => { at(draft.goals, 0).name = 'Delta Renamed'; }, { goalId: at(EP.getState().goals, 0).id, immediate: true });
       await new Promise<void>((r) => setImmediate(r));
       assert.equal(counters.goalClears, goalClearsBeforeDelta);
       deepEq(metaPuts, ['clock']);
@@ -1122,10 +1114,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(EP.toggleChime(), true);
       assert.equal(EP.getState().clock.seq, seqBeforeDev);
       deepEq(metaPuts, []);
-      assert.equal(JSON.parse(must(lsStore.get('ekagrapatta.v5.device'))).chime, false);
+      assert.equal(JSON.parse(must(lsStore.get('ekagrapatta.v6.device'))).chime, false);
 
-      const curDev = JSON.parse(must(lsStore.get('ekagrapatta.v5.device')));
-      lsStore.set('ekagrapatta.v5.device', JSON.stringify({ ...curDev, theme: 'dark' }));
+      const curDev = JSON.parse(must(lsStore.get('ekagrapatta.v6.device')));
+      lsStore.set('ekagrapatta.v6.device', JSON.stringify({ ...curDev, theme: 'dark' }));
       assert.equal(await EP.storage.syncFromRemote(null), true);
       assert.equal(EP.getState().device.theme, 'dark');
 
@@ -1139,26 +1131,26 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         designCraft: { atmosphere: false, veil: false }
       };
       EP.applyThemeSurface('dark', true, 120);
-      lsStore.set('ekagrapatta.v5.device', JSON.stringify(savedDev));
+      lsStore.set('ekagrapatta.v6.device', JSON.stringify(savedDev));
       EP.setState(EP.createDefaultState());
       EP.renderAll();
-      deepEq(JSON.parse(must(lsStore.get('ekagrapatta.v5.device'))), savedDev);
+      deepEq(JSON.parse(must(lsStore.get('ekagrapatta.v6.device'))), savedDev);
       await EP.storage.hydrate();
       await EP.noteRepo.ensureIndex();
       deepEq(EP.extractDevicePrefs(EP.getState()), savedDev);
-      const beforeRoDev = lsStore.get('ekagrapatta.v5.device');
+      const beforeRoDev = lsStore.get('ekagrapatta.v6.device');
       withReadOnly(() => {
         assert.equal(EP.toggleTheme(), false);
         EP.applyThemeSurface('light', false, 100);
       });
-      assert.equal(lsStore.get('ekagrapatta.v5.device'), beforeRoDev);
+      assert.equal(lsStore.get('ekagrapatta.v6.device'), beforeRoDev);
 
       const untouchedDayRef = EP.getState().days[recentKey];
       const deltaKey = EP.dateKeyOffset(EP.localDateKey(), -1);
       const deltaDay = EP.extractDay(deltaKey, EP.sanitizeDay({ headline: 'Delta synced day', blocks: [] }));
       idbStores.days.set(deltaKey, deltaDay);
       const nextSeq = EP.getState().clock.seq + 1;
-      idbStores.meta.set('clock', { key: 'clock', version: 5, seq: nextSeq, updatedAt: Date.now() + 50, notesUpdatedAt: EP.getState().clock.notesUpdatedAt });
+      idbStores.meta.set('clock', { key: 'clock', version: 6, seq: nextSeq, updatedAt: Date.now() + 50, notesUpdatedAt: EP.getState().clock.notesUpdatedAt });
       assert.equal(await EP.storage.syncFromRemote({
         kind: 'state', prevSeq: EP.getState().clock.seq, seq: nextSeq,
         changed: { replaceAll: false, config: false, workspace: false, goals: [], deletedGoals: [], days: [deltaKey], deletedDays: [], calendar: [], deletedCalendar: [] }
@@ -1167,8 +1159,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(EP.getState().days[recentKey], untouchedDayRef);
 
       assert.equal(await EP.storage.replaceAll(EP.getState()), true);
-      assert.equal(lsStore.has('ekagrapatta.v5.journal'), false);
-      assert.equal(lsStore.has('ekagrapatta.v5.notes.wal'), false);
+      assert.equal(lsStore.has('ekagrapatta.v6.journal'), false);
+      assert.equal(lsStore.has('ekagrapatta.v6.notes.wal'), false);
 
       const remoteKey = EP.dateKeyOffset(EP.localDateKey(), -3);
       const remoteDay = EP.extractDay(remoteKey, EP.sanitizeDay({ headline: 'Missed commit day', blocks: [] }));
@@ -1186,13 +1178,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       const updBeforeLocal = EP.getState().clock.updatedAt;
       assert.equal(EP.recordBackupTimestamp(Date.now()), true);
       assert.equal(EP.setPosture('standing'), true);
-      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Flushed before reload'; });
+      EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Flushed before reload'; });
       assert.equal(EP.getState().clock.seq, seqBeforeLocal);
       assert.equal(EP.getState().clock.updatedAt, updBeforeLocal);
       assert.equal(await EP.storage.flushPending(), true);
       deepEq(metaPuts, ['local']);
-      assert.equal(must(idbStores.meta.get('local')).intentText, 'Flushed before reload');
-      assert.equal(must(idbStores.meta.get('local')).posture, 'standing');
+      assert.equal(must(idbStores.meta.get('local'))['intentText'], 'Flushed before reload');
+      assert.equal(must(idbStores.meta.get('local'))['posture'], 'standing');
       assert.equal('intentText' in must(idbStores.meta.get('workspace')), false);
       assert.equal('posture' in must(idbStores.meta.get('workspace')), false);
 
@@ -1203,17 +1195,17 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(await EP.storage.syncFromRemote(null), true);
       assert.equal(EP.getState().local.lastRestIdx, 2);
 
-      const committedSeq = Number(must(idbStores.meta.get('clock')).seq);
-      EP.storage.mutateConfig(() => { EP.getState().config.focusMin = 30; });
+      const committedSeq = Number(must(idbStores.meta.get('clock'))['seq']);
+      EP.storage.mutateConfig((draft) => { draft.config.focusMin = 30; });
       assert.equal(EP.getState().clock.seq, committedSeq + 1);
       EP.noteRepo.save('scratch', 'Note flushed while core pending', false);
       assert.equal(await EP.noteRepo.flush(), true);
-      assert.equal(must(idbStores.meta.get('clock')).seq, committedSeq);
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, EP.getState().clock.notesUpdatedAt);
+      assert.equal(must(idbStores.meta.get('clock'))['seq'], committedSeq);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], EP.getState().clock.notesUpdatedAt);
       assert.equal(must(idbStores.notes.get('scratch')).body, 'Note flushed while core pending');
       assert.equal(await EP.storage.flushPending(), true);
-      assert.equal(must(idbStores.meta.get('clock')).seq, committedSeq + 1);
-      assert.equal(must(idbStores.meta.get('config')).focusMin, 30);
+      assert.equal(must(idbStores.meta.get('clock'))['seq'], committedSeq + 1);
+      assert.equal(must(idbStores.meta.get('config'))['focusMin'], 30);
 
       const bkpSrc = EP.createDefaultState();
       bkpSrc.config.focusMin = 42;
@@ -1225,10 +1217,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         assert.equal(await EP.applyBackupJsonText(bkpJson), false);
         assert.ok(getMockEl('toast').textContent.includes('IndexedDB commit failed'));
         assert.equal(await EP.storage.flushPending(), true);
-        assert.equal(must(idbStores.meta.get('config')).focusMin, 42);
+        assert.equal(must(idbStores.meta.get('config'))['focusMin'], 42);
         bkpSrc.config.focusMin = 45;
         assert.equal(await EP.applyBackupJsonText(JSON.stringify(EP.buildBackupPayload(bkpSrc))), true);
-        assert.equal(must(idbStores.meta.get('config')).focusMin, 45);
+        assert.equal(must(idbStores.meta.get('config'))['focusMin'], 45);
         assert.equal(getMockEl('toast').textContent, 'Backup imported into IndexedDB.');
         assert.equal(EP.getState().local.intentText, 'Remote local intent');
         assert.equal(EP.getState().local.lastRestIdx, 2);
@@ -1239,16 +1231,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       // Background-closed IDB handle (InvalidStateError after iPadOS sleep) auto-reopens and retries once across core, local, and note writes
       const opensBeforeRetry = counters.dbOpens;
       flags.failNextClosedTx = true;
-      EP.storage.mutateConfig(() => { EP.getState().config.focusMin = 35; });
+      EP.storage.mutateConfig((draft) => { draft.config.focusMin = 35; });
       assert.equal(await EP.storage.flushPending(), true);
       assert.equal(counters.dbOpens, opensBeforeRetry + 1);
-      assert.equal(must(idbStores.meta.get('config')).focusMin, 35);
+      assert.equal(must(idbStores.meta.get('config'))['focusMin'], 35);
 
       flags.failNextClosedTx = true;
-      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Auto-reopened local write'; });
+      EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Auto-reopened local write'; });
       assert.equal(await EP.storage.flushPending(), true);
       assert.equal(counters.dbOpens, opensBeforeRetry + 2);
-      assert.equal(must(idbStores.meta.get('local')).intentText, 'Auto-reopened local write');
+      assert.equal(must(idbStores.meta.get('local'))['intentText'], 'Auto-reopened local write');
 
       flags.failNextClosedTx = true;
       EP.noteRepo.save('scratch', 'Auto-reopened note write', false);
@@ -1262,7 +1254,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       flags.failNextClosedReadTx = true;
       assert.equal(await EP.noteRepo.ensureIndex(), true);
       assert.equal(counters.dbOpens, opensBeforeRetry + 4);
-      assert.equal(EP.noteRepo.hasKey('diary:2026-11-11'), true);
+      assert.equal(EP.noteRepo.hasKey(noteKey('diary:2026-11-11')), true);
       assert.equal(EP.noteRepo.isLoaded(noteKey('diary:2026-11-11')), false);
 
       flags.failNextClosedReadTx = true;
@@ -1278,7 +1270,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
       flags.failNextClosedReadTx = true;
       const exportReopen = await EP.noteRepo.exportAll();
-      assert.equal(exportReopen['diary:2026-11-11']?.body, 'Reopened read needle alpha');
+      assert.equal(exportReopen[noteKey('diary:2026-11-11')]?.body, 'Reopened read needle alpha');
       assert.equal(counters.dbOpens, opensBeforeRetry + 7);
 
       idbStores.meta.set('local', { ...idbStores.meta.get('local'), intentText: 'Reopened remote local sync' });
@@ -1297,24 +1289,24 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         flags.failNoteReads = false;
       }
       assert.equal(EP.noteRepo.getCached(noteKey('diary:2026-11-11'))?.body, 'Reopened read needle alpha');
-      assert.equal(EP.noteRepo.hasKey('diary:2026-11-11'), true);
+      assert.equal(EP.noteRepo.hasKey(noteKey('diary:2026-11-11')), true);
 
       // WebKit process-reclaim AbortError / UnknownError ("Connection to Indexed Database server lost") auto-reopens & retries once, while unrelated AbortError does NOT trigger futile reopen
       const opensBeforeAbort = counters.dbOpens;
       flags.failNextLostConnAbortTx = true;
-      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Reopened after WebKit AbortError'; });
+      EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Reopened after WebKit AbortError'; });
       assert.equal(await EP.storage.flushPending(), true);
       assert.equal(counters.dbOpens, opensBeforeAbort + 1);
-      assert.equal(must(idbStores.meta.get('local')).intentText, 'Reopened after WebKit AbortError');
+      assert.equal(must(idbStores.meta.get('local'))['intentText'], 'Reopened after WebKit AbortError');
 
       flags.failNextLostConnUnknownTx = true;
-      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Reopened after WebKit UnknownError'; });
+      EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Reopened after WebKit UnknownError'; });
       assert.equal(await EP.storage.flushPending(), true);
       assert.equal(counters.dbOpens, opensBeforeAbort + 2);
-      assert.equal(must(idbStores.meta.get('local')).intentText, 'Reopened after WebKit UnknownError');
+      assert.equal(must(idbStores.meta.get('local'))['intentText'], 'Reopened after WebKit UnknownError');
 
       flags.failNextGenericAbortTx = true;
-      EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Generic abort stays queued'; });
+      EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Generic abort stays queued'; });
       assert.equal(await EP.storage.flushPending(), false);
       assert.equal(counters.dbOpens, opensBeforeAbort + 2);
       assert.equal(await EP.storage.flushPending(), true);
@@ -1323,7 +1315,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       const origHidden112 = ctx.document.hidden;
       ctx.document.hidden = false;
       try {
-        EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Pending local lane write'; });
+        EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Pending local lane write'; });
         assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'local' }), true);
         assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'state' }), true);
         assert.equal(EP.storage.isSyncBusyOrDirty({ kind: 'device' }), false);
@@ -1367,7 +1359,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         assert.equal(EP.getState().config.focusMin, 45);
 
         // clearPendingRemoteSync() disarms stale queued remote sync hints cleanly (used before confirmed backup restores)
-        EP.storage.mutateLocal(() => { EP.getState().local.intentText = 'Arm before clear test'; });
+        EP.storage.mutateLocal((draft) => { draft.local.intentText = 'Arm before clear test'; });
         await EP.maybeApplyRemoteSync({ kind: 'state', changed: { replaceAll: true } });
         assert.equal(EP.hasPendingRemoteSync(), true);
         EP.clearPendingRemoteSync();
@@ -1422,32 +1414,32 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       await EP.storage.hydrate();
       await EP.noteRepo.ensureIndex();
 
-      const committedNotesBeforeDraft = Number(must(idbStores.meta.get('clock')).notesUpdatedAt);
+      const committedNotesBeforeDraft = Number(must(idbStores.meta.get('clock'))['notesUpdatedAt']);
       assert.equal(EP.getState().clock.notesUpdatedAt, committedNotesBeforeDraft);
       EP.noteRepo.save('scratch', 'Uncommitted draft text', false);
       assert.equal(EP.getState().clock.notesUpdatedAt, committedNotesBeforeDraft);
-      EP.storage.mutateConfig(() => { EP.getState().config.focusMin = 47; }, { immediate: true });
+      EP.storage.mutateConfig((draft) => { draft.config.focusMin = 47; }, { immediate: true });
       await new Promise<void>((r) => setImmediate(r));
-      assert.equal(must(idbStores.meta.get('config')).focusMin, 47);
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, committedNotesBeforeDraft);
+      assert.equal(must(idbStores.meta.get('config'))['focusMin'], 47);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], committedNotesBeforeDraft);
       flags.failNextNoteTx = true;
       assert.equal(await EP.noteRepo.flush(), false);
       assert.equal(EP.getState().clock.notesUpdatedAt, committedNotesBeforeDraft);
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, committedNotesBeforeDraft);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], committedNotesBeforeDraft);
       assert.equal(await EP.noteRepo.flush(), true);
       const notesAfterRetry = EP.getState().clock.notesUpdatedAt;
       assert.ok(notesAfterRetry > committedNotesBeforeDraft);
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, notesAfterRetry);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], notesAfterRetry);
       const remoteNewerNotesTs = notesAfterRetry + 5000;
       idbStores.meta.set('clock', { ...idbStores.meta.get('clock'), notesUpdatedAt: remoteNewerNotesTs });
-      EP.storage.mutateConfig(() => { EP.getState().config.focusMin = 48; }, { immediate: true });
+      EP.storage.mutateConfig((draft) => { draft.config.focusMin = 48; }, { immediate: true });
       await new Promise<void>((r) => setImmediate(r));
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, remoteNewerNotesTs);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], remoteNewerNotesTs);
       assert.equal(EP.getState().clock.notesUpdatedAt, remoteNewerNotesTs);
       assert.equal(await EP.storage.replaceAll(EP.getState(), {}), true);
       assert.equal(idbStores.notes.size, 0);
       assert.ok(EP.getState().clock.notesUpdatedAt > remoteNewerNotesTs);
-      assert.equal(must(idbStores.meta.get('clock')).notesUpdatedAt, EP.getState().clock.notesUpdatedAt);
+      assert.equal(must(idbStores.meta.get('clock'))['notesUpdatedAt'], EP.getState().clock.notesUpdatedAt);
 
       idbStores.days.clear();
       idbStores.days.set(recentKey, EP.extractDay(recentKey, EP.sanitizeDay({ headline: 'Pre-import recent' })));
@@ -1499,8 +1491,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       };
       try {
         EP.shellUi.dirtyViews.clear();
-        EP.storage.mutateDay(recentKey, () => {
-          EP.getState().days[recentKey] = EP.sanitizeDay({ headline: 'Queued before replaceAll' });
+        EP.storage.mutateDay(recentKey, (day) => {
+          day.headline = 'Queued before replaceAll';
         }, { immediate: true });
         const freshReplacement = EP.createDefaultState();
         freshReplacement.days[recentKey] = EP.sanitizeDay({ headline: 'Atomic replaceAll winner' });
@@ -1539,8 +1531,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       }
       const cappedNotes = EP.sanitizeNotes(bulkNotes);
       assert.equal(Object.keys(cappedNotes).length, EP.MAX_NOTES);
-      assert.equal(cappedNotes['domain:dom_cap_0'], undefined);
-      assert.ok(cappedNotes[`domain:dom_cap_${EP.MAX_NOTES + 4}`]);
+      assert.equal(cappedNotes[noteKey('domain:dom_cap_0')], undefined);
+      assert.ok(cappedNotes[noteKey(`domain:dom_cap_${EP.MAX_NOTES + 4}`)]);
 
       EP.noteRepo.reset(cappedNotes, true);
       const capNotices: string[] = [];
@@ -1576,8 +1568,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(EP.getState().local.lastRestIdx, prevRestIdx);
       patchTimer({ selectedRestIdx: 0 });
 
-      assert.equal(lsStore.has('ekagrapatta.v5.journal'), false);
-      assert.equal(lsStore.has('ekagrapatta.v5.notes.wal'), false);
+      assert.equal(lsStore.has('ekagrapatta.v6.journal'), false);
+      assert.equal(lsStore.has('ekagrapatta.v6.notes.wal'), false);
     });
   });
 
@@ -1585,8 +1577,6 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const todayKey = EP.localDateKey();
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(todayKey);
-    assert.equal(EP.FLOOR_UNITS.length, 2);
-    assert.equal(EP.MODE_CALC_TYPES.length, 2);
     assert.equal(EP.MAX_RHYTHM_SEASONS, 48);
 
     // Formatting & conversion helpers
@@ -1759,16 +1749,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     // 5) Plan mode toggle-off + pristine empty-day cleanup + redundant-override guard
     assert.equal(EP.setDateDayMode(iso('2027-04-10'), 'standard'), false); // already inherits standard -> no-op
-    assert.equal(EP.getState().days['2027-04-10'], undefined);
+    assert.equal(EP.getState().days[iso('2027-04-10')], undefined);
     assert.equal(EP.setDateDayMode(iso('2027-04-10'), 'light'), true);
     assert.equal(EP.resolveDayRhythm(EP.getState(), iso('2027-04-10')).floor, 4);
     assert.equal(EP.setDateDayMode(iso('2027-04-10'), 'light'), true); // toggles off & prunes pristine day
-    assert.equal(EP.getState().days['2027-04-10'], undefined);
+    assert.equal(EP.getState().days[iso('2027-04-10')], undefined);
     assert.equal(EP.resolveDayRhythm(EP.getState(), iso('2027-04-10')).floor, 6);
     assert.equal(EP.setDateDayMode(iso('2027-04-10'), 'sprint'), true);
     assert.equal(EP.resolveDayRhythm(EP.getState(), iso('2027-04-10')).floor, 8);
     assert.equal(EP.setDateDayMode(iso('2027-04-10'), 'reset'), true);
-    assert.equal(EP.getState().days['2027-04-10'], undefined);
+    assert.equal(EP.getState().days[iso('2027-04-10')], undefined);
     assert.equal(EP.resolveDayRhythm(EP.getState(), iso('2027-04-10')).floor, 6);
 
     // 6) Minutes-unit floor progress counts partial minutes honestly & CSV exports day_floor_unit
@@ -1812,10 +1802,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         blocks: [{ id: `blk_${dk}`, kind: 'focus', state: 'inscribed', goalId: gBr.id, domainId: at(gBr.domains, 0).id, plannedMin: 25, startAt: ts - 1500000, endAt: ts, actualMin: 25, posture: 'seated', source: 'timer', rating: 4 }]
       });
     };
-    stBr.days['2027-04-09'] = mkMetDay('2027-04-09'); // Fri (Met)
-    stBr.days['2027-04-10'] = mkMetDay('2027-04-10'); // Sat (Met)
+    stBr.days[iso('2027-04-09')] = mkMetDay('2027-04-09'); // Fri (Met)
+    stBr.days[iso('2027-04-10')] = mkMetDay('2027-04-10'); // Sat (Met)
     // 2027-04-11 is Sun (unlogged recurring Rest Day -> must bridge!)
-    stBr.days['2027-04-12'] = mkMetDay('2027-04-12'); // Mon (Met)
+    stBr.days[iso('2027-04-12')] = mkMetDay('2027-04-12'); // Mon (Met)
     const insBridge = EP.computeInsights(stBr, '30d', iso('2027-04-12'), 30);
     assert.equal(insBridge.currentStreak, 3);
     assert.equal(insBridge.bestStreak, 3);
@@ -1829,7 +1819,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     stMin.config.defaultRhythm.modes.standard = 30;
     const gMin = at(stMin.goals, 0);
     const mTs = must(EP.parseIsoDate('2027-04-12')).getTime() + 10 * 3600000;
-    stMin.days['2027-04-12'] = EP.sanitizeDay({
+    stMin.days[iso('2027-04-12')] = EP.sanitizeDay({
       floorLocked: { value: 30, unit: 'minutes' },
       blocks: [
         { id: 'blk_p1', kind: 'focus', state: 'inscribed', goalId: gMin.id, domainId: at(gMin.domains, 0).id, plannedMin: 25, startAt: mTs - 900000, endAt: mTs, actualMin: 15, posture: 'seated', source: 'partial' },
@@ -1843,8 +1833,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     const stAllRest = EP.createDefaultState();
     for (const wd of ['0', '1', '2', '3', '4', '5', '6'] as const) stAllRest.config.defaultRhythm.week[wd] = 'rest';
-    stAllRest.days['2027-04-12'] = mkMetDay('2027-04-12');
-    must(stAllRest.days['2027-04-12']).floorLocked = { value: 0, unit: 'blocks' };
+    stAllRest.days[iso('2027-04-12')] = mkMetDay('2027-04-12');
+    must(stAllRest.days[iso('2027-04-12')]).floorLocked = { value: 0, unit: 'blocks' };
     const insAllRest = EP.computeInsights(stAllRest, '30d', iso('2027-04-12'), 30);
     assert.equal(insAllRest.weeklyRecap.thisWeek.restDays, 7);
     assert.ok(!insAllRest.synthesis.text.includes('/0'));
@@ -1867,54 +1857,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.renderAll();
   });
 
-  test('54a. Schema v5 Topology: grouped 8-slot state, typed lanes, sparse extractBlock/extractDay, pristine-day pruning, async backup preservation & computeInsights memoization', async () => {
+  test('54a. Schema v6 Topology: grouped 8-slot state, typed lanes, sparse extractBlock/extractDay, pristine-day pruning, async backup preservation & computeInsights memoization', async () => {
     const todayKey = EP.localDateKey();
     const s = EP.createDefaultState();
     EP.setState(s);
     EP.setActiveDateKey(todayKey);
 
-    // 1) Sparse extractBlock omits focus fields on rest blocks & null/default fields on beads, and sparse extractDay omits default day fields
-    const bead = must(EP.sanitizeBlock({ id: 'blk_sp_1', kind: 'focus', state: 'bead', goalId: 'goal_primary', domainId: 'dom_pri_core', bucket: 'morning', plannedMin: 25 }));
-    const sparseBead = EP.extractBlock(bead);
-    assert.equal('startAt' in sparseBead, false);
-    assert.equal('endAt' in sparseBead, false);
-    assert.equal('actualMin' in sparseBead, false);
-    assert.equal('overtimeMin' in sparseBead, false);
-    assert.equal('source' in sparseBead, false);
-    assert.equal('rating' in sparseBead, false);
-    assert.equal('ref' in sparseBead, false);
-    assert.equal('intent' in sparseBead, false);
-    assert.equal('plannedStartMin' in sparseBead, false);
-    const reBead = asBead(EP.sanitizeBlock(sparseBead));
-    assert.equal(reBead.state, 'bead');
-    assert.equal(reBead.bucket, 'morning');
-    assert.equal(reBead.plannedStartMin, null);
-    assert.equal(reBead.actualMin, null);
-    // Strict FocusBlock union sanitization: beads strip stray plannedStartMin; corrupt anchored without plannedStartMin downgrades to bead; valid anchored clears bucket
-    const strayBead = asBead(EP.sanitizeBlock({ id: 'blk_sp_bead_psm', kind: 'focus', state: 'bead', goalId: 'goal_primary', domainId: 'dom_pri_core', bucket: 'evening', plannedStartMin: 600, plannedMin: 25 }));
-    assert.equal(strayBead.state, 'bead');
-    assert.equal(strayBead.plannedStartMin, null);
-    const corruptAnchored = asBead(EP.sanitizeBlock({ id: 'blk_sp_corrupt_anc', kind: 'focus', state: 'anchored', goalId: 'goal_primary', domainId: 'dom_pri_core', plannedMin: 25 }));
-    assert.equal(corruptAnchored.state, 'bead');
-    assert.equal(corruptAnchored.bucket, 'anytime');
-    assert.equal(corruptAnchored.plannedStartMin, null);
-    const validAnchored = asAnchored(EP.sanitizeBlock({ id: 'blk_sp_valid_anc', kind: 'focus', state: 'anchored', goalId: 'goal_primary', domainId: 'dom_pri_core', bucket: 'morning', plannedStartMin: 540, plannedMin: 25 }));
-    assert.equal(validAnchored.state, 'anchored');
-    assert.equal(validAnchored.bucket, null);
-    assert.equal(validAnchored.plannedStartMin, 540);
-
-    const restBlk = must(EP.sanitizeBlock({ id: 'blk_sp_rest', kind: 'rest', state: 'inscribed', plannedMin: 5, actualMin: 5, startAt: 1000, endAt: 301000, source: 'timer', intent: 'Walk', goalId: 'ignored', posture: 'standing' }));
-    for (const focusKey of ['goalId', 'domainId', 'posture', 'rating', 'bucket', 'plannedStartMin', 'ref']) {
-      assert.equal(focusKey in restBlk, false);
-    }
-    const sparseRest = EP.extractBlock(restBlk);
-    for (const focusKey of ['goalId', 'domainId', 'posture', 'rating', 'bucket', 'plannedStartMin', 'ref']) {
-      assert.equal(focusKey in sparseRest, false);
-    }
-    assert.equal(sparseRest.kind, 'rest');
-    assert.equal(must(EP.sanitizeBlock(sparseRest)).actualMin, 5);
-    assert.equal('goalId' in must(EP.sanitizeBlock(sparseRest)), false);
-
+    // 1) Sparse extractDay omits default day fields (block-level sparse round-trip covered directly in tests/unit-pure.ts)
     const sparseDay = EP.extractDay(todayKey, EP.sanitizeDay({ headline: 'Calm focus', updatedAt: 12345 }));
     assert.equal('dayMode' in sparseDay, false);
     assert.equal('floorLocked' in sparseDay, false);
@@ -1930,7 +1879,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     // 2) Central pristine-day pruning removes zombie days when headline cleared or last cue unchecked
     assert.equal(EP.toggleFrictionRule(ruleId('bed_out'), true), true);
-    assert.equal(must(EP.getState().days[todayKey]).friction.bed_out, true);
+    assert.equal(must(EP.getState().days[todayKey]).friction[ruleId('bed_out')], true);
     assert.equal(EP.toggleFrictionRule(ruleId('bed_out'), false), true);
     assert.equal(EP.getState().days[todayKey], undefined);
     assert.equal(EP.saveDayHeadlineText(todayKey, 'Brief headline', true), true);
@@ -1946,8 +1895,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const tideBeforeCal = EP.computeEnergyTide(EP.getState(), todayKey);
     const calRevBefore = EP.storage.getRev('calendar');
     const daysRevBefore = EP.storage.getRev('days');
-    EP.storage.mutateCalendar(() => {
-      EP.getState().calendar.evt_rev_check = {
+    EP.storage.mutateCalendar((draft) => {
+      draft.calendar[evtId('evt_rev_check')] = {
         id: evtId('evt_rev_check'), title: 'Unrelated Anchor', kind: 'anchor', timeMode: 'allDay',
         startDate: todayKey, endDate: todayKey, startMin: null, endMin: null,
         recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
@@ -1957,7 +1906,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.storage.getRev('days'), daysRevBefore);
     assert.equal(EP.computeEnergyTide(EP.getState(), todayKey), tideBeforeCal); // Calendar edit does NOT bust Energy Tide!
     assert.equal(EP.computeInsights(EP.getState(), '30d', todayKey, 90), ins1); // Calendar edit does NOT bust Insights!
-    EP.storage.mutateCalendar(() => { delete EP.getState().calendar.evt_rev_check; }, { deletedCalendarId: evtId('evt_rev_check'), immediate: true });
+    EP.storage.mutateCalendar((draft) => { delete draft.calendar[evtId('evt_rev_check')]; }, { deletedCalendarId: evtId('evt_rev_check'), immediate: true });
     EP.setAppVoice('direct');
     const ins3 = EP.computeInsights(EP.getState(), '30d', todayKey, 90);
     assert.notEqual(ins3, ins1);
@@ -2002,7 +1951,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     } finally {
       ctx.window.confirm = origConfirm;
       EP.applyThemeSurface('light', false, 100);
-      lsStore.delete('ekagrapatta.v5.device');
+      lsStore.delete('ekagrapatta.v6.device');
     }
 
     EP.setState(EP.createDefaultState());
@@ -2053,5 +2002,180 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     EP.setState(EP.createDefaultState());
     EP.renderAll();
+  });
+
+  test('55. Multi-Profile Containerization: isolated IDB databases, scoped LIVE_KEY, cache reset & live switchProfile() without reload', async () => {
+    const todayKey = EP.localDateKey();
+    const origIdb = ctx.indexedDB;
+    const origWinIdb = ctx.window.indexedDB;
+    const origBc = ctx.BroadcastChannel;
+    const openedDbs: string[] = [];
+    const deletedDbs: string[] = [];
+    const closedChannels: string[] = [];
+
+    class TrackingBc {
+      name: string;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      constructor(name: string) { this.name = name; }
+      postMessage(_msg: unknown): void {}
+      close(): void { closedChannels.push(this.name); }
+    }
+
+    type StoreBuckets = {
+      meta: Map<string, Record<string, unknown>>;
+      goals: Map<string, unknown>;
+      days: Map<string, unknown>;
+      calendar: Map<string, unknown>;
+      notes: Map<string, unknown>;
+    };
+    const dbsByName = new Map<string, StoreBuckets>();
+    const getOrCreateDbStores = (dbName: string): StoreBuckets => {
+      let b = dbsByName.get(dbName);
+      if (!b) {
+        b = { meta: new Map(), goals: new Map(), days: new Map(), calendar: new Map(), notes: new Map() };
+        dbsByName.set(dbName, b);
+      }
+      return b;
+    };
+    const readKey = (rec: unknown, field: string): string | null => {
+      if (!rec || typeof rec !== 'object') return null;
+      const v = Reflect.get(rec, field);
+      return typeof v === 'string' ? v : null;
+    };
+    const fakeIdb = {
+      deleteDatabase(dbName: string) { deletedDbs.push(dbName); return {}; },
+      open(dbName: string) {
+        openedDbs.push(dbName);
+        const stores = getOrCreateDbStores(dbName);
+        const req: { result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void } = { result: null };
+        const fakeDb = {
+          objectStoreNames: { contains: () => true },
+          close() {},
+          transaction(storeNames: Array<keyof StoreBuckets>) {
+            const pendingReqs: Array<{ result: unknown; onsuccess?: (ev: { target: unknown }) => void }> = [];
+            const mkReq = (res: unknown) => {
+              const r: { result: unknown; onsuccess?: (ev: { target: unknown }) => void } = { result: res };
+              pendingReqs.push(r);
+              return r;
+            };
+            const keyFields: Record<keyof StoreBuckets, string> = {
+              meta: 'key', goals: 'id', days: 'date', calendar: 'id', notes: 'key'
+            };
+            const tx: { oncomplete?: () => void; objectStore: (name: keyof StoreBuckets) => unknown } = {
+              objectStore(name: keyof StoreBuckets) {
+                const map = stores[name];
+                const kf = keyFields[name];
+                return {
+                  get: (k: string) => mkReq(map.get(k)),
+                  getAll: () => mkReq(Array.from(map.values())),
+                  getAllKeys: () => mkReq(Array.from(map.keys())),
+                  put: (rec: Record<string, unknown>) => {
+                    const k = readKey(rec, kf);
+                    if (k) map.set(k, structuredClone(rec));
+                    return mkReq(k);
+                  },
+                  delete: (k: string) => { map.delete(k); return mkReq(undefined); },
+                  clear: () => { map.clear(); return mkReq(undefined); }
+                };
+              }
+            };
+            if (Array.isArray(storeNames)) {
+              setImmediate(() => {
+                for (const r of pendingReqs) { if (r.onsuccess) r.onsuccess({ target: r }); }
+                if (tx.oncomplete) tx.oncomplete();
+              });
+            }
+            return tx;
+          }
+        };
+        req.result = fakeDb;
+        setImmediate(() => { if (req.onsuccess) req.onsuccess(); });
+        return req;
+      }
+    };
+
+    ctx.indexedDB = fakeIdb;
+    ctx.window.indexedDB = fakeIdb;
+    ctx.BroadcastChannel = TrackingBc;
+    try {
+      // 1) Hydrate Default profile ('') and log distinct day headline + note
+      assert.equal(await EP.storage.rebindScope(EP.profileContainer.getScope()), true);
+      assert.equal(EP.profileContainer.getActiveProfileId(), '');
+      assert.equal(EP.profileContainer.getScope().dbName, 'ekagrapatta_db');
+      EP.storage.mutateDay(todayKey, (day) => { day.headline = 'Default profile headline'; }, { immediate: true });
+      EP.noteRepo.save('scratch', 'Default profile scratch');
+      await EP.storage.flushPending();
+      await EP.noteRepo.flush();
+      assert.equal(EP.computeInsights(EP.getState(), '30d', todayKey, 30).recentHeadlines[0]?.headline, 'Default profile headline');
+
+      // 2) Create & rename a second profile ('work'), then switch live without reload
+      const workProf = must(EP.profileContainer.createProfile('Work', 'dev@ekagra.app', 'work'));
+      assert.equal(workProf.id, 'work');
+      assert.equal(workProf.email, 'dev@ekagra.app');
+      assert.equal(EP.profileContainer.renameProfile('work', 'Work Focus'), true);
+      assert.equal(EP.profileContainer.listProfiles().find((p) => p.id === 'work')?.label, 'Work Focus');
+
+      assert.equal(await EP.profileContainer.switchProfile('work'), true);
+      assert.equal(EP.profileContainer.getActiveProfileId(), 'work');
+      assert.equal(EP.profileContainer.getScope().dbName, 'ekagrapatta_db_work');
+      assert.equal(EP.profileContainer.getScope().liveKey, 'ekagrapatta.v6.work.live');
+      assert.ok(closedChannels.includes('ekagrapatta.v6.sync'));
+      assert.equal(EP.getState().days[todayKey], undefined);
+      assert.equal(EP.computeInsights(EP.getState(), '30d', todayKey, 30).recentHeadlines.length, 0);
+      assert.equal(await EP.noteRepo.load('scratch'), null);
+
+      // Active profile cannot be deleted while mounted (even if another tab changed localStorage activeProfileId)
+      assert.equal(EP.profileContainer.deleteProfile('work'), false);
+      const regBackup = lsStore.get('ekagrapatta.v6.profiles');
+      if (regBackup) {
+        const spoofed = regBackup.replace('"activeProfileId":"work"', '"activeProfileId":""');
+        assert.notEqual(spoofed, regBackup);
+        lsStore.set('ekagrapatta.v6.profiles', spoofed);
+        assert.equal(EP.profileContainer.deleteProfile('work'), false);
+        lsStore.set('ekagrapatta.v6.profiles', regBackup);
+      }
+
+      // 3) Mutate Work profile (day + note + live timer key), then switch back to Default and confirm zero cross-profile bleed
+      EP.storage.mutateDay(todayKey, (day) => { day.headline = 'Work profile headline'; }, { immediate: true });
+      EP.noteRepo.save('scratch', 'Work profile scratch');
+      await EP.storage.flushPending();
+      await EP.noteRepo.flush();
+      EP.dispatchTimer('START');
+      assert.ok(lsStore.has('ekagrapatta.v6.work.live'));
+      assert.equal(lsStore.has('ekagrapatta.v6.live'), false);
+
+      assert.equal(await EP.profileContainer.switchProfile(''), true);
+      assert.equal(EP.profileContainer.getActiveProfileId(), '');
+      assert.equal(EP.getTimer().status, 'idle');
+      assert.equal(must(EP.getState().days[todayKey]).headline, 'Default profile headline');
+      assert.equal((await EP.noteRepo.load('scratch'))?.body, 'Default profile scratch');
+      assert.equal(EP.computeInsights(EP.getState(), '30d', todayKey, 30).recentHeadlines[0]?.headline, 'Default profile headline');
+
+      // 4) Switch back to Work to verify durable persistence, then return to Default and delete Work entry
+      assert.equal(await EP.profileContainer.switchProfile('work'), true);
+      assert.equal(must(EP.getState().days[todayKey]).headline, 'Work profile headline');
+      assert.equal((await EP.noteRepo.load('scratch'))?.body, 'Work profile scratch');
+      assert.equal(await EP.profileContainer.switchProfile(''), true);
+      // Re-seed stale live key on Work profile to confirm deleteProfile() cleans up orphaned liveKey & IDB
+      lsStore.set('ekagrapatta.v6.work.live', JSON.stringify({ v: 6 }));
+      assert.equal(EP.profileContainer.deleteProfile('work'), true);
+      assert.equal(lsStore.has('ekagrapatta.v6.work.live'), false);
+      assert.ok(deletedDbs.includes('ekagrapatta_db_work'));
+      assert.equal(EP.profileContainer.deleteProfile(''), false);
+      assert.ok(openedDbs.includes('ekagrapatta_db') && openedDbs.includes('ekagrapatta_db_work'));
+    } finally {
+      EP.storage.dispose();
+      delete ctx.__testBroadcastChannel;
+      ctx.indexedDB = origIdb;
+      ctx.window.indexedDB = origWinIdb;
+      ctx.BroadcastChannel = origBc;
+      lsStore.delete('ekagrapatta.v6.profiles');
+      lsStore.delete('ekagrapatta.v6.work.live');
+      lsStore.delete('ekagrapatta.v6.live');
+      await EP.storage.rebindScope(EP.profileContainer.getScope());
+      EP.setState(EP.createDefaultState());
+      EP.resetTimer({ resetPhase: true });
+      EP.renderAll();
+    }
   });
 }

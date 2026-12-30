@@ -1,9 +1,10 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (Pass 8 Regression Fix & Defense-in-Depth Lock / epva131)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva155)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
- * tests/behavioral.ts. Imports all 32 runtime modules (01..15b, excluding
- * 16-bootstrap.ts) and mounts globalThis.__EKAGRA__ with all 416 verified
+ * tests/behavioral.ts. Imports all 33 pre-bootstrap runtime modules (01..15c;
+ * 16-bootstrap.ts), wires app hooks identically to 16-bootstrap.ts via
+ * wireAppHooks(), and mounts globalThis.__EKAGRA__ with all verified
  * behavioral test exports so dist/pwa/index.html stays 100% pure with zero
  * test hooks. Checked strictly by `tsc --noEmit -p tsconfig.tests.json`.
  * ========================================================================= */
@@ -11,6 +12,10 @@ import type {
   AppVoice,
   BlockId,
   CalendarEvent,
+  FocusIdleTimerState,
+  FocusRunningTimerState,
+  FocusTimerState,
+  RestTimerState,
   DataUi,
   DayMode,
   DayRecord,
@@ -21,6 +26,7 @@ import type {
   GmUi,
   GoalId,
   GoalRecord,
+  InscribedFocusBlock,
   InsightsUi,
   IsoDateKey,
   MlUi,
@@ -28,6 +34,8 @@ import type {
   NoteRepo,
   NotesUi,
   PlanUi,
+  ReadonlyWorkspaceState,
+  ScopedDraft,
   SettingsUi,
   ShellUi,
   StorageEngine,
@@ -44,8 +52,6 @@ import {
   SYNC_CHANNEL_NAME,
   SW_TRUSTED_POLICY_NAME,
   DAY_RHYTHM_PRESETS,
-  FLOOR_UNITS,
-  MODE_CALC_TYPES,
   MAX_RHYTHM_SEASONS,
   MAX_DOMAINS_PER_GOAL,
   MAX_REST_ACTIVITIES,
@@ -62,7 +68,9 @@ import {
   getVoiceCopy
 } from '../src/ts/01-constants';
 import {
+  isValidEntityId,
   isValidIsoDate,
+  parseEntityId,
   parseIsoDate,
   localDateKey,
   getLogicalDateKey,
@@ -86,7 +94,6 @@ import {
   makeId,
   timestampToLocalDayMin,
   formatCsvCell,
-  isLeapYear,
   daysInCivilMonth,
   getCivilWeekday
 } from '../src/ts/02a-utils-pure';
@@ -94,14 +101,18 @@ import {
   attrDateKey,
   attrId,
   byId,
+  byIdOrNullAs,
   byInput,
   bySelect,
   byTextArea,
   byButton,
   dataDateKey,
   dataId,
+  el,
   eventEl,
+  closestElAs,
   closestFromEvent,
+  closestFromEventAs,
   onChange,
   onInput,
   onSelectChange,
@@ -120,14 +131,12 @@ import {
   sanitizeDayWindow,
   sanitizeFloorUnit,
   sanitizeModeCalc,
-  sanitizeRhythmWeek,
   sanitizeRhythmProfile,
   sanitizeRhythmSeasons,
   sanitizeFloorLocked,
-  sanitizeBlock,
   sanitizeGoals,
-  sanitizeCalendar,
   isValidNoteKey,
+  parseNoteKey,
   sanitizeNotes,
   sanitizeFrictionRules,
   getFrictionRules,
@@ -145,14 +154,12 @@ import {
   sanitizeTextScale,
   getBlockDayInterval
 } from '../src/ts/03-schema';
-import { findDomainById, getCacheRevToken, setActiveDateKey, setState, state } from '../src/ts/03a-store';
+import { findDomainById, getCacheRevToken, getMutableState, initBootDevicePrefs, setActiveDateKey, setState, state } from '../src/ts/03a-store';
 import {
   addCivilMonthsClamped,
-  expandCalendarEventInRange,
   expandCalendarRange,
   packOverlapLanes,
   computeOpenPockets,
-  foldIcsLine,
   parseIcsText,
   buildIcsExport,
   getImportedIcsFeeds,
@@ -173,12 +180,10 @@ import {
   getDayProjection,
   buildWorkspaceSnapshot,
   getCrossMidnightSpillover,
-  getCalendarEventDaySpan,
   getDaylineEventSpans,
   getDaylinePointMarkers,
   computeEffectiveDayWindow,
   getGoalStatusMeta,
-  getPrimaryGoal,
   getActiveCompanionTracks,
   getActiveFocusGoalIds,
   getActiveTrackCycle,
@@ -193,7 +198,6 @@ import {
 } from '../src/ts/03c-selectors';
 import { buildLedgerDays, computeInsights } from '../src/ts/04-analytics';
 import {
-  createStorageScope,
   storageScope,
   extractMetaClock,
   extractMetaConfig,
@@ -201,7 +205,6 @@ import {
   extractMetaLocal,
   extractDevicePrefs,
   readDevicePrefs,
-  extractBlock,
   extractDay
 } from '../src/ts/05a-storage-idb';
 import '../src/ts/05b-note-repo';
@@ -228,13 +231,14 @@ import {
 } from '../src/ts/06-runtime';
 import { playChime } from '../src/ts/06b-platform-cues';
 import {
-  timer,
   dispatchTimer,
   evaluateFocusFinish,
   handleFocusDoneClick,
   isTimerRunning,
   isTimerOvertime,
   getTargetMinutes,
+  getTimer,
+  patchTimerState,
   pauseTimer,
   setDurations,
   stepDefaultFocus,
@@ -322,6 +326,7 @@ import {
 import {
   ensureWritable,
   hasPendingRemoteSync,
+  clearPendingDayHeadline,
   clearPendingRemoteSync,
   maybeApplyRemoteSync,
   closeModal,
@@ -346,6 +351,7 @@ import {
   toggleNapFree,
   saveDayHeadlineText,
   setFocusMode,
+  setInsightsRhythmTab,
   setSessionRating,
   openManualLogModal,
   saveManualLog,
@@ -394,6 +400,7 @@ import {
   exportCsv,
   exportBackup,
   applyBackupJsonText,
+  profileContainer,
   recordBackupTimestamp,
   setRailState,
   toggleRailExpanded,
@@ -490,6 +497,9 @@ import {
 } from '../src/ts/14-platform';
 import '../src/ts/15a-events-core';
 import { wireEvents } from '../src/ts/15b-events-temporal';
+import { wireAppHooks } from '../src/ts/15c-wire-hooks';
+
+wireAppHooks();
 
 export interface EkagraCoreBridgeContract {
   readonly APP_VERSION: string;
@@ -497,12 +507,10 @@ export interface EkagraCoreBridgeContract {
   readonly STORAGE_LOCK_NAME: string;
   readonly SYNC_CHANNEL_NAME: string;
   readonly SW_TRUSTED_POLICY_NAME: string;
-  readonly FLOOR_UNITS: readonly FloorUnit[];
-  readonly MODE_CALC_TYPES: readonly ModeCalcType[];
   readonly storageScope: StorageScope;
   readonly storage: StorageEngine;
   readonly noteRepo: NoteRepo;
-  readonly timer: Readonly<TimerState>;
+  getTimer(): TimerState;
   readonly shellUi: ShellUi;
   readonly focusUi: FocusUi;
   readonly insightsUi: InsightsUi;
@@ -527,11 +535,22 @@ export interface EkagraCoreBridgeContract {
   setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode: DayMode | 'reset' | null): boolean;
   createGoalFromModal(): boolean;
   wireEvents(): void;
+  wireAppHooks(): void;
   readonly sampleGoalType?: GoalRecord;
 }
 
 type IsAssignable<A, B> = [A] extends [B] ? true : false;
 type AssertTrue<T extends true> = T;
+export type TimerStateUnionCheck = [
+  RestTimerState['mode'] extends 'standard' ? true : never,
+  RestTimerState['activeBlockId'] extends null ? true : never,
+  RestTimerState['overrideFocusMin'] extends null ? true : never,
+  RestTimerState['doneArmedUntil'] extends 0 ? true : never,
+  FocusTimerState['restDone'] extends false ? true : never,
+  FocusIdleTimerState['startedDateKey'] extends null ? true : never,
+  FocusRunningTimerState['startedDateKey'] extends IsoDateKey ? true : never
+];
+
 export type BrandedIdNominalCheck = [
   AssertTrue<IsAssignable<GoalId, DomainId> extends false ? true : false>,
   AssertTrue<IsAssignable<DomainId, GoalId> extends false ? true : false>,
@@ -542,7 +561,22 @@ export type BrandedIdNominalCheck = [
   AssertTrue<IsAssignable<GoalId, NonNullable<ReturnType<typeof dataId>>>>,
   AssertTrue<IsAssignable<IsoDateKey, NonNullable<ReturnType<typeof dataId>>> extends false ? true : false>,
   AssertTrue<IsAssignable<IsoDateKey, NonNullable<ReturnType<typeof attrId>>> extends false ? true : false>,
-  AssertTrue<IsAssignable<Parameters<typeof findDomainById>, [goalId: GoalId, domainId: DomainId, s?: WorkspaceState]>>
+  AssertTrue<IsAssignable<Parameters<typeof findDomainById>, [goalId: GoalId, domainId: DomainId, s?: ReadonlyWorkspaceState | undefined]>>,
+  AssertTrue<IsAssignable<string, Parameters<NoteRepo['hasKey']>[0]> extends false ? true : false>,
+  AssertTrue<IsAssignable<string, Parameters<NoteRepo['save']>[0]> extends false ? true : false>,
+  AssertTrue<IsAssignable<typeof state, WorkspaceState> extends false ? true : false>,
+  AssertTrue<IsAssignable<WorkspaceState, typeof state>>,
+  AssertTrue<IsAssignable<ScopedDraft<'days'>, WorkspaceState> extends false ? true : false>,
+  AssertTrue<IsAssignable<ScopedDraft<'days'>, ReadonlyWorkspaceState>>,
+  AssertTrue<IsAssignable<ScopedDraft<'device'>, ScopedDraft<'config'>> extends false ? true : false>,
+  AssertTrue<IsAssignable<Parameters<StorageEngine['mutateDay']>[1], (day: DayRecord, read: ReadonlyWorkspaceState) => void>>,
+  AssertTrue<IsAssignable<(day: DayRecord, read: ReadonlyWorkspaceState) => void, Parameters<StorageEngine['mutateDay']>[1]>>,
+  AssertTrue<IsAssignable<Parameters<StorageEngine['mutateGoal']>[1], (goal: GoalRecord, read: ReadonlyWorkspaceState) => void>>,
+  AssertTrue<IsAssignable<Parameters<StorageEngine['mutateCalendarEvent']>[1], (evt: CalendarEvent | null, read: ReadonlyWorkspaceState) => CalendarEvent | null | undefined>>,
+  AssertTrue<IsAssignable<ReturnType<typeof getDayProjection>['inscribedBlocks'], InscribedFocusBlock[]> extends false ? true : false>,
+  AssertTrue<IsAssignable<StorageEngine['mutateConfig'], (fn: (d: ScopedDraft<'config' | 'days'>) => void) => boolean> extends false ? true : false>,
+  AssertTrue<IsAssignable<StorageEngine['mutateGoals'], (fn: (d: ScopedDraft<'goals' | 'calendar'>) => void, opts: { goalId: GoalId }) => boolean> extends false ? true : false>,
+  AssertTrue<IsAssignable<StorageEngine['mutateWorkspace'], (fn: (d: ScopedDraft<'workspace' | 'goals'>) => void) => boolean> extends false ? true : false>
 ];
 
 export const ekagraTestBridge = {
@@ -553,8 +587,6 @@ export const ekagraTestBridge = {
   SYNC_CHANNEL_NAME,
   SW_TRUSTED_POLICY_NAME,
   DAY_RHYTHM_PRESETS,
-  FLOOR_UNITS,
-  MODE_CALC_TYPES,
   MAX_RHYTHM_SEASONS,
   MAX_DOMAINS_PER_GOAL,
   MAX_REST_ACTIVITIES,
@@ -569,7 +601,9 @@ export const ekagraTestBridge = {
   MAX_NOTES,
   NOTE_CACHE_MAX,
   getVoiceCopy,
+  isValidEntityId,
   isValidIsoDate,
+  parseEntityId,
   parseIsoDate,
   localDateKey,
   getLogicalDateKey,
@@ -594,6 +628,7 @@ export const ekagraTestBridge = {
   timestampToLocalDayMin,
   formatCsvCell,
   byId,
+  byIdOrNullAs,
   byInput,
   bySelect,
   byTextArea,
@@ -602,12 +637,15 @@ export const ekagraTestBridge = {
   attrId,
   dataDateKey,
   attrDateKey,
+  el,
   onInput,
   onTextAreaInput,
   onChange,
   onSelectChange,
   eventEl,
+  closestElAs,
   closestFromEvent,
+  closestFromEventAs,
   shouldDeferDomRefresh,
   getVisibleFocusables,
   createDefaultState,
@@ -619,14 +657,12 @@ export const ekagraTestBridge = {
   sanitizeDayWindow,
   sanitizeFloorUnit,
   sanitizeModeCalc,
-  sanitizeRhythmWeek,
   sanitizeRhythmProfile,
   sanitizeRhythmSeasons,
   sanitizeFloorLocked,
-  sanitizeBlock,
   sanitizeGoals,
-  sanitizeCalendar,
   isValidNoteKey,
+  parseNoteKey,
   sanitizeNotes,
   sanitizeFrictionRules,
   getFrictionRules,
@@ -658,12 +694,10 @@ export const ekagraTestBridge = {
   buildWorkspaceSnapshot,
   getBlockDayInterval,
   getCrossMidnightSpillover,
-  getCalendarEventDaySpan,
   getDaylineEventSpans,
   getDaylinePointMarkers,
   computeEffectiveDayWindow,
   getGoalStatusMeta,
-  getPrimaryGoal,
   getActiveCompanionTracks,
   getActiveFocusGoalIds,
   getActiveTrackCycle,
@@ -677,20 +711,16 @@ export const ekagraTestBridge = {
   getGoalPhaseHorizonMarkers,
   buildLedgerDays,
   computeInsights,
-  isLeapYear,
   daysInCivilMonth,
   addCivilMonthsClamped,
   getCivilWeekday,
-  expandCalendarEventInRange,
   expandCalendarRange,
   packOverlapLanes,
   computeOpenPockets,
-  foldIcsLine,
   parseIcsText,
   buildIcsExport,
   getImportedIcsFeeds,
   detectHorizonDeadlineOverlaps,
-  createStorageScope,
   storageScope,
   storage,
   noteRepo,
@@ -700,7 +730,6 @@ export const ekagraTestBridge = {
   extractMetaLocal,
   extractDevicePrefs,
   readDevicePrefs,
-  extractBlock,
   extractDay,
   buildBackupPayload,
   hasEkagraBackupSignature,
@@ -723,13 +752,14 @@ export const ekagraTestBridge = {
   dataUi,
   mlUi,
   onBlockEvent,
-  timer,
   dispatchTimer,
   evaluateFocusFinish,
   handleFocusDoneClick,
   isTimerRunning,
   isTimerOvertime,
   getTargetMinutes,
+  getTimer,
+  patchTimerState,
   pauseTimer,
   setDurations,
   stepDefaultFocus,
@@ -804,6 +834,7 @@ export const ekagraTestBridge = {
   renderAll,
   ensureWritable,
   hasPendingRemoteSync,
+  clearPendingDayHeadline,
   clearPendingRemoteSync,
   maybeApplyRemoteSync,
   closeModal,
@@ -828,6 +859,7 @@ export const ekagraTestBridge = {
   toggleNapFree,
   saveDayHeadlineText,
   setFocusMode,
+  setInsightsRhythmTab,
   setSessionRating,
   openManualLogModal,
   saveManualLog,
@@ -873,6 +905,7 @@ export const ekagraTestBridge = {
   exportCsv,
   exportBackup,
   applyBackupJsonText,
+  profileContainer,
   recordBackupTimestamp,
   setRailState,
   toggleRailExpanded,
@@ -960,14 +993,16 @@ export const ekagraTestBridge = {
   flushAppNav,
   setRovingFocus,
   wireEvents,
-  getState: (): WorkspaceState => state,
+  wireAppHooks,
+  getState: (): WorkspaceState => getMutableState(),
+  initBootDevicePrefs,
   setState,
   setActiveDateKey
 };
 
 export type EkagraTestBridge = typeof ekagraTestBridge;
 
-/** Compile-time assertion that all 32 runtime modules satisfy EkagraCoreBridgeContract. */
+/** Compile-time assertion that all 33 pre-bootstrap runtime modules (01..15c) satisfy EkagraCoreBridgeContract. */
 export const coreBridgeContractCheck: Omit<EkagraCoreBridgeContract, 'sampleGoalType'> = ekagraTestBridge;
 
 const testHost = globalThis as { __EKAGRA__?: EkagraTestBridge };

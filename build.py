@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va131 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va155 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
@@ -8,7 +8,8 @@ src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic
               (index.html, manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build dist/pwa/
+  python3 build.py                   # Build unminified dist/pwa/
+  python3 build.py --minify          # Build minified production dist/pwa/ (deploy only)
   python3 build.py --check           # Build + run full CLEER static, PWA & behavioral QA suite
   python3 build.py --pwa-dir path    # Custom PWA output directory (default: dist/pwa)
 """
@@ -54,7 +55,7 @@ VOID_TAGS = frozenset({
     "link", "meta", "param", "source", "track", "wbr",
 })
 ALLOWED_URLS = frozenset({"http://www.w3.org/2000/svg"})
-ALLOWED_LS_KEYS = frozenset({"storageScope.liveKey", "storageScope.devicePrefsKey"})
+ALLOWED_LS_KEYS = frozenset({"storage.getScope().liveKey", "storageScope.devicePrefsKey", "storageScope.profilesKey"})
 ESBUILD_BUNDLE_ARGS = (
     "--bundle",
     "--format=iife",
@@ -67,6 +68,174 @@ ESBUILD_BUNDLE_ARGS = (
 
 def indent_block(text: str, prefix: str = "  ") -> str:
     return "\n".join((prefix + line) if line else "" for line in text.rstrip("\n").splitlines())
+
+HTML_BLOCK_TAGS = frozenset({
+    "html", "head", "body", "meta", "link", "title", "style", "script",
+    "header", "nav", "main", "section", "article", "aside", "footer",
+    "div", "form", "fieldset", "legend", "ul", "ol", "li", "dl", "dt", "dd",
+    "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6",
+    "p", "hr", "br", "dialog", "option", "optgroup",
+    "svg", "defs", "symbol", "path", "line", "rect", "circle", "polygon", "polyline", "use",
+})
+
+
+def minify_css(css_text: str) -> str:
+    """Token-safe CSS minifier preserving strings, calc()/clamp() spacing, media queries, and selectors."""
+    out: list[str] = []
+    i = 0
+    n = len(css_text)
+    block_stack: list[str] = []   # 'at' for @media/@supports/@keyframes, 'decl' for rule body
+    paren_stack: list[bool] = []  # True when inside calc()/min()/max()/clamp()
+    at_prelude = False
+    pending_space = False
+
+    def last_ch() -> str:
+        return out[-1][-1] if out else ""
+
+    def emit_space_if_needed(next_ch: str) -> None:
+        nonlocal pending_space
+        if not pending_space or not out:
+            pending_space = False
+            return
+        prev = last_ch()
+        in_math = any(paren_stack)
+        in_decl = bool(block_stack) and block_stack[-1] == "decl"
+        if prev in "{};,>~" or next_ch in "{};,>~":
+            pending_space = False
+            return
+        if prev == "(" or next_ch == ")":
+            pending_space = False
+            return
+        if prev == ":" and (in_decl or (at_prelude and paren_stack)):
+            pending_space = False
+            return
+        if not in_math and (prev == "+" or next_ch == "+"):
+            pending_space = False
+            return
+        out.append(" ")
+        pending_space = False
+
+    while i < n:
+        ch = css_text[i]
+        if ch == "/" and i + 1 < n and css_text[i + 1] == "*":
+            end = css_text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if ch in ("'", '"'):
+            emit_space_if_needed(ch)
+            j = i + 1
+            while j < n:
+                if css_text[j] == "\\":
+                    j += 2
+                    continue
+                if css_text[j] == ch:
+                    j += 1
+                    break
+                j += 1
+            out.append(css_text[i:j])
+            i = j
+            continue
+        if ch.isspace():
+            pending_space = True
+            i += 1
+            continue
+        if ch == "@":
+            at_prelude = True
+        if ch == "{":
+            pending_space = False
+            block_stack.append("at" if at_prelude else "decl")
+            at_prelude = False
+            out.append("{")
+            i += 1
+            continue
+        if ch == "}":
+            pending_space = False
+            if out and out[-1] == ";":
+                out.pop()
+            if block_stack:
+                block_stack.pop()
+            out.append("}")
+            i += 1
+            continue
+        if ch == ";":
+            pending_space = False
+            at_prelude = False
+            if not (out and out[-1] == ";"):
+                out.append(";")
+            i += 1
+            continue
+        if ch == "(":
+            emit_space_if_needed("(")
+            tail = "".join(out[-8:]).lower()
+            is_math = bool(re.search(r"(?:calc|min|max|clamp)$", tail))
+            paren_stack.append(is_math)
+            out.append("(")
+            i += 1
+            continue
+        if ch == ")":
+            pending_space = False
+            if paren_stack:
+                paren_stack.pop()
+            out.append(")")
+            i += 1
+            continue
+        emit_space_if_needed(ch)
+        out.append(ch)
+        i += 1
+
+    return "".join(out).strip()
+
+
+def minify_html(html_text: str) -> str:
+    """Layout-safe HTML minifier preserving <script>, <style>, <pre>, <textarea>, and inline text spacing."""
+    preserved: list[str] = []
+
+    def stash(m: re.Match[str]) -> str:
+        idx = len(preserved)
+        preserved.append(m.group(0))
+        return f"\x00EPRAW{idx}\x00"
+
+    body = re.sub(
+        r"<(script|style|pre|textarea)\b[^>]*>[\s\S]*?</\1>",
+        stash,
+        html_text,
+        flags=re.I,
+    )
+    body = re.sub(r"<!--(?![\s\S]*?<!\[)[\s\S]*?-->", "", body)
+
+    tokens = re.split(r"(<[^>]+>)", body)
+    out: list[str] = []
+
+    def tag_name(tok: str) -> str:
+        m = re.match(r"</?([a-zA-Z0-9-]+)", tok)
+        return m.group(1).lower() if m else ""
+
+    for idx, tok in enumerate(tokens):
+        if not tok:
+            continue
+        if tok.startswith("<"):
+            out.append(tok)
+            continue
+        if not tok.strip():
+            prev_tag = tag_name(tokens[idx - 1]) if idx > 0 else ""
+            next_tag = tag_name(tokens[idx + 1]) if idx + 1 < len(tokens) else ""
+            if prev_tag in HTML_BLOCK_TAGS or next_tag in HTML_BLOCK_TAGS or not prev_tag or not next_tag:
+                continue
+            out.append(" ")
+        else:
+            collapsed = re.sub(r"[ \t\r\n]+", " ", tok)
+            prev_tag = tag_name(tokens[idx - 1]) if idx > 0 else ""
+            next_tag = tag_name(tokens[idx + 1]) if idx + 1 < len(tokens) else ""
+            if prev_tag in HTML_BLOCK_TAGS:
+                collapsed = collapsed.lstrip(" ")
+            if next_tag in HTML_BLOCK_TAGS:
+                collapsed = collapsed.rstrip(" ")
+            out.append(collapsed)
+
+    result = "".join(out).strip() + "\n"
+    for idx, raw_blk in enumerate(preserved):
+        result = result.replace(f"\x00EPRAW{idx}\x00", raw_blk, 1)
+    return result
 
 
 def collect_ordered_files(directory: Path, ext: str, required: bool = True) -> list[Path]:
@@ -91,7 +260,7 @@ def find_local_bin(name: str) -> list[str] | None:
     return None
 
 
-def bundle_ts_entry(entry: Path) -> str:
+def bundle_ts_entry(entry: Path, *, minify: bool = False) -> str:
     esbuild_cmd = find_local_bin("esbuild")
     if not esbuild_cmd:
         raise RuntimeError(
@@ -101,6 +270,7 @@ def bundle_ts_entry(entry: Path) -> str:
         *esbuild_cmd,
         str(entry),
         *ESBUILD_BUNDLE_ARGS,
+        *(("--minify",) if minify else ()),
     ]
     res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if res.returncode != 0:
@@ -139,7 +309,7 @@ def extract_app_version(js_text: str) -> str:
     return m.group(1)
 
 
-def assemble() -> tuple[str, list[Path], list[Path], str]:
+def assemble(*, minify: bool = False) -> tuple[str, list[Path], list[Path], str]:
     if not TEMPLATE_PATH.is_file():
         raise FileNotFoundError(f"Missing template: {TEMPLATE_PATH}")
 
@@ -155,15 +325,24 @@ def assemble() -> tuple[str, list[Path], list[Path], str]:
         raise FileNotFoundError(f"Missing TypeScript bootstrap entry: {TS_BOOT_ENTRY}")
 
     ts_runtime_files = collect_ordered_files(TS_DIR, ".ts", required=True)
-    css_bundle = "\n\n".join(
+    raw_css = "\n\n".join(
         indent_block(p.read_text(encoding="utf-8")) for p in css_files
     )
-    js_bundle = bundle_ts_entry(TS_BOOT_ENTRY).rstrip("\n")
+    css_bundle = minify_css(raw_css) if minify else raw_css
+    js_bundle = bundle_ts_entry(TS_BOOT_ENTRY, minify=minify).rstrip("\n")
     source_modules = ts_runtime_files
 
-    app_version = extract_app_version(js_bundle)
+    version_src = (TS_DIR / "01-constants.ts").read_text(encoding="utf-8") if minify else js_bundle
+    app_version = extract_app_version(version_src)
 
-    pwa_html = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
+    if minify:
+        # Minify HTML shell before injecting minified CSS/JS (exact marker replacement, zero regex escaping risk)
+        tpl_min = minify_html(template)
+        tpl_min = re.sub(r"<style>\s*\{\{CSS\}\}\s*</style>", "<style>{{CSS}}</style>", tpl_min, count=1)
+        tpl_min = re.sub(r"<script>\s*\{\{JS\}\}\s*</script>", "<script>{{JS}}</script>", tpl_min, count=1)
+        pwa_html = tpl_min.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
+    else:
+        pwa_html = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
     return pwa_html, css_files, source_modules, app_version
 
 
@@ -845,7 +1024,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
     # DOM ID references in JS/TS
     js_id_refs = set(re.findall(
-        r"""(?:byId|byIdOrNull|byInput|bySelect|byTextArea|byButton|onClick|onInput|onTextAreaInput|onChange|onSelectChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
+        r"""(?:byId|byIdOrNull|byIdOrNullAs|byInput|bySelect|byTextArea|byButton|onClick|onInput|onTextAreaInput|onChange|onSelectChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
         app_js
     ))
     modal_m = re.search(r"MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
@@ -910,8 +1089,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
     # localStorage write boundary check (across ALL <script> blocks, comments stripped)
     ls_writes = [
-        m.group(2)
-        for m in re.finditer(r"(function\s+)?\blsSet\(\s*([^,\s)]+)", all_scripts_clean)
+        m.group(2).strip()
+        for m in re.finditer(r"(function\s+)?\blsSet\(\s*([^,\n]+?)\s*,", all_scripts_clean)
         if not m.group(1)
     ]
     bad_ls = [k for k in ls_writes if k not in ALLOWED_LS_KEYS]
@@ -924,6 +1103,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     # JS/TS delimiter balance (compiled app + behavioral test harness + TypeScript sources)
     errors.extend(app_delim_errs)
     beh_files = [
+        ROOT / "tests" / "unit-pure.ts",
+        ROOT / "tests" / "e2e-smoke.mjs",
         ROOT / "tests" / "behavioral.ts",
         ROOT / "tests" / "types.ts",
         ROOT / "tests" / "harness-entry.ts",
@@ -994,28 +1175,42 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va131 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va155 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
+    ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/index.html for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
     args = ap.parse_args(argv)
 
-    pwa_html, css_files, js_files, app_version = assemble()
+    pwa_html, css_files, js_files, app_version = assemble(minify=args.minify)
     cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version)
 
+    mode_tag = " [minified]" if args.minify else ""
     print(
-        f"Built PWA {args.pwa_dir} ({len(pwa_files)} files, cache={cache_name}, "
+        f"Built PWA{mode_tag} {args.pwa_dir} ({len(pwa_files)} files, cache={cache_name}, "
         f"index.html {len(pwa_html.encode('utf-8')):,} bytes, {len(pwa_html.splitlines()):,} lines)"
     )
     print(f"  CSS modules ({len(css_files)}): " + ", ".join(p.name for p in css_files))
     print(f"  TS modules ({len(js_files)}): " + ", ".join(p.name for p in js_files))
 
     if args.check:
+        # Keep static & structural QA anchored to the unminified assembly even when --minify is passed
+        qa_html = assemble(minify=False)[0] if args.minify else pwa_html
         tsc_errs, tsc_status = run_tsc_check()
-        errors, stats = run_qa(pwa_html)
+        errors, stats = run_qa(qa_html)
         errors.extend(tsc_errs)
+        if args.minify:
+            min_skel = re.sub(r"<(style|script)>.*?</\1>", r"<\1></\1>", pwa_html, flags=re.S)
+            min_parser = AuditHTMLParser()
+            min_parser.feed(min_skel)
+            min_parser.close()
+            errors.extend(f"Minified HTML: {e}" for e in min_parser.errors)
+            if min_parser.stack:
+                errors.append(f"Minified HTML unclosed tags: {min_parser.stack}")
         print(f"TypeScript QA: {tsc_status}")
+        ship_raw = len(pwa_html.encode("utf-8"))
+        ship_gz = len(gzip.compress(pwa_html.encode("utf-8"), 9))
         print(
-            f"QA Stats: {stats['bytes']:,} B raw | {stats['gzip_bytes']:,} B gzip | "
+            f"QA Stats: {ship_raw:,} B raw | {ship_gz:,} B gzip | "
             f"IDs {stats['dom_ids_referenced']}/{stats['dom_ids_total']} | "
             f"CSS vars {stats['css_vars_used']}/{stats['css_vars_defined']} | "
             f"JS fns {stats['js_functions']}"
@@ -1031,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
             if spec and spec.loader:
                 qa_mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(qa_mod)
-                full_errs, full_stats = qa_mod.run_full_qa(pwa_html)
+                full_errs, full_stats = qa_mod.run_full_qa(qa_html)
                 print(
                     f"Full QA: WCAG {full_stats['wcag_checks']} checks (min {full_stats['wcag_min_ratio']:.2f}:1 Day/Night/Gray) | "
                     f"Domain QA {full_stats['domain_passed']}/{full_stats['domain_checks']} | "

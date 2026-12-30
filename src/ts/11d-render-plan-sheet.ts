@@ -8,7 +8,7 @@ import {
   WEEKDAYS
 } from './01-constants';
 import {
-  brandId,
+  assertNever,
   formatDateNice,
   formatDayWindowSpan,
   formatDurationCompact,
@@ -20,6 +20,7 @@ import {
   isOneOf,
   isValidIsoDate,
   isValidRating,
+  parseEntityId,
   timestampToLocalDayMin,
   toLogicalDayMin
 } from './02a-utils-pure';
@@ -63,6 +64,7 @@ import {
   storage
 } from './05c-storage-engine';
 import {
+  clearViewDirty,
   focusUi,
   planUi,
   shellUi
@@ -75,16 +77,11 @@ import {
   getNowLocalMin,
   isPlannedSketchPassed,
   markPlanPulseRendered,
-  registerPlanPulseHandler,
   renderDaylineSvg,
   sortPlannedBlocks,
   syncBlockComposerFields,
   syncDaylineRibbonScroll,
   syncDurPresetChips
-} from './08a-dayline';
-import type {
-  DaylineRenderContext,
-  DaylineWindow
 } from './08a-dayline';
 import {
   formatPlanPeriodTitle,
@@ -99,23 +96,27 @@ import {
   renderPlanWeekView
 } from './11c-render-plan-views';
 import type {
-  BeadFocusBlock,
   BlockBucket,
-  CalendarOccurrence,
   DayProjection,
+  DaylineRenderContext,
+  DaylineWindow,
   GoalId,
-  InscribedFocusBlock,
   IsoDateKey,
-  PlannedFocusBlock,
-  RestBlock
+  PhaseDayCue,
+  ReadonlyBeadFocusBlock,
+  ReadonlyCalendarOccurrence,
+  ReadonlyInscribedFocusBlock,
+  ReadonlyPlannedFocusBlock,
+  ReadonlyRestBlock,
+  TargetDayCue
 } from './types/index';
 
 type PlanStreamItem =
-  | { kind: 'event'; sortMin?: number; order?: number; timeLbl: string; evt: CalendarOccurrence }
-  | { kind: 'planned'; sortMin?: number; order?: number; timeLbl: string; blk: PlannedFocusBlock }
-  | { kind: 'bead'; sortMin?: number; order?: number; timeLbl?: string; blk: BeadFocusBlock }
-  | { kind: 'inscribed'; sortMin?: number; order?: number; timeLbl: string; blk: InscribedFocusBlock; idx: number }
-  | { kind: 'rest'; sortMin?: number; order?: number; timeLbl: string; rBlk: RestBlock };
+  | { kind: 'event'; sortMin?: number; order?: number; timeLbl: string; evt: ReadonlyCalendarOccurrence }
+  | { kind: 'planned'; sortMin?: number; order?: number; timeLbl: string; blk: ReadonlyPlannedFocusBlock }
+  | { kind: 'bead'; sortMin?: number; order?: number; timeLbl?: string; blk: ReadonlyBeadFocusBlock }
+  | { kind: 'inscribed'; sortMin?: number; order?: number; timeLbl: string; blk: ReadonlyInscribedFocusBlock; idx: number }
+  | { kind: 'rest'; sortMin?: number; order?: number; timeLbl: string; rBlk: ReadonlyRestBlock };
 
 export interface RenderPlanSheetOptions {
   pulseOnly?: boolean;
@@ -134,19 +135,30 @@ export interface PlanStudioWindowResult {
 function buildPlanAgendaItems(
   dateKey: IsoDateKey,
   proj: DayProjection
-): { timed: PlanStreamItem[]; beads: BeadFocusBlock[] } {
+): { timed: PlanStreamItem[]; beads: readonly ReadonlyBeadFocusBlock[] } {
   const cut = sanitizeDayCutoff(state.config.dayCutoffMin);
   const timed: Array<PlanStreamItem & { sortMin: number; order: number }> = [];
 
   for (const evt of proj.events) {
     let sortMin = -100;
     let timeLbl = 'All day';
-    if (evt.timeMode === 'point' && Number.isInteger(evt.startMin)) {
-      sortMin = toLogicalDayMin(evt.startMin, cut);
-      timeLbl = `◇ ${formatMinAsClock(evt.startMin)}`;
-    } else if (evt.timeMode === 'interval' && Number.isInteger(evt.startMin)) {
-      sortMin = toLogicalDayMin(evt.startMin, cut);
-      timeLbl = formatMinAsClock(evt.startMin);
+    switch (evt.timeMode) {
+      case 'point':
+        if (Number.isInteger(evt.startMin)) {
+          sortMin = toLogicalDayMin(evt.startMin, cut);
+          timeLbl = `◇ ${formatMinAsClock(evt.startMin)}`;
+        }
+        break;
+      case 'interval':
+        if (Number.isInteger(evt.startMin)) {
+          sortMin = toLogicalDayMin(evt.startMin, cut);
+          timeLbl = formatMinAsClock(evt.startMin);
+        }
+        break;
+      case 'allDay':
+        break;
+      default:
+        assertNever(evt, 'CalendarEvent timeMode');
     }
     timed.push({ kind: 'event', sortMin, order: 0, timeLbl, evt });
   }
@@ -526,11 +538,16 @@ export function renderPlanDaySheet(
       ));
     }
 
-    const nonResumeCues = proj.cues.filter((c) => c.kind !== 'resume' && c.kind !== 'point');
+    const nonResumeCues = proj.cues.filter((c): c is TargetDayCue | PhaseDayCue => c.kind !== 'resume' && c.kind !== 'point');
     if (nonResumeCues.length > 0) {
       nodes.push(el('div', { className: 'plan-cue-list' },
         ...nonResumeCues.map((c) => {
-          const prefix = c.kind === 'target' ? '◆ Target: ' : (c.edge === 'end' ? '▸ Phase ends: ' : '▸ Phase: ');
+          let prefix: string;
+          switch (c.kind) {
+            case 'target': prefix = '◆ Target: '; break;
+            case 'phase': prefix = c.edge === 'end' ? '▸ Phase ends: ' : '▸ Phase: '; break;
+            default: return assertNever(c, 'Non-resume DayCue kind');
+          }
           return el('span', { className: 'plan-cue-pill', dataset: { accent: c.accentToken || 'sage' } }, `${prefix}${c.label}`);
         })
       ));
@@ -580,19 +597,19 @@ export function renderPlanDaySheet(
       ));
     }
 
-    const prevRibbonDate = agendaPane.dataset.planRibbonDate || '';
+    const prevRibbonDate = agendaPane.dataset['planRibbonDate'] || '';
     const ribbonKey = mode !== 'week' ? `${dateKey}|${ctx.win.startMin}|${ctx.win.endMin}` : '';
     const prevRibbonScrollLeft = (mode !== 'week' && prevRibbonDate === dateKey)
       ? (agendaPane.querySelector<HTMLElement>('.dl-svg-scroll')?.scrollLeft || 0)
       : 0;
     agendaPane.replaceChildren(...nodes);
-    agendaPane.dataset.planRibbonDate = mode !== 'week' ? dateKey : '';
+    agendaPane.dataset['planRibbonDate'] = mode !== 'week' ? dateKey : '';
     if (mode !== 'week') {
       const nextScroll = agendaPane.querySelector<HTMLElement>('.dl-svg-scroll');
       syncDaylineRibbonScroll(nextScroll, agendaPane, ribbonKey, ctx.win, ctx.nowMin, isToday, prevRibbonScrollLeft);
     } else {
-      delete agendaPane.dataset.dlCenteredKey;
-      delete agendaPane.dataset.dlCenteredAligned;
+      delete agendaPane.dataset['dlCenteredKey'];
+      delete agendaPane.dataset['dlCenteredAligned'];
     }
   }
 
@@ -609,11 +626,11 @@ export function renderPlanDaySheet(
     const existingSt = footEl.querySelector<HTMLElement>('[data-plan-headline-status]');
     const existingDiary = footEl.querySelector<HTMLButtonElement>('[data-plan-open-diary]');
     if (existingInp && existingSt && existingDiary) {
-      const sameDate = existingInp.dataset.planHeadlineDate === dateKey;
+      const sameDate = existingInp.dataset['planHeadlineDate'] === dateKey;
       const isFocusedInp = document.activeElement === existingInp;
       existingInp.readOnly = readOnly;
       if (!sameDate && !isFocusedInp) {
-        existingInp.dataset.planHeadlineDate = dateKey;
+        existingInp.dataset['planHeadlineDate'] = dateKey;
         existingInp.setAttribute('aria-label', `1-Line Day Headline for ${dateKey}`);
         existingInp.value = headlineVal;
         existingSt.textContent = '';
@@ -622,7 +639,7 @@ export function renderPlanDaySheet(
         if (!headlineVal) existingSt.textContent = '';
       }
       existingDiary.className = diaryCls;
-      existingDiary.dataset.planOpenDiary = dateKey;
+      existingDiary.dataset['planOpenDiary'] = dateKey;
       existingDiary.title = diaryTitle;
       existingDiary.textContent = diaryTxt;
     } else {
@@ -693,9 +710,10 @@ export function renderPlanHoursStudio(
 
   const selHost = byId('plan-studio-selection');
   const selDeferred = pulseOnly && shouldDeferDomRefresh(selHost, wakeNonInput);
+  let effectiveSelId = planUi.selectedBlockId;
   if (!selDeferred) {
     const selCard = buildPlanStudioSelectionCard(selectedKey, proj, isToday, readOnly, ctx.nowMin);
-    if (!selCard && planUi.selectedBlockId) planUi.selectedBlockId = null;
+    if (!selCard) effectiveSelId = null;
     selHost.hidden = !selCard;
     if (selCard) selHost.replaceChildren(selCard);
     else selHost.replaceChildren();
@@ -704,7 +722,7 @@ export function renderPlanHoursStudio(
   byId('plan-studio-host').replaceChildren(
     renderDaylineSvg({
       stateRef: state, dateKey: selectedKey, projection: proj, density: 'studio',
-      interactive: !readOnly, selectedId: planUi.selectedBlockId,
+      interactive: !readOnly, selectedId: effectiveSelId,
       ...ctx, win
     })
   );
@@ -748,8 +766,9 @@ export function syncPlanEventMeta(): void {
   const stD = byInput('plan-evt-start-date').value;
   const enD = byInput('plan-evt-end-date').value;
   const summaryBits: string[] = [];
-  if (goalVal) {
-    const linked = findGoalById(brandId<GoalId>(goalVal));
+  const linkedGoalId = parseEntityId<GoalId>(goalVal);
+  if (linkedGoalId) {
+    const linked = findGoalById(linkedGoalId);
     if (linked) summaryBits.push(linked.name);
   }
   if (hasRep) summaryBits.push(`↻ ${repVal}`);
@@ -771,19 +790,18 @@ export function renderPlanEditors(selectedKey: IsoDateKey): void {
     byInput('plan-evt-title').readOnly = readOnly;
     bySelect('plan-evt-kind').disabled = readOnly;
     const goalSel = bySelect('plan-evt-goal');
-    const curGoalVal = planUi.evtDraftGoalId !== null ? planUi.evtDraftGoalId : (goalSel.value || '');
+    const curGoalVal = planUi.evtDraftGoalId ?? (goalSel.value || '');
     const goalItems: Array<{ id: string; label: string }> = [{ id: '', label: 'None (General)' }];
     for (const g of orderedGoalsList()) {
       if (isGoalTerminal(g) && g.id !== curGoalVal) continue;
       goalItems.push({ id: g.id, label: `${g.name} (${g.kind === 'track' ? 'Track' : 'Goal'})` });
     }
     const goalSig = goalItems.map((it) => `${it.id}:${it.label}`).join('|');
-    if (goalSel.childElementCount === 0 || goalSel.dataset.planEvtGoalSig !== goalSig) {
+    if (goalSel.childElementCount === 0 || goalSel.dataset['planEvtGoalSig'] !== goalSig) {
       goalSel.replaceChildren(...goalItems.map((it) => el('option', { value: it.id }, it.label)));
-      goalSel.dataset.planEvtGoalSig = goalSig;
+      goalSel.dataset['planEvtGoalSig'] = goalSig;
     }
     if (goalSel.value !== curGoalVal) goalSel.value = curGoalVal;
-    planUi.evtDraftGoalId = null;
     goalSel.disabled = readOnly;
 
     const tm = isOneOf(CALENDAR_TIME_MODES, planUi.evtDraftTimeMode) ? planUi.evtDraftTimeMode : 'interval';
@@ -821,7 +839,7 @@ export function renderPlanEditors(selectedKey: IsoDateKey): void {
     byId('plan-evt-rec-until-row').hidden = !hasRep;
     byInput('plan-evt-rec-until').disabled = readOnly;
     byId('plan-evt-rec-days').querySelectorAll<HTMLButtonElement>('[data-plan-rec-dow]').forEach((btn) => {
-      const dow = Number(btn.dataset.planRecDow);
+      const dow = Number(btn.dataset['planRecDow']);
       const on = Array.isArray(planUi.evtRecWeekdays) && planUi.evtRecWeekdays.includes(dow);
       btn.classList.toggle('is-active', on);
       btn.setAttribute('aria-pressed', String(on));
@@ -849,7 +867,7 @@ export function renderPlanEditors(selectedKey: IsoDateKey): void {
     const saveSkBtn = byButton('btn-plan-sk-save');
     saveSkBtn.textContent = isEdit ? 'Save Changes' : (isBead ? 'Add Unscheduled' : 'Add Block');
     saveSkBtn.disabled = readOnly;
-    const { startIn, durIn } = syncBlockComposerFields({
+    const { durIn } = syncBlockComposerFields({
       pinnedBtnId: 'btn-plan-sk-kind-pinned',
       beadBtnId: 'btn-plan-sk-kind-bead',
       startFieldId: 'plan-sk-start-field',
@@ -859,10 +877,6 @@ export function renderPlanEditors(selectedKey: IsoDateKey): void {
       durInputId: 'plan-sk-duration',
       intentInputId: 'plan-sk-intent'
     }, isBead, planUi.sketchDraftBucket, readOnly);
-    if (planUi.sketchDraftStartMin !== null) {
-      startIn.value = formatMinAsClock(planUi.sketchDraftStartMin);
-      planUi.sketchDraftStartMin = null;
-    }
     const g = getActiveGoal();
     const d = getActiveDomain();
     syncDurPresetChips('plan-sk-dur-presets', 'plan-dur-preset', durIn.value, readOnly);
@@ -872,7 +886,7 @@ export function renderPlanEditors(selectedKey: IsoDateKey): void {
 
 export function renderPlanView(): void {
   if (shellUi.activeView !== 'plan') return;
-  shellUi.dirtyViews.delete('plan');
+  clearViewDirty('plan');
 
   const todayKey = activeDateKey;
   const selectedKey = getPlanSelectedKey();
@@ -898,7 +912,7 @@ export function renderPlanView(): void {
 
   if (toolsOpen) {
     byId('plan-stamp-bar').querySelectorAll<HTMLButtonElement>('[data-plan-stamp-pick]').forEach((btn) => {
-      const act = planUi.stampMode === btn.dataset.planStampPick;
+      const act = planUi.stampMode === btn.dataset['planStampPick'];
       btn.classList.toggle('is-active', act);
       btn.setAttribute('aria-pressed', String(act));
       btn.disabled = readOnly;
@@ -978,7 +992,7 @@ function pulsePlanMonthAgendaRibbonOnly(
   return 'patched';
 }
 
-registerPlanPulseHandler((force, nextKey, lastKey, wakeNonInput = false) => {
+export function pulsePlanTodayDayline(force: boolean, nextKey: string, lastKey: string, wakeNonInput = false): void {
   if (!isPlanShowingTodayDayline()) return;
   const editorOpen = Boolean(planUi.eventFormOpen || planUi.sketchFormOpen);
   if (force && !editorOpen) {
@@ -1019,4 +1033,4 @@ registerPlanPulseHandler((force, nextKey, lastKey, wakeNonInput = false) => {
   }
 
   if (!deferred) markPlanPulseRendered(Date.now());
-});
+}

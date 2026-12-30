@@ -2,55 +2,65 @@
  * 2C. LIVE WORKSPACE STORE & PURE STATE-LOOKUP ACCESSORS (DOM-FREE)
  * ========================================================================= */
 import { localDateKey } from './02a-utils-pure';
-import { createDefaultState, sanitizeAccentToken } from './03-schema';
+import { createDefaultState, sanitizeAccentToken, sanitizeDevicePrefs } from './03-schema';
 import type {
+  DeepReadonly,
+  DevicePrefs,
   DomainId,
   DomainRecord,
   GoalId,
   GoalLookupResult,
   GoalRecord,
   IsoDateKey,
-  NullableSlots,
+  NoteKey,
+  ReadonlyGoalRecord,
+  ReadonlyWorkspaceState,
   StoreHooks,
   StoreRevName,
   WorkspaceState
 } from './types/index';
 
-export let state: WorkspaceState = createDefaultState();
+let liveState: WorkspaceState = createDefaultState();
+export let state: ReadonlyWorkspaceState = liveState;
 export let activeDateKey: IsoDateKey = localDateKey();
 
+/** Engine-only mutable store accessor (used exclusively by 05c-storage-engine.ts & test setup). */
+export function getMutableState(): WorkspaceState {
+  return liveState;
+}
+
 export function setState(next: WorkspaceState): void {
+  liveState = next;
   state = next;
+}
+
+/** Pre-hydration boot setter for cached device preferences (theme/grayscale/textScale). */
+export function initBootDevicePrefs(raw: Partial<DevicePrefs> | null | undefined): void {
+  if (!raw) return;
+  liveState.device = sanitizeDevicePrefs(raw, liveState.device);
 }
 
 export function setActiveDateKey(next: IsoDateKey): void {
   activeDateKey = next;
 }
 
-const storeHooks: NullableSlots<StoreHooks> = {
-  getRev: null,
-  listNoteKeys: null,
-  hasNoteKey: null
-};
+let storeHooks: StoreHooks | null = null;
 
 export function registerStoreHooks(hooks: StoreHooks): void {
-  if (!hooks || typeof hooks !== 'object') return;
-  if (typeof hooks.getRev === 'function') storeHooks.getRev = hooks.getRev;
-  if (typeof hooks.listNoteKeys === 'function') storeHooks.listNoteKeys = hooks.listNoteKeys;
-  if (typeof hooks.hasNoteKey === 'function') storeHooks.hasNoteKey = hooks.hasNoteKey;
+  storeHooks = hooks;
 }
 
-function isLiveStoreState(s: WorkspaceState | null | undefined): boolean {
-  return Boolean(s === state && storeHooks.getRev);
+function isLiveStoreState(s: ReadonlyWorkspaceState | null | undefined): boolean {
+  return Boolean(s === state && storeHooks);
 }
 
-export function getStoreRevForState(s: WorkspaceState | null | undefined, storeName: StoreRevName): number {
-  if (s === state && storeHooks.getRev) return storeHooks.getRev(storeName);
+export function getStoreRevForState(s: ReadonlyWorkspaceState | null | undefined, storeName: StoreRevName): number {
+  if (s === state && storeHooks) return storeHooks.getRev(storeName);
   return s?.clock?.seq ?? -1;
 }
 
 export function getCacheRevToken(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   storeNames: StoreRevName | readonly StoreRevName[]
 ): string {
   if (isLiveStoreState(s)) {
@@ -61,31 +71,36 @@ export function getCacheRevToken(
   return `snap:${s?.clock?.seq ?? -1}:${s?.clock?.updatedAt ?? 0}`;
 }
 
-export function getLiveNoteKeyCount(s: WorkspaceState | null | undefined): number {
-  return (s === state && storeHooks.listNoteKeys) ? storeHooks.listNoteKeys().length : 0;
+export function getLiveNoteKeyCount(s: ReadonlyWorkspaceState | null | undefined): number {
+  return (s === state && storeHooks) ? storeHooks.listNoteKeys().length : 0;
 }
 
-export function hasLiveNoteKey(s: WorkspaceState | null | undefined, key: string): boolean {
-  return (s === state && storeHooks.hasNoteKey) ? storeHooks.hasNoteKey(key) : false;
+export function hasLiveNoteKey(s: ReadonlyWorkspaceState | null | undefined, key: NoteKey): boolean {
+  return (s === state && storeHooks) ? storeHooks.hasNoteKey(key) : false;
 }
 
-export const findGoalById = (id: GoalId, s: WorkspaceState = state): GoalRecord | null =>
-  s.goals.find((g) => g.id === id) || null;
+export function findGoalById(id: GoalId, s: { readonly goals: GoalRecord[] }): GoalRecord | null;
+export function findGoalById(id: GoalId, s?: ReadonlyWorkspaceState): ReadonlyGoalRecord | null;
+export function findGoalById(id: GoalId, s: { readonly goals: readonly ReadonlyGoalRecord[] } = state): ReadonlyGoalRecord | null {
+  return s.goals.find((g) => g.id === id) || null;
+}
 
-export const findDomainById = (
+export function findDomainById(goalId: GoalId, domainId: DomainId, s: { readonly goals: GoalRecord[] }): DomainRecord | null;
+export function findDomainById(goalId: GoalId, domainId: DomainId, s?: ReadonlyWorkspaceState): DeepReadonly<DomainRecord> | null;
+export function findDomainById(
   goalId: GoalId,
   domainId: DomainId,
-  s: WorkspaceState = state
-): DomainRecord | null => {
-  const g = findGoalById(goalId, s);
+  s: { readonly goals: readonly ReadonlyGoalRecord[] } = state
+): DeepReadonly<DomainRecord> | null {
+  const g = s.goals.find((item) => item.id === goalId) || null;
   return g ? (g.domains.find((d) => d.id === domainId) || null) : null;
-};
+}
 
 export function resolveBlockLabels(
-  blk: { goalId?: GoalId | ''; domainId?: DomainId | '' },
-  s: WorkspaceState = state,
-  goalMap: Map<GoalId, GoalRecord> | null = null,
-  domainMap: Map<string, DomainRecord> | null = null
+  blk: { goalId?: GoalId | null; domainId?: DomainId | null },
+  s: ReadonlyWorkspaceState = state,
+  goalMap: ReadonlyMap<GoalId, ReadonlyGoalRecord> | null = null,
+  domainMap: ReadonlyMap<string, DeepReadonly<DomainRecord>> | null = null
 ): GoalLookupResult {
   const liveGoal = blk.goalId ? (goalMap ? (goalMap.get(blk.goalId) ?? null) : findGoalById(blk.goalId, s)) : null;
   const liveDom = (blk.goalId && blk.domainId)

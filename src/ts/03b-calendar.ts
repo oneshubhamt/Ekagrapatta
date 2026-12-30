@@ -3,6 +3,7 @@
  * ========================================================================= */
 import { CALENDAR_TIME_MODES } from './01-constants';
 import {
+  assertNever,
   brandId,
   civilDayNumber,
   clampInt,
@@ -17,7 +18,9 @@ import {
   isValidIsoDate,
   localDateKey,
   makeId,
-  parseIsoParts
+  parseIsoParts,
+  typedEntries,
+  typedValues
 } from './02a-utils-pure';
 import {
   getBlockDayInterval,
@@ -33,10 +36,9 @@ import {
 } from './03a-store';
 import type {
   CalendarEvent,
-  CalendarOccurrence,
   CalendarTimeMode,
-  DayRecord,
   EventId,
+  DatedReadonlyGoalRecord,
   HorizonDeadlineOverlap,
   IcsExportOptions,
   IcsFeedSummary,
@@ -45,10 +47,15 @@ import type {
   OpenPocketOptions,
   PackedLaneItem,
   ParsedIcsResult,
+  ReadonlyCalendarEvent,
+  ReadonlyCalendarMap,
+  ReadonlyCalendarOccurrence,
+  ReadonlyDayRecord,
+  ReadonlyRecurrenceRule,
+  ReadonlyWorkspaceState,
   RecurrenceFreq,
   RecurrenceRule,
-  TimeSpanLike,
-  WorkspaceState
+  TimeSpanLike
 } from './types/index';
 
 const ICS_WEEKDAY_CODES: readonly string[] = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -65,9 +72,9 @@ interface ParsedIcsDateVal {
   min: number | null;
 }
 
-export function addCivilMonthsClamped(iso: string | null | undefined, deltaMonths: number): IsoDateKey | '' {
+export function addCivilMonthsClamped(iso: string | null | undefined, deltaMonths: number): IsoDateKey | null {
   const p = parseIsoParts(iso);
-  if (!p) return '';
+  if (!p) return null;
   const total = (p.year * 12 + (p.month - 1)) + Math.trunc(Number(deltaMonths) || 0);
   const nextY = Math.floor(total / 12);
   const nextM = ((total % 12) + 12) % 12 + 1;
@@ -75,24 +82,27 @@ export function addCivilMonthsClamped(iso: string | null | undefined, deltaMonth
   return formatIsoParts(nextY, nextM, clampedD);
 }
 
-export function expandCalendarEventInRange(
-  evt: CalendarEvent | null | undefined,
+function expandCalendarEventInRange(
+  evt: ReadonlyCalendarEvent | null | undefined,
   startIso: IsoDateKey,
   endIso: IsoDateKey
-): CalendarOccurrence[] {
+): ReadonlyCalendarOccurrence[] {
   if (!evt || typeof evt.startDate !== 'string' || !parseIsoParts(evt.startDate)) return [];
   if (!parseIsoParts(startIso) || !parseIsoParts(endIso) || endIso < startIso) return [];
   const baseEnd = (evt.endDate && parseIsoParts(evt.endDate) && evt.endDate >= evt.startDate) ? evt.endDate : evt.startDate;
   const spanDays = Math.max(0, (civilDayNumber(baseEnd) ?? 0) - (civilDayNumber(evt.startDate) ?? 0));
 
-  const makeOcc = (occStart: IsoDateKey, occEnd: IsoDateKey, isOccurrence: boolean): CalendarOccurrence => {
-    if (evt.timeMode === 'interval') {
-      return { ...evt, startDate: occStart, endDate: occEnd, occurrenceDate: occStart, isOccurrence };
+  const makeOcc = (occStart: IsoDateKey, occEnd: IsoDateKey, isOccurrence: boolean): ReadonlyCalendarOccurrence => {
+    switch (evt.timeMode) {
+      case 'interval':
+        return { ...evt, startDate: occStart, endDate: occEnd, occurrenceDate: occStart, isOccurrence };
+      case 'point':
+        return { ...evt, startDate: occStart, endDate: occEnd, occurrenceDate: occStart, isOccurrence };
+      case 'allDay':
+        return { ...evt, startDate: occStart, endDate: occEnd, occurrenceDate: occStart, isOccurrence };
+      default:
+        return assertNever(evt, 'CalendarEvent timeMode');
     }
-    if (evt.timeMode === 'point') {
-      return { ...evt, startDate: occStart, endDate: occEnd, occurrenceDate: occStart, isOccurrence };
-    }
-    return { ...evt, startDate: occStart, endDate: occEnd, occurrenceDate: occStart, isOccurrence };
   };
 
   if (!evt.recurrence) {
@@ -103,7 +113,7 @@ export function expandCalendarEventInRange(
   const rule = evt.recurrence;
   const freq = rule.freq;
   const interval = clampInt(rule.interval, 1, 12, 1);
-  const until = (rule.until && parseIsoParts(rule.until)) ? rule.until : '';
+  const until = (rule.until && parseIsoParts(rule.until)) ? rule.until : null;
   if (until && until < evt.startDate) return [];
   const exSet = new Set<string>(Array.isArray(rule.exDates) ? rule.exDates : []);
   const hardEnd = until && until < endIso ? until : endIso;
@@ -111,7 +121,7 @@ export function expandCalendarEventInRange(
 
   const earliestOccStart = spanDays > 0 ? dateKeyOffset(startIso, -spanDays) : startIso;
   const emitStart = earliestOccStart > evt.startDate ? earliestOccStart : evt.startDate;
-  const out: CalendarOccurrence[] = [];
+  const out: ReadonlyCalendarOccurrence[] = [];
   const pushIfValid = (occStart: IsoDateKey): void => {
     if (!occStart || occStart < evt.startDate || occStart > hardEnd) return;
     if (exSet.has(occStart)) return;
@@ -186,13 +196,13 @@ export function expandCalendarEventInRange(
 }
 
 export function expandCalendarRange(
-  calendarMap: Record<string, CalendarEvent> | null | undefined,
+  calendarMap: ReadonlyCalendarMap | null | undefined,
   startIso: IsoDateKey,
   endIso: IsoDateKey
-): CalendarOccurrence[] {
-  const occurrences: CalendarOccurrence[] = [];
+): ReadonlyCalendarOccurrence[] {
+  const occurrences: ReadonlyCalendarOccurrence[] = [];
   if (!calendarMap || !parseIsoParts(startIso) || !parseIsoParts(endIso) || endIso < startIso) return occurrences;
-  for (const evt of Object.values(calendarMap)) {
+  for (const evt of typedValues(calendarMap)) {
     const expanded = expandCalendarEventInRange(evt, startIso, endIso);
     for (const occ of expanded) occurrences.push(occ);
   }
@@ -216,8 +226,8 @@ export function packOverlapLanes<T>(
   getEnd?: (x: T) => number
 ): PackedLaneItem<T>[] {
   if (!Array.isArray(items) || items.length === 0) return [];
-  const readStart = getStart || ((x: T): number => (isRecord(x) ? Number(x.startMin) : NaN));
-  const readEnd = getEnd || ((x: T): number => (isRecord(x) ? Number(x.endMin) : NaN));
+  const readStart = getStart || ((x: T): number => (isRecord(x) ? Number(x['startMin']) : NaN));
+  const readEnd = getEnd || ((x: T): number => (isRecord(x) ? Number(x['endMin']) : NaN));
   const indexed = items.map((item, origIdx) => {
     const s = Number(readStart(item));
     const e = Math.max(s + 1, Number(readEnd(item)));
@@ -259,7 +269,7 @@ export function packOverlapLanes<T>(
 
 export function computeOpenPockets(
   dateKey: IsoDateKey,
-  dayRec: DayRecord | null | undefined,
+  dayRec: ReadonlyDayRecord | null | undefined,
   eventSpans: readonly TimeSpanLike[] | null | undefined,
   win: TimeSpanLike | null | undefined,
   opts: OpenPocketOptions = {}
@@ -347,7 +357,7 @@ function utf8OctetLen(str: unknown): number {
   return bytes;
 }
 
-export function foldIcsLine(line: string): string[] {
+function foldIcsLine(line: string): string[] {
   if (utf8OctetLen(line) <= 75) return [line];
   const out: string[] = [];
   let current = '';
@@ -443,8 +453,8 @@ function convertIcsTzidToLocal(
     const wallUtc = Date.UTC(y, mo - 1, d, hh, mm, ss);
     const offsetAt = (ms: number): number => {
       const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value] as const));
-      const ph = Number(parts.hour) === 24 ? 0 : Number(parts.hour);
-      return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), ph, Number(parts.minute), Number(parts.second)) - ms;
+      const ph = Number(parts['hour']) === 24 ? 0 : Number(parts['hour']);
+      return Date.UTC(Number(parts['year']), Number(parts['month']) - 1, Number(parts['day']), ph, Number(parts['minute']), Number(parts['second'])) - ms;
     };
     const off1 = offsetAt(wallUtc);
     const off2 = offsetAt(wallUtc - off1);
@@ -457,7 +467,7 @@ function convertIcsTzidToLocal(
 
 function parseIcsDateVal(rawValue: unknown, params: Record<string, string> = {}): ParsedIcsDateVal | null {
   const val = String(rawValue || '').trim();
-  const dateOnly = params.VALUE === 'DATE' || /^\d{8}$/.test(val);
+  const dateOnly = params['VALUE'] === 'DATE' || /^\d{8}$/.test(val);
   if (dateOnly && /^\d{8}$/.test(val)) {
     const iso = `${val.slice(0, 4)}-${val.slice(4, 6)}-${val.slice(6, 8)}`;
     return isValidIsoDate(iso) ? { allDay: true, date: iso, min: null } : null;
@@ -476,8 +486,8 @@ function parseIcsDateVal(rawValue: unknown, params: Record<string, string> = {})
     const dt = new Date(Date.UTC(y, mo - 1, d, hh, mm, ss));
     return { allDay: false, date: localDateKey(dt), min: dt.getHours() * 60 + dt.getMinutes() };
   }
-  if (params.TZID) {
-    const converted = convertIcsTzidToLocal(y, mo, d, hh, mm, ss, params.TZID);
+  if (params['TZID']) {
+    const converted = convertIcsTzidToLocal(y, mo, d, hh, mm, ss, params['TZID']);
     if (converted) return converted;
   }
   return { allDay: false, date: formatIsoParts(y, mo, d), min: hh * 60 + mm };
@@ -494,11 +504,11 @@ function parseIcsDurationMin(raw: unknown): number | null {
 
 function deriveUntilFromCount(
   startDate: IsoDateKey,
-  rule: Pick<RecurrenceRule, 'freq' | 'interval' | 'byWeekday'>,
+  rule: Pick<ReadonlyRecurrenceRule, 'freq' | 'interval' | 'byWeekday'>,
   count: number
-): IsoDateKey | '' {
+): IsoDateKey | null {
   const n = clampInt(count, 1, 500, 0);
-  if (!n || !parseIsoParts(startDate) || !rule) return '';
+  if (!n || !parseIsoParts(startDate) || !rule) return null;
   if (rule.freq === 'yearly') {
     const until = addCivilMonthsClamped(startDate, (n - 1) * rule.interval * 12);
     return isValidIsoDate(until) ? until : formatIsoParts(9999, 12, 31);
@@ -510,7 +520,7 @@ function deriveUntilFromCount(
   const probeEvt: CalendarEvent = {
     id: brandId<EventId>('probe'), title: 'probe', kind: 'external', timeMode: 'allDay',
     startDate, endDate: startDate, startMin: null, endMin: null,
-    recurrence: { ...rule, until: '', exDates: [] },
+    recurrence: { ...rule, byWeekday: [...rule.byWeekday], until: null, exDates: [] },
     goalId: null, source: 'ics', externalUid: null, sourceTag: null, updatedAt: 0
   };
   const occs = expandCalendarEventInRange(probeEvt, startDate, probeEnd);
@@ -518,20 +528,20 @@ function deriveUntilFromCount(
   return picked ? picked.startDate : startDate;
 }
 
-function parseIcsRRule(rawValue: unknown, startDate: IsoDateKey | '' = ''): RecurrenceRule | null {
+function parseIcsRRule(rawValue: unknown, startDate: IsoDateKey | null = null): RecurrenceRule | null {
   const parts: Record<string, string> = {};
   for (const seg of String(rawValue || '').split(';')) {
     const eq = seg.indexOf('=');
     if (eq > 0) parts[seg.slice(0, eq).trim().toUpperCase()] = seg.slice(eq + 1).trim().toUpperCase();
   }
   const freqMap: Record<string, RecurrenceFreq> = { DAILY: 'daily', WEEKLY: 'weekly', MONTHLY: 'monthly', YEARLY: 'yearly' };
-  const rawFreq = parts.FREQ;
+  const rawFreq = parts['FREQ'];
   const freq = rawFreq ? freqMap[rawFreq] : undefined;
   if (!freq) return null;
-  const interval = clampInt(parts.INTERVAL, 1, 12, 1);
+  const interval = clampInt(parts['INTERVAL'], 1, 12, 1);
   const byWeekday: number[] = [];
-  if (parts.BYDAY) {
-    for (const token of parts.BYDAY.split(',')) {
+  if (parts['BYDAY']) {
+    for (const token of parts['BYDAY'].split(',')) {
       const m = /^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(token.trim());
       if (m && m[2]) {
         const idx = ICS_WEEKDAY_CODES.indexOf(m[2]);
@@ -540,12 +550,12 @@ function parseIcsRRule(rawValue: unknown, startDate: IsoDateKey | '' = ''): Recu
     }
     byWeekday.sort((a, b) => a - b);
   }
-  let until: IsoDateKey | '' = '';
-  if (parts.UNTIL) {
-    const parsedU = parseIcsDateVal(parts.UNTIL, {});
+  let until: IsoDateKey | null = null;
+  if (parts['UNTIL']) {
+    const parsedU = parseIcsDateVal(parts['UNTIL'], {});
     if (parsedU) until = parsedU.date;
-  } else if (parts.COUNT && startDate) {
-    until = deriveUntilFromCount(startDate, { freq, interval, byWeekday }, Number(parts.COUNT));
+  } else if (parts['COUNT'] && startDate) {
+    until = deriveUntilFromCount(startDate, { freq, interval, byWeekday }, Number(parts['COUNT']));
   }
   return { freq, interval, byWeekday, until, exDates: [] };
 }
@@ -776,12 +786,12 @@ interface VEventInput {
   endDate?: IsoDateKey;
   startMin?: number | null;
   endMin?: number | null;
-  recurrence?: RecurrenceRule | null;
+  recurrence?: ReadonlyRecurrenceRule | null;
   category?: string;
 }
 
 export function buildIcsExport(
-  s: WorkspaceState = state,
+  s: ReadonlyWorkspaceState = state,
   opts: IcsExportOptions = {}
 ): { ics: string; count: number } {
   const includePlanned = opts.includePlanned !== false;
@@ -842,7 +852,7 @@ export function buildIcsExport(
     lines.push('END:VEVENT');
   };
 
-  for (const evt of Object.values(s?.calendar || {})) {
+  for (const evt of typedValues(s?.calendar)) {
     if (!evt || !parseIsoParts(evt.startDate)) continue;
     pushVEvent({
       uid: evt.externalUid || `${evt.id}@ekagrapatta.local`,
@@ -876,7 +886,7 @@ export function buildIcsExport(
   if (includePlanned) {
     const todayKey = opts.fromDate || activeDateKey;
     const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
-    for (const [dk, day] of Object.entries(s?.days || {})) {
+    for (const [dk, day] of typedEntries(s?.days)) {
       if (!isValidIsoDate(dk) || dk < todayKey || !Array.isArray(day?.blocks)) continue;
       for (const blk of day.blocks) {
         if (
@@ -912,14 +922,22 @@ export function buildIcsExport(
 }
 
 const icsFeedsCache: {
-  stateRef: WorkspaceState | null;
-  calRef: Record<string, CalendarEvent> | null;
+  stateRef: ReadonlyWorkspaceState | null;
+  calRef: ReadonlyCalendarMap | null;
   rev: string;
   count: number;
   value: IcsFeedSummary[];
 } = { stateRef: null, calRef: null, rev: '', count: -1, value: [] };
 
-export function getImportedIcsFeeds(s: WorkspaceState = state): IcsFeedSummary[] {
+export function resetCalendarCaches(): void {
+  icsFeedsCache.stateRef = null;
+  icsFeedsCache.calRef = null;
+  icsFeedsCache.rev = '';
+  icsFeedsCache.count = -1;
+  icsFeedsCache.value = [];
+}
+
+export function getImportedIcsFeeds(s: ReadonlyWorkspaceState = state): IcsFeedSummary[] {
   const cal = s?.calendar || null;
   const calCount = cal ? Object.keys(cal).length : 0;
   const rev = getCacheRevToken(s, 'calendar');
@@ -933,7 +951,7 @@ export function getImportedIcsFeeds(s: WorkspaceState = state): IcsFeedSummary[]
   }
   const counts = new Map<string, number>();
   if (cal) {
-    for (const evt of Object.values(cal)) {
+    for (const evt of typedValues(cal)) {
       if (!evt || evt.source !== 'ics') continue;
       const tag = evt.sourceTag || 'import.ics';
       counts.set(tag, (counts.get(tag) || 0) + 1);
@@ -951,13 +969,13 @@ export function getImportedIcsFeeds(s: WorkspaceState = state): IcsFeedSummary[]
 }
 
 export function detectHorizonDeadlineOverlaps(
-  s: WorkspaceState = state,
+  s: ReadonlyWorkspaceState = state,
   startIso = '',
   endIso = '',
   windowDays = 14
 ): HorizonDeadlineOverlap[] {
   const targets = (s?.goals || [])
-    .filter((g) => !isGoalTerminal(g) && g.targetDate && parseIsoParts(g.targetDate))
+    .filter((g): g is DatedReadonlyGoalRecord => !isGoalTerminal(g) && Boolean(g.targetDate && parseIsoParts(g.targetDate)))
     .filter((g) => (!startIso || g.targetDate >= startIso) && (!endIso || g.targetDate <= endIso))
     .sort((a, b) => a.targetDate.localeCompare(b.targetDate));
   const overlaps: HorizonDeadlineOverlap[] = [];

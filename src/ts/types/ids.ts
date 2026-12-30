@@ -3,7 +3,7 @@
  * ========================================================================= */
 
 /** Zero-runtime-cost nominal phantom brand wrapper. */
-export type Brand<T, B extends string> = T & { readonly __brand: B };
+type Brand<T, B extends string> = T & { readonly __brand: B };
 
 /** Local civil date in strict YYYY-MM-DD format. */
 export type IsoDateKey = Brand<string, 'IsoDateKey'>;
@@ -38,7 +38,10 @@ export type NoteKey = ScratchNoteKey | DomainNoteKey | GoalNoteKey | DiaryNoteKe
 
 export type StoreRevName = 'days' | 'goals' | 'calendar' | 'config' | 'workspace' | 'device';
 export type WorkspaceViewId = 'plan' | 'focus' | 'insights';
-export type InvalidateScope = WorkspaceViewId | 'all';
+export type InvalidateScope = WorkspaceViewId | 'all' | 'shell' | 'modals' | 'notes';
+export type InsightsRangeKey = '7d' | '30d' | '90d' | 'all';
+export type GoalAllocKey = GoalId | '__unassigned__';
+export type DomainAllocKey = DomainId | `${GoalAllocKey}::${string}`;
 
 export type ModalId =
   | 'notes-drawer'

@@ -1,11 +1,10 @@
 /* =========================================================================
- * 4A. APP-WIDE RUNTIME STATE, PARTITIONED EPHEMERAL UI & LIFECYCLE HOOKS
+ * 4A. APP-WIDE RUNTIME STATE, PARTITIONED EPHEMERAL UI & LIFECYCLE HOOKS (DOM-FREE)
  * ========================================================================= */
 import {
   getLogicalDateKey,
   isValidIsoDate
 } from './02a-utils-pure';
-import { byId, byIdOrNull } from './02b-dom';
 import {
   sanitizeFloorUnit,
   sanitizeRhythmProfile
@@ -27,72 +26,44 @@ import type {
   MlUi,
   NavIntent,
   NotesUi,
-  NullableSlots,
   PlanUi,
   RhythmProfile,
-  RuntimeHookGroup,
   RuntimeHooks,
   SettingsUi,
   ShellUi,
-  Unsubscribe
+  Unsubscribe,
+  WorkspaceViewId
 } from './types/index';
 
-let toastId: ReturnType<typeof setTimeout> | null = null;
 let sessionDeleteArmTimerId: ReturnType<typeof setTimeout> | null = null;
 let calendarGuardId: ReturnType<typeof setInterval> | null = null;
 let calendarMinuteId: ReturnType<typeof setTimeout> | null = null;
 let lastCalendarTickAt = Date.now();
-let lastFocusedModalTrigger: HTMLElement | null = null;
 
-export function getLastFocusedModalTrigger(): HTMLElement | null {
-  return lastFocusedModalTrigger;
+let runtimeHooks: RuntimeHooks | null = null;
+
+export function registerRuntimeHooks(hooks: RuntimeHooks): void {
+  runtimeHooks = hooks;
 }
 
-export function setLastFocusedModalTrigger(elRef: HTMLElement | null | undefined): void {
-  lastFocusedModalTrigger = elRef || null;
-}
-
-const runtimeHooks: NullableSlots<RuntimeHooks> = {
-  onMidnightResetTimer: null,
-  onMidnightInvalidate: null,
-  onCalendarGuardTick: null,
-  onResetNotesSearch: null,
-  onInlineEditorClosed: null,
-  syncNav: null,
-  isNavVtSuppressed: null
-};
-
-export function registerRuntimeHooks(group: RuntimeHookGroup): void {
-  if (!group || typeof group !== 'object') return;
-  if ('onMidnightResetTimer' in group) {
-    if (typeof group.onMidnightResetTimer === 'function') runtimeHooks.onMidnightResetTimer = group.onMidnightResetTimer;
-  } else if ('onCalendarGuardTick' in group) {
-    if (typeof group.onCalendarGuardTick === 'function') runtimeHooks.onCalendarGuardTick = group.onCalendarGuardTick;
-  } else if ('onResetNotesSearch' in group) {
-    if (typeof group.onResetNotesSearch === 'function') runtimeHooks.onResetNotesSearch = group.onResetNotesSearch;
-  } else if ('onMidnightInvalidate' in group) {
-    if (typeof group.onMidnightInvalidate === 'function') runtimeHooks.onMidnightInvalidate = group.onMidnightInvalidate;
-  } else if ('onInlineEditorClosed' in group) {
-    if (typeof group.onInlineEditorClosed === 'function') runtimeHooks.onInlineEditorClosed = group.onInlineEditorClosed;
-  } else {
-    if (typeof group.syncNav === 'function') runtimeHooks.syncNav = group.syncNav;
-    if (typeof group.isNavVtSuppressed === 'function') runtimeHooks.isNavVtSuppressed = group.isNavVtSuppressed;
-  }
+function requireRuntimeHooks(): RuntimeHooks {
+  if (!runtimeHooks) throw new Error('RuntimeHooks accessed before wireAppHooks()');
+  return runtimeHooks;
 }
 
 export function syncAppNav(intent: NavIntent = 'push'): void {
-  if (runtimeHooks.syncNav) runtimeHooks.syncNav(intent);
+  requireRuntimeHooks().syncNav(intent);
 }
 
 export function isAppNavVtSuppressed(): boolean {
-  return Boolean(runtimeHooks.isNavVtSuppressed && runtimeHooks.isNavVtSuppressed());
+  return Boolean(requireRuntimeHooks().isNavVtSuppressed());
 }
 
 // Ephemeral UI state for Goal/Track & Domain Manager modal
 export const gm: GmUi = {
   viewMode: 'manage',
   creating: false,
-  selectedGoalId: '',
+  selectedGoalId: null,
   newKind: 'goal',
   addDomainPosture: 'seated',
   renamingDomainId: null,
@@ -122,6 +93,10 @@ export const shellUi: ShellUi = {
   dirtyViews: new Set(['plan', 'insights'])
 };
 
+export function clearViewDirty(view: WorkspaceViewId): void {
+  shellUi.dirtyViews.delete(view);
+}
+
 // Ephemeral UI state for Focus Workspace
 export const focusUi: FocusUi = {
   frictionExpanded: false,
@@ -130,14 +105,11 @@ export const focusUi: FocusUi = {
   intervalsOpen: false,
   restListOpen: false,
   igniteFloorIdx: null,
-  lastStagePhase: 'focus',
   skipMorphOnce: false,
   daylineMode: 'stream',
   daylineSelectedId: null,
   daylineComposerOpen: false,
   daylineEditId: null,
-  daylineDraftStartMin: null,
-  daylineDraftMin: null,
   daylineDraftKind: 'anchored',
   daylineDraftBucket: 'anytime',
   daylineLegendOpen: false
@@ -174,7 +146,6 @@ export const planUi: PlanUi = {
   evtRecWeekdays: [],
   sketchFormOpen: false,
   editingBlockId: null,
-  sketchDraftStartMin: null,
   sketchDraftKind: 'anchored',
   sketchDraftBucket: 'anytime',
   studioPadBeforeMin: 0,
@@ -217,8 +188,8 @@ export const dataUi: DataUi = {
 // Ephemeral UI state for Manual Quick-Log modal
 export const mlUi: MlUi = {
   dateKey: null,
-  goalId: '',
-  domainId: '',
+  goalId: null,
+  domainId: null,
   minutes: 25,
   posture: 'seated',
   rating: null
@@ -250,11 +221,11 @@ export function resetGmSubpanels(): void {
 
 let inlineEditorFlushQueued = false;
 function scheduleInlineEditorRemoteFlush(): void {
-  if (inlineEditorFlushQueued || !runtimeHooks.onInlineEditorClosed) return;
+  if (inlineEditorFlushQueued) return;
   inlineEditorFlushQueued = true;
   Promise.resolve().then(() => {
     inlineEditorFlushQueued = false;
-    if (runtimeHooks.onInlineEditorClosed) runtimeHooks.onInlineEditorClosed();
+    requireRuntimeHooks().onInlineEditorClosed();
   });
 }
 
@@ -273,7 +244,6 @@ export function resetPlanSketchFormState(resetDraftStyle = false): void {
   const wasOpen = planUi.sketchFormOpen;
   planUi.sketchFormOpen = false;
   planUi.editingBlockId = null;
-  planUi.sketchDraftStartMin = null;
   if (resetDraftStyle) {
     planUi.sketchDraftKind = 'anchored';
     planUi.sketchDraftBucket = 'anytime';
@@ -294,8 +264,6 @@ export function resetFocusDaylineComposer(): void {
   const wasOpen = focusUi.daylineComposerOpen;
   focusUi.daylineComposerOpen = false;
   focusUi.daylineEditId = null;
-  focusUi.daylineDraftStartMin = null;
-  focusUi.daylineDraftMin = null;
   focusUi.daylineDraftKind = 'anchored';
   focusUi.daylineDraftBucket = 'anytime';
   if (wasOpen) scheduleInlineEditorRemoteFlush();
@@ -322,10 +290,8 @@ export function armSessionDelete(rowKey: string, onExpire?: (() => void) | null,
 }
 
 function resetEphemeralUiForMidnight(preserveActiveDiary = true): void {
-  const drawer = byIdOrNull('notes-drawer');
-  const noteTa = byIdOrNull<HTMLTextAreaElement>('notes-textarea');
-  const activeDiaryKey = (preserveActiveDiary && drawer && !drawer.hidden && notesUi.tab === 'diary' && document.activeElement === noteTa)
-    ? (noteTa?.dataset?.noteKey || '')
+  const activeDiaryKey = (preserveActiveDiary && notesUi.tab === 'diary')
+    ? requireRuntimeHooks().getActiveFocusedDiaryNoteKey()
     : '';
   const pinnedDiaryDate = activeDiaryKey.startsWith('diary:') ? activeDiaryKey.slice(6) : '';
   notesUi.diaryDateKey = (pinnedDiaryDate && isValidIsoDate(pinnedDiaryDate) && pinnedDiaryDate !== activeDateKey)
@@ -351,7 +317,9 @@ export function resetEphemeralUiForBackup(): void {
   shellUi.focusMode = false;
   shellUi.dirtyViews.clear();
   notesUi.pinnedDomainId = null;
-  if (runtimeHooks.onResetNotesSearch) runtimeHooks.onResetNotesSearch();
+  notesUi.searchOpen = false;
+  notesUi.searchQuery = '';
+  requireRuntimeHooks().onResetNotesSearch();
   insightsUi.rhythmTab = 'hour';
   focusUi.frictionExpanded = false;
   focusUi.intervalsOpen = false;
@@ -372,6 +340,14 @@ export function resetEphemeralUiForBackup(): void {
   gm.confirmDeleteId = null;
   resetGmSubpanels();
   settingsUi.tab = 'prefs';
+  resetSettingsSubpanels();
+  settingsUi.seasonDraftModes = null;
+  settingsUi.seasonDraftOffsets = null;
+  settingsUi.seasonDraftCustomWeek = false;
+  settingsUi.seasonDraftWeek = null;
+}
+
+export function resetSettingsSubpanels(): void {
   settingsUi.editingRuleId = null;
   settingsUi.editingRestId = null;
   settingsUi.ritualsOpen = false;
@@ -379,18 +355,10 @@ export function resetEphemeralUiForBackup(): void {
   settingsUi.seasonsOpen = false;
   settingsUi.seasonFormOpen = false;
   settingsUi.editingSeasonId = null;
-  settingsUi.seasonDraftModes = null;
-  settingsUi.seasonDraftOffsets = null;
-  settingsUi.seasonDraftCustomWeek = false;
-  settingsUi.seasonDraftWeek = null;
 }
 
 export function showToast(msg: string): void {
-  const t = byId('toast');
-  t.textContent = msg;
-  t.hidden = false;
-  if (toastId) clearTimeout(toastId);
-  toastId = setTimeout(() => { t.hidden = true; }, 3200);
+  requireRuntimeHooks().showToast(msg);
 }
 
 let midnightInvalidateQueued = false;
@@ -401,7 +369,7 @@ export function clearPendingMidnightInvalidate(): void {
 function flushMidnightInvalidate(): void {
   if (!midnightInvalidateQueued) return;
   midnightInvalidateQueued = false;
-  if (runtimeHooks.onMidnightInvalidate) runtimeHooks.onMidnightInvalidate();
+  requireRuntimeHooks().onMidnightInvalidate();
 }
 
 export function checkMidnightRollover(deferInvalidate = false): boolean {
@@ -409,7 +377,7 @@ export function checkMidnightRollover(deferInvalidate = false): boolean {
   if (nowKey !== activeDateKey) {
     setActiveDateKey(nowKey);
     resetEphemeralUiForMidnight();
-    if (runtimeHooks.onMidnightResetTimer) runtimeHooks.onMidnightResetTimer();
+    requireRuntimeHooks().onMidnightResetTimer();
     if (deferInvalidate) {
       if (!midnightInvalidateQueued) {
         midnightInvalidateQueued = true;
@@ -417,7 +385,7 @@ export function checkMidnightRollover(deferInvalidate = false): boolean {
       }
     } else {
       midnightInvalidateQueued = false;
-      if (runtimeHooks.onMidnightInvalidate) runtimeHooks.onMidnightInvalidate();
+      requireRuntimeHooks().onMidnightInvalidate();
     }
     return true;
   }
@@ -455,7 +423,7 @@ export function runCalendarGuardNow(opts: { isResume?: boolean } = {}): void {
   lastCalendarTickAt = Date.now();
   if (calendarGuardId !== null && calendarMinuteId === null) scheduleNextMinuteGuard();
   checkMidnightRollover();
-  if (runtimeHooks.onCalendarGuardTick) runtimeHooks.onCalendarGuardTick(Boolean(opts?.isResume));
+  requireRuntimeHooks().onCalendarGuardTick(Boolean(opts?.isResume));
 }
 
 export function startCalendarGuard(restart = false): void {

@@ -1,15 +1,22 @@
 /* =========================================================================
  * 2B. SAFE DOM & SVG BUILDERS, FOCUS HELPERS & CLIPBOARD/DOWNLOAD UTILITIES
  * ========================================================================= */
-import { brandId, isValidIsoDate } from './02a-utils-pure';
-import type { BrandedId, DomChild, ElProps, IsoDateKey } from './types/index';
+import { isValidIsoDate, parseEntityId } from './02a-utils-pure';
+import type { BrandedId, DomChild, DomElement, ElProps, IsoDateKey } from './types/index';
 
 type EntityBrandedId = Exclude<BrandedId, IsoDateKey>;
 
-export const byIdOrNull = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
-  document.getElementById(id) as T | null;
-export const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
-  const node = byIdOrNull<T>(id);
+export const byIdOrNull = (id: string): HTMLElement | null =>
+  document.getElementById(id);
+export function byIdOrNullAs<T extends Element>(
+  id: string,
+  ctor: abstract new () => T
+): T | null {
+  const node = document.getElementById(id);
+  return node instanceof ctor ? node : null;
+}
+export const byId = (id: string): HTMLElement => {
+  const node = byIdOrNull(id);
   if (!node) throw new Error(`Missing required DOM element: #${id}`);
   return node;
 };
@@ -49,35 +56,52 @@ export const onSelectChange = (id: string, fn: (node: HTMLSelectElement, ev: Eve
   node.addEventListener('change', (ev) => fn(node, ev));
 };
 
+function asDomElement(node: Element | null | undefined): DomElement | null {
+  return (node instanceof HTMLElement || node instanceof SVGElement) ? node : null;
+}
+
 export const eventEl = (ev: Event | null | undefined): Element | null =>
   ev?.target instanceof Element ? ev.target : null;
-export const closestEl = <T extends Element = HTMLElement>(
+export const closestEl = (
   target: Element | null | undefined,
   selector: string
-): T | null => (target?.closest(selector) as T | null) || null;
-export const closestFromEvent = <T extends Element = HTMLElement>(
+): DomElement | null => asDomElement(target?.closest(selector));
+export function closestElAs<T extends Element>(
+  target: Element | null | undefined,
+  selector: string,
+  ctor: abstract new () => T
+): T | null {
+  const node = target?.closest(selector);
+  return node instanceof ctor ? node : null;
+}
+export const closestFromEvent = (
   ev: Event | null | undefined,
   selector: string
-): T | null => closestEl<T>(eventEl(ev), selector);
+): DomElement | null => closestEl(eventEl(ev), selector);
+export function closestFromEventAs<T extends Element>(
+  ev: Event | null | undefined,
+  selector: string,
+  ctor: abstract new () => T
+): T | null {
+  return closestElAs(eventEl(ev), selector, ctor);
+}
 
 export function dataId<T extends EntityBrandedId>(
-  elRef: HTMLElement | null | undefined,
+  elRef: DomElement | null | undefined,
   key: string
 ): T | null {
-  const val = elRef?.dataset?.[key];
-  return val ? brandId<T>(val) : null;
+  return parseEntityId<T>(elRef?.dataset?.[key]);
 }
 
 export function attrId<T extends EntityBrandedId>(
   elRef: Element | null | undefined,
   attr: string
 ): T | null {
-  const val = elRef?.getAttribute(attr);
-  return val ? brandId<T>(val) : null;
+  return parseEntityId<T>(elRef?.getAttribute(attr));
 }
 
 export function dataDateKey(
-  elRef: HTMLElement | null | undefined,
+  elRef: DomElement | null | undefined,
   key: string
 ): IsoDateKey | null {
   const val = elRef?.dataset?.[key];
@@ -126,10 +150,10 @@ export function setActiveTab(
 }
 
 export function setRovingFocus(
-  items: ArrayLike<HTMLElement> | null | undefined,
+  items: ArrayLike<DomElement> | null | undefined,
   targetIdx: number,
   focusTarget = true
-): HTMLElement | null {
+): DomElement | null {
   if (!items || items.length === 0) return null;
   const clamped = Math.max(0, Math.min(items.length - 1, targetIdx));
   for (let i = 0; i < items.length; i += 1) {
@@ -151,18 +175,6 @@ export function downloadFile(filename: string, content: BlobPart, mime: string):
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-interface MutableElProps {
-  type?: string;
-  value?: string;
-  disabled?: boolean;
-  checked?: boolean;
-  readOnly?: boolean;
-  maxLength?: number;
-  placeholder?: string;
-  href?: string;
-  download?: string;
-}
-
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props?: ElProps | null,
@@ -170,24 +182,70 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (props) {
-    const mutable = node as unknown as MutableElProps;
     for (const [k, v] of Object.entries(props)) {
       if (v === null || v === undefined || v === false) continue;
       if (k === 'className') node.className = String(v);
-      else if (k === 'dataset' && typeof v === 'object') Object.assign(node.dataset, v);
+      else if (k === 'dataset' && typeof v === 'object') {
+        for (const [dk, dv] of Object.entries(v)) {
+          if (typeof dv === 'string') node.dataset[dk] = dv;
+        }
+      }
       else if (k === 'id') node.id = String(v);
       else if (k === 'title') node.title = String(v);
       else if (k === 'hidden') node.hidden = Boolean(v);
       else if (k === 'tabIndex') node.tabIndex = Number(v);
-      else if (k === 'type' && 'type' in node) mutable.type = String(v);
-      else if (k === 'value' && 'value' in node) mutable.value = String(v);
-      else if (k === 'disabled' && 'disabled' in node) mutable.disabled = Boolean(v);
-      else if (k === 'checked' && 'checked' in node) mutable.checked = Boolean(v);
-      else if (k === 'readOnly' && 'readOnly' in node) mutable.readOnly = Boolean(v);
-      else if (k === 'maxLength' && 'maxLength' in node) mutable.maxLength = Number(v);
-      else if (k === 'placeholder' && 'placeholder' in node) mutable.placeholder = String(v);
-      else if (k === 'href' && 'href' in node) mutable.href = String(v);
-      else if (k === 'download' && 'download' in node) mutable.download = String(v);
+      else if (k === 'type') {
+        const tv = String(v);
+        if (node instanceof HTMLInputElement) node.type = tv;
+        else if (node instanceof HTMLButtonElement && (tv === 'button' || tv === 'submit' || tv === 'reset')) node.type = tv;
+        else node.setAttribute(k, tv);
+      }
+      else if (k === 'value') {
+        const sv = String(v);
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement || node instanceof HTMLOptionElement) {
+          node.value = sv;
+        } else {
+          node.setAttribute(k, sv);
+        }
+      }
+      else if (k === 'disabled') {
+        const bv = Boolean(v);
+        if (node instanceof HTMLButtonElement || node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement || node instanceof HTMLOptionElement || node instanceof HTMLOptGroupElement) {
+          node.disabled = bv;
+        } else if (bv) {
+          node.setAttribute(k, '');
+        }
+      }
+      else if (k === 'checked') {
+        const bv = Boolean(v);
+        if (node instanceof HTMLInputElement) node.checked = bv;
+        else if (bv) node.setAttribute(k, '');
+      }
+      else if (k === 'readOnly') {
+        const bv = Boolean(v);
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) node.readOnly = bv;
+        else if (bv) node.setAttribute(k, '');
+      }
+      else if (k === 'maxLength') {
+        const nv = Number(v);
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) node.maxLength = nv;
+        else node.setAttribute(k, String(nv));
+      }
+      else if (k === 'placeholder') {
+        const sv = String(v);
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) node.placeholder = sv;
+        else node.setAttribute(k, sv);
+      }
+      else if (k === 'href') {
+        const sv = String(v);
+        if (node instanceof HTMLAnchorElement) node.href = sv;
+        else node.setAttribute(k, sv);
+      }
+      else if (k === 'download') {
+        const sv = String(v);
+        if (node instanceof HTMLAnchorElement) node.download = sv;
+        else node.setAttribute(k, sv);
+      }
       else node.setAttribute(k, String(v));
     }
   }

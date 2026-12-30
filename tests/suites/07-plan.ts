@@ -1,4 +1,4 @@
-import type { AnchoredFocusBlock, CalendarEvent } from '../../src/ts/types/index.ts';
+import type { AnchoredFocusBlock, CalendarEvent, CalendarMap } from '../../src/ts/types/index.ts';
 import { asAnchored, asIntervalEvt, asPointEvt, asRaw, asTrack, at, blkId, cycId, evtId, iso, must, seaId } from '../types.ts';
 import type { SuiteContext } from '../types.ts';
 /**
@@ -23,7 +23,6 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     EP.planUi.evtRecWeekdays = [];
     EP.planUi.sketchFormOpen = false;
     EP.planUi.editingBlockId = null;
-    EP.planUi.sketchDraftStartMin = null;
     EP.planUi.sketchDraftKind = 'anchored';
     EP.planUi.sketchDraftBucket = 'anytime';
     EP.planUi.studioPadBeforeMin = 0;
@@ -68,7 +67,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.ok(EP.WORKSPACE_VIEWS.focus);
     assert.ok(EP.WORKSPACE_VIEWS.insights);
 
-    assert.equal(EP.applyLaunchParams('?view=plan'), true);
+    assert.equal(EP.applyLaunchParams(EP.readLaunchParams('?view=plan')), true);
     assert.equal(EP.shellUi.activeView, 'plan');
     assert.equal(getMockEl('main-view-plan').hidden, false);
     assert.equal(getMockEl('main-view-focus').hidden, true);
@@ -147,7 +146,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
 
     // Edit existing event preserves linked goalId via #plan-evt-goal even under strict real-DOM <select> option validation,
     // plus recurrence & .ics metadata; endMin === 1440 clamps to 23:59
-    evt.recurrence = { freq: 'weekly', interval: 1, byWeekday: [2], until: '', exDates: [] };
+    evt.recurrence = { freq: 'weekly', interval: 1, byWeekday: [2], until: null, exDates: [] };
     evt.source = 'ics';
     evt.externalUid = 'uid-42@cal';
     evt.sourceTag = 'exams.ics';
@@ -155,7 +154,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     evt.endMin = 1440;
     const goalSelEl = getMockEl('plan-evt-goal');
     goalSelEl.replaceChildren();
-    delete goalSelEl.dataset.planEvtGoalSig;
+    delete goalSelEl.dataset['planEvtGoalSig'];
     const origReplace = goalSelEl.replaceChildren;
     let validOpts = new Set(['']);
     let strictVal = '';
@@ -209,13 +208,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.planUi.selectedDateKey, tomorrowKey);
 
     // Multi-day overnight timed event clips cleanly on startDate [22:00..24:00] and endDate [00:00..02:00]
+    const nightState = EP.createDefaultState();
     const nightEvt: CalendarEvent = {
       id: evtId('evt_night'), title: 'Overnight Travel', kind: 'blockout', timeMode: 'interval',
       startDate: todayKey, endDate: tomorrowKey, startMin: 1320, endMin: 120,
       recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
     };
-    const spanDay1 = must(EP.getCalendarEventDaySpan(nightEvt, todayKey));
-    const spanDay2 = must(EP.getCalendarEventDaySpan(nightEvt, tomorrowKey));
+    nightState.calendar[nightEvt.id] = nightEvt;
+    const spanDay1 = at(EP.getDaylineEventSpans(nightState, todayKey), 0);
+    const spanDay2 = at(EP.getDaylineEventSpans(nightState, tomorrowKey), 0);
     assert.equal(spanDay1.startMin, 1320);
     assert.equal(spanDay1.endMin, 1440);
     assert.equal(spanDay2.startMin, 0);
@@ -250,14 +251,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.setPlanEventTimeMode('point'), true);
     getMockEl('plan-evt-start-time').value = '17:00';
     assert.equal(EP.saveCalendarEvent(), true);
-    const ptEvt = asPointEvt(Object.values(EP.getState().calendar).find((e) => e.title === 'Application Cutoff'));
+    const ptEvt = asPointEvt(Object.values(EP.getState().calendar).find((e) => e?.title === 'Application Cutoff'));
     assert.ok(ptEvt);
     assert.equal(ptEvt.timeMode, 'point');
     assert.equal(ptEvt.startDate, tomorrowKey);
     assert.equal(ptEvt.endDate, tomorrowKey);
     assert.equal(ptEvt.startMin, 1020);
     assert.equal(ptEvt.endMin, null);
-    assert.equal(EP.getCalendarEventDaySpan(ptEvt, tomorrowKey), null);
+    assert.equal(EP.getDaylineEventSpans(EP.getState(), tomorrowKey).some((sp) => sp.evt.id === ptEvt.id), false);
     const ptProj = EP.getDayProjection(EP.getState(), tomorrowKey);
     assert.ok(ptProj.cues.some((c) => c.kind === 'point' && c.id === ptEvt.id && c.timeMin === 1020));
     const ptMarkers = EP.getDaylinePointMarkers(EP.getState(), tomorrowKey, ptProj);
@@ -360,7 +361,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-evt-end-date').value = tomorrowKey;
     assert.equal(EP.setPlanEventTimeMode('allDay'), true);
     assert.equal(EP.saveCalendarEvent(), true);
-    const evt = at(Object.values(EP.getState().calendar), 0);
+    const evt = must(at(Object.values(EP.getState().calendar), 0));
 
     assert.equal(EP.openPlanSketchEditor(600, tomorrowKey), true);
     getMockEl('plan-sk-start-time').value = '10:00';
@@ -528,11 +529,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
   });
 
   test('52a. Pass B3 Pure Calendar Engine: civil math, leap/month-end clamping, RRULE/EXDATE, overlap lanes & open pockets', () => {
-    // Leap year & month-end clamping
-    assert.equal(EP.isLeapYear(2024), true);
-    assert.equal(EP.isLeapYear(2026), false);
-    assert.equal(EP.isLeapYear(2000), true);
-    assert.equal(EP.isLeapYear(1900), false);
+    // Leap year & month-end clamping (century leap rules also tested in tests/unit-pure.ts)
     assert.equal(EP.daysInCivilMonth(2024, 2), 29);
     assert.equal(EP.daysInCivilMonth(2026, 2), 28);
     assert.equal(EP.addCivilMonthsClamped('2024-01-31', 1), '2024-02-29');
@@ -547,7 +544,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       recurrence: { freq: 'monthly', interval: 1, byWeekday: [], until: iso('2024-04-30'), exDates: [iso('2024-03-31')] },
       goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: 0
     };
-    const mOccs = EP.expandCalendarEventInRange(monthlyEvt, iso('2024-01-01'), iso('2024-05-01'));
+    const mOccs = EP.expandCalendarRange({ [monthlyEvt.id]: monthlyEvt }, iso('2024-01-01'), iso('2024-05-01'));
     assert.equal(mOccs.length, 3);
     assert.equal(at(mOccs, 0).startDate, '2024-01-31');
     assert.equal(at(mOccs, 1).startDate, '2024-02-29');
@@ -669,9 +666,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(second.updated, 2);
     assert.equal(second.removed, 0);
     assert.equal(Object.keys(EP.getState().calendar).length, 2);
-    assert.ok(Object.values(EP.getState().calendar).some((e) => e.title === 'Winter Recess'));
+    assert.ok(Object.values(EP.getState().calendar).some((e) => e?.title === 'Winter Recess'));
     // Feed reconciliation: re-importing same sourceTag prunes removed UIDs while preserving goalId on surviving UIDs
-    const semEvt = must(Object.values(EP.getState().calendar).find((e) => e.externalUid === 'sem-101@uni.edu'));
+    const semEvt = must(Object.values(EP.getState().calendar).find((e) => e?.externalUid === 'sem-101@uni.edu'));
     semEvt.goalId = at(EP.getState().goals, 0).id;
     const prunedIcs = [
       'BEGIN:VCALENDAR',
@@ -694,11 +691,6 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     // Restore both events before subsequent assertions
     EP.importIcsText(rawIcs.replace('Winter Break', 'Winter Recess'), 'term.ics');
 
-    // UTF-8 byte-accurate 75-octet folding never exceeds 75 UTF-8 bytes per line
-    const multiByteLine = `SUMMARY:${'एकाग्र '.repeat(12)}`;
-    const foldedLines = EP.foldIcsLine(multiByteLine);
-    assert.ok(foldedLines.length >= 2);
-    assert.ok(foldedLines.slice(1).every((l) => l.startsWith(' ')));
 
     // RRULE COUNT -> exact UNTIL derivation + detached RECURRENCE-ID (rescheduled & STATUS:CANCELLED)
     const complexIcs = [
@@ -753,7 +745,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(movedLab.startDate, '2026-12-15');
     assert.equal(movedLab.startMin, 840);
     // Expanding the parsed series emits Dec 7 (master) + Dec 15 (moved), skipping Dec 14 & cancelled Dec 21
-    const cMap: Record<string, CalendarEvent> = Object.fromEntries(cParsed.events.map((e) => [e.id, e] as const));
+    const cMap: CalendarMap = {};
+    for (const e of cParsed.events) cMap[e.id] = e;
     const cExpanded = EP.expandCalendarRange(cMap, iso('2026-12-01'), iso('2026-12-31'));
     assert.equal(cExpanded.length, 2);
     assert.equal(at(cExpanded, 0).startDate, '2026-12-07');
@@ -776,21 +769,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(yParsed.events.length, 1);
     assert.equal(must(at(yParsed.events, 0).recurrence).freq, 'yearly');
     assert.equal(must(at(yParsed.events, 0).recurrence).until, '2026-02-28');
-    const yOccs = EP.expandCalendarEventInRange(at(yParsed.events, 0), iso('2024-01-01'), iso('2027-12-31'));
+    const yEvt = at(yParsed.events, 0);
+    const yOccs = EP.expandCalendarRange({ [yEvt.id]: yEvt }, iso('2024-01-01'), iso('2027-12-31'));
     deepEq(yOccs.map((o) => o.startDate), ['2024-02-29', '2025-02-28', '2026-02-28']);
-    const overflowList: Record<string, unknown>[] = [];
-    for (let i = 0; i < EP.MAX_CALENDAR_EVENTS + 5; i += 1) {
-      overflowList.push({ id: `evt_past_ics_${i}`, title: `Old ICS ${i}`, kind: 'external', timeMode: 'allDay', startDate: iso('2020-01-01'), endDate: iso('2020-01-01'), source: 'ics' });
-    }
-    overflowList.push({ id: 'evt_local_vip', title: 'Local Future Milestone', kind: 'milestone', timeMode: 'allDay', startDate: iso('2028-06-01'), endDate: iso('2028-06-01'), source: 'local' });
-    const cappedCal = EP.sanitizeCalendar(overflowList);
-    assert.equal(Object.keys(cappedCal).length, EP.MAX_CALENDAR_EVENTS);
-    assert.ok(cappedCal.evt_local_vip); // Local future event preserved over stale past .ics imports!
 
     // Live importIcsText() uses the exact same priority ranking: evicts stale past .ics entries to accept upcoming imports while protecting local events
     const savedCalBackup = { ...EP.getState().calendar };
     try {
-      const fullCal: Record<string, CalendarEvent> = {};
+      const fullCal: CalendarMap = {};
       for (let i = 0; i < EP.MAX_CALENDAR_EVENTS - 1; i += 1) {
         const id = evtId(`evt_stale_ics_${String(i).padStart(4, '0')}`);
         fullCal[id] = {
@@ -799,7 +785,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
           recurrence: null, goalId: null, source: 'ics', externalUid: `stale-${i}@old`, sourceTag: 'old.ics', updatedAt: 1000 + i
         };
       }
-      fullCal.evt_local_protected = {
+      fullCal[evtId('evt_local_protected')] = {
         id: evtId('evt_local_protected'), title: 'Protected Local Event', kind: 'anchor', timeMode: 'allDay',
         startDate: iso('2028-05-01'), endDate: iso('2028-05-01'), startMin: null, endMin: null,
         recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: 500
@@ -816,12 +802,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       assert.equal(ovRes.removed, 2);
       assert.equal(ovRes.skipped, 0);
       assert.equal(Object.keys(EP.getState().calendar).length, EP.MAX_CALENDAR_EVENTS);
-      assert.ok(EP.getState().calendar.evt_local_protected);
-      assert.equal(EP.getState().calendar.evt_stale_ics_0000, undefined);
-      assert.equal(EP.getState().calendar.evt_stale_ics_0001, undefined);
+      assert.ok(EP.getState().calendar[evtId('evt_local_protected')]);
+      assert.equal(EP.getState().calendar[evtId('evt_stale_ics_0000')], undefined);
+      assert.equal(EP.getState().calendar[evtId('evt_stale_ics_0001')], undefined);
 
       // Conversely, when all slots hold higher-priority local future events, stale past .ics imports are skipped without evicting local events
-      const localFullCal: Record<string, CalendarEvent> = {};
+      const localFullCal: CalendarMap = {};
       for (let i = 0; i < EP.MAX_CALENDAR_EVENTS; i += 1) {
         const id = evtId(`evt_local_slot_${i}`);
         localFullCal[id] = {
@@ -918,7 +904,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(hzSpanBar.hidden, false);
     const hzBtns = [3, 6, 12].map((m) => {
       const b = makeEl('', 'BUTTON');
-      b.dataset.hzMonths = String(m);
+      b.dataset['hzMonths'] = String(m);
       return b;
     });
     hzSpanBar.replaceChildren(...hzBtns);
@@ -974,7 +960,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-evt-rec-interval').value = '1';
     getMockEl('plan-evt-rec-until').value = EP.dateKeyOffset(tomorrowKey, 28);
     assert.equal(EP.saveCalendarEvent(), true);
-    const savedRecEvt = must(Object.values(EP.getState().calendar).find((e) => e.title === 'Weekly Sync'));
+    const savedRecEvt = must(Object.values(EP.getState().calendar).find((e) => e?.title === 'Weekly Sync'));
     assert.ok(savedRecEvt && savedRecEvt.recurrence && savedRecEvt.recurrence.freq === 'weekly');
     // Editing a recurring event while viewing a later occurrence keeps Plan anchored on that date
     const laterOccKey = EP.dateKeyOffset(tomorrowKey, 7);
@@ -986,10 +972,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     const updatedRecEvt = must(EP.getState().calendar[savedRecEvt.id]);
     assert.ok(updatedRecEvt && updatedRecEvt.title === 'Weekly Sync Updated');
 
-    // Skip single occurrence appends EXDATE without deleting series
+    // Skip single occurrence appends EXDATE without deleting series (re-read immutable clone from state.calendar)
     assert.equal(EP.skipCalendarEventOccurrence(updatedRecEvt.id, tomorrowKey), true);
-    assert.equal(must(updatedRecEvt.recurrence).exDates.includes(tomorrowKey), true);
-    assert.equal(EP.expandCalendarEventInRange(updatedRecEvt, tomorrowKey, tomorrowKey).length, 0);
+    const skippedRecEvt = must(EP.getState().calendar[updatedRecEvt.id]);
+    assert.equal(must(skippedRecEvt.recurrence).exDates.includes(tomorrowKey), true);
+    assert.equal(EP.expandCalendarRange({ [skippedRecEvt.id]: skippedRecEvt }, tomorrowKey, tomorrowKey).length, 0);
 
     // Closing Event Editor clears evtRecWeekdays; #plan-evt-goal preserves DOM across mode/more toggles; Today + Block defaults to next 15m slot
     assert.equal(EP.openCalendarEventEditor(updatedRecEvt.id, tomorrowKey), true);

@@ -7,12 +7,17 @@ import {
   SCHEMA_VERSION,
   STARTER_GOALS
 } from './01-constants';
-import { brandId, clampInt, dateKeyOffset, isValidIsoDate, localDateKey } from './02a-utils-pure';
+import { clampInt, dateKeyOffset, isValidIsoDate, localDateKey, parseEntityId, typedKeys, typedValues } from './02a-utils-pure';
 import {
   cloneCalendarEvent,
+  cloneFrictionRules,
   cloneGoal,
   cloneGoals,
+  cloneRestActivities,
+  cloneRhythmProfile,
+  cloneRhythmSeasons,
   createDefaultState,
+  createEmptyDay,
   normalizeGoalActiveInvariants,
   sanitizeCalendarEvent,
   sanitizeConfigMeta,
@@ -24,9 +29,8 @@ import {
   sanitizeWorkspaceMeta
 } from './03-schema';
 import {
-  registerStoreHooks,
-  setState,
-  state
+  getMutableState,
+  setState
 } from './03a-store';
 import {
   getActiveDomain,
@@ -34,6 +38,7 @@ import {
 } from './03c-selectors';
 import {
   createIdbTransport,
+  createStorageScope,
   extractDay,
   extractDevicePrefs,
   extractMetaClock,
@@ -42,27 +47,56 @@ import {
   extractMetaWorkspace,
   extractNotesList,
   readDevicePrefs,
+  readProfileRegistry,
   storageScope,
   writeDevicePrefs
 } from './05a-storage-idb';
-import type { IdbCommitBatch, IdbCoreSnapshot } from './05a-storage-idb';
 import { createNoteRepo } from './05b-note-repo';
 import type {
+  Block,
   CalendarEvent,
+  CalendarMap,
   DayRecord,
   EventId,
   GoalId,
   GoalRecord,
+  IdbCommitBatch,
+  IdbCoreSnapshot,
+  IdbKeyPatch,
+  IdbTransport,
   IsoDateKey,
+  MetaConfig,
+  MetaLocal,
+  MetaWorkspace,
+  MutateCalendarEventOptions,
   MutateCalendarOptions,
+  MutateConfigBaseOptions,
+  MutateConfigDayOptions,
+  MutateConfigLocalDayOptions,
+  MutateConfigLocalOptions,
   MutateConfigOptions,
   MutateDayOptions,
+  MutateGoalOptions,
+  MutateGoalsBaseOptions,
+  MutateGoalsCalendarOptions,
+  MutateGoalsFullOptions,
+  MutateGoalsLocalOptions,
   MutateGoalsOptions,
+  MutateGoalsWorkspaceLocalOptions,
+  MutateGoalsWorkspaceOptions,
   MutateLocalOptions,
   MutateResult,
+  MutateWorkspaceBaseOptions,
+  MutateWorkspaceGoalsOptions,
+  MutateWorkspaceLocalGoalsOptions,
+  MutateWorkspaceLocalOptions,
   MutateWorkspaceOptions,
+  NoteKey,
+  NoteRecord,
   NoteRepo,
   PersistedDayRecord,
+  ReadonlyWorkspaceState,
+  ScopedDraft,
   StorageEngine,
   StorageMode,
   StorageScope,
@@ -70,6 +104,7 @@ import type {
   StoreRevName,
   SyncChangedSummary,
   SyncHint,
+  TimerStartedMessage,
   Unsubscribe,
   WorkspaceReplacedPayload,
   WorkspaceState
@@ -96,16 +131,320 @@ interface SyncMutationSpec {
   goalId?: GoalId;
   goalIds?: GoalId[];
   deletedGoalId?: GoalId;
+  snapGoals?: boolean;
   calendarId?: EventId;
   calendarIds?: EventId[];
   deletedCalendarId?: EventId;
   deletedCalendarIds?: EventId[];
+  snapCalendar?: boolean;
   immediate?: boolean;
 }
 
-function createStorageEngine(scope: StorageScope = storageScope): StorageEngine {
-  const transport = createIdbTransport(scope);
+function cloneBlockSnapshot(b: Block): Block {
+  if (b.kind === 'rest') return { ...b };
+  return { ...b, ref: b.ref ? { ...b.ref } : null };
+}
+
+function cloneDaySnapshot(d: DayRecord): DayRecord {
+  return {
+    dayMode: d.dayMode,
+    floorLocked: d.floorLocked ? { ...d.floorLocked } : null,
+    floorPinned: d.floorPinned,
+    napFree: d.napFree,
+    headline: d.headline,
+    friction: { ...d.friction },
+    blocks: d.blocks.map(cloneBlockSnapshot),
+    updatedAt: d.updatedAt
+  };
+}
+
+function cloneConfigSnapshot(c: MetaConfig): MetaConfig {
+  return {
+    dayWindow: { ...c.dayWindow },
+    dayCutoffMin: c.dayCutoffMin,
+    focusMin: c.focusMin,
+    restMin: c.restMin,
+    autoRest: c.autoRest,
+    timerEndBehavior: c.timerEndBehavior,
+    floorUnit: c.floorUnit,
+    defaultRhythm: cloneRhythmProfile(c.defaultRhythm, true),
+    seasons: cloneRhythmSeasons(c.seasons),
+    restActivities: c.restActivities ? cloneRestActivities(c.restActivities) : null,
+    restRatingPrompt: c.restRatingPrompt,
+    voice: c.voice,
+    frictionRules: c.frictionRules ? cloneFrictionRules(c.frictionRules) : null
+  };
+}
+
+function createSliceRollback(draft: WorkspaceState, spec: SyncMutationSpec, dayKey: IsoDateKey | null): () => void {
+  const prevConfig: MetaConfig | null = spec.config ? cloneConfigSnapshot(draft.config) : null;
+  const prevWorkspace: MetaWorkspace | null = spec.workspace ? { ...draft.workspace } : null;
+  const prevLocal: MetaLocal | null = spec.local ? { ...draft.local } : null;
+  const hasPrevDay = Boolean(dayKey && Object.prototype.hasOwnProperty.call(draft.days, dayKey));
+  const curDay = dayKey ? draft.days[dayKey] : undefined;
+  const prevDay: DayRecord | undefined = curDay ? cloneDaySnapshot(curDay) : undefined;
+  const singleGoalId = (!spec.snapGoals && spec.goalId && spec.goalIds === undefined && !spec.deletedGoalId) ? spec.goalId : null;
+  const singleGoalIdx = singleGoalId ? draft.goals.findIndex((g) => g.id === singleGoalId) : -1;
+  const singleGoalCur = singleGoalIdx >= 0 ? draft.goals[singleGoalIdx] : undefined;
+  const prevSingleGoal: { idx: number; rec: GoalRecord } | null = singleGoalCur ? { idx: singleGoalIdx, rec: cloneGoal(singleGoalCur) } : null;
+  const snapGoals = Boolean(!prevSingleGoal && (spec.snapGoals || spec.goalId || spec.goalIds !== undefined || spec.deletedGoalId));
+  const prevGoals: GoalRecord[] | null = snapGoals ? cloneGoals(draft.goals) : null;
+  const calKeys = new Set<EventId>();
+  if (spec.calendarId) calKeys.add(spec.calendarId);
+  if (spec.deletedCalendarId) calKeys.add(spec.deletedCalendarId);
+  if (Array.isArray(spec.calendarIds)) for (const id of spec.calendarIds) calKeys.add(id);
+  if (Array.isArray(spec.deletedCalendarIds)) for (const id of spec.deletedCalendarIds) calKeys.add(id);
+  let prevCalEntries: Map<EventId, CalendarEvent | undefined> | null = null;
+  let prevCalFull: CalendarMap | null = null;
+  if (calKeys.size > 0) {
+    prevCalEntries = new Map<EventId, CalendarEvent | undefined>();
+    for (const id of calKeys) {
+      const cur = draft.calendar[id];
+      prevCalEntries.set(id, cur ? cloneCalendarEvent(cur) : undefined);
+    }
+  } else if (spec.snapCalendar || spec.calendarIds !== undefined || spec.deletedCalendarIds !== undefined) {
+    const fullCopy: CalendarMap = {};
+    for (const id of typedKeys(draft.calendar)) {
+      const cur = draft.calendar[id];
+      if (cur) fullCopy[id] = cloneCalendarEvent(cur);
+    }
+    prevCalFull = fullCopy;
+  }
+
+  return (): void => {
+    if (prevConfig) draft.config = prevConfig;
+    if (prevWorkspace) draft.workspace = prevWorkspace;
+    if (prevLocal) draft.local = prevLocal;
+    if (dayKey) {
+      if (hasPrevDay && prevDay) draft.days[dayKey] = prevDay;
+      else delete draft.days[dayKey];
+    }
+    if (prevSingleGoal) draft.goals[prevSingleGoal.idx] = prevSingleGoal.rec;
+    else if (prevGoals) draft.goals = prevGoals;
+    if (prevCalFull) {
+      draft.calendar = prevCalFull;
+    } else if (prevCalEntries) {
+      for (const [id, evt] of prevCalEntries) {
+        if (evt) draft.calendar[id] = evt;
+        else delete draft.calendar[id];
+      }
+    }
+  };
+}
+
+function buildIdbCommitBatch(
+  curState: WorkspaceState,
+  inFlight: DirtyBag,
+  replaceNotes: NoteRecord[] | null
+): { batch: IdbCommitBatch; changedSummary: SyncChangedSummary } {
+  const goalById = new Map<GoalId, GoalRecord>(curState.goals.map((g) => [g.id, g]));
+  const goalIds = inFlight.replaceAll ? curState.goals.map((g) => g.id) : Array.from(inFlight.goals);
+  const delGoalIds = inFlight.replaceAll ? [] : Array.from(inFlight.deletedGoals).filter((id) => !goalById.has(id));
+  const dayKeys: IsoDateKey[] = inFlight.replaceAll ? typedKeys(curState.days).filter(isValidIsoDate) : Array.from(inFlight.days);
+  const delDayKeys = inFlight.replaceAll ? [] : Array.from(inFlight.deletedDays).filter((k) => !curState.days[k]);
+  const calIds: EventId[] = inFlight.replaceAll ? typedValues(curState.calendar).map((evt) => evt.id) : Array.from(inFlight.calendar);
+  const delCalIds = inFlight.replaceAll ? [] : Array.from(inFlight.deletedCalendar).filter((id) => !curState.calendar[id]);
+  const writeConfig = inFlight.replaceAll || inFlight.config;
+  const writeWorkspace = inFlight.replaceAll || inFlight.workspace;
+  const writeLocal = inFlight.replaceAll || inFlight.local;
+
+  const batchGoals: GoalRecord[] = [];
+  for (const id of goalIds) {
+    const g = goalById.get(id);
+    if (g) batchGoals.push(cloneGoal(g));
+  }
+  const batchDays: PersistedDayRecord[] = [];
+  for (const k of dayKeys) {
+    const d = curState.days[k];
+    if (d) batchDays.push(extractDay(k, d));
+  }
+  const batchCal: CalendarEvent[] = [];
+  for (const id of calIds) {
+    const evt = curState.calendar[id];
+    if (evt) batchCal.push(cloneCalendarEvent(evt));
+  }
+
+  return {
+    batch: {
+      replaceAll: inFlight.replaceAll,
+      clock: extractMetaClock(curState),
+      config: writeConfig ? extractMetaConfig(curState) : null,
+      workspace: writeWorkspace ? extractMetaWorkspace(curState) : null,
+      local: writeLocal ? extractMetaLocal(curState) : null,
+      goals: batchGoals,
+      deletedGoals: delGoalIds,
+      days: batchDays,
+      deletedDays: delDayKeys,
+      calendar: batchCal,
+      deletedCalendar: delCalIds,
+      notes: inFlight.replaceAll ? replaceNotes : null
+    },
+    changedSummary: {
+      replaceAll: inFlight.replaceAll,
+      config: writeConfig,
+      workspace: writeWorkspace,
+      local: writeLocal,
+      goals: goalIds,
+      deletedGoals: delGoalIds,
+      days: dayKeys,
+      deletedDays: delDayKeys,
+      calendar: calIds,
+      deletedCalendar: delCalIds
+    }
+  };
+}
+
+async function hydrateOlderDaysLoop(
+  olderRaw: Record<string, unknown>,
+  cutoff: IsoDateKey,
+  isStale: () => boolean,
+  isUrgent: () => boolean,
+  yieldSlice: () => Promise<void>
+): Promise<Array<[IsoDateKey, DayRecord]> | null> {
+  const entries = Object.entries(olderRaw);
+  const sanitized: Array<[IsoDateKey, DayRecord]> = [];
+  for (let i = 0; i < entries.length; i += OLDER_DAYS_CHUNK_SIZE) {
+    if (isStale()) return null;
+    const end = Math.min(entries.length, i + OLDER_DAYS_CHUNK_SIZE);
+    for (let j = i; j < end; j += 1) {
+      const pair = entries[j];
+      if (!pair) continue;
+      const [k, raw] = pair;
+      if (!isValidIsoDate(k) || k >= cutoff) continue;
+      sanitized.push([k, sanitizeDay(raw)]);
+    }
+    if (!isUrgent() && end < entries.length) {
+      await yieldSlice();
+    }
+  }
+  return isStale() ? null : sanitized;
+}
+
+function applyRemoteTargetedPatch(
+  curState: WorkspaceState,
+  patch: IdbKeyPatch,
+  ch: SyncChangedSummary,
+  metaSeq: number,
+  revs: Record<StoreRevName, number>,
+  applyNotePatch: (notes: Array<[NoteKey, unknown]>) => void
+): { delDays: IsoDateKey[] } {
+  curState.clock.seq = metaSeq;
+  curState.clock.updatedAt = Math.max(curState.clock.updatedAt, Number(patch.clock?.['updatedAt']) || 0);
+  curState.clock.notesUpdatedAt = Math.max(curState.clock.notesUpdatedAt, Number(patch.clock?.['notesUpdatedAt']) || 0);
+
+  if (patch.config) {
+    curState.config = sanitizeConfigMeta(patch.config);
+    revs.config += 1;
+  }
+
+  const delGoals = new Set<string>(Array.isArray(ch.deletedGoals) ? ch.deletedGoals : []);
+  const goalsTouched = delGoals.size > 0 || patch.goals.length > 0;
+  if (goalsTouched) {
+    const nextGoals = delGoals.size > 0
+      ? curState.goals.filter((g) => !delGoals.has(g.id))
+      : curState.goals.slice();
+    const seenDomIds = new Set<string>();
+    const patchedIds = new Set<string>(patch.goals.map(([id]) => id));
+    for (const g of nextGoals) {
+      if (!patchedIds.has(g.id)) g.domains.forEach((d) => seenDomIds.add(d.id));
+    }
+    for (const [id, rec] of patch.goals) {
+      const idx = nextGoals.findIndex((g) => g.id === id);
+      if (rec) {
+        const cleanG = sanitizeGoal(rec, idx >= 0 ? idx : nextGoals.length, null, seenDomIds);
+        if (cleanG) {
+          if (idx >= 0) nextGoals[idx] = cleanG;
+          else nextGoals.push(cleanG);
+        }
+      } else if (idx >= 0) {
+        nextGoals.splice(idx, 1);
+      }
+    }
+    const patchCtx: GoalId | null = parseEntityId<GoalId>(patch.workspace?.['activeGoalContextId']);
+    const prefCtx: GoalId | null = patchCtx ?? curState.workspace.activeGoalContextId;
+    const norm = normalizeGoalActiveInvariants(nextGoals.length > 0 ? nextGoals : cloneGoals(STARTER_GOALS), prefCtx);
+    curState.goals = norm.goals;
+    curState.workspace.activeGoalContextId = norm.activeGoalContextId;
+    revs.goals += 1;
+  }
+
+  if (patch.workspace || goalsTouched) {
+    const wsRaw = patch.workspace || curState.workspace;
+    curState.workspace = sanitizeWorkspaceMeta(wsRaw, curState.goals);
+    revs.workspace += 1;
+  }
+
+  if (patch.local || patch.config) {
+    const locRaw = patch.local || curState.local;
+    const defPos = getActiveDomain(curState)?.defaultPosture || 'seated';
+    curState.local = sanitizeLocalMeta(locRaw, curState.config.restActivities, defPos);
+  }
+
+  const delDays = Array.isArray(ch.deletedDays) ? ch.deletedDays : [];
+  for (const k of delDays) delete curState.days[k];
+  for (const [k, rec] of patch.days) {
+    if (rec && isValidIsoDate(k)) curState.days[k] = sanitizeDay(rec);
+    else delete curState.days[k];
+  }
+  if (delDays.length > 0 || patch.days.length > 0) revs.days += 1;
+
+  const delCal = Array.isArray(ch.deletedCalendar) ? ch.deletedCalendar : [];
+  for (const id of delCal) delete curState.calendar[id];
+  for (const [id, rec] of patch.calendar) {
+    const cleanEvt = rec ? sanitizeCalendarEvent(rec) : null;
+    if (cleanEvt) curState.calendar[cleanEvt.id] = cleanEvt;
+    else delete curState.calendar[id];
+  }
+  if (delCal.length > 0 || patch.calendar.length > 0) revs.calendar += 1;
+
+  applyNotePatch(patch.notes);
+  return { delDays };
+}
+
+function assembleSnapshotRaw(snap: IdbCoreSnapshot, devicePrefs: unknown): Record<string, unknown> {
+  return {
+    clock: snap.clock || null,
+    config: snap.config || null,
+    workspace: snap.workspace || null,
+    local: snap.local || null,
+    device: devicePrefs || null,
+    goals: snap.goals,
+    days: snap.days,
+    calendar: snap.calendar || {}
+  };
+}
+
+function applyRemoteFullReload(
+  curState: WorkspaceState,
+  snap: IdbCoreSnapshot,
+  isReplaceAllHint: boolean,
+  notesChanged: boolean
+): { next: WorkspaceState; notesTsNewer: boolean } | null {
+  const localDev = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(curState));
+  const prevDevJson = JSON.stringify(extractDevicePrefs(curState));
+  const prevLocalJson = JSON.stringify(extractMetaLocal(curState));
+  const next = sanitizeState(assembleSnapshotRaw(snap, localDev));
+  const deviceChanged = JSON.stringify(extractDevicePrefs(next)) !== prevDevJson;
+  const localChanged = JSON.stringify(extractMetaLocal(next)) !== prevLocalJson;
+  const seqNewer = next.clock.seq > curState.clock.seq || next.clock.updatedAt > curState.clock.updatedAt;
+  const notesTsNewer = next.clock.notesUpdatedAt > curState.clock.notesUpdatedAt;
+  if (!isReplaceAllHint && !seqNewer && !notesTsNewer && !notesChanged && !deviceChanged && !localChanged) return null;
+  return { next, notesTsNewer };
+}
+
+function createStorageEngine(initialScope: StorageScope = storageScope): StorageEngine {
+  let activeScope: StorageScope = initialScope;
+  let transport: IdbTransport = createIdbTransport(activeScope);
+  let remoteSyncCb: ((hint: SyncHint) => void) | null = null;
+  let remoteTimerCb: ((msg: TimerStartedMessage) => void) | null = null;
+  let timerActiveProviderCb: (() => boolean) | null = null;
+  const attachTransportListeners = (tr: IdbTransport): void => {
+    if (remoteSyncCb) tr.setRemoteSyncListener(remoteSyncCb);
+    if (remoteTimerCb) tr.setRemoteTimerListener(remoteTimerCb);
+    if (timerActiveProviderCb) tr.setTimerActiveProvider(timerActiveProviderCb);
+  };
   let mode: StorageMode = 'init';
+  const getCurrentMode = (): StorageMode => mode;
   let hydrated = false;
   let allDaysHydrated = true;
   let daysWindowCutoff: IsoDateKey | null = null;
@@ -241,7 +580,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
   }
 
   const { api: notesApi, internal: notesInt } = createNoteRepo({
-    transport,
+    getTransport: () => transport,
     getMode: () => mode,
     isHydrated: () => hydrated,
     isReadOnlyMode,
@@ -253,8 +592,8 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     hasUncommittedCore: hasUncommitted,
     getLastBroadcastSeq: () => lastBroadcastSeq,
     broadcastCommit: (kind, changed, prevSeq, seq) => transport.broadcastCommit(kind, changed, prevSeq, seq),
-    getNotesUpdatedAt: () => state.clock.notesUpdatedAt,
-    setNotesUpdatedAt: (ts) => { state.clock.notesUpdatedAt = ts; },
+    getNotesUpdatedAt: () => getMutableState().clock.notesUpdatedAt,
+    setNotesUpdatedAt: (ts) => { getMutableState().clock.notesUpdatedAt = ts; },
     onNotesWriteIdle: emitWriteIdle
   });
 
@@ -275,7 +614,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     }
 
     const prevSeq = lastBroadcastSeq;
-    const targetSeq = state.clock.seq;
+    const targetSeq = getMutableState().clock.seq;
     const targetNoteEpoch = notesInt.getEpoch();
     const replaceNotes = notesInt.takeInFlightReplaceNotes(pending.replaceAll);
     inFlight.config = pending.config;
@@ -290,60 +629,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     inFlight.deletedCalendar = new Set(pending.deletedCalendar);
     clearDirtyBag(pending);
 
-    const goalById = new Map<GoalId, GoalRecord>(state.goals.map((g) => [g.id, g]));
-    const goalIds = inFlight.replaceAll ? state.goals.map((g) => g.id) : Array.from(inFlight.goals);
-    const delGoalIds = inFlight.replaceAll ? [] : Array.from(inFlight.deletedGoals).filter((id) => !goalById.has(id));
-    const dayKeys: IsoDateKey[] = inFlight.replaceAll ? Object.keys(state.days).filter(isValidIsoDate) : Array.from(inFlight.days);
-    const delDayKeys = inFlight.replaceAll ? [] : Array.from(inFlight.deletedDays).filter((k) => !state.days[k]);
-    const calIds: EventId[] = inFlight.replaceAll ? Object.values(state.calendar).map((evt) => evt.id) : Array.from(inFlight.calendar);
-    const delCalIds = inFlight.replaceAll ? [] : Array.from(inFlight.deletedCalendar).filter((id) => !state.calendar[id]);
-    const writeConfig = inFlight.replaceAll || inFlight.config;
-    const writeWorkspace = inFlight.replaceAll || inFlight.workspace;
-    const writeLocal = inFlight.replaceAll || inFlight.local;
-
-    const batchGoals: GoalRecord[] = [];
-    for (const id of goalIds) {
-      const g = goalById.get(id);
-      if (g) batchGoals.push(cloneGoal(g));
-    }
-    const batchDays: PersistedDayRecord[] = [];
-    for (const k of dayKeys) {
-      const d = state.days[k];
-      if (d) batchDays.push(extractDay(k, d));
-    }
-    const batchCal: CalendarEvent[] = [];
-    for (const id of calIds) {
-      const evt = state.calendar[id];
-      if (evt) batchCal.push(cloneCalendarEvent(evt));
-    }
-
-    const batch: IdbCommitBatch = {
-      replaceAll: inFlight.replaceAll,
-      clock: extractMetaClock(state),
-      config: writeConfig ? extractMetaConfig(state) : null,
-      workspace: writeWorkspace ? extractMetaWorkspace(state) : null,
-      local: writeLocal ? extractMetaLocal(state) : null,
-      goals: batchGoals,
-      deletedGoals: delGoalIds,
-      days: batchDays,
-      deletedDays: delDayKeys,
-      calendar: batchCal,
-      deletedCalendar: delCalIds,
-      notes: inFlight.replaceAll ? replaceNotes : null
-    };
-
-    const changedSummary: SyncChangedSummary = {
-      replaceAll: inFlight.replaceAll,
-      config: writeConfig,
-      workspace: writeWorkspace,
-      local: writeLocal,
-      goals: goalIds,
-      deletedGoals: delGoalIds,
-      days: dayKeys,
-      deletedDays: delDayKeys,
-      calendar: calIds,
-      deletedCalendar: delCalIds
-    };
+    const { batch, changedSummary } = buildIdbCommitBatch(getMutableState(), inFlight, replaceNotes);
 
     setStatus('Storage: IndexedDB · Syncing…', false);
     try {
@@ -356,7 +642,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       inFlightBusy = false;
 
       if (targetNoteEpoch === notesInt.getEpoch() && Number.isFinite(committedNotesTs)) {
-        state.clock.notesUpdatedAt = Math.max(Number(state.clock.notesUpdatedAt) || 0, committedNotesTs);
+        getMutableState().clock.notesUpdatedAt = Math.max(Number(getMutableState().clock.notesUpdatedAt) || 0, committedNotesTs);
       }
       notesInt.completeInFlightReplaceNotes(committedReplaceAll, targetNoteEpoch);
       transport.broadcastCommit('state', changedSummary, prevSeq, targetSeq);
@@ -396,7 +682,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
 
     localInFlightBusy = true;
     localPending = false;
-    const localRec = extractMetaLocal(state);
+    const localRec = extractMetaLocal(getMutableState());
     try {
       await transport.runWithDbRetry((conn) => transport.commitLocalIdb(conn, localRec));
       localInFlightBusy = false;
@@ -431,19 +717,39 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     }
   }
 
-  function mutateDevice(fn: () => void): boolean {
-    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
-    if (fn) fn();
+  function mutateDeviceWith<R>(fn: (draft: ScopedDraft<'device'>) => R): MutateResult<R> {
+    if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
+    const draft = getMutableState();
+    const prevDevice = extractDevicePrefs(draft);
+    let value: R;
+    try {
+      value = fn(draft);
+    } catch (err) {
+      draft.device = prevDevice;
+      throw err;
+    }
     revs.device += 1;
-    writeDevicePrefs(extractDevicePrefs(state));
+    writeDevicePrefs(extractDevicePrefs(draft));
     transport.broadcastCommit('device', { device: true }, lastBroadcastSeq, lastBroadcastSeq);
-    return true;
+    return { mutated: true, value };
   }
 
-  function mutateLocal(fn: () => void, opts: MutateLocalOptions = {}): boolean {
-    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
-    if (fn) fn();
-    if (mode !== 'idb') return true;
+  function mutateDevice(fn: (draft: ScopedDraft<'device'>) => void): boolean {
+    return mutateDeviceWith(fn).mutated;
+  }
+
+  function mutateLocalWith<R>(fn: (draft: ScopedDraft<'local'>) => R, opts: MutateLocalOptions = {}): MutateResult<R> {
+    if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
+    const draft = getMutableState();
+    const prevLocal: MetaLocal = { ...draft.local };
+    let value: R;
+    try {
+      value = fn(draft);
+    } catch (err) {
+      draft.local = prevLocal;
+      throw err;
+    }
+    if (mode !== 'idb') return { mutated: true, value };
     localPending = true;
     if (opts.immediate) {
       if (hydrated) void flushLocalNow();
@@ -454,10 +760,14 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
         if (hydrated && localPending) void flushLocalNow();
       }, 180);
     }
-    return true;
+    return { mutated: true, value };
   }
 
-  function commitSyncMutation<R>(fn: () => R, spec: SyncMutationSpec = {}): MutateResult<R> {
+  function mutateLocal(fn: (draft: ScopedDraft<'local'>) => void, opts: MutateLocalOptions = {}): boolean {
+    return mutateLocalWith(fn, opts).mutated;
+  }
+
+  function commitSyncMutation<R>(fn: (draft: WorkspaceState) => R, spec: SyncMutationSpec = {}): MutateResult<R> {
     if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
     const dayKey = spec.dayKey || null;
     if (mode === 'idb' && !allDaysHydrated && daysWindowCutoff && dayKey && dayKey < daysWindowCutoff) {
@@ -466,7 +776,16 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       return { mutated: false, value: undefined };
     }
 
-    const value = fn();
+    const draft = getMutableState();
+    const rollbackDraft = createSliceRollback(draft, spec, dayKey);
+
+    let value: R;
+    try {
+      value = fn(draft);
+    } catch (err) {
+      rollbackDraft();
+      throw err;
+    }
 
     const hasGoalOps = Boolean(spec.goalId || (Array.isArray(spec.goalIds) && spec.goalIds.length > 0) || spec.deletedGoalId);
     const hasCalOps = Boolean(
@@ -474,10 +793,13 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       || spec.deletedCalendarId || (Array.isArray(spec.deletedCalendarIds) && spec.deletedCalendarIds.length > 0)
     );
     const hasAnyTarget = Boolean(spec.config || spec.workspace || spec.local || dayKey || hasGoalOps || hasCalOps);
-    if (!hasAnyTarget) return { mutated: false, value: undefined };
+    if (!hasAnyTarget) {
+      rollbackDraft();
+      return { mutated: false, value: undefined };
+    }
 
-    state.clock.seq += 1;
-    state.clock.updatedAt = Date.now();
+    getMutableState().clock.seq += 1;
+    getMutableState().clock.updatedAt = Date.now();
     if (spec.config) revs.config += 1;
     if (spec.workspace) revs.workspace += 1;
     if (dayKey) revs.days += 1;
@@ -487,12 +809,12 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     const prunedDays: IsoDateKey[] = [];
     const keptDays: IsoDateKey[] = [];
     if (dayKey) {
-      const rec = state.days[dayKey];
+      const rec = getMutableState().days[dayKey];
       if (!rec || isDayRecordPristine(rec)) {
-        delete state.days[dayKey];
+        delete getMutableState().days[dayKey];
         prunedDays.push(dayKey);
       } else {
-        rec.updatedAt = state.clock.updatedAt;
+        rec.updatedAt = getMutableState().clock.updatedAt;
         keptDays.push(dayKey);
       }
     }
@@ -530,71 +852,184 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     return { mutated: true, value };
   }
 
-  function mutateConfig(fn: () => void, opts: MutateConfigOptions = {}): boolean {
+  function runConfigMutation<R>(fn: (draft: WorkspaceState) => R, opts: MutateConfigOptions = {}): MutateResult<R> {
     return commitSyncMutation(fn, {
       config: true,
       local: Boolean(opts.local),
       dayKey: opts.dayKey || null,
       immediate: Boolean(opts.immediate)
-    }).mutated;
+    });
   }
 
-  function mutateWorkspace(fn: () => void, opts: MutateWorkspaceOptions = {}): boolean {
+  function mutateConfigWith<R>(fn: (draft: ScopedDraft<'config'>) => R, opts?: MutateConfigBaseOptions): MutateResult<R>;
+  function mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'local'>) => R, opts: MutateConfigLocalOptions): MutateResult<R>;
+  function mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'days'>) => R, opts: MutateConfigDayOptions): MutateResult<R>;
+  function mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'local' | 'days'>) => R, opts: MutateConfigLocalDayOptions): MutateResult<R>;
+  function mutateConfigWith<R>(fn: (draft: WorkspaceState) => R, opts: MutateConfigOptions = {}): MutateResult<R> {
+    return runConfigMutation(fn, opts);
+  }
+
+  function mutateConfig(fn: (draft: ScopedDraft<'config'>) => void, opts?: MutateConfigBaseOptions): boolean;
+  function mutateConfig(fn: (draft: ScopedDraft<'config' | 'local'>) => void, opts: MutateConfigLocalOptions): boolean;
+  function mutateConfig(fn: (draft: ScopedDraft<'config' | 'days'>) => void, opts: MutateConfigDayOptions): boolean;
+  function mutateConfig(fn: (draft: ScopedDraft<'config' | 'local' | 'days'>) => void, opts: MutateConfigLocalDayOptions): boolean;
+  function mutateConfig(fn: (draft: WorkspaceState) => void, opts: MutateConfigOptions = {}): boolean {
+    return runConfigMutation(fn, opts).mutated;
+  }
+
+  function runWorkspaceMutation<R>(fn: (draft: WorkspaceState) => R, opts: MutateWorkspaceOptions = {}): MutateResult<R> {
     return commitSyncMutation(fn, {
       workspace: true,
       local: Boolean(opts.local),
-      goalIds: opts.goalIds,
+      ...(opts.goalIds !== undefined ? { goalIds: opts.goalIds } : {}),
       immediate: Boolean(opts.immediate)
-    }).mutated;
+    });
   }
 
-  function mutateDayWith<R>(dayKey: IsoDateKey, fn: () => R, opts: MutateDayOptions = {}): MutateResult<R> {
+  function mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace'>) => R, opts?: MutateWorkspaceBaseOptions): MutateResult<R>;
+  function mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'local'>) => R, opts: MutateWorkspaceLocalOptions): MutateResult<R>;
+  function mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'goals'>) => R, opts: MutateWorkspaceGoalsOptions): MutateResult<R>;
+  function mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'local' | 'goals'>) => R, opts: MutateWorkspaceLocalGoalsOptions): MutateResult<R>;
+  function mutateWorkspaceWith<R>(fn: (draft: WorkspaceState) => R, opts: MutateWorkspaceOptions = {}): MutateResult<R> {
+    return runWorkspaceMutation(fn, opts);
+  }
+
+  function mutateWorkspace(fn: (draft: ScopedDraft<'workspace'>) => void, opts?: MutateWorkspaceBaseOptions): boolean;
+  function mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'local'>) => void, opts: MutateWorkspaceLocalOptions): boolean;
+  function mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'goals'>) => void, opts: MutateWorkspaceGoalsOptions): boolean;
+  function mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'local' | 'goals'>) => void, opts: MutateWorkspaceLocalGoalsOptions): boolean;
+  function mutateWorkspace(fn: (draft: WorkspaceState) => void, opts: MutateWorkspaceOptions = {}): boolean {
+    return runWorkspaceMutation(fn, opts).mutated;
+  }
+
+  function mutateDayWith<R>(
+    dayKey: IsoDateKey,
+    fn: (day: DayRecord, read: ReadonlyWorkspaceState) => R,
+    opts: MutateDayOptions = {}
+  ): MutateResult<R> {
     if (!dayKey) return { mutated: false, value: undefined };
-    return commitSyncMutation(fn, {
+    return commitSyncMutation((draft) => {
+      const day = (draft.days[dayKey] ||= createEmptyDay());
+      return fn(day, draft);
+    }, {
       dayKey,
       immediate: Boolean(opts.immediate)
     });
   }
 
-  function mutateDay(dayKey: IsoDateKey, fn: () => void, opts: MutateDayOptions = {}): boolean {
+  function mutateDay(
+    dayKey: IsoDateKey,
+    fn: (day: DayRecord, read: ReadonlyWorkspaceState) => void,
+    opts: MutateDayOptions = {}
+  ): boolean {
     return mutateDayWith(dayKey, fn, opts).mutated;
   }
 
-  function mutateGoalsWith<R>(fn: () => R, opts: MutateGoalsOptions = {}): MutateResult<R> {
-    return commitSyncMutation(fn, {
-      goalId: opts.goalId,
-      goalIds: opts.goalIds,
-      deletedGoalId: opts.deletedGoalId,
-      workspace: Boolean(opts.workspace),
-      local: Boolean(opts.local),
-      calendarIds: opts.calendarIds,
+  function mutateGoalWith<R>(
+    goalId: GoalId,
+    fn: (goal: GoalRecord, read: ReadonlyWorkspaceState) => R,
+    opts: MutateGoalOptions = {}
+  ): MutateResult<R> {
+    if (!goalId) return { mutated: false, value: undefined };
+    const idx = getMutableState().goals.findIndex((g) => g.id === goalId);
+    if (idx < 0) return { mutated: false, value: undefined };
+    return commitSyncMutation((draft) => {
+      const tgt = draft.goals.find((g) => g.id === goalId);
+      if (!tgt) throw new Error(`Goal ${goalId} missing during mutation`);
+      return fn(tgt, draft);
+    }, {
+      goalId,
       immediate: Boolean(opts.immediate)
     });
   }
 
-  function mutateGoals(fn: () => void, opts: MutateGoalsOptions = {}): boolean {
-    return mutateGoalsWith(fn, opts).mutated;
+  function mutateGoal(
+    goalId: GoalId,
+    fn: (goal: GoalRecord, read: ReadonlyWorkspaceState) => void,
+    opts: MutateGoalOptions = {}
+  ): boolean {
+    return mutateGoalWith(goalId, fn, opts).mutated;
   }
 
-  function mutateCalendar(fn: () => void, opts: MutateCalendarOptions = {}): boolean {
+  function runGoalsMutation<R>(fn: (draft: WorkspaceState) => R, opts: MutateGoalsOptions = {}): MutateResult<R> {
     return commitSyncMutation(fn, {
-      calendarId: opts.calendarId,
-      calendarIds: opts.calendarIds,
-      deletedCalendarId: opts.deletedCalendarId,
-      deletedCalendarIds: opts.deletedCalendarIds,
+      ...(opts.goalId !== undefined ? { goalId: opts.goalId } : {}),
+      ...(opts.goalIds !== undefined ? { goalIds: opts.goalIds } : {}),
+      ...(opts.deletedGoalId !== undefined ? { deletedGoalId: opts.deletedGoalId } : {}),
+      snapGoals: true,
+      workspace: Boolean(opts.workspace),
+      local: Boolean(opts.local),
+      ...(opts.calendarIds !== undefined ? { calendarIds: opts.calendarIds } : {}),
       immediate: Boolean(opts.immediate)
-    }).mutated;
+    });
   }
 
-  async function replaceAll(nextState: WorkspaceState = state, nextNotes: unknown = undefined): Promise<boolean> {
+  function mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals'>) => R, opts?: MutateGoalsBaseOptions): MutateResult<R>;
+  function mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'local'>) => R, opts: MutateGoalsLocalOptions): MutateResult<R>;
+  function mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace'>) => R, opts: MutateGoalsWorkspaceOptions): MutateResult<R>;
+  function mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local'>) => R, opts: MutateGoalsWorkspaceLocalOptions): MutateResult<R>;
+  function mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'calendar'>) => R, opts: MutateGoalsCalendarOptions): MutateResult<R>;
+  function mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local' | 'calendar'>) => R, opts: MutateGoalsFullOptions): MutateResult<R>;
+  function mutateGoalsWith<R>(fn: (draft: WorkspaceState) => R, opts: MutateGoalsOptions = {}): MutateResult<R> {
+    return runGoalsMutation(fn, opts);
+  }
+
+  function mutateGoals(fn: (draft: ScopedDraft<'goals'>) => void, opts?: MutateGoalsBaseOptions): boolean;
+  function mutateGoals(fn: (draft: ScopedDraft<'goals' | 'local'>) => void, opts: MutateGoalsLocalOptions): boolean;
+  function mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace'>) => void, opts: MutateGoalsWorkspaceOptions): boolean;
+  function mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local'>) => void, opts: MutateGoalsWorkspaceLocalOptions): boolean;
+  function mutateGoals(fn: (draft: ScopedDraft<'goals' | 'calendar'>) => void, opts: MutateGoalsCalendarOptions): boolean;
+  function mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local' | 'calendar'>) => void, opts: MutateGoalsFullOptions): boolean;
+  function mutateGoals(fn: (draft: WorkspaceState) => void, opts: MutateGoalsOptions = {}): boolean {
+    return runGoalsMutation(fn, opts).mutated;
+  }
+
+  function mutateCalendarEvent(
+    evtId: EventId,
+    fn: (evt: CalendarEvent | null, read: ReadonlyWorkspaceState) => CalendarEvent | null | undefined,
+    opts: MutateCalendarEventOptions = {}
+  ): boolean {
+    if (!evtId) return false;
+    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+    const cur = getMutableState().calendar[evtId];
+    const next = fn(cur ? cloneCalendarEvent(cur) : null, getMutableState());
+    if (next === undefined) return false;
+    if (next === null) {
+      if (!cur) return false;
+      return commitSyncMutation((draft) => {
+        delete draft.calendar[evtId];
+      }, { deletedCalendarId: evtId, immediate: Boolean(opts.immediate) }).mutated;
+    }
+    if (next.id !== evtId) return false;
+    return commitSyncMutation((draft) => {
+      draft.calendar[evtId] = next;
+    }, { calendarId: evtId, immediate: Boolean(opts.immediate) }).mutated;
+  }
+
+  function mutateCalendarWith<R>(fn: (draft: ScopedDraft<'calendar'>) => R, opts: MutateCalendarOptions = {}): MutateResult<R> {
+    return commitSyncMutation(fn, {
+      ...(opts.calendarId !== undefined ? { calendarId: opts.calendarId } : {}),
+      ...(opts.calendarIds !== undefined ? { calendarIds: opts.calendarIds } : {}),
+      ...(opts.deletedCalendarId !== undefined ? { deletedCalendarId: opts.deletedCalendarId } : {}),
+      ...(opts.deletedCalendarIds !== undefined ? { deletedCalendarIds: opts.deletedCalendarIds } : {}),
+      snapCalendar: true,
+      immediate: Boolean(opts.immediate)
+    });
+  }
+
+  function mutateCalendar(fn: (draft: ScopedDraft<'calendar'>) => void, opts: MutateCalendarOptions = {}): boolean {
+    return mutateCalendarWith(fn, opts).mutated;
+  }
+
+  async function replaceAll(nextState: WorkspaceState = getMutableState(), nextNotes: unknown = undefined): Promise<boolean> {
     if (isReadOnlyMode()) { notifyReadOnly(); return false; }
     const applySwap = (diskNotesUpdatedAt = 0): void => {
-      const prevSeq = Number(state?.clock?.seq) || 0;
-      const prevNotesUpdatedAt = Number(state?.clock?.notesUpdatedAt) || 0;
-      if (nextState && nextState !== state) setState(nextState);
-      const baseNotesTs = Math.max(prevNotesUpdatedAt, Number(state.clock.notesUpdatedAt) || 0, clampInt(diskNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0));
-      state.clock.seq = Math.max(prevSeq, Number(state.clock.seq) || 0) + 1;
-      state.clock.updatedAt = Date.now();
+      const prevSeq = Number(getMutableState()?.clock?.seq) || 0;
+      const prevNotesUpdatedAt = Number(getMutableState()?.clock?.notesUpdatedAt) || 0;
+      if (nextState && nextState !== getMutableState()) setState(nextState);
+      const baseNotesTs = Math.max(prevNotesUpdatedAt, Number(getMutableState().clock.notesUpdatedAt) || 0, clampInt(diskNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0));
+      getMutableState().clock.seq = Math.max(prevSeq, Number(getMutableState().clock.seq) || 0) + 1;
+      getMutableState().clock.updatedAt = Date.now();
       bumpAllRevs(false);
       resetDeferredDaysState(true);
       clearDirtyBag(pending);
@@ -604,13 +1039,13 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       if (nextNotes !== undefined) {
         const cleanNotes = notesApi.reset(nextNotes, true);
         let maxNoteTs = 0;
-        for (const rec of Object.values(cleanNotes)) {
+        for (const rec of typedValues(cleanNotes)) {
           if (rec && rec.body) maxNoteTs = Math.max(maxNoteTs, Number(rec.updatedAt) || 0);
         }
-        state.clock.notesUpdatedAt = Math.max(baseNotesTs + 1, maxNoteTs, state.clock.updatedAt);
+        getMutableState().clock.notesUpdatedAt = Math.max(baseNotesTs + 1, maxNoteTs, getMutableState().clock.updatedAt);
         if (mode === 'idb') notesInt.stageReplaceNotes(extractNotesList(cleanNotes));
       } else {
-        state.clock.notesUpdatedAt = baseNotesTs;
+        getMutableState().clock.notesUpdatedAt = baseNotesTs;
       }
       if (mode === 'idb') {
         pending.replaceAll = true;
@@ -631,7 +1066,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       if (hydrated) {
         try {
           const diskClock = await transport.runWithDbRetry((conn) => transport.readClockMetaIdb(conn));
-          diskNotesUpdatedAt = clampInt(diskClock?.notesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0);
+          diskNotesUpdatedAt = clampInt(diskClock?.['notesUpdatedAt'], 0, Number.MAX_SAFE_INTEGER, 0);
         } catch (_err) { /* ignore — flushNowUnlocked handles DB reopen */ }
       }
       applySwap(diskNotesUpdatedAt);
@@ -655,22 +1090,9 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     return jobs.length > 0 ? Promise.all(jobs).then((res) => res.every(Boolean)) : Promise.resolve(true);
   }
 
-  function assembleSnapshotRaw(snap: IdbCoreSnapshot, devicePrefs: unknown): Record<string, unknown> {
-    return {
-      clock: snap.clock || null,
-      config: snap.config || null,
-      workspace: snap.workspace || null,
-      local: snap.local || null,
-      device: devicePrefs || null,
-      goals: snap.goals,
-      days: snap.days,
-      calendar: snap.calendar || {}
-    };
-  }
-
   function enterReadOnlyFromSnapshot(opened: IDBDatabase | null, snap: IdbCoreSnapshot, loadedNotes: Record<string, unknown> = {}): void {
     transport.closeDbSafe(opened);
-    const localDev = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(state));
+    const localDev = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(getMutableState()));
     setState(sanitizeState(assembleSnapshotRaw(snap, localDev)));
     bumpAllRevs(true);
     mode = 'readonly';
@@ -680,7 +1102,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     clearDirtyBag(pending);
     localPending = false;
     if (localDebounceId !== null) { clearTimeout(localDebounceId); localDebounceId = null; }
-    const dbVer = typeof snap.clock?.version === 'number' ? snap.clock.version : '?';
+    const dbVer = typeof snap.clock?.['version'] === 'number' ? snap.clock['version'] : '?';
     setStatus(`Storage: Read-Only (DB v${dbVer} > app v${SCHEMA_VERSION})`, true);
     emitNotice('Newer database version detected — opened read-only to protect your data.');
   }
@@ -760,28 +1182,13 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       return Boolean(allDaysHydrated);
     }
 
-    const entries = Object.entries(olderRaw);
-    const sanitized: Array<[IsoDateKey, DayRecord]> = [];
-    for (let i = 0; i < entries.length; i += OLDER_DAYS_CHUNK_SIZE) {
-      if (startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) return Boolean(allDaysHydrated);
-      const end = Math.min(entries.length, i + OLDER_DAYS_CHUNK_SIZE);
-      for (let j = i; j < end; j += 1) {
-        const pair = entries[j];
-        if (!pair) continue;
-        const [k, raw] = pair;
-        if (!isValidIsoDate(k) || k >= cutoff) continue;
-        sanitized.push([k, sanitizeDay(raw)]);
-      }
-      if (!olderDaysUrgent && end < entries.length) {
-        await yieldBackgroundSlice();
-      }
-    }
-
-    if (startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) return Boolean(allDaysHydrated);
+    const isStale = (): boolean => startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff;
+    const sanitized = await hydrateOlderDaysLoop(olderRaw, cutoff, isStale, () => olderDaysUrgent, yieldBackgroundSlice);
+    if (!sanitized) return Boolean(allDaysHydrated);
     let addedCount = 0;
     for (const [k, cleanDay] of sanitized) {
-      if (state.days[k] || pending.days.has(k) || pending.deletedDays.has(k) || inFlight.days.has(k) || inFlight.deletedDays.has(k)) continue;
-      state.days[k] = cleanDay;
+      if (getMutableState().days[k] || pending.days.has(k) || pending.deletedDays.has(k) || inFlight.days.has(k) || inFlight.deletedDays.has(k)) continue;
+      getMutableState().days[k] = cleanDay;
       addedCount += 1;
     }
     if (addedCount > 0) revs.days += 1;
@@ -837,7 +1244,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       const bootCutoff = dateKeyOffset(localDateKey(), -(DAYS_BOOT_WINDOW_DAYS + 1));
       const { conn: opened, value: snap } = await runWithConn((c) => transport.readIdbCore(c, bootCutoff));
 
-      if (snap.clock && typeof snap.clock.version === 'number' && snap.clock.version > SCHEMA_VERSION) {
+      if (snap.clock && typeof snap.clock['version'] === 'number' && snap.clock['version'] > SCHEMA_VERSION) {
         await enterReadOnlyFromCoreSnapshot(opened, snap);
         return;
       }
@@ -848,15 +1255,16 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       if (localDebounceId !== null) { clearTimeout(localDebounceId); localDebounceId = null; }
       notesApi.reset(null, false);
 
-      const hasStore = Boolean(snap.clock && snap.clock.version === SCHEMA_VERSION);
+      const hasStore = Boolean(snap.clock && snap.clock['version'] === SCHEMA_VERSION);
+      const effectiveDev = localDev || extractDevicePrefs(getMutableState());
       setState(hasStore
-        ? sanitizeState(assembleSnapshotRaw(snap, localDev))
-        : sanitizeState({ ...createDefaultState(), device: localDev || undefined }));
+        ? sanitizeState(assembleSnapshotRaw(snap, effectiveDev))
+        : sanitizeState({ ...createDefaultState(), device: effectiveDev }));
       bumpAllRevs(true);
       hydrated = true;
       const hydratedAllNow = !hasStore || !snap.windowedDays;
       resetDeferredDaysState(hydratedAllNow, (!hydratedAllNow && snap.daysCutoff) ? snap.daysCutoff : null);
-      lastBroadcastSeq = hasStore ? (Number(snap.clock?.seq) || 0) : 0;
+      lastBroadcastSeq = hasStore ? (Number(snap.clock?.['seq']) || 0) : 0;
 
       let committed = true;
       if (!hasStore) {
@@ -866,7 +1274,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
         pending.local = true;
         committed = await flushNowUnlocked();
       } else {
-        lastBroadcastSeq = state.clock.seq;
+        lastBroadcastSeq = getMutableState().clock.seq;
       }
 
       if (committed) setStatus(idleIdbStatus(), false);
@@ -875,7 +1283,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       scheduleDeferredHydration();
     } catch (_err) {
       transport.closeDbSafe();
-      if (localDev) state.device = sanitizeDevicePrefs(localDev, state.device);
+      if (localDev) getMutableState().device = sanitizeDevicePrefs(localDev, getMutableState().device);
       clearDirtyBag(pending);
       notesInt.markUnavailable();
       localPending = false;
@@ -932,7 +1340,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     if (hint?.kind === 'device') {
       const dev = readDevicePrefs();
       if (!dev) return unchanged;
-      state.device = sanitizeDevicePrefs(dev, state.device);
+      getMutableState().device = sanitizeDevicePrefs(dev, getMutableState().device);
       revs.device += 1;
       return changed;
     }
@@ -941,10 +1349,10 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       try {
         const rawLocal = await transport.runWithDbRetry((conn) => transport.readLocalMetaIdb(conn));
         if (!rawLocal) return unchanged;
-        const prevJson = JSON.stringify(extractMetaLocal(state));
-        const defPos = getActiveDomain(state)?.defaultPosture || 'seated';
-        state.local = sanitizeLocalMeta(rawLocal, state.config.restActivities, defPos);
-        return JSON.stringify(extractMetaLocal(state)) !== prevJson ? changed : unchanged;
+        const prevJson = JSON.stringify(extractMetaLocal(getMutableState()));
+        const defPos = getActiveDomain(getMutableState())?.defaultPosture || 'seated';
+        getMutableState().local = sanitizeLocalMeta(rawLocal, getMutableState().config.restActivities, defPos);
+        return JSON.stringify(extractMetaLocal(getMutableState())) !== prevJson ? changed : unchanged;
       } catch (_err) {
         return unchanged;
       }
@@ -959,8 +1367,8 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       const canUseTargeted = Boolean(
         hint && ch && !ch.replaceAll && (
           isNotesHint
-            ? hintSeq !== null && hintSeq === state.clock.seq
-            : hintSeq !== null && hintPrevSeq !== null && hintPrevSeq <= state.clock.seq
+            ? hintSeq !== null && hintSeq === getMutableState().clock.seq
+            : hintSeq !== null && hintPrevSeq !== null && hintPrevSeq <= getMutableState().clock.seq
         )
       );
 
@@ -969,7 +1377,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
         opened = patchRes.conn;
         const patch = patchRes.value;
         if (!patch.clock) return unchanged;
-        if (typeof patch.clock.version === 'number' && patch.clock.version > SCHEMA_VERSION) {
+        if (typeof patch.clock['version'] === 'number' && patch.clock['version'] > SCHEMA_VERSION) {
           const fullRes = await runWithConn((c) => transport.readIdbCore(c), opened);
           opened = fullRes.conn;
           let roNotes: Record<string, unknown> = {};
@@ -983,79 +1391,22 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
           enterReadOnlyFromSnapshot(opened, fullRes.value, roNotes);
           return changed;
         }
-        if (patch.clock.version !== SCHEMA_VERSION) return unchanged;
+        if (patch.clock['version'] !== SCHEMA_VERSION) return unchanged;
 
-        const metaSeq = Number(patch.clock.seq) || 0;
+        const metaSeq = Number(patch.clock['seq']) || 0;
         const contiguous = isNotesHint
-          ? metaSeq === state.clock.seq
-          : (hintSeq !== null && hintPrevSeq !== null && metaSeq === hintSeq && hintPrevSeq <= state.clock.seq);
+          ? metaSeq === getMutableState().clock.seq
+          : (hintSeq !== null && hintPrevSeq !== null && metaSeq === hintSeq && hintPrevSeq <= getMutableState().clock.seq);
 
         if (contiguous) {
-          const seqNewer = metaSeq > state.clock.seq || (Number(patch.clock.updatedAt) || 0) > state.clock.updatedAt;
-          const notesTsNewer = (Number(patch.clock.notesUpdatedAt) || 0) > state.clock.notesUpdatedAt;
+          const seqNewer = metaSeq > getMutableState().clock.seq || (Number(patch.clock['updatedAt']) || 0) > getMutableState().clock.updatedAt;
+          const notesTsNewer = (Number(patch.clock['notesUpdatedAt']) || 0) > getMutableState().clock.notesUpdatedAt;
           const notesTouched = patch.notes.length > 0;
           if (!seqNewer && !notesTsNewer && !notesTouched) return unchanged;
 
-          state.clock.seq = metaSeq;
-          state.clock.updatedAt = Math.max(state.clock.updatedAt, Number(patch.clock.updatedAt) || 0);
-          state.clock.notesUpdatedAt = Math.max(state.clock.notesUpdatedAt, Number(patch.clock.notesUpdatedAt) || 0);
-
-          if (patch.config) {
-            state.config = sanitizeConfigMeta(patch.config);
-            revs.config += 1;
-          }
-
-          const delGoals = new Set<string>(Array.isArray(ch.deletedGoals) ? ch.deletedGoals : []);
-          const goalsTouched = delGoals.size > 0 || patch.goals.length > 0;
-          if (goalsTouched) {
-            const nextGoals = delGoals.size > 0
-              ? state.goals.filter((g) => !delGoals.has(g.id))
-              : state.goals.slice();
-            const seenDomIds = new Set<string>();
-            const patchedIds = new Set<string>(patch.goals.map(([id]) => id));
-            for (const g of nextGoals) {
-              if (!patchedIds.has(g.id)) g.domains.forEach((d) => seenDomIds.add(d.id));
-            }
-            for (const [id, rec] of patch.goals) {
-              const idx = nextGoals.findIndex((g) => g.id === id);
-              if (rec) {
-                const cleanG = sanitizeGoal(rec, idx >= 0 ? idx : nextGoals.length, null, seenDomIds);
-                if (cleanG) {
-                  if (idx >= 0) nextGoals[idx] = cleanG;
-                  else nextGoals.push(cleanG);
-                }
-              } else if (idx >= 0) {
-                nextGoals.splice(idx, 1);
-              }
-            }
-            const rawPatchCtx = typeof patch.workspace?.activeGoalContextId === 'string' ? patch.workspace.activeGoalContextId : '';
-            const patchCtx: GoalId | '' = rawPatchCtx ? brandId<GoalId>(rawPatchCtx) : '';
-            const prefCtx: GoalId | '' = patchCtx || state.workspace.activeGoalContextId;
-            const norm = normalizeGoalActiveInvariants(nextGoals.length > 0 ? nextGoals : cloneGoals(STARTER_GOALS), prefCtx);
-            state.goals = norm.goals;
-            state.workspace.activeGoalContextId = norm.activeGoalContextId;
-            revs.goals += 1;
-          }
-
-          if (patch.workspace || goalsTouched) {
-            const wsRaw = patch.workspace || state.workspace;
-            state.workspace = sanitizeWorkspaceMeta(wsRaw, state.goals);
-            revs.workspace += 1;
-          }
-
-          if (patch.local || patch.config) {
-            const locRaw = patch.local || state.local;
-            const defPos = getActiveDomain(state)?.defaultPosture || 'seated';
-            state.local = sanitizeLocalMeta(locRaw, state.config.restActivities, defPos);
-          }
-
-          const delDays = Array.isArray(ch.deletedDays) ? ch.deletedDays : [];
-          for (const k of delDays) delete state.days[k];
-          for (const [k, rec] of patch.days) {
-            if (rec && isValidIsoDate(k)) state.days[k] = sanitizeDay(rec);
-            else delete state.days[k];
-          }
-          if (delDays.length > 0 || patch.days.length > 0) revs.days += 1;
+          const { delDays } = applyRemoteTargetedPatch(
+            getMutableState(), patch, ch, metaSeq, revs, (notes) => notesInt.applyRemoteNotePatch(notes)
+          );
           const activeCutoff = daysWindowCutoff;
           if (!allDaysHydrated && activeCutoff && olderDaysPromise) {
             const touchedOlder = delDays.some((k) => k < activeCutoff)
@@ -1068,18 +1419,7 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
             }
           }
 
-          const delCal = Array.isArray(ch.deletedCalendar) ? ch.deletedCalendar : [];
-          for (const id of delCal) delete state.calendar[id];
-          for (const [id, rec] of patch.calendar) {
-            const cleanEvt = rec ? sanitizeCalendarEvent(rec) : null;
-            if (cleanEvt) state.calendar[cleanEvt.id] = cleanEvt;
-            else delete state.calendar[id];
-          }
-          if (delCal.length > 0 || patch.calendar.length > 0) revs.calendar += 1;
-
-          notesInt.applyRemoteNotePatch(patch.notes);
-
-          lastBroadcastSeq = state.clock.seq;
+          lastBroadcastSeq = getMutableState().clock.seq;
           return changed;
         }
       }
@@ -1090,33 +1430,26 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       opened = snapRes.conn;
       const snap = snapRes.value;
       if (!snap.clock) return unchanged;
-      if (typeof snap.clock.version === 'number' && snap.clock.version > SCHEMA_VERSION) {
+      if (typeof snap.clock['version'] === 'number' && snap.clock['version'] > SCHEMA_VERSION) {
         await enterReadOnlyFromCoreSnapshot(opened, snap);
         return changed;
       }
-      if (snap.clock.version !== SCHEMA_VERSION) return unchanged;
+      if (snap.clock['version'] !== SCHEMA_VERSION) return unchanged;
       const notesChanged = await notesInt.reconcileRemoteFullNotes(opened);
-      const localDev = sanitizeDevicePrefs(readDevicePrefs(), extractDevicePrefs(state));
-      const prevDevJson = JSON.stringify(extractDevicePrefs(state));
-      const prevLocalJson = JSON.stringify(extractMetaLocal(state));
-      const next = sanitizeState(assembleSnapshotRaw(snap, localDev));
-      const deviceChanged = JSON.stringify(extractDevicePrefs(next)) !== prevDevJson;
-      const localChanged = JSON.stringify(extractMetaLocal(next)) !== prevLocalJson;
-      const seqNewer = next.clock.seq > state.clock.seq || next.clock.updatedAt > state.clock.updatedAt;
-      const notesTsNewer = next.clock.notesUpdatedAt > state.clock.notesUpdatedAt;
-      if (!isReplaceAllHint && !seqNewer && !notesTsNewer && !notesChanged && !deviceChanged && !localChanged) return unchanged;
+      const reloaded = applyRemoteFullReload(getMutableState(), snap, isReplaceAllHint, notesChanged);
+      if (!reloaded) return unchanged;
       const nextAllDays = forceFullDays || !snap.windowedDays;
       const nextCutoff = nextAllDays ? null : (snap.daysCutoff || daysWindowCutoff);
       resetDeferredDaysState(nextAllDays, nextCutoff);
-      setState(next);
+      setState(reloaded.next);
       bumpAllRevs(true);
-      lastBroadcastSeq = state.clock.seq;
+      lastBroadcastSeq = getMutableState().clock.seq;
       return {
         updated: true,
         replaced: {
           source: isReplaceAllHint ? 'remote-replaceAll' : 'remote-full',
           committed: true,
-          hasNotes: Boolean(notesChanged || notesTsNewer)
+          hasNotes: Boolean(notesChanged || reloaded.notesTsNewer)
         }
       };
     } catch (_err) {
@@ -1129,18 +1462,59 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
     return outcome.updated;
   };
 
+  function dispose(): void {
+    if (debounceId !== null) { clearTimeout(debounceId); debounceId = null; }
+    if (localDebounceId !== null) { clearTimeout(localDebounceId); localDebounceId = null; }
+    notesInt.clearDebounceTimer();
+    resetDeferredDaysState(true, null);
+    transport.dispose();
+  }
+
+  async function rebindScope(nextScope: StorageScope): Promise<boolean> {
+    if (hydrated && mode === 'idb') {
+      try { await flushPending(); } catch (_err) { /* best-effort flush before profile switch */ }
+    }
+    dispose();
+    clearDirtyBag(pending);
+    clearDirtyBag(inFlight);
+    inFlightBusy = false;
+    localPending = false;
+    localInFlightBusy = false;
+    unavailableNotified = false;
+    storagePersisted = false;
+    persistAttempted = false;
+    lastReadOnlyNotifyAt = 0;
+    lastBroadcastSeq = 0;
+    mode = 'init';
+    hydrated = false;
+
+    activeScope = nextScope;
+    transport = createIdbTransport(activeScope);
+    attachTransportListeners(transport);
+    notesInt.resetForScopeSwitch();
+    setState(createDefaultState(readDevicePrefs()));
+    bumpAllRevs(true);
+
+    await hydrate();
+    const ok = getCurrentMode() === 'idb';
+    emitWorkspaceReplaced({ source: 'profile-switch', committed: ok, hasNotes: true });
+    return ok;
+  }
+
   const api: StorageEngine = {
-    hydrate, ensureAllDaysHydrated,
-    mutateDevice, mutateLocal, mutateConfig, mutateWorkspace,
-    mutateDay, mutateDayWith, mutateGoals, mutateGoalsWith, mutateCalendar, replaceAll,
+    hydrate, rebindScope, dispose, ensureAllDaysHydrated,
+    mutateDevice, mutateDeviceWith, mutateLocal, mutateLocalWith,
+    mutateConfig, mutateConfigWith, mutateWorkspace, mutateWorkspaceWith,
+    mutateDay, mutateDayWith, mutateGoal, mutateGoalWith, mutateGoals, mutateGoalsWith,
+    mutateCalendarEvent, mutateCalendar, mutateCalendarWith, replaceAll,
     flushPending, notes: notesApi,
     requestPersistence, syncFromRemote,
-    broadcastTimerStart: transport.broadcastTimerStart,
-    probeRemoteActiveTimer: transport.probeRemoteActiveTimer,
-    getScope: () => scope,
+    broadcastTimerStart: (phase) => transport.broadcastTimerStart(phase),
+    probeRemoteActiveTimer: (targetTabId, timeoutMs) => transport.probeRemoteActiveTimer(targetTabId, timeoutMs),
+    getScope: () => activeScope,
     getStatus: () => ({ ...lastStatus }),
     getMode: () => mode,
-    getTabId: transport.getTabId,
+    getTabId: () => transport.getTabId(),
     getRev: (store) => revs[store] || 0,
     isPersisted: () => storagePersisted,
     isAllDaysHydrated: () => allDaysHydrated,
@@ -1161,21 +1535,41 @@ function createStorageEngine(scope: StorageScope = storageScope): StorageEngine 
       onWorkspaceReplaced = typeof fn === 'function' ? fn : null;
       return () => { onWorkspaceReplaced = prev; };
     },
-    setDaysHydratedListener: (fn) => { onAllDaysHydrated = fn; },
+    setDaysHydratedListener: (fn) => {
+      const prev = onAllDaysHydrated;
+      onAllDaysHydrated = typeof fn === 'function' ? fn : null;
+      return () => { onAllDaysHydrated = prev; };
+    },
     onStateCommit: (keyOrFn, maybeFn) => registerSlotListener(stateCommitListeners, keyOrFn, maybeFn),
     onWriteIdle: (keyOrFn, maybeFn) => registerSlotListener(writeIdleListeners, keyOrFn, maybeFn),
-    setRemoteSyncListener: transport.setRemoteSyncListener,
-    setRemoteTimerListener: transport.setRemoteTimerListener,
-    setReadOnlyListener: (fn) => { onReadOnlyBlocked = typeof fn === 'function' ? fn : null; lastReadOnlyNotifyAt = 0; },
-    setTimerActiveProvider: transport.setTimerActiveProvider
+    setRemoteSyncListener: (fn) => {
+      const prev = remoteSyncCb;
+      remoteSyncCb = typeof fn === 'function' ? fn : null;
+      transport.setRemoteSyncListener(remoteSyncCb);
+      return () => { remoteSyncCb = prev; transport.setRemoteSyncListener(prev); };
+    },
+    setRemoteTimerListener: (fn) => {
+      const prev = remoteTimerCb;
+      remoteTimerCb = typeof fn === 'function' ? fn : null;
+      transport.setRemoteTimerListener(remoteTimerCb);
+      return () => { remoteTimerCb = prev; transport.setRemoteTimerListener(prev); };
+    },
+    setReadOnlyListener: (fn) => {
+      const prev = onReadOnlyBlocked;
+      onReadOnlyBlocked = typeof fn === 'function' ? fn : null;
+      lastReadOnlyNotifyAt = 0;
+      return () => { onReadOnlyBlocked = prev; lastReadOnlyNotifyAt = 0; };
+    },
+    setTimerActiveProvider: (fn) => {
+      const prev = timerActiveProviderCb;
+      timerActiveProviderCb = typeof fn === 'function' ? fn : null;
+      transport.setTimerActiveProvider(timerActiveProviderCb);
+      return () => { timerActiveProviderCb = prev; transport.setTimerActiveProvider(prev); };
+    }
   };
   return api;
 }
 
-export const storage: StorageEngine = createStorageEngine(storageScope);
+const bootProfileId = readProfileRegistry().activeProfileId;
+export const storage: StorageEngine = createStorageEngine(bootProfileId ? createStorageScope(bootProfileId) : storageScope);
 export const noteRepo: NoteRepo = storage.notes;
-registerStoreHooks({
-  getRev: (storeName) => storage.getRev(storeName),
-  listNoteKeys: () => noteRepo.listKeys(),
-  hasNoteKey: (key) => noteRepo.hasKey(key)
-});

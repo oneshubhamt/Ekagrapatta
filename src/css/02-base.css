@@ -1,5 +1,6 @@
 [hidden] { display: none !important; }
 .sr-copy-buf { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 html.grayscale-mode { filter: grayscale(100%); }
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -38,7 +39,7 @@ button {
 }
 button:active:not(:disabled) { transform: translateY(1px) scale(0.985); }
 button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, .plan-stream-row.is-clickable:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 input[type="checkbox"] { accent-color: var(--sage); width: 16px; height: 16px; margin: 0; cursor: pointer; flex-shrink: 0; }
 input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
 html.theme-switching, html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
@@ -61,7 +62,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 }
 
 /* Composable layout, spacing & typography primitives */
-.row { display: flex; align-items: center; gap: 8px; }
+.row, .qual-row { display: flex; align-items: center; gap: 8px; }
 .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .between-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -79,7 +80,8 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .chip-scroll::-webkit-scrollbar, .gm-rail::-webkit-scrollbar { display: none; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
-.txt-sage { color: var(--sage-ink); }
+.txt-sage, .rest-row.is-active .rest-row-num, .flag-u, .notes-status.is-saved, .plan-cell.is-met .plan-cell-glyph { color: var(--sage-ink); }
+.flag-r, .data-status-row.is-warn .muted { color: var(--terra-ink); }
 .txt-track { color: var(--track-ink); }
 .txt-xs { font-size: 0.6875rem; }
 .txt-sm { font-size: 0.75rem; }
@@ -90,30 +92,43 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .kicker { margin: 0; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 20px; box-shadow: var(--card-depth); }
 .card-head { align-items: flex-start; margin-bottom: 10px; }
-.card-head h2 { margin: 0; font-size: 0.875rem; font-weight: 600; }
-.card-head p { margin: 2px 0 0; font-size: 0.75rem; color: var(--muted); }
+.card-head h2, .rest-featured-title, .rail-title { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.card-head p, .insights-sub { margin: 2px 0 0; font-size: 0.75rem; color: var(--muted); }
 .count-pill { font: 600 0.71875rem var(--mono); padding: 3px 8px; border-radius: 7px; background: var(--paper); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
-.count-pill-sage { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
-.count-pill-terra { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
 .tag-pill { padding: 1px 6px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); font-size: 0.625rem; color: var(--muted); }
 .tag-domain { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); font-weight: 600; }
 .tag-recovery { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); font-weight: 600; }
 .tag-manual { background: var(--track-soft); border-color: var(--track-line); color: var(--track-ink); font-weight: 600; }
 .tag-partial { background: var(--paper); border-color: var(--line-strong); color: var(--muted); font-weight: 600; }
 
-/* Shared interactive field focus & quiet subtext */
+/* Shared semantic tones, flex groups, dividers & quiet subtext */
 .date-input:focus, .text-field:focus, .notes-select:focus, .notes-editor:focus { background: var(--surface); border-color: var(--sage); }
-.goal-sub, .duration-foot, .floor-sub, .ins-stat-sub { font-size: 0.71875rem; color: var(--muted); }
+.goal-sub, .duration-foot, .floor-sub, .ins-stat-sub, .plan-hz-meta { font-size: 0.71875rem; color: var(--muted); }
+.corr-box-s, .stale-meta, .dl-action-meta, .gm-cycle-meta, .plan-week-sub, .plan-studio-hint { font-size: 0.6875rem; color: var(--muted); }
+.fr-mode-sub, .gm-phase-pill-dates, .gm-plate-lbl { font-size: 0.65625rem; color: var(--muted); }
+.gm-accent-row, .dl-head-actions, .plan-bar-end, .plan-day-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.floor-blocks, .day-rhythm-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.corr-pair, .plan-form-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.floor-stepper button + button, .cluster-btn + .cluster-btn, .text-scale-stepper button + button, .plan-nav-btn + .plan-nav-btn { border-left: 1px solid var(--line); }
+.settings-acc + .settings-acc, .settings-list-row + .settings-list-row, .plan-week-row + .plan-week-row { border-top: 1px solid var(--line); }
+.floor-stepper button:focus-visible, .cluster-btn:focus-visible, .text-scale-stepper button:focus-visible { outline-offset: -2px; }
+.swatch-tide, .dl-swatch-tide { width: 10px; height: 4px; border-radius: 999px; background: var(--tide-high); }
+.floor-bar-track, .dl-track-bg { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+.floor-bar-fill, .pa-actual-bar, .hz-row-btn:hover .hz-row-lbl, .hz-row-btn:focus-visible .hz-row-lbl { fill: var(--sage-ink); }
+.focus-hero.is-recovery .intent-pin::before, .progress-fill.is-recovery, .rest-hero.is-overtime .progress-fill, .storage-pill.is-warn .dot { background: var(--terra); }
+.floor-block.is-filled, .kpi-dot.is-met { background: var(--sage); border-color: var(--sage); }
+.pref-btn.is-on, .badge-sage, .modal-close.is-on { background: var(--sage-soft); color: var(--sage-ink); }
+.pill-toggle.is-on, .stage-phase-pill.is-overtime, .interval-trigger.is-open, .dl-dur-chip.is-active, .plan-tools-btn.is-on, .plan-rec-day-btn.is-active { background: var(--sage-soft); border-color: var(--sage); color: var(--sage-ink); }
+.count-pill-sage, .btn-sage-soft, .btn-ghost.is-on, .btn-link.is-on, .btn-log-rate.is-rated, .fr-day-chip.is-sprint, .ins-callout.is-sage, .plan-rhythm-pill.is-custom { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
+.count-pill-terra, .btn-terra-soft, .stage-phase-pill.is-rest-overtime, .stage-phase-pill.is-recovery, .recovery-count.is-earned, .storage-pill.is-warn, .data-status-row.is-warn, .ins-callout.is-terra, .plan-feed-chip:hover { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
 
 /* Button variants */
-.btn-sm { padding: 5px 10px; font-size: 0.75rem; }
+.btn-sm, .interval-trigger { padding: 5px 10px; font-size: 0.75rem; }
 .btn-xs { padding: 3px 8px; font-size: 0.6875rem; }
 .btn-sage { background: var(--sage); border-color: var(--sage); color: var(--on-accent); box-shadow: var(--cta-depth); }
 .btn-ink { background: var(--btn-ink-bg); border-color: var(--btn-ink-bg); color: var(--btn-ink-text); box-shadow: var(--cta-depth); }
 .btn-terra { background: var(--terra); border-color: var(--terra); color: var(--on-accent); box-shadow: var(--cta-depth); }
-.btn-terra-soft { background: var(--terra-soft); border-color: var(--terra-line); color: var(--terra-ink); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
-.btn-sage-soft, .btn-ghost.is-on, .btn-link.is-on { background: var(--sage-soft); border-color: var(--sage-line); color: var(--sage-ink); }
 .btn-link { border: 1px solid transparent; background: transparent; padding: 3px 8px; border-radius: var(--r-md); font-size: 0.75rem; font-weight: 500; color: var(--muted); }
 .btn-modal-cta { padding: 10px 14px; }
 

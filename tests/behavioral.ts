@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va131 — Typed Behavioral Test Harness (Node 24+)
+ * Ekagra Patta va155 — Typed Behavioral Test Harness (Node 24+)
  * -----------------------------------------------------------------------
  * Bundles tests/harness-entry.ts in memory via esbuild and runs it inside an
  * isolated vm context with a lightweight DOM tree / selector / event-bubbling
  * mock, while smoke-verifying the compiled dist/pwa/index.html bundle (syntax
  * parse, zero __EKAGRA__ leakage, and HTML ID/tag tree extraction) across 8
  * strictly typed domain test suites:
- *   - 01-schema-storage : Schema v5 cadence-split meta, device prefs, IDB delta-patch, windowed boot, noteRepo, backups
+ *   - 01-schema-storage : Schema v6 cadence-split meta, device prefs, IDB delta-patch, windowed boot, noteRepo, backups
  *   - 02-timer          : Elapsed-anchored Timer FSM, partial blocks, Overtime/Auto-finish, Rest Rituals
  *   - 03-insights       : Weekly Recap, 14d p25-p75 Usual Band, Focus Quality, staleness & synthesis
  *   - 04-ui-actions     : PWA lifecycle, Trusted Types SW, voice/cues, right panel, Aa scale, View Transitions
@@ -27,7 +27,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import type { TimerState } from '../src/ts/types/index.ts';
+import type { TimerStatePatch } from '../src/ts/types/index.ts';
 import type {
   MockClassListLike,
   MockDomRect,
@@ -159,8 +159,8 @@ function createEventObject(typeOrEv: string | MockEventInit, target: unknown): M
   const base: MockEventInit = typeof typeOrEv === 'string' ? { type: typeOrEv, bubbles: true } : { ...typeOrEv };
   let stopped = false;
   return {
-    bubbles: true,
     ...base,
+    bubbles: base.bubbles ?? true,
     target: base.target || target,
     currentTarget: target,
     defaultPrevented: false,
@@ -406,6 +406,14 @@ class MockElement implements MockElementLike {
 const makeEl = (id = '', tag = 'DIV', sandbox: VmSandbox | null = activeSandbox): MockElement =>
   new MockElement(id, tag, sandbox);
 
+function makeTagCtor<T>(tag: string): abstract new () => T {
+  const fn = function MockTagElement() {};
+  Object.defineProperty(fn, Symbol.hasInstance, {
+    value: (x: unknown) => x instanceof MockElement && x.tagName === tag
+  });
+  return fn as unknown as abstract new () => T;
+}
+
 const htmlSkeleton = html
   .replace(/<style>[\s\S]*?<\/style>/g, '<style></style>')
   .replace(/<script>[\s\S]*?<\/script>/g, '<script></script>');
@@ -539,22 +547,15 @@ function createVmSandbox(): VmSandbox {
     Node: MockElement,
     Element: MockElement,
     HTMLElement: MockElement,
-    HTMLButtonElement: Object.defineProperty(function HTMLButtonElement() {}, Symbol.hasInstance, {
-      value: (x: unknown) => x instanceof MockElement && x.tagName === 'BUTTON'
-    }),
-    HTMLInputElement: Object.defineProperty(function HTMLInputElement() {}, Symbol.hasInstance, {
-      value: (x: unknown) => x instanceof MockElement && x.tagName === 'INPUT'
-    }),
-    HTMLTextAreaElement: Object.defineProperty(function HTMLTextAreaElement() {}, Symbol.hasInstance, {
-      value: (x: unknown) => x instanceof MockElement && x.tagName === 'TEXTAREA'
-    }),
-    HTMLSelectElement: Object.defineProperty(function HTMLSelectElement() {}, Symbol.hasInstance, {
-      value: (x: unknown) => x instanceof MockElement && x.tagName === 'SELECT'
-    }),
+    HTMLButtonElement: makeTagCtor<HTMLButtonElement>('BUTTON'),
+    HTMLInputElement: makeTagCtor<HTMLInputElement>('INPUT'),
+    HTMLTextAreaElement: makeTagCtor<HTMLTextAreaElement>('TEXTAREA'),
+    HTMLSelectElement: makeTagCtor<HTMLSelectElement>('SELECT'),
+    HTMLOptionElement: makeTagCtor<HTMLOptionElement>('OPTION'),
+    HTMLOptGroupElement: makeTagCtor<HTMLOptGroupElement>('OPTGROUP'),
+    HTMLAnchorElement: makeTagCtor<HTMLAnchorElement>('A'),
     SVGElement: MockElement,
-    SVGSVGElement: Object.defineProperty(function SVGSVGElement() {}, Symbol.hasInstance, {
-      value: (x: unknown) => x instanceof MockElement && x.tagName === 'SVG'
-    }),
+    SVGSVGElement: makeTagCtor<SVGSVGElement>('SVG'),
     URL: Object.assign(function MockURL(input: string | URL, base?: string | URL) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
     Blob: class MockBlob { parts: unknown; constructor(parts: unknown) { this.parts = parts; } },
     window: null as unknown as SandboxContext,
@@ -580,7 +581,7 @@ async function runProdBootSmokeTest(): Promise<void> {
   const prevSandbox = activeSandbox;
   activeSandbox = boot;
   try {
-    boot.lsStore.set('ekagrapatta.v5.device', JSON.stringify({ theme: 'dark', grayscale: true, textScale: 110 }));
+    boot.lsStore.set('ekagrapatta.v6.device', JSON.stringify({ theme: 'dark', grayscale: true, textScale: 110 }));
     vm.runInNewContext(prePaintScript, boot.ctx, { filename: 'dist/pwa/index.html#pre-paint' });
     assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Pre-paint script must apply dark theme');
     assert.equal(boot.ctx.document.documentElement.classList.contains('grayscale-mode'), true, 'Pre-paint script must apply grayscale');
@@ -644,8 +645,8 @@ function withReadOnly<T>(fn: () => T): T {
     EP.storage.getMode = origGetMode;
   }
 }
-function patchTimer(patch: Partial<TimerState>): void {
-  Object.assign(EP.timer, patch);
+function patchTimer(patch: TimerStatePatch): void {
+  EP.patchTimerState(patch);
 }
 
 const harness: SuiteContext = { test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl, makeEl };
@@ -690,14 +691,14 @@ function resetTestEnv(): void {
     mode: 'month', dayTab: 'agenda', rhythmOpen: false, horizonOpen: true, horizonMonths: 6,
     stampMode: null, toolsOpen: false, cursorDateKey: null, selectedDateKey: null, selectedBlockId: null,
     eventFormOpen: false, evtMoreOpen: false, editingEventId: null, evtDraftGoalId: null, evtDraftTimeMode: 'interval',
-    evtRecWeekdays: [], sketchFormOpen: false, editingBlockId: null, sketchDraftStartMin: null,
+    evtRecWeekdays: [], sketchFormOpen: false, editingBlockId: null,
     sketchDraftKind: 'anchored', sketchDraftBucket: 'anytime', studioPadBeforeMin: 0, studioPadAfterMin: 0
   });
   Object.assign(EP.focusUi, {
     frictionExpanded: false, confirmDeleteSessionKey: null, ratingSessionKey: null, intervalsOpen: false,
-    restListOpen: false, igniteFloorIdx: null, lastStagePhase: 'focus', skipMorphOnce: false,
+    restListOpen: false, igniteFloorIdx: null, skipMorphOnce: false,
     daylineMode: 'stream', daylineSelectedId: null, daylineComposerOpen: false, daylineEditId: null,
-    daylineDraftStartMin: null, daylineDraftMin: null, daylineDraftKind: 'anchored', daylineDraftBucket: 'anytime',
+    daylineDraftKind: 'anchored', daylineDraftBucket: 'anytime',
     daylineLegendOpen: false
   });
   Object.assign(EP.insightsUi, {
@@ -708,7 +709,7 @@ function resetTestEnv(): void {
     tab: 'scratch', pinnedDomainId: null, diaryDateKey: null, searchOpen: false, searchQuery: ''
   });
   Object.assign(EP.gm, {
-    viewMode: 'manage', creating: false, selectedGoalId: '', newKind: 'goal', addDomainPosture: 'seated',
+    viewMode: 'manage', creating: false, selectedGoalId: null, newKind: 'goal', addDomainPosture: 'seated',
     renamingDomainId: null, confirmDeleteId: null, pauseOpen: false, completeOpen: false,
     phaseFormOpen: false, editingPhaseId: null, cycleFormOpen: false, editingCycleId: null, closingCycleId: null
   });
@@ -720,9 +721,10 @@ function resetTestEnv(): void {
   });
   EP.dataUi.pasteOpen = false;
   Object.assign(EP.mlUi, {
-    dateKey: null, goalId: '', domainId: '', minutes: 25, posture: 'seated', rating: null
+    dateKey: null, goalId: null, domainId: null, minutes: 25, posture: 'seated', rating: null
   });
   EP.clearPendingRemoteSync();
+  EP.clearPendingDayHeadline();
   EP.clearPendingMidnightInvalidate();
   EP.clearSessionDeleteArm();
   EP.stopCalendarGuard();

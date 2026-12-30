@@ -4,16 +4,16 @@
 import type { CycleId, DomainId, GoalId, IsoDateKey } from './ids';
 import type {
   AccentToken,
-  CalendarOccurrence,
   DayCue,
   FloorUnit,
   GoalKind,
-  GoalPhase,
   GoalStatus,
-  InscribedFocusBlock,
-  NoteRecord,
-  PattaSnapshot,
-  PattaSnapshotDomain
+  NotesMap,
+  PattaSnapshotDomain,
+  ReadonlyCalendarOccurrence,
+  ReadonlyGoalPhase,
+  ReadonlyInscribedFocusBlock,
+  ReadonlyPattaSnapshot
 } from './schema';
 
 export interface DayFloorProgress {
@@ -25,30 +25,30 @@ export interface DayFloorProgress {
 }
 
 export interface DayProjectionPrecomputed {
-  events?: CalendarOccurrence[];
+  events?: ReadonlyCalendarOccurrence[];
   cues?: DayCue[];
 }
 
 export interface WorkspaceSnapshotOptions {
   includePrivateText?: boolean;
-  notes?: Record<string, NoteRecord> | null;
+  notes?: NotesMap | null;
 }
 
 export interface CrossMidnightSpillover {
   prevDateKey: IsoDateKey;
-  block: InscribedFocusBlock;
+  block: ReadonlyInscribedFocusBlock;
   startMin: number;
   endMin: number;
 }
 
 export interface DaylineEventSpan {
-  evt: CalendarOccurrence;
+  evt: ReadonlyCalendarOccurrence;
   startMin: number;
   endMin: number;
 }
 
 export interface DaylinePointMarker {
-  evt: CalendarOccurrence;
+  evt: ReadonlyCalendarOccurrence;
   timeMin: number;
   accentToken: AccentToken;
   goalName: string;
@@ -88,7 +88,7 @@ export interface CompletedArchivePlate {
   subtitle: string;
   accentToken: AccentToken;
   closedAt: number;
-  snapshot: PattaSnapshot;
+  snapshot: ReadonlyPattaSnapshot;
 }
 
 export interface WarmPauseCue {
@@ -99,12 +99,12 @@ export interface WarmPauseCue {
   resumeDate: IsoDateKey;
   isOverdueDue: boolean;
   note: string;
-  lastDomainId: DomainId | '';
+  lastDomainId: DomainId | null;
   lastDomainName: string;
 }
 
 export interface CurrentGoalPhaseInfo {
-  phase: GoalPhase;
+  phase: ReadonlyGoalPhase;
   index: number;
   total: number;
 }

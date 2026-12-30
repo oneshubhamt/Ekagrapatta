@@ -65,9 +65,8 @@
 
 /* iPad Portrait (681px–959px) */
 @media (max-width: 959px) {
-  .workspace-grid, .workspace-grid.is-rail-collapsed, .bottom-grid, .ins-grid-2, .heat-layout { grid-template-columns: 1fr; }
+  .workspace-grid, .workspace-grid.is-rail-collapsed, .bottom-grid, .ins-grid-2, .heat-layout, .corr-grid, .corr-grid.is-cols-2, .plan-stage { grid-template-columns: 1fr; }
   .ins-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .corr-grid, .corr-grid.is-cols-2 { grid-template-columns: 1fr; }
   .rail-body.has-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; row-gap: 14px; align-items: start; }
   .rail-body.has-two-col #rail-sec-posture, .rail-body.has-two-col #rail-sec-wins, .rail-body.has-two-col #rail-sec-sleep { grid-column: 1; }
   .rail-body.has-two-col #rail-sec-cues { grid-column: 2; grid-row: 1 / span 3; padding-top: 0; border-top: 0; padding-left: 18px; border-left: 1px solid var(--line); }
@@ -104,11 +103,10 @@
     scrollbar-width: none; padding-bottom: 2px;
   }
   #goal-cards-grid::-webkit-scrollbar { display: none; }
-  .day-rhythm-grid { grid-template-columns: 1fr; }
+  .day-rhythm-grid, .fr-modes-grid, .grid-2, .dl-composer-grid { grid-template-columns: 1fr; }
   .goal-card { flex: 0 0 84%; scroll-snap-align: start; }
   #goal-cards-grid.is-single .goal-card { flex: 1 0 100%; }
 
-  .bottom-grid { grid-template-columns: 1fr; }
   .rail-body.has-two-col { display: flex; flex-direction: column; }
   .rail-body.has-two-col #rail-sec-cues { padding-left: 0; border-left: 0; padding-top: 14px; border-top: 1px solid var(--line); }
   .readiness-panel.is-collapsed { flex-wrap: wrap; }
@@ -117,9 +115,8 @@
   .rail-summary { white-space: normal; }
   .ins-stat { padding: 12px 13px; }
   .ins-stat-val { font-size: 1.1875rem; }
-  .fr-modes-grid { grid-template-columns: 1fr; }
   .fr-week-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .week-recap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .week-recap-grid, .gm-plate-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .week-recap-grid > .recap-box:last-child { grid-column: 1 / -1; }
 
   /* Thumb-friendly Unified Stage Hero */
@@ -130,7 +127,6 @@
   .btn-start { flex: 1 1 140px; min-width: 0; min-height: 46px; }
   .btn-sec { min-height: 46px; padding: 10px 14px; }
 
-  .grid-2 { grid-template-columns: 1fr; }
   .ledger-grid { gap: 4px; }
   .ledger-col { padding: 5px 2px; }
   .ledger-cell { font-size: 0.65625rem; padding: 6px 1px; }
@@ -177,7 +173,7 @@
   .clock-readout { font-size: clamp(2rem, 10.5vw, 3.1rem); }
   .fr-week-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .qual-lbl { width: 6rem; font-size: 0.6875rem; }
-  .qual-pairs { grid-template-columns: 1fr; }
+  .qual-pairs, .plan-form-times { grid-template-columns: 1fr; }
   .action-cluster { flex-wrap: wrap; gap: 4px; border: 0; background: transparent; }
   .cluster-btn { padding: 5px 8px; font-size: 0.6875rem; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .plan-month-card { padding: 10px 5px; }
@@ -190,7 +186,6 @@
   .plan-bar-end .seg-tabs { flex: 1; }
   .plan-bar-end .seg-tab { flex: 1; padding: 5px 6px; font-size: 0.71875rem; text-align: center; }
   .ins-heat-foot { flex-wrap: wrap; }
-  .plan-form-times { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 420px) and (pointer: fine) {

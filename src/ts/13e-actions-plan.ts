@@ -6,7 +6,6 @@ import {
   DAY_MODE_META, MAX_BLOCKS_PER_DAY, MAX_CALENDAR_EVENTS
 } from './01-constants';
 import {
-  brandId,
   clampInt,
   dateKeyOffset,
   formatDateNice,
@@ -18,13 +17,15 @@ import {
   isValidIsoDate,
   makeId,
   parseClockToMin,
-  parseIsoParts
+  parseEntityId,
+  parseIsoParts,
+  typedValues
 } from './02a-utils-pure';
 import { byId, byIdOrNull, byInput, bySelect, downloadFile } from './02b-dom';
-import { compareCalendarEventPriority, createEmptyDay, sanitizeDayWindow, sanitizeRecurrence } from './03-schema';
+import { cloneCalendarEvent, compareCalendarEventPriority, createEmptyDay, sanitizeDayWindow, sanitizeRecurrence } from './03-schema';
 import { activeDateKey, findGoalById, state } from './03a-store';
 import { addCivilMonthsClamped, buildIcsExport, parseIcsText } from './03b-calendar';
-import { ensureDay, getActiveDomain, getActiveGoal, getInscribedFocusBlocks, resolveDayRhythm } from './03c-selectors';
+import { getActiveDomain, getActiveGoal, getInscribedFocusBlocks, resolveDayRhythm } from './03c-selectors';
 import { storage } from './05c-storage-engine';
 import {
   checkMidnightRollover, getActiveDateKey, planUi, resetPlanEventFormState,
@@ -35,7 +36,7 @@ import { formatPlannedStartLabel, getBucketLabel, getDefaultSketchStartMin } fro
 import { getMonthGridDates, getPlanCursorKey, getPlanSelectedKey, getWeekDates, renderPlanHorizonView } from './11c-render-plan-views';
 import { renderPlanEditors, renderPlanView, resolvePlanStudioWindow } from './11d-render-plan-sheet';
 import { invalidateViews, runViewTransition, setWorkspaceView } from './12-render-shell';
-import { ensureWritable, flushPendingRemoteSync } from './13a-actions-focus';
+import { ensureWritable, flushPendingDayHeadline, flushPendingRemoteSync } from './13a-actions-focus';
 import { deletePlannedBlock, upsertPlannedBlock } from './13d-actions-dayline';
 import type {
   BlockBucket,
@@ -48,6 +49,7 @@ import type {
   GoalId,
   IsoDateKey,
   PlannedFocusBlock,
+  ReadonlyCalendarEvent,
   RecurrenceRule
 } from './types/index';
 
@@ -155,6 +157,12 @@ export function setPlanMode(nextMode: 'month' | 'week' | 'day'): boolean {
 export function setPlanDayTab(nextTab: 'agenda' | 'hours'): boolean {
   const clean: 'agenda' | 'hours' = nextTab === 'hours' ? 'hours' : 'agenda';
   if (planUi.dayTab === clean) return false;
+  if (planUi.selectedBlockId) {
+    const selDay = state.days[getPlanSelectedKey()];
+    if (!selDay || !selDay.blocks.some((b) => b.id === planUi.selectedBlockId)) {
+      planUi.selectedBlockId = null;
+    }
+  }
   planUi.dayTab = clean;
   invalidateViews(['plan']);
   syncAppNav(clean === 'hours' ? 'push' : 'pop-if-match');
@@ -177,6 +185,7 @@ export function togglePlanRhythmPicker(force: boolean | null = null): boolean {
 }
 
 export function togglePlanEvtMore(force: boolean | null = null): boolean {
+  planUi.evtDraftGoalId = null;
   planUi.evtMoreOpen = typeof force === 'boolean' ? force : !planUi.evtMoreOpen;
   if (shellUi.activeView === 'plan' && planUi.eventFormOpen) renderPlanEditors(getPlanSelectedKey());
   else if (shellUi.activeView !== 'plan') invalidateViews(['plan']);
@@ -226,8 +235,7 @@ export function fillOpenPocketWithBlocks(dateKey: IsoDateKey, startMin: number, 
   if (count <= 0) { showToast(`Daily limit of ${MAX_BLOCKS_PER_DAY} blocks reached.`); return 0; }
   const goal = getActiveGoal();
   const dom = getActiveDomain();
-  const res = storage.mutateDayWith(key, () => {
-    const day = ensureDay(state, key);
+  const res = storage.mutateDayWith(key, (day, read) => {
     let added = 0;
     for (let i = 0; i < count; i += 1) {
       if (day.blocks.length >= MAX_BLOCKS_PER_DAY) break;
@@ -235,7 +243,7 @@ export function fillOpenPocketWithBlocks(dateKey: IsoDateKey, startMin: number, 
       if (blkStart + focusMin > e) break;
       day.blocks.push({
         id: makeId('blk'), kind: 'focus', state: 'anchored', goalId: goal.id, domainId: dom.id,
-        intent: '', posture: state.local.posture, bucket: null,
+        intent: '', posture: read.local.posture, bucket: null,
         plannedStartMin: fromLogicalDayMin(blkStart), plannedMin: focusMin,
         startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
       });
@@ -258,13 +266,13 @@ export function importIcsText(rawText: string, fileName = 'import.ics'): ImportI
     showToast('No valid VEVENT entries found in .ics file.');
     return { added: 0, updated: 0, removed: 0, skipped: parsed.skipped };
   }
-  const byUid = new Map<string, CalendarEvent>();
+  const byUid = new Map<string, ReadonlyCalendarEvent>();
   const incomingUids = new Set<string>();
   for (const incoming of parsed.events) { if (incoming?.externalUid) incomingUids.add(incoming.externalUid); }
   const existingIds = new Set<EventId>();
   const removedIdSet = new Set<EventId>();
-  const candidateMap = new Map<EventId, CalendarEvent>();
-  for (const existing of Object.values(state.calendar || {})) {
+  const candidateMap = new Map<EventId, ReadonlyCalendarEvent>();
+  for (const existing of typedValues(state.calendar)) {
     if (!existing || !existing.id) continue;
     existingIds.add(existing.id);
     if (existing.externalUid) byUid.set(existing.externalUid, existing);
@@ -304,19 +312,19 @@ export function importIcsText(rawText: string, fileName = 'import.ics'): ImportI
   }
   const touchedIdSet = new Set<EventId>([...updatedIds, ...newIds]);
   const plannedWrites: CalendarEvent[] = [];
-  for (const id of touchedIdSet) { const evt = candidateMap.get(id); if (evt) plannedWrites.push(evt); }
+  for (const id of touchedIdSet) { const evt = candidateMap.get(id); if (evt) plannedWrites.push(cloneCalendarEvent(evt)); }
   const touchedIds = plannedWrites.map((evt) => evt.id);
   const removedIds = Array.from(removedIdSet);
   const added = newIds.size;
   const updated = updatedIds.size;
   if (touchedIds.length > 0 || removedIds.length > 0) {
-    const ok = storage.mutateCalendar(() => {
-      state.calendar ||= {};
-      for (const id of removedIds) delete state.calendar[id];
-      for (const evt of plannedWrites) state.calendar[evt.id] = evt;
+    const ok = storage.mutateCalendar((draft) => {
+      draft.calendar ||= {};
+      for (const id of removedIds) delete draft.calendar[id];
+      for (const evt of plannedWrites) draft.calendar[evt.id] = evt;
     }, {
-      calendarIds: touchedIds.length > 0 ? touchedIds : undefined,
-      deletedCalendarIds: removedIds.length > 0 ? removedIds : undefined,
+      ...(touchedIds.length > 0 ? { calendarIds: touchedIds } : {}),
+      ...(removedIds.length > 0 ? { deletedCalendarIds: removedIds } : {}),
       immediate: true
     });
     if (!ok) return { added: 0, updated: 0, removed: 0, skipped };
@@ -335,11 +343,11 @@ export function removeIcsFeed(sourceTag: string): number {
   if (!ensureWritable()) return 0;
   const tag = String(sourceTag || '').trim();
   if (!tag) return 0;
-  const toRemove = Object.values(state.calendar || {})
-    .filter((evt) => evt && evt.source === 'ics' && (evt.sourceTag || 'import.ics') === tag)
+  const toRemove = typedValues(state.calendar)
+    .filter((evt) => evt.source === 'ics' && (evt.sourceTag || 'import.ics') === tag)
     .map((evt) => evt.id);
   if (toRemove.length === 0) return 0;
-  if (!storage.mutateCalendar(() => { for (const id of toRemove) delete state.calendar[id]; }, { deletedCalendarIds: toRemove, immediate: true })) return 0;
+  if (!storage.mutateCalendar((draft) => { for (const id of toRemove) delete draft.calendar[id]; }, { deletedCalendarIds: toRemove, immediate: true })) return 0;
   const closedEditor = Boolean(planUi.editingEventId && toRemove.includes(planUi.editingEventId));
   if (closedEditor) resetPlanEventFormState();
   invalidateViews(['plan', 'focus']);
@@ -372,6 +380,7 @@ export function selectPlanDate(dateKey: IsoDateKey, openHours = false, opts: Sel
   const prevCursor = getPlanCursorKey();
   const hadEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
   checkMidnightRollover();
+  flushPendingDayHeadline(true);
   planUi.selectedDateKey = dateKey;
   planUi.cursorDateKey = dateKey;
   resetPlanTransientUi();
@@ -382,7 +391,7 @@ export function selectPlanDate(dateKey: IsoDateKey, openHours = false, opts: Sel
   const hasSketch = typeof sketchStart === 'number' && Number.isInteger(sketchStart) && storage.getMode() !== 'readonly';
   if (hasSketch) {
     planUi.sketchFormOpen = true;
-    planUi.sketchDraftStartMin = clampInt(sketchStart, 0, 1435, 540);
+    byInput('plan-sk-start-time').value = formatMinAsClock(clampInt(sketchStart, 0, 1435, 540));
     byInput('plan-sk-duration').value = String(clampInt(state.config.focusMin, 5, 180, 25));
     byInput('plan-sk-intent').value = '';
   }
@@ -420,6 +429,7 @@ export function openPlanForDate(dateKey: IsoDateKey | null | undefined, mode: 'd
   resetPlanTransientUi();
   invalidateViews(['plan']);
   const alreadyPlan = shellUi.activeView === 'plan';
+  if (!alreadyPlan) flushPendingDayHeadline(true);
   setWorkspaceView('plan');
   if (alreadyPlan) syncAppNav('push');
   return true;
@@ -473,13 +483,12 @@ export function setDateDayMode(dateKey: IsoDateKey | null | undefined, nextMode:
   const toggleOff = !rawReset && existing?.dayMode === requested && !existing.floorPinned;
   const mode: DayMode | null = (rawReset || toggleOff || requested === scheduledMode) ? null : requested;
   if ((existing?.dayMode ?? null) === mode && !existing?.floorPinned) return false;
-  const ok = storage.mutateDay(cleanKey, () => {
-    const day = ensureDay(state, cleanKey);
+  const ok = storage.mutateDay(cleanKey, (day, read) => {
     const hasLogged = getInscribedFocusBlocks(day).length > 0;
     day.dayMode = mode;
     day.floorPinned = false;
     day.floorLocked = null;
-    if (hasLogged) { const r = resolveDayRhythm(state, cleanKey, day); day.floorLocked = { value: r.floor, unit: r.unit }; }
+    if (hasLogged) { const r = resolveDayRhythm(read, cleanKey, day); day.floorLocked = { value: r.floor, unit: r.unit }; }
   }, { immediate: true });
   if (!ok) return false;
   const affectsFocus = cleanKey <= activeDateKey && cleanKey >= dateKeyOffset(activeDateKey, -6);
@@ -508,7 +517,8 @@ export function openCalendarEventEditor(evtId: EventId | null = null, dateKey: I
   planUi.evtMoreOpen = Boolean(existing && (existing.goalId || existing.recurrence || (existing.endDate && existing.endDate !== existing.startDate)));
   byInput('plan-evt-title').value = existing ? existing.title : '';
   bySelect('plan-evt-kind').value = existing && isOneOf(CALENDAR_EVENT_KINDS, existing.kind) ? existing.kind : 'anchor';
-  planUi.evtDraftGoalId = (existing?.goalId && findGoalById(existing.goalId)) ? existing.goalId : '';
+  planUi.evtDraftGoalId = (existing?.goalId && findGoalById(existing.goalId)) ? existing.goalId : null;
+  if (planUi.evtDraftGoalId === null) bySelect('plan-evt-goal').value = '';
   planUi.evtDraftTimeMode = existing && isOneOf(CALENDAR_TIME_MODES, existing.timeMode) ? existing.timeMode : 'interval';
   byInput('plan-evt-start-date').value = existing ? existing.startDate : selKey;
   byInput('plan-evt-end-date').value = existing ? (existing.endDate || existing.startDate) : selKey;
@@ -521,6 +531,7 @@ export function openCalendarEventEditor(evtId: EventId | null = null, dateKey: I
   byInput('plan-evt-rec-until').value = existing?.recurrence?.until || '';
   planUi.evtRecWeekdays = existing?.recurrence?.byWeekday?.length ? [...existing.recurrence.byWeekday] : [getCivilWeekday(existing ? existing.startDate : selKey)];
   invalidateViews(['plan']);
+  if (shellUi.activeView === 'plan') planUi.evtDraftGoalId = null;
   byIdOrNull('plan-event-editor')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   byIdOrNull('plan-evt-title')?.focus();
   syncAppNav(hadEditor ? 'replace' : 'push');
@@ -530,6 +541,7 @@ export function openCalendarEventEditor(evtId: EventId | null = null, dateKey: I
 export function setPlanEventTimeMode(nextMode: CalendarTimeMode): boolean {
   const clean: CalendarTimeMode = isOneOf(CALENDAR_TIME_MODES, nextMode) ? nextMode : 'interval';
   if (planUi.evtDraftTimeMode === clean) return false;
+  planUi.evtDraftGoalId = null;
   planUi.evtDraftTimeMode = clean;
   if (clean === 'point') {
     const st = byInput('plan-evt-start-date').value;
@@ -593,7 +605,7 @@ export function saveCalendarEvent(): boolean {
   let recurrence: RecurrenceRule | null = null;
   if (repFreq === 'daily' || repFreq === 'weekly' || repFreq === 'monthly' || repFreq === 'yearly') {
     const rawUntil = byInput('plan-evt-rec-until').value;
-    const until = (isValidIsoDate(rawUntil) && rawUntil >= rawStartDate) ? rawUntil : '';
+    const until = (isValidIsoDate(rawUntil) && rawUntil >= rawStartDate) ? rawUntil : null;
     const byWeekday = repFreq === 'weekly'
       ? (planUi.evtRecWeekdays.length > 0 ? [...planUi.evtRecWeekdays].sort((a, b) => a - b) : [getCivilWeekday(rawStartDate)]) : [];
     recurrence = sanitizeRecurrence({
@@ -601,8 +613,8 @@ export function saveCalendarEvent(): boolean {
       byWeekday, until, exDates: prevEvt?.recurrence?.exDates ? [...prevEvt.recurrence.exDates] : []
     });
   }
-  const rawGoalId = bySelect('plan-evt-goal').value;
-  const linkedGoal = rawGoalId ? findGoalById(brandId<GoalId>(rawGoalId)) : null;
+  const parsedGoalId = parseEntityId<GoalId>(bySelect('plan-evt-goal').value);
+  const linkedGoal = parsedGoalId ? findGoalById(parsedGoalId) : null;
   const goalId: GoalId | null = linkedGoal ? linkedGoal.id : null;
   const base = {
     id: evtId, title, kind, startDate: rawStartDate, endDate, recurrence, goalId,
@@ -614,10 +626,7 @@ export function saveCalendarEvent(): boolean {
     : (timeMode === 'interval'
         ? { ...base, timeMode: 'interval', startMin: startMin ?? 540, endMin: endMin ?? 600 }
         : { ...base, timeMode: 'allDay', startMin: null, endMin: null });
-  const ok = storage.mutateCalendar(() => {
-    state.calendar ||= {};
-    state.calendar[evtId] = rec;
-  }, { calendarId: evtId, immediate: true });
+  const ok = storage.mutateCalendarEvent(evtId, () => rec, { immediate: true });
   if (!ok) return false;
   resetPlanEventFormState();
   const curSel = getPlanSelectedKey();
@@ -637,15 +646,16 @@ export function skipCalendarEventOccurrence(evtId: EventId, occDate: IsoDateKey)
   const existing = state.calendar?.[evtId];
   if (!existing || !existing.recurrence || (existing.recurrence.exDates || []).includes(occDate)) return false;
   const title = existing.title;
-  if (!storage.mutateCalendar(() => {
-    const tgt = state.calendar?.[evtId];
-    if (!tgt?.recurrence) return;
+  if (!storage.mutateCalendarEvent(evtId, (tgt) => {
+    if (!tgt?.recurrence) return undefined;
     tgt.recurrence.exDates ||= [];
     if (!tgt.recurrence.exDates.includes(occDate) && tgt.recurrence.exDates.length < 200) {
       tgt.recurrence.exDates.push(occDate);
       tgt.updatedAt = Date.now();
+      return tgt;
     }
-  }, { calendarId: evtId, immediate: true })) return false;
+    return undefined;
+  }, { immediate: true })) return false;
   invalidateViews(['plan', 'focus']);
   showToast(`Skipped "${title}" on ${formatDateNice(occDate, false)}.`);
   return true;
@@ -656,9 +666,7 @@ export function deleteCalendarEvent(evtId: EventId): boolean {
   const existing = state.calendar?.[evtId];
   if (!existing) return false;
   const title = existing.title;
-  const ok = storage.mutateCalendar(() => {
-    delete state.calendar[evtId];
-  }, { deletedCalendarId: evtId, immediate: true });
+  const ok = storage.mutateCalendarEvent(evtId, () => null, { immediate: true });
   if (!ok) return false;
   const closedEditor = planUi.editingEventId === evtId;
   if (closedEditor) resetPlanEventFormState();
@@ -692,7 +700,7 @@ export function openPlanSketchEditor(startMin: number | null = null, dateKey: Is
     planUi.editingBlockId = existing.id;
     planUi.sketchDraftKind = existing.state === 'bead' ? 'bead' : 'anchored';
     planUi.sketchDraftBucket = isOneOf(BLOCK_BUCKETS, existing.bucket) ? existing.bucket : 'anytime';
-    planUi.sketchDraftStartMin = existing.state === 'anchored' ? existing.plannedStartMin : defaultStart;
+    byInput('plan-sk-start-time').value = formatMinAsClock(existing.state === 'anchored' ? existing.plannedStartMin : defaultStart);
     byInput('plan-sk-duration').value = String(clampInt(existing.plannedMin, 5, 180, 25));
     byInput('plan-sk-intent').value = existing.intent || '';
     invalidateViews(['plan']);
@@ -707,8 +715,9 @@ export function openPlanSketchEditor(startMin: number | null = null, dateKey: Is
   planUi.editingBlockId = null;
   planUi.sketchDraftKind = 'anchored';
   planUi.sketchDraftBucket = 'anytime';
-  planUi.sketchDraftStartMin = (typeof startMin === 'number' && Number.isInteger(startMin))
+  const nextSkStart = (typeof startMin === 'number' && Number.isInteger(startMin))
     ? clampInt(startMin, 0, 1435, defaultStart) : defaultStart;
+  byInput('plan-sk-start-time').value = formatMinAsClock(nextSkStart);
   byInput('plan-sk-duration').value = String(clampInt(state.config.focusMin, 5, 180, 25));
   byInput('plan-sk-intent').value = '';
   invalidateViews(['plan']);

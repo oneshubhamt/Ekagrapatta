@@ -9,7 +9,7 @@ import {
 } from './01-constants';
 import {
   clampInt, convertFloorValue, dateKeyOffset, formatCsvCell, formatDayWindowSpan,
-  formatTimeFromTs, isOneOf, isRecord, isValidIsoDate, makeId
+  formatTimeFromTs, isOneOf, isRecord, isValidIsoDate, makeId, typedEntries, typedKeys, typedValues
 } from './02a-utils-pure';
 import { byId, byIdOrNull, byInput, byTextArea, copyTextToClipboard, downloadFile } from './02b-dom';
 import {
@@ -20,33 +20,46 @@ import {
   sanitizeRhythmProfile, sanitizeRhythmSeasons, sanitizeState, sanitizeTextScale
 } from './03-schema';
 import { resolveBlockLabels, state } from './03a-store';
-import { computeScheduledModeFloor, getDaySummary, getInscribedFocusBlocks, resolveDayRhythm } from './03c-selectors';
-import { isDayEngaged } from './04-analytics';
-import { extractDay, extractDevicePrefs, extractMetaConfig, extractMetaLocal, extractMetaWorkspace } from './05a-storage-idb';
+import { resetCalendarCaches } from './03b-calendar';
+import { computeScheduledModeFloor, getDaySummary, getInscribedFocusBlocks, resetSelectorCaches, resolveDayRhythm } from './03c-selectors';
+import { isDayEngaged, resetAnalyticsCaches } from './04-analytics';
+import {
+  createStorageScope, extractDay, extractDevicePrefs, extractMetaConfig, extractMetaLocal,
+  extractMetaWorkspace, normalizeProfileId, readProfileRegistry, registerProfileEntry,
+  removeProfileEntry, renameProfileEntry, setActiveProfileId, storageScope
+} from './05a-storage-idb';
 import { noteRepo, storage } from './05c-storage-engine';
 import {
+  focusUi,
   checkMidnightRollover, dataUi, getActiveDateKey, getSeasonDraftProfile, planUi,
   resetEphemeralUiForBackup, settingsUi, showToast, syncAppNav
 } from './06-runtime';
-import { clearLiveTimer, resetTimer, resolveRestSelectionIdx, setTimerSelectedRestIdx, syncActiveFocusContext, timer } from './07-timer';
-import { renderGuardrails, renderRestView, renderStageChrome } from './08b-render-focus';
+import { clearLiveTimer, getTimer, resetTimer, resolveRestSelectionIdx, setTimerSelectedRestIdx, syncActiveFocusContext, syncOrRestoreTimerAfterHydrate } from './07-timer';
+import { resetDaylinePulseCache } from './08a-dayline';
+import { renderGuardrails, renderRestView, renderStageChrome, resetFocusRenderCache } from './08b-render-focus';
 import { renderDataModal, renderSettingsModal } from './09b-render-modals';
+import { resetInsightsChartCache } from './11a-insights-charts';
+import { resetPlanViewCaches } from './11c-render-plan-views';
 import { applyDesignCraft, applyThemeSurface, invalidateViews, renderAll, runViewTransition, syncFocusIfActive } from './12-render-shell';
-import { MODAL_IDS, clearPendingRemoteSync, closeModal, ensureWritable, openModal } from './13a-actions-focus';
+import { MODAL_IDS, clearLastFocusedModalTrigger, clearPendingDayHeadline, clearPendingRemoteSync, closeModal, ensureWritable, flushPendingDayHeadline, openModal } from './13a-actions-focus';
 import type {
+  AppProfileContainer,
   AppVoice,
-  BackupPayloadV5,
-  CalendarEvent,
+  BackupPayloadV6,
+  CalendarMap,
   DayMode,
+  DeepReadonly,
   DesignCraft,
   FloorUnit,
   FrictionRule,
   IsoDateKey,
   ModeCalcType,
-  NoteRecord,
-  PersistedDayRecord,
+  NotesMap,
+  PersistedDaysMap,
   RailModules,
   RailState,
+  ReadonlyRhythmProfile,
+  ReadonlyWorkspaceState,
   RestActivity,
   RestActivityId,
   RhythmProfile,
@@ -55,8 +68,7 @@ import type {
   SeasonId,
   SettingsUi,
   TextScale,
-  WeekdayKey,
-  WorkspaceState
+  WeekdayKey
 } from './types/index';
 
 export interface SetDayRhythmOptions {
@@ -95,17 +107,17 @@ export function setSettingsTab(nextTab: SettingsUi['tab']): boolean {
   return true;
 }
 
-function findTodayOrphanFrictionKeys(todayKey: IsoDateKey, validIds: ReadonlySet<string>): string[] {
+function findTodayOrphanFrictionKeys(todayKey: IsoDateKey, validIds: ReadonlySet<RuleId>): RuleId[] {
   const fric = state.days[todayKey]?.friction;
   if (!fric) return [];
-  return Object.keys(fric).filter((k) => !validIds.has(k));
+  return typedKeys(fric).filter((k) => !validIds.has(k));
 }
 
 export function setAppVoice(nextVoice: AppVoice): void {
   const v: AppVoice = nextVoice === 'direct' ? 'direct' : 'calm';
   if (state.config.voice === v) return;
   if (!ensureWritable()) return;
-  storage.mutateConfig(() => { state.config.voice = v; }, { immediate: true });
+  storage.mutateConfig((draft) => { draft.config.voice = v; }, { immediate: true });
   renderAll();
   showToast(`Voice switched to ${v === 'direct' ? 'Direct' : 'Calm'}.`);
 }
@@ -114,7 +126,7 @@ export function setRailState(nextState: RailState): void {
   const rs = sanitizeRailState(nextState);
   if (state.device.railState === rs) return;
   if (!ensureWritable()) return;
-  storage.mutateDevice(() => { state.device.railState = rs; });
+  storage.mutateDevice((draft) => { draft.device.railState = rs; });
   syncFocusIfActive(renderGuardrails);
   renderSettingsModal();
 }
@@ -123,7 +135,7 @@ export function toggleRailExpanded(): void {
   if (!hasAnyRailModule(state)) return;
   if (!ensureWritable()) return;
   const next: RailState = isRailExpanded(state) ? 'collapsed' : 'open';
-  storage.mutateDevice(() => { state.device.railState = next; });
+  storage.mutateDevice((draft) => { draft.device.railState = next; });
   runViewTransition(() => {
     syncFocusIfActive(renderGuardrails);
     renderSettingsModal();
@@ -136,7 +148,11 @@ export function setRailModule(modKey: keyof RailModules, enabled: boolean): void
   const next = Boolean(enabled);
   const cur = getRailModules(state);
   if (cur[modKey] === next) return;
-  storage.mutateDevice(() => { state.device.railModules = { ...cur, [modKey]: next }; });
+  storage.mutateDevice((draft) => { draft.device.railModules = { ...cur, [modKey]: next }; });
+  if (modKey === 'cues' && !next) {
+    settingsUi.cuesOpen = false;
+    settingsUi.editingRuleId = null;
+  }
   byId('ins-qual-sub').textContent = getVoiceCopy(state.config.voice).insQualSub(getRailModules(state));
   invalidateViews(['focus', 'insights']);
   renderSettingsModal();
@@ -146,13 +162,13 @@ export function setRestRatingPrompt(enabled: boolean): boolean {
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const next = Boolean(enabled);
   if (state.config.restRatingPrompt === next) return false;
-  storage.mutateConfig(() => { state.config.restRatingPrompt = next; }, { immediate: true });
+  storage.mutateConfig((draft) => { draft.config.restRatingPrompt = next; }, { immediate: true });
   syncFocusIfActive(renderRestView);
   renderSettingsModal();
   return true;
 }
 
-function convertRhythmProfileUnit(prof: RhythmProfile, fromUnit: FloorUnit, toUnit: FloorUnit, focusMin: number): RhythmProfile {
+function convertRhythmProfileUnit(prof: ReadonlyRhythmProfile, fromUnit: FloorUnit, toUnit: FloorUnit, focusMin: number): RhythmProfile {
   const fromU = sanitizeFloorUnit(fromUnit);
   const toU = sanitizeFloorUnit(toUnit);
   if (fromU === toU) return sanitizeRhythmProfile(prof, toU, prof?.week === null);
@@ -170,7 +186,7 @@ function convertRhythmProfileUnit(prof: RhythmProfile, fromUnit: FloorUnit, toUn
   }, toU, prof.week === null);
 }
 
-function switchProfileModeCalc(prof: RhythmProfile, unit: FloorUnit, nextCalc: ModeCalcType): RhythmProfile {
+function switchProfileModeCalc(prof: ReadonlyRhythmProfile, unit: FloorUnit, nextCalc: ModeCalcType): RhythmProfile {
   const u = sanitizeFloorUnit(unit);
   const cleanCalc = sanitizeModeCalc(nextCalc);
   const copy = cloneRhythmProfile(prof);
@@ -187,7 +203,7 @@ function switchProfileModeCalc(prof: RhythmProfile, unit: FloorUnit, nextCalc: M
   return sanitizeRhythmProfile(copy, u, copy.week === null);
 }
 
-function stepProfileModeValue(prof: RhythmProfile, unit: FloorUnit, modeKey: DayMode, delta: number): RhythmProfile | null {
+function stepProfileModeValue(prof: ReadonlyRhythmProfile, unit: FloorUnit, modeKey: DayMode, delta: number): RhythmProfile | null {
   if (!isOneOf(DAY_MODES, modeKey)) return null;
   const u = sanitizeFloorUnit(unit);
   const copy = cloneRhythmProfile(prof);
@@ -212,9 +228,9 @@ export function setFloorUnit(nextUnit: FloorUnit): boolean {
     convertRhythmProfileUnit(state.config.defaultRhythm, state.config.floorUnit, clean, state.config.focusMin),
     clean, false
   );
-  storage.mutateConfig(() => {
-    state.config.floorUnit = clean;
-    state.config.defaultRhythm = converted;
+  storage.mutateConfig((draft) => {
+    draft.config.floorUnit = clean;
+    draft.config.defaultRhythm = converted;
   }, { immediate: true });
   invalidateViews(['all']);
   showToast(`Floor unit switched to ${clean === 'minutes' ? 'Minutes' : 'Blocks'}.`);
@@ -229,7 +245,7 @@ export function setFloorModeCalc(nextCalc: ModeCalcType): boolean {
     switchProfileModeCalc(state.config.defaultRhythm, state.config.floorUnit, clean),
     state.config.floorUnit, false
   );
-  storage.mutateConfig(() => { state.config.defaultRhythm = nextProf; }, { immediate: true });
+  storage.mutateConfig((draft) => { draft.config.defaultRhythm = nextProf; }, { immediate: true });
   invalidateViews(['all']);
   return true;
 }
@@ -239,7 +255,7 @@ export function stepDefaultFloorMode(modeKey: DayMode, delta: number): boolean {
   const stepped = stepProfileModeValue(state.config.defaultRhythm, state.config.floorUnit, modeKey, delta);
   if (!stepped) return false;
   const nextProf = sanitizeRhythmProfile(stepped, state.config.floorUnit, false);
-  storage.mutateConfig(() => { state.config.defaultRhythm = nextProf; }, { immediate: true });
+  storage.mutateConfig((draft) => { draft.config.defaultRhythm = nextProf; }, { immediate: true });
   invalidateViews(['all']);
   return true;
 }
@@ -250,11 +266,11 @@ export function cycleDefaultWeekdayMode(dowKey: WeekdayKey): boolean {
   if (!ensureWritable()) { renderSettingsModal(); return false; }
   const cur = state.config.defaultRhythm?.week?.[match.key] || 'standard';
   const nextMode = DAY_MODE_CYCLE[(DAY_MODE_CYCLE.indexOf(cur) + 1) % DAY_MODE_CYCLE.length] || 'standard';
-  storage.mutateConfig(() => {
-    state.config.defaultRhythm = sanitizeRhythmProfile({
-      ...state.config.defaultRhythm,
-      week: { ...(state.config.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK), [match.key]: nextMode }
-    }, state.config.floorUnit, false);
+  storage.mutateConfig((draft) => {
+    draft.config.defaultRhythm = sanitizeRhythmProfile({
+      ...draft.config.defaultRhythm,
+      week: { ...(draft.config.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK), [match.key]: nextMode }
+    }, draft.config.floorUnit, false);
   }, { immediate: true });
   invalidateViews(['all']);
   return true;
@@ -262,18 +278,18 @@ export function cycleDefaultWeekdayMode(dowKey: WeekdayKey): boolean {
 
 export function resetDefaultWeekRhythm(): boolean {
   if (!ensureWritable()) return false;
-  storage.mutateConfig(() => {
-    state.config.defaultRhythm = sanitizeRhythmProfile({
-      ...state.config.defaultRhythm,
+  storage.mutateConfig((draft) => {
+    draft.config.defaultRhythm = sanitizeRhythmProfile({
+      ...draft.config.defaultRhythm,
       week: { ...DEFAULT_RHYTHM_WEEK }
-    }, state.config.floorUnit, false);
+    }, draft.config.floorUnit, false);
   }, { immediate: true });
   invalidateViews(['all']);
   showToast('Weekly rhythm reset to Standard for all days.');
   return true;
 }
 
-function loadSeasonDraftFromProfile(unit: FloorUnit, prof: RhythmProfile | null | undefined): void {
+function loadSeasonDraftFromProfile(unit: FloorUnit, prof: ReadonlyRhythmProfile | null | undefined): void {
   settingsUi.seasonDraftUnit = sanitizeFloorUnit(unit);
   settingsUi.seasonDraftModeCalc = sanitizeModeCalc(prof?.modeCalc);
   settingsUi.seasonDraftModes = { ...(prof?.modes || DEFAULT_FLOOR_MODES[settingsUi.seasonDraftUnit]) };
@@ -425,7 +441,7 @@ export function saveRhythmSeason(): boolean {
   const prof = getSeasonDraftProfile(unit);
   const rec: RhythmSeason = { id: editId || makeId('sea'), name, startDate, endDate, unit, ...prof, note };
   const nextList = sanitizeRhythmSeasons([...others, rec], state.config.floorUnit);
-  if (!storage.mutateConfig(() => { state.config.seasons = nextList; }, { immediate: true })) return false;
+  if (!storage.mutateConfig((draft) => { draft.config.seasons = nextList; }, { immediate: true })) return false;
   settingsUi.seasonFormOpen = false;
   settingsUi.editingSeasonId = null;
   invalidateViews(['all']);
@@ -437,8 +453,8 @@ export function deleteRhythmSeason(id: SeasonId): boolean {
   if (!ensureWritable()) return false;
   const existing = (state.config.seasons || []).find((sn) => sn.id === id);
   if (!existing) return false;
-  if (!storage.mutateConfig(() => {
-    state.config.seasons = (state.config.seasons || []).filter((sn) => sn.id !== id);
+  if (!storage.mutateConfig((draft) => {
+    draft.config.seasons = (draft.config.seasons || []).filter((sn) => sn.id !== id);
   }, { immediate: true })) return false;
   if (settingsUi.editingSeasonId === id) {
     settingsUi.seasonFormOpen = false;
@@ -475,9 +491,9 @@ export function setDayRhythm(opts: SetDayRhythmOptions = {}): boolean {
     renderSettingsModal();
     return false;
   }
-  storage.mutateConfig(() => {
-    state.config.dayCutoffMin = nextCut;
-    state.config.dayWindow = nextWin;
+  storage.mutateConfig((draft) => {
+    draft.config.dayCutoffMin = nextCut;
+    draft.config.dayWindow = nextWin;
   }, { immediate: true });
   planUi.studioPadBeforeMin = 0;
   planUi.studioPadAfterMin = 0;
@@ -497,7 +513,7 @@ export function setTextScale(nextScale: TextScale | number): boolean {
   const clean = sanitizeTextScale(nextScale);
   if (sanitizeTextScale(state.device.textScale) === clean) return false;
   if (!ensureWritable()) { renderSettingsModal(); return false; }
-  storage.mutateDevice(() => { state.device.textScale = clean; });
+  storage.mutateDevice((draft) => { draft.device.textScale = clean; });
   applyThemeSurface(state.device.theme, state.device.grayscale, state.device.textScale);
   renderSettingsModal();
   return true;
@@ -516,7 +532,7 @@ export function setDesignCraft(key: keyof DesignCraft, enabled: boolean): boolea
   const next = Boolean(enabled);
   const cur = getDesignCraft(state);
   if (cur[key] === next) return false;
-  storage.mutateDevice(() => { state.device.designCraft = { ...cur, [key]: next }; });
+  storage.mutateDevice((draft) => { draft.device.designCraft = { ...cur, [key]: next }; });
   applyDesignCraft();
   syncActiveFocusContext(false);
   syncFocusIfActive(() => { renderStageChrome(); renderRestView(); });
@@ -589,12 +605,15 @@ export function focusMovedRowControl(listId: string, moveAttr: string, dirAttr: 
 }
 
 function commitRestActivitiesUpdate(nextActivities: RestActivity[] | null, preferredActiveId: RestActivityId | null, toastMsg?: string): boolean {
-  storage.mutateConfig(() => {
-    state.config.restActivities = nextActivities;
-    const nextIdx = resolveRestSelectionIdx(preferredActiveId);
-    state.local.lastRestIdx = nextIdx;
-    setTimerSelectedRestIdx(nextIdx);
+  const res = storage.mutateConfigWith((draft) => {
+    draft.config.restActivities = nextActivities;
+    const nextIdx = resolveRestSelectionIdx(preferredActiveId, draft);
+    draft.local.lastRestIdx = nextIdx;
+    return nextIdx;
   }, { local: true, immediate: true });
+  if (!res.mutated) return false;
+  setTimerSelectedRestIdx(res.value);
+  if (getRestActivities(state).length <= 1) focusUi.restListOpen = false;
   syncFocusIfActive(renderRestView);
   renderSettingsModal();
   if (toastMsg) showToast(toastMsg);
@@ -604,7 +623,7 @@ function commitRestActivitiesUpdate(nextActivities: RestActivity[] | null, prefe
 export function mutateRestActivities(updater: (list: RestActivity[]) => RestActivity[], toastMsg?: string): boolean {
   if (!ensureWritable()) return false;
   const curList = getRestActivities(state);
-  const activeId = curList[clampInt(timer.selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
+  const activeId = curList[clampInt(getTimer().selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
   const next = sanitizeRestActivities(updater(cloneRestActivities(curList)));
   return commitRestActivitiesUpdate(next, activeId, toastMsg);
 }
@@ -652,7 +671,7 @@ export function deleteRestActivity(id: RestActivityId): boolean {
   if (!ensureWritable()) return false;
   const curList = getRestActivities(state);
   if (curList.length <= 1) return false;
-  const activeId = curList[clampInt(timer.selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
+  const activeId = curList[clampInt(getTimer().selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
   const next = sanitizeRestActivities(cloneRestActivities(curList).filter((r) => r.id !== id));
   return commitRestActivitiesUpdate(next, activeId === id ? null : activeId, 'Removed rest ritual.');
 }
@@ -663,14 +682,14 @@ export function resetRestActivitiesToDefault(): boolean {
   return commitRestActivitiesUpdate(null, null, 'Rest rituals linked to active voice default.');
 }
 
-function commitFrictionRulesUpdate(nextRules: FrictionRule[] | null, effectiveRules: readonly FrictionRule[] | null, toastMsg?: string): boolean {
+function commitFrictionRulesUpdate(nextRules: FrictionRule[] | null, effectiveRules: readonly DeepReadonly<FrictionRule>[] | null, toastMsg?: string): boolean {
   const todayKey = getActiveDateKey();
   const orphanKeys = effectiveRules ? findTodayOrphanFrictionKeys(todayKey, new Set(effectiveRules.map((r) => r.id))) : [];
-  storage.mutateConfig(() => {
-    state.config.frictionRules = nextRules;
-    const todayDay = state.days[todayKey];
+  if (!storage.mutateConfig((draft) => {
+    draft.config.frictionRules = nextRules;
+    const todayDay = draft.days[todayKey];
     if (todayDay) orphanKeys.forEach((k) => { delete todayDay.friction[k]; });
-  }, { dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true });
+  }, { dayKey: orphanKeys.length > 0 ? todayKey : null, immediate: true })) return false;
   syncFocusIfActive(renderGuardrails);
   renderSettingsModal();
   invalidateViews(['plan', 'insights']);
@@ -759,13 +778,13 @@ export function triggerBackupImportFile(): void {
   byId('input-import-file').click();
 }
 
-export function buildCsvExport(s: WorkspaceState): { csv: string; count: number } {
+export function buildCsvExport(s: ReadonlyWorkspaceState): { csv: string; count: number } {
   const rows: Array<Array<string | number>> = [[
     'date', 'time', 'goal', 'kind', 'domain', 'intent', 'minutes',
     'posture', 'source', 'rating_1to5', 'day_blocks', 'day_floor', 'day_floor_unit',
     'day_minutes', 'nap_free', 'recovery_wins', 'day_headline'
   ]];
-  const dayKeys = Object.keys(s.days).filter(isValidIsoDate).sort();
+  const dayKeys = typedKeys(s.days).filter(isValidIsoDate).sort();
   const validRuleIds = new Set(getFrictionRules(s).map((r) => r.id));
   for (const k of dayKeys) {
     const d = s.days[k];
@@ -808,34 +827,38 @@ export async function exportCsv(): Promise<boolean> {
 export function recordBackupTimestamp(ts = Date.now()): boolean {
   if (storage.getMode() === 'readonly') return false;
   const cleanTs = clampInt(ts, 0, Number.MAX_SAFE_INTEGER, Date.now());
-  storage.mutateLocal(() => { state.local.lastBackupAt = cleanTs; });
+  storage.mutateLocal((draft) => { draft.local.lastBackupAt = cleanTs; });
   renderDataModal();
   return true;
 }
 
 export function buildBackupPayload(
-  s: WorkspaceState = state,
+  s: ReadonlyWorkspaceState = state,
   snapTs = Date.now(),
-  notesMap: Record<string, NoteRecord> | null = null
-): BackupPayloadV5 {
+  notesMap: NotesMap | null = null
+): BackupPayloadV6 {
   const src = s;
-  const days: Record<string, PersistedDayRecord> = {};
-  for (const [k, d] of Object.entries(src.days || {})) {
-    if (isValidIsoDate(k) && d) days[k] = extractDay(k, d);
+  const days: PersistedDaysMap = {};
+  for (const [k, d] of typedEntries(src.days)) {
+    if (isValidIsoDate(k)) days[k] = extractDay(k, d);
   }
-  const calendar: Record<string, CalendarEvent> = {};
-  for (const [id, evt] of Object.entries(src.calendar || {})) {
-    if (evt && evt.id) calendar[id] = cloneCalendarEvent(evt);
+  const calendar: CalendarMap = {};
+  for (const [id, evt] of typedEntries(src.calendar)) {
+    if (evt.id) calendar[id] = cloneCalendarEvent(evt);
   }
-  const resolvedNotes = notesMap !== null
-    ? sanitizeNotes(notesMap)
-    : (src === state
-        ? sanitizeNotes(Object.fromEntries(
-            noteRepo.listKeys()
-              .map((k): [string, NoteRecord | null] => [k, noteRepo.getCached(k)])
-              .filter((pair): pair is [string, NoteRecord] => pair[1] !== null)
-          ))
-        : {});
+  let resolvedNotes: NotesMap;
+  if (notesMap !== null) {
+    resolvedNotes = sanitizeNotes(notesMap);
+  } else if (src === state) {
+    const cached: NotesMap = {};
+    for (const k of noteRepo.listKeys()) {
+      const rec = noteRepo.getCached(k);
+      if (rec) cached[k] = rec;
+    }
+    resolvedNotes = sanitizeNotes(cached);
+  } else {
+    resolvedNotes = {};
+  }
   const { key: _cfgKey, ...cleanConfig } = extractMetaConfig(src);
   const { key: _wsKey, ...cleanWorkspace } = extractMetaWorkspace(src);
   return {
@@ -850,7 +873,7 @@ export async function exportBackup(): Promise<boolean> {
     showToast('Could not load full history — JSON backup cancelled.');
     return false;
   }
-  let allNotes: Record<string, NoteRecord>;
+  let allNotes: NotesMap;
   try { allNotes = await noteRepo.exportAll(); } catch (_err) {
     showToast('Could not read notes — JSON backup cancelled.');
     return false;
@@ -868,7 +891,7 @@ export async function copyBackupJson(): Promise<boolean> {
     showToast('Could not load full history — JSON copy cancelled.');
     return false;
   }
-  let allNotes: Record<string, NoteRecord>;
+  let allNotes: NotesMap;
   try { allNotes = await noteRepo.exportAll(); } catch (_err) {
     showToast('Could not read notes — JSON copy cancelled.');
     return false;
@@ -887,11 +910,11 @@ export function hasEkagraBackupSignature(parsed: unknown): parsed is Record<stri
   days: Record<string, unknown>;
 } {
   if (!isRecord(parsed)) return false;
-  const m = parsed.meta;
-  return parsed.app === 'ekagrapatta'
-    && parsed.schemaVersion === SCHEMA_VERSION
-    && isRecord(m) && isRecord(m.config) && isRecord(m.workspace)
-    && Array.isArray(parsed.goals) && isRecord(parsed.days);
+  const m = parsed['meta'];
+  return parsed['app'] === 'ekagrapatta'
+    && parsed['schemaVersion'] === SCHEMA_VERSION
+    && isRecord(m) && isRecord(m['config']) && isRecord(m['workspace'])
+    && Array.isArray(parsed['goals']) && isRecord(parsed['days']);
 }
 
 export async function applyBackupJsonText(rawText: string): Promise<boolean> {
@@ -905,17 +928,17 @@ export async function applyBackupJsonText(rawText: string): Promise<boolean> {
     showToast('Invalid JSON backup payload.');
     return false;
   }
-  if (!hasEkagraBackupSignature(parsed)) { showToast('Not a valid Ekagra Patta v5 backup JSON.'); return false; }
+  if (!hasEkagraBackupSignature(parsed)) { showToast(`Not a valid Ekagra Patta v${SCHEMA_VERSION} backup JSON.`); return false; }
   const nextState = sanitizeState({
     config: parsed.meta.config, workspace: parsed.meta.workspace,
     local: extractMetaLocal(state), device: extractDevicePrefs(state),
-    goals: parsed.goals, days: parsed.days, calendar: parsed.calendar || {}
+    goals: parsed.goals, days: parsed.days, calendar: parsed['calendar'] || {}
   });
-  const nextNotes = sanitizeNotes(parsed.notes || {});
+  const nextNotes = sanitizeNotes(parsed['notes'] || {});
   const goalCount = nextState.goals.length;
   const dayCount = Object.keys(nextState.days).length;
   const calCount = Object.keys(nextState.calendar || {}).length;
-  const noteCount = Object.values(nextNotes).filter((n) => n && n.body.trim()).length;
+  const noteCount = typedValues(nextNotes).filter((n) => n.body.trim()).length;
   const ok = window.confirm(
     `Replace all current data with this backup?\n\n`
     + `• ${goalCount} Goal/Track ${goalCount === 1 ? 'item' : 'items'}\n`
@@ -926,6 +949,7 @@ export async function applyBackupJsonText(rawText: string): Promise<boolean> {
   if (!ok) return false;
 
   clearPendingRemoteSync();
+  clearPendingDayHeadline();
   MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: true, skipNavSync: true }));
   const committed = await storage.replaceAll(nextState, nextNotes);
   const storageMode = storage.getMode();
@@ -951,3 +975,58 @@ export function importBackup(file: File | null | undefined): void {
   reader.onload = () => { void applyBackupJsonText(String(reader.result || '')); };
   reader.readAsText(file);
 }
+
+let profileSwitchInFlight = false;
+
+function resetAllRuntimeCachesForProfileSwitch(): void {
+  resetCalendarCaches();
+  resetSelectorCaches();
+  resetAnalyticsCaches();
+  resetDaylinePulseCache();
+  resetFocusRenderCache();
+  resetInsightsChartCache();
+  resetPlanViewCaches();
+  resetEphemeralUiForBackup();
+}
+
+async function switchProfile(profileId: string): Promise<boolean> {
+  if (profileSwitchInFlight) return false;
+  const targetId = normalizeProfileId(profileId);
+  const reg = readProfileRegistry();
+  if (!reg.profiles.some((p) => p.id === targetId)) return false;
+  if (targetId === storage.getScope().profileId && storage.getMode() !== 'init') return true;
+
+  profileSwitchInFlight = true;
+  try {
+    flushPendingDayHeadline();
+    clearPendingRemoteSync();
+    MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: false, skipNavSync: true, skipFocusRestore: true }));
+    clearLastFocusedModalTrigger();
+    resetTimer({ resetPhase: true, statusMsg: getVoiceCopy(state.config.voice).timerInit });
+    resetAllRuntimeCachesForProfileSwitch();
+    setActiveProfileId(targetId);
+    const nextScope = targetId ? createStorageScope(targetId) : storageScope;
+    const ok = await storage.rebindScope(nextScope);
+    checkMidnightRollover();
+    await syncOrRestoreTimerAfterHydrate();
+    renderAll();
+    syncAppNav('replace');
+    return ok;
+  } finally {
+    profileSwitchInFlight = false;
+  }
+}
+
+export const profileContainer: AppProfileContainer = {
+  getActiveProfileId: () => storage.getScope().profileId,
+  getScope: () => storage.getScope(),
+  listProfiles: () => readProfileRegistry().profiles,
+  createProfile: (label, email = null, preferredId = '') => registerProfileEntry(label, email, preferredId),
+  renameProfile: (profileId, label) => renameProfileEntry(profileId, label),
+  deleteProfile: (profileId) => {
+    const cleanId = normalizeProfileId(profileId);
+    if (!cleanId || cleanId === storage.getScope().profileId) return false;
+    return removeProfileEntry(cleanId);
+  },
+  switchProfile
+};

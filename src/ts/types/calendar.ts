@@ -2,7 +2,13 @@
  * PURE CALENDAR ENGINE & .ICS DTO CONTRACTS
  * ========================================================================= */
 import type { IsoDateKey } from './ids';
-import type { CalendarEvent, GoalRecord } from './schema';
+import type { CalendarEvent, ReadonlyGoalRecord } from './schema';
+
+export interface IsoParts {
+  year: number;
+  month: number;
+  day: number;
+}
 
 export interface PackedLaneItem<T> {
   item: T;
@@ -51,8 +57,10 @@ export interface IcsFeedSummary {
   count: number;
 }
 
+export type DatedReadonlyGoalRecord = ReadonlyGoalRecord & { readonly targetDate: IsoDateKey };
+
 export interface HorizonDeadlineOverlap {
-  first: GoalRecord;
-  second: GoalRecord;
+  first: DatedReadonlyGoalRecord;
+  second: DatedReadonlyGoalRecord;
   gapDays: number;
 }

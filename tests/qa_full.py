@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va131 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va155 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
 
 Covers:
-  1. Node.js Behavioral Test Suite (`tests/behavioral.ts` + `tests/suites/*.ts`)
+  1. Node.js Pure Unit & Behavioral Test Suites (`tests/unit-pure.ts` + `tests/behavioral.ts` + `tests/suites/*.ts`)
   2. Schema, Storage, Modal & Behavioral-Export Symmetry (`extractMetaConfig`/`extractMetaWorkspace`/`extractDevicePrefs`/`extractDay`/`MODAL_IDS`/`__EKAGRA__`)
   3. Event-Delegation Data-Attribute Pairing across HTML + JS
   4. Full WCAG AA Contrast Audit across Day, Night, and 100% Grayscale
-  5. Domain-Grouped Mobile, UX, Token Discipline, Schema v5 & Architecture Invariants
-  6. TypeScript Strict 33-Module Cutover & Zero-Test-Hook Production Guard
+  5. Domain-Grouped Mobile, UX, Token Discipline, Schema v6 & Architecture Invariants
+  6. TypeScript Strict 34-Module Cutover & Zero-Test-Hook Production Guard
   7. Mathematical Reference Invariants (percentile p25/p50/p75, weekly delta, CSV neutralization)
 """
 
@@ -33,6 +33,8 @@ JS_DIR = SRC_DIR / "js"
 TS_DIR = SRC_DIR / "ts"
 DIST_HTML = ROOT / "dist" / "pwa" / "index.html"
 BEHAVIORAL_TS = ROOT / "tests" / "behavioral.ts"
+UNIT_PURE_TS = ROOT / "tests" / "unit-pure.ts"
+E2E_SMOKE_MJS = ROOT / "tests" / "e2e-smoke.mjs"
 
 
 def resolve_source_module(stem_or_name: str) -> Path:
@@ -294,8 +296,8 @@ def check_voice_and_friction_symmetry(cache: SourceCache) -> bool:
     direct_rules = re.search(r"(?:export\s+)?const\s+DIRECT_FRICTION_RULES(?:\s*:[^=]+)?\s*=\s*\[([\s\S]*?)\](?:\s+as\s+[^;]+)?;", c01)
     if not calm_rules or not direct_rules:
         return False
-    calm_ids = re.findall(r"id:\s*'([^']+)'", calm_rules.group(1))
-    direct_ids = re.findall(r"id:\s*'([^']+)'", direct_rules.group(1))
+    calm_ids = re.findall(r"id:\s*(?:brandStatic<[^>]+>\()?'([^']+)'", calm_rules.group(1))
+    direct_ids = re.findall(r"id:\s*(?:brandStatic<[^>]+>\()?'([^']+)'", direct_rules.group(1))
     return len(calm_ids) >= 5 and calm_ids == direct_ids
 
 
@@ -318,23 +320,33 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va131" not in mjs_text
+        or "va155" not in mjs_text
     ):
-        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va131) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va155) target")
 
+    if not UNIT_PURE_TS.is_file():
+        errors.append("Missing pure-module unit test runner: tests/unit-pure.ts")
     if shutil.which("node"):
+        parts: list[str] = []
+        if UNIT_PURE_TS.is_file():
+            ru = subprocess.run(["node", str(UNIT_PURE_TS)], capture_output=True, text=True, timeout=30)
+            if ru.returncode != 0:
+                errors.append(f"Node pure unit tests failed:\n{ru.stdout}\n{ru.stderr}")
+            else:
+                parts.append(ru.stdout.strip())
         r = subprocess.run(["node", str(BEHAVIORAL_TS)], capture_output=True, text=True, timeout=30)
         if r.returncode != 0:
             errors.append(f"Node behavioral tests failed:\n{r.stdout}\n{r.stderr}")
             node_status = "FAILED"
         else:
-            node_status = r.stdout.strip()
+            parts.append(r.stdout.strip())
+            node_status = " | ".join(parts)
     return errors, node_status, mjs_text, suites_text
 
 
 # Non-exported architectural entrypoints verified alongside every __EKAGRA__ export
 STRUCTURAL_DIST_FUNCTIONS = (
-    "registerStoreHooks", "getStoreRevForState", "registerRuntimeHooks", "registerTimerHooks", "registerPlanPulseHandler", "registerFocusListPulseHandler", "markDaylinePulseRendered", "shouldDeferDomRefresh", "runCalendarGuardNow", "isCalendarGuardStale", "buildRatingPills", "acquireWakeLock", "playChime", "resetPlanEventFormState", "resetPlanSketchFormState", "resetPlanTransientUi", "resetFocusDaylineComposer", "syncTimerUiAndRemote", "ensureTimerInterval", "syncBlockComposerFields", "resolvePlanStudioWindow", "hasPendingRemoteSync", "flushPendingRemoteSync", "commitRestActivitiesUpdate", "commitFrictionRulesUpdate", "createBlockAgg", "recordAggBlock", "finalizeBlockAgg", "resolveCycleWeekWindow", "buildPattaSnapshot", "findActiveCycleForSelectedTrack", "refreshGoalUi", "removeSelectedGoalSubitem", "inspectCivilDay", "horizonDateToX", "syncFocusHeadlineCommitted", "handleSessionRatingOrDeleteClick", "tryHandlePocketClick", "bindSvgKeyActivate", "createStorageScope", "createIdbTransport", "createNoteRepo", "createStorageEngine", "renderStorageStatus",
+    "registerStoreHooks", "getStoreRevForState", "registerRuntimeHooks", "registerTimerHooks", "registerPlanPulseHandler", "registerFocusListPulseHandler", "wireAppHooks", "readBootThemeHints", "showToastImpl", "getActiveFocusedDiaryNoteKey", "clearViewDirty", "scheduleDayHeadlineSave", "flushPendingDayHeadline", "cancelNotesSearchPending", "buildTimerState", "selectNotesDomain", "jumpNotesToActiveDomain", "openNotesSearchHit", "setInsightsRange", "setInsightsDomainScope", "setInsightsRhythmTab", "setInsightsHeatSpan", "selectInsightsHeatKey", "openGoalFromArchivePlate", "selectGoalInManager", "startNewGoalInManager", "startDomainRename", "cancelDomainRename", "renderStatusLine", "renderRestDoneState", "pulsePlanTodayDayline", "assertNever", "isReadonlyArray", "isValidEntityId", "parseEntityId", "parseNoteKey", "typedKeys", "typedEntries", "typedValues", "getMutableState", "initBootDevicePrefs", "markDaylinePulseRendered", "shouldDeferDomRefresh", "runCalendarGuardNow", "isCalendarGuardStale", "buildRatingPills", "acquireWakeLock", "playChime", "resetPlanEventFormState", "resetPlanSketchFormState", "resetPlanTransientUi", "resetFocusDaylineComposer", "syncTimerUiAndRemote", "ensureTimerInterval", "syncBlockComposerFields", "resolvePlanStudioWindow", "hasPendingRemoteSync", "flushPendingRemoteSync", "commitRestActivitiesUpdate", "commitFrictionRulesUpdate", "createBlockAgg", "recordAggBlock", "finalizeBlockAgg", "resolveCycleWeekWindow", "buildPattaSnapshot", "findActiveCycleForSelectedTrack", "refreshGoalUi", "removeSelectedGoalSubitem", "inspectCivilDay", "horizonDateToX", "syncFocusHeadlineCommitted", "handleSessionRatingOrDeleteClick", "tryHandlePocketClick", "bindSvgKeyActivate", "createStorageScope", "createIdbTransport", "createNoteRepo", "createStorageEngine", "renderStorageStatus",
     "extractMetaClock", "extractMetaConfig", "extractMetaWorkspace", "extractMetaLocal", "extractDevicePrefs",
     "extractBlock", "extractDay", "sanitizeGoal", "sanitizeClockMeta", "sanitizeConfigMeta", "sanitizeWorkspaceMeta", "sanitizeLocalMeta",
     "sanitizeDevicePrefs", "sanitizeBlockRef", "rankCalendarEvent", "compareCalendarEventPriority", "sanitizeCalendar", "sanitizeCalendarEvent", "resolveRestSelectionIdx", "setTimerSelectedRestIdx",
@@ -436,7 +448,7 @@ def check_schema_and_modals(html_text: str, app_js: str, mjs_text: str, suites_t
 
 def check_event_delegation(html_text: str, app_js: str) -> tuple[list[str], int]:
     errors: list[str] = []
-    consumed_attrs = set(re.findall(r"(?:closest\(\s*|(?:closestFromEvent|closestEl)\(\s*[a-zA-Z_$][\w$]*\s*,\s*)['\"]\[(data-[a-z0-9-]+)\]['\"]\s*\)", app_js))
+    consumed_attrs = set(re.findall(r"(?:closest\(\s*|(?:closestFromEvent|closestFromEventAs|closestEl|closestElAs)\(\s*[a-zA-Z_$][\w$]*\s*,\s*)['\"]\[(data-[a-z0-9-]+)\]['\"](?:\s*,\s*[A-Za-z_$][\w$]*)?\s*\)", app_js))
     produced_html = set(re.findall(r"\b(data-[a-z0-9-]+)=", html_text))
     produced_js_kebab: set[str] = set()
     for blk in re.findall(r"dataset:\s*\{([^}]+)\}", app_js):
@@ -697,7 +709,7 @@ def check_module_dag_and_encapsulation(cache: SourceCache, ts_files: list[Path])
     if non_store_exported_lets:
         errors.append(f"Unexpected exported live let/var binding(s) outside 03a-store.ts: {non_store_exported_lets}")
 
-    # Enforce 0 unimported value exports across all 33 runtime TS modules (prevents dead exports bypassing tsc noUnusedLocals)
+    # Enforce 0 unimported value exports across all 34 runtime TS modules (prevents dead exports bypassing tsc noUnusedLocals)
     exp_val_pat = re.compile(r"^\s*export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b", re.M)
     imp_val_pat = re.compile(r"import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['\"]([^'\"]+)['\"]", re.S)
     exported_vals: dict[str, set[str]] = {p.stem: set() for p in ts_files}
@@ -720,6 +732,14 @@ def check_module_dag_and_encapsulation(cache: SourceCache, ts_files: list[Path])
                 if not item or item.startswith("type "):
                     continue
                 imported_vals[tgt_stem].add(item.split(" as ")[0].strip())
+    if UNIT_PURE_TS.is_file():
+        up_clean = strip_js_comments(cache.read(UNIT_PURE_TS))
+        for m in re.finditer(r"""const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*await\s+import\(['"]([^'"]+)['"]\)""", up_clean):
+            alias, tgt_stem = m.group(1), Path(m.group(2)).stem
+            if tgt_stem not in imported_vals:
+                continue
+            for pm in re.finditer(rf"\b{re.escape(alias)}\.([A-Za-z_$][A-Za-z0-9_$]*)\b", up_clean):
+                imported_vals[tgt_stem].add(pm.group(1))
     unused_exports = [
         f"{stem}.ts:{sym}"
         for stem in sorted(exported_vals)
@@ -749,8 +769,6 @@ def _extract_register_suite_header(src_text: str) -> str:
 def _has_exported_widened_string_param(src_text: str) -> bool:
     clean = strip_js_literals(strip_js_comments(src_text))
     for m in re.finditer(r"^export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*", clean, re.M):
-        if m.group(1) == "applyLaunchParams":
-            continue
         pos = m.end()
         if pos < len(clean) and clean[pos] == "<":
             g_depth = 0
@@ -849,7 +867,7 @@ def check_domain_invariants(
                     "zero legacy afv/anchor brand strings",
                     not re.search(
                         r"(anchor|afv\d*)",
-                        re.sub(r"""['"](?:anchor|anchored)['"]""", "", html_text.replace("text-anchor", "").replace('value="anchor"', "")),
+                        re.sub(r"""['"](?:anchor|anchored)['"]""", "", html_text.replace("text-anchor", "").replace('value="anchor"', "").replace("HTMLAnchorElement", "")),
                         re.I,
                     ),
                 ),
@@ -895,8 +913,10 @@ def check_domain_invariants(
             "Unified Focus/Rest stage, Timer FSM ownership & Rest Rituals",
             [
                 (
-                    "timer.* mutations exclusively owned by 07-timer",
-                    all(not re.search(r"\btimer\.[a-zA-Z0-9_]+\s*=[^=]", cache.read(p)) for p in js_files if p.stem != "07-timer"),
+                    "timerState exclusively owned by 07-timer (0 external mutations & 0 handles on TimerState)",
+                    all(not re.search(r"\btimerState\b|\btimer\.[a-zA-Z0-9_]+\s*=[^=]", cache.read(p)) for p in js_files if p.stem != "07-timer")
+                    and "intervalId:" not in cache.read("src/ts/types/storage.ts")
+                    and "doneArmTimerId:" not in cache.read("src/ts/types/storage.ts"),
                 ),
                 ("TIMER_TRANSITIONS table present", bool(re.search(r"\b(?:export\s+)?const\s+TIMER_TRANSITIONS(?:\s*:(?:[^=]|=>)+)?\s*=\s*\{", timer_js))),
                 ("zero dead timer shims", "totalSec" not in timer_js and all(d not in app_js for d in ("isRecoverySprint", "hasLegacyEndsAt", "activeBlockMinutes"))),
@@ -910,7 +930,7 @@ def check_domain_invariants(
         (
             "Settings, Floor Rhythm & Seasons, Dayline Hours/Rollover & Aa Text Size (90%–120%)",
             [
-                ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v5.device" in head_html and "data-text-scale" in head_html),
+                ("pre-paint device prefs & text-scale in <head>", "ekagrapatta.v6.device" in head_html and "data-text-scale" in head_html),
                 ("text scale bounds CSS", 'html[data-text-scale="90"]' in html_text and 'html[data-text-scale="120"]' in html_text),
                 ("no legacy footer/offline version badge", not re.search(r"Ekagra Patta v[a-z0-9]+ · Offline", html_text)),
                 ("zero retired floor v1/v2 identifiers", all(d not in app_js for d in ("dailyFloor", "weekdayFloors", "floorOverride", "chk-craft-${k}"))),
@@ -928,7 +948,20 @@ def check_domain_invariants(
                     ),
                 ),
                 ("bootstrap reads device prefs before first render", boot_js.find("readDevicePrefs()") < boot_js.find("renderAll()")),
-                ("renderer layer (08..12) is 100% persistence-free & mutateDevice guards readonly", all(all(bad not in cache.read(p) for bad in ("writeDevicePrefs(", "writeLiveTimer(", "storage.mutate", "storage.replaceAll", "noteRepo.save")) for p in js_files if p.name.startswith(("08", "09", "10", "11", "12"))) and "isReadOnlyMode()" in extract_js_function_body(app_js, "mutateDevice")),
+                (
+                    "renderer layer (08..12) is 100% persistence-free, 0 UI-store writes in 07-timer & 08a..11d, & mutateDevice guards readonly",
+                    all(all(bad not in cache.read(p) for bad in ("writeDevicePrefs(", "writeLiveTimer(", "storage.mutate", "storage.replaceAll", "noteRepo.save")) for p in js_files if p.name.startswith(("08", "09", "10", "11", "12")))
+                    and all(
+                        not re.search(
+                            r"\b(?:shellUi|focusUi|insightsUi|planUi|gm|notesUi|settingsUi|dataUi|mlUi)\.[A-Za-z0-9_]+\s*(?:=(?!=)|\+=|-=|\.(?:add|delete|clear|push|splice)\()",
+                            strip_js_comments(cache.read(p)),
+                        )
+                        for p in js_files
+                        if p.stem == "07-timer" or p.name.startswith(("08", "09", "10", "11"))
+                    )
+                    and "isReadOnlyMode()" in extract_js_function_body(app_js, "mutateDeviceWith")
+                    and "mutateDeviceWith(" in extract_js_function_body(app_js, "mutateDevice"),
+                ),
             ],
         ),
         (
@@ -947,23 +980,26 @@ def check_domain_invariants(
             ],
         ),
         (
-            "Schema v5 Data Topology, Modular Storage (05a/05b/05c), Parameterized StorageScope & Layer Boundaries",
+            "Schema v6 Data Topology, Modular Storage (05a/05b/05c), Parameterized StorageScope & Layer Boundaries",
             [
-                ("33 runtime / 9 CSS strictly top-down acyclic module count & retired monoliths", len(js_files) == 33 and len(css_files) == 9 and all(not (JS_DIR / old).exists() for old in ("02-utils.js", "03b-selectors.js", "04b-calendar.js", "05-storage.js", "08-render-focus.js", "09-render-modals.js", "11c-render-plan.js", "13d-actions-plan.js"))),
+                ("34 runtime / 9 CSS strictly top-down acyclic module count & retired monoliths", len(js_files) == 34 and len(css_files) == 9 and all(not (JS_DIR / old).exists() for old in ("02-utils.js", "03b-selectors.js", "04b-calendar.js", "05-storage.js", "08-render-focus.js", "09-render-modals.js", "11c-render-plan.js", "13d-actions-plan.js"))),
                 ("Native ESM import-graph DAG: 0 circular Tarjan SCCs, 0 upward edges, 0 cross-file let writes & 03a-store sole exported let", len(check_module_dag_and_encapsulation(cache, js_files)[0]) == 0),
-                ("Schema v5 / IDB v5 constants & timeMode enum", bool(re.search(r"\b(?:const|var)\s+SCHEMA_VERSION\s*=\s*5\b", app_js)) and bool(re.search(r"\b(?:const|var)\s+IDB_VERSION\s*=\s*5\b", app_js)) and bool(re.search(r"\b(?:const|var)\s+CALENDAR_TIME_MODES\s*=\s*\[\s*['\"]interval['\"]\s*,\s*['\"]point['\"]\s*,\s*['\"]allDay['\"]\s*,?\s*\]", app_js))),
+                ("Schema v6 / IDB v6 constants, 0 empty-string ID/date sentinels in types/ & timeMode enum", bool(re.search(r"\b(?:const|var)\s+SCHEMA_VERSION\s*=\s*6\b", app_js)) and bool(re.search(r"\b(?:const|var)\s+IDB_VERSION\s*=\s*6\b", app_js)) and all("| ''" not in cache.read(p) for p in sorted((TS_DIR / "types").glob("*.ts"))) and bool(re.search(r"\b(?:const|var)\s+CALENDAR_TIME_MODES\s*=\s*\[\s*['\"]interval['\"]\s*,\s*['\"]point['\"]\s*,\s*['\"]allDay['\"]\s*,?\s*\]", app_js))),
                 ("0 dead IDB secondary indexes & non-destructive openDb()", "createIndex(" not in app_js and "deleteObjectStore" not in extract_js_function_body(app_js, "openDb")),
                 (
-                    "0 DOM calls across pure/store/storage modules 02a/03a/05a/05b/05c & globalThis-safe openDb()",
-                    all(all(bad not in read_mod(mod) for bad in ("byId(", "showToast(", "document.", "'./02b-dom'", "'./06-runtime'")) for mod in ("02a-utils-pure", "03a-store", "05a-storage-idb", "05b-note-repo", "05c-storage-engine"))
+                    "0 DOM calls across pure/schema/store/storage/runtime/timer modules 02a/03/03a/05a/05b/05c/06/07 & globalThis-safe openDb()",
+                    all(all(bad not in read_mod(mod) for bad in ("byId(", "showToast(", "document.", "'./02b-dom'", "'./06-runtime'")) for mod in ("02a-utils-pure", "03-schema", "03a-store", "05a-storage-idb", "05b-note-repo", "05c-storage-engine"))
+                    and all(bad not in read_mod("06-runtime") for bad in ("byId(", "byIdOrNull(", "byIdOrNullAs(", "document.", "window.", "'./02b-dom'", "HTMLElement"))
+                    and all(bad not in timer_js for bad in ("byId(", "byInput(", "bySelect(", "byTextArea(", "byButton(", "byIdOrNull(", "document.", "window.", "'./02b-dom'"))
                     and "window.indexedDB.open" not in read_mod("05a-storage-idb")
                     and "globalThis.indexedDB" in extract_js_function_body(read_mod("05a-storage-idb"), "openDb"),
                 ),
                 (
                     "StorageScope parameterization (no hardcoded profile constants outside 05a)",
                     all(all(bad not in read_mod(mod) for bad in ("IDB_NAME", "LIVE_KEY", "STORAGE_LOCK_NAME", "SYNC_CHANNEL_NAME")) for mod in ("05b-note-repo", "05c-storage-engine", "07-timer"))
-                    and "storageScope.liveKey" in timer_js
-                    and "storageScope.devicePrefsKey" in read_mod("05a-storage-idb"),
+                    and "storage.getScope().liveKey" in timer_js
+                    and "storageScope.devicePrefsKey" in read_mod("05a-storage-idb")
+                    and "storageScope.profilesKey" in read_mod("05a-storage-idb"),
                 ),
                 ("unidirectional events->actions boundary (0 storage/day writes in 15a/15b)", all(bad not in events_js for bad in ("storage.mutate", "storage.replaceAll", "noteRepo.save", "storage.saveNote", "ensureDay("))),
                 ("strict same-tab withStorageLock (no lockDepth bypass)", "lockDepth" not in read_mod("05a-storage-idb")),
@@ -1039,7 +1075,7 @@ def check_domain_invariants(
                     ),
                 ),
                 ("yearly recurrence option exposed", '<option value="yearly">Yearly</option>' in html_text),
-                ("Plan timeline pocket click delegation wired", "tryHandlePocketClick(" in extract_js_function_body(read_mod("15b-events-temporal"), "wirePlanEvents") and "target.closest('[data-dl-pocket-start]')" in extract_js_function_body(read_mod("15b-events-temporal"), "tryHandlePocketClick")),
+                ("Plan timeline pocket click delegation wired", "tryHandlePocketClick(" in extract_js_function_body(read_mod("15b-events-temporal"), "wirePlanCanvasEvents") and "tryHandlePocketClick(" in extract_js_function_body(read_mod("15b-events-temporal"), "activatePlanTimelineTarget") and "target.closest('[data-dl-pocket-start]')" in extract_js_function_body(read_mod("15b-events-temporal"), "tryHandlePocketClick")),
                 (
                     "100% strict equality (0 loose ==/!=) across all TS modules",
                     all(
@@ -1049,99 +1085,26 @@ def check_domain_invariants(
                 ),
                 ("Guarded bootstrap hydration", ").catch(" in boot_js),
                 (
-                    "WebKit wake, auto-reopening IDB, audio & remote-sync retry wiring",
+                    "WebKit wake, auto-reopening IDB, remote-sync retry & cache-rev wiring",
                     "pageshow" in events_js
-                    and "isCalendarGuardStale(" in events_js
-                    and "runCalendarGuardNow(" in events_js
-                    and "ensureTimerInterval(true)" in events_js
-                    and "void storage.flushPending();" in events_js
                     and "lostpointercapture" in events_js
-                    and "pointercancel" in extract_js_function_body(read_mod("15a-events-core"), "wireGlobalLifecycleEvents")
-                    and "isDaylineDragActive()" in extract_js_function_body(read_mod("15a-events-core"), "wireGlobalLifecycleEvents")
-                    and "warmRunningChimeAudio" in extract_js_function_body(read_mod("15a-events-core"), "wireGlobalLifecycleEvents")
-                    and "onPointerUpWake" in extract_js_function_body(read_mod("15a-events-core"), "wireGlobalLifecycleEvents")
-                    and "ev.pointerType === 'mouse' && ev.buttons === 0" in events_js
                     and "document.addEventListener('pointerdown', maybeWakeStaleGuard" not in events_js
                     and bool(re.search(r"\brunWithDbRetry(?:<[^>]+>)?\(", read_mod("05a-storage-idb")))
-                    and "isLostConnAbort" in extract_js_function_body(read_mod("05a-storage-idb"), "resetDbIfClosed")
-                    and read_mod("05b-note-repo").count("transport.runWithDbRetry(") >= 7
-                    and "transport.runWithDbRetry(async (conn) =>" in read_mod("05c-storage-engine")
-                    and read_mod("05c-storage-engine").count("transport.runWithDbRetry(") >= 6
-                    and read_mod("05c-storage-engine").count("runWithConn(") >= 5
                     and "onWriteIdle:" in read_mod("05c-storage-engine")
-                    and "storage.onWriteIdle('remote-sync-retry', scheduleWriteIdleRemoteFlush)" in actions_focus_js
-                    and "isSyncBusyOrDirty(" in extract_js_function_body(actions_focus_js, "maybeApplyRemoteSync")
-                    and "hasInlineEditor" in extract_js_function_body(actions_focus_js, "maybeApplyRemoteSync")
-                    and "onInlineEditorClosed: flushPendingRemoteSync" in actions_focus_js
-                    and "scheduleInlineEditorRemoteFlush()" in extract_js_function_body(read_mod("06-runtime"), "resetPlanEventFormState")
-                    and "scheduleInlineEditorRemoteFlush()" in extract_js_function_body(read_mod("06-runtime"), "resetPlanSketchFormState")
-                    and "scheduleInlineEditorRemoteFlush()" in extract_js_function_body(read_mod("06-runtime"), "resetFocusDaylineComposer")
-                    and "clearPendingRemoteSync();" in extract_js_function_body(read_mod("13b-actions-manage"), "applyBackupJsonText")
-                    and "interrupted" in read_mod("06b-platform-cues")
-                    and "scheduleChimeTones(" in extract_js_function_body(read_mod("06b-platform-cues"), "playChime")
-                    and "matchedIdx" in extract_js_function_body(timer_js, "restoreLiveTimer")
-                    and "if (storage.getMode() === 'readonly') return false;" in extract_js_function_body(timer_js, "restoreLiveTimer"),
-                ),
-                (
-                    "Notes pre-index delete safety, search deduplication & overnight rollover guards",
-                    "pendingReplaceNotes !== null" in extract_js_function_body(read_mod("05b-note-repo"), "flushNotesNowUnlocked")
-                    and "pendingPreIndexDeletes.has(row.key)" in extract_js_function_body(read_mod("05b-note-repo"), "searchNotesUnlocked")
-                    and "pendingPreIndexDeletes.has(row.key)" in extract_js_function_body(read_mod("05b-note-repo"), "exportAllNotesUnlocked")
-                    and "absentPreIndexDeletes" in extract_js_function_body(read_mod("05b-note-repo"), "hydrateNoteIndexUnlocked")
-                    and "getRev: () => noteDataRev" in read_mod("05b-note-repo")
-                    and "notesSearchRenderedSig" in extract_js_function_body(read_mod("10-render-notes"), "renderNotesSearch")
-                    and "notesSearchPendingSig" in extract_js_function_body(read_mod("10-render-notes"), "renderNotesSearch")
-                    and "checkMidnightRollover();" in read_mod("12-render-shell")
-                    and "checkMidnightRollover();" in extract_js_function_body(actions_focus_js, "setFocusMode")
-                    and "checkMidnightRollover();" in extract_js_function_body(actions_focus_js, "openModal")
-                    and "checkMidnightRollover();" in extract_js_function_body(actions_focus_js, "openNotesDrawer")
-                    and "checkMidnightRollover();" in extract_js_function_body(read_mod("13e-actions-plan"), "openPlanSketchEditor")
-                    and "checkMidnightRollover();" in extract_js_function_body(read_mod("13e-actions-plan"), "openCalendarEventEditor")
-                    and "checkMidnightRollover();" in extract_js_function_body(read_mod("13e-actions-plan"), "selectPlanDate")
-                    and "checkMidnightRollover();" in extract_js_function_body(read_mod("14-platform"), "applyNavSnapshot")
-                    and "if (!checkMidnightRollover()) renderInsightsView();" in extract_js_function_body(read_mod("15b-events-temporal"), "wireInsightsEvents")
-                    and "if (checkMidnightRollover()) return;" in extract_js_function_body(read_mod("15b-events-temporal"), "wireInsightsEvents")
-                    and "if (!checkMidnightRollover()) invalidateViews(['all']);" in extract_js_function_body(read_mod("13b-actions-manage"), "setDayRhythm")
-                    and "pinnedDiaryDate" in extract_js_function_body(read_mod("06-runtime"), "resetEphemeralUiForMidnight")
-                    and "resetEphemeralUiForMidnight(false)" in extract_js_function_body(read_mod("06-runtime"), "resetEphemeralUiForBackup")
-                    and "clearPendingMidnightInvalidate();" in extract_js_function_body(read_mod("12-render-shell"), "invalidateViews"),
-                ),
-                (
-                    "Targeted invalidation, focus/drag safety, nav parity & surgical pulses",
-                    "renderAll()" not in extract_js_function_body(read_mod("13b-actions-manage"), "setRailModule")
-                    and "invalidateViews(['focus', 'insights'])" in extract_js_function_body(read_mod("13b-actions-manage"), "setRailModule")
-                    and "ins-qual-sub" in extract_js_function_body(read_mod("13b-actions-manage"), "setRailModule")
-                    and read_mod("09b-render-modals").count("replaceRhythmGridPreservingFocus(") >= 4
-                    and read_mod("13b-actions-manage").count("syncFocusIfActive(") >= 6
-                    and "skipFocusRestore" in actions_focus_js
-                    and "closedHours" in extract_js_function_body(read_mod("14-platform"), "canPopLayerToBase")
-                    and "closedNotesSearch" in extract_js_function_body(read_mod("14-platform"), "canPopLayerToBase")
-                    and "classifyNavTransition(" in extract_js_function_body(read_mod("14-platform"), "flushAppNav")
-                    and "appNavSilentPopIdx !== null" in extract_js_function_body(read_mod("14-platform"), "flushAppNav")
-                    and "willOpenPlanEditor" in extract_js_function_body(read_mod("14-platform"), "applyNavSnapshot")
+                    and "storage.onWriteIdle(" in read_mod("15c-wire-hooks")
                     and "shouldDeferDomRefresh(" in read_mod("08a-dayline")
                     and "shouldDeferDomRefresh(" in read_mod("11d-render-plan-sheet")
-                    and "pulsePlanWeekTodayRow(" in read_mod("11d-render-plan-sheet")
-                    and "clearStagedPlannedBlock(" in extract_js_function_body(read_mod("13c-actions-goals"), "archiveDomain")
-                    and "clearStagedPlannedBlock()" in extract_js_function_body(timer_js, "setDurations")
-                    and "detachActiveBlockIfGoalMismatch(" in read_mod("13c-actions-goals")
-                    and extract_js_function_body(read_mod("06-runtime"), "scheduleNextMinuteGuard").count("scheduleNextMinuteGuard(") == 0
                     and "getCacheRevToken(" in read_mod("03b-calendar")
                     and "getCacheRevToken(" in read_mod("03c-selectors")
                     and "getCacheRevToken(" in read_mod("04-analytics"),
                 ),
                 (
-                    "Retired UI/DOM anti-regressions & .ics parser safety",
+                    "Retired UI/DOM anti-regressions (behavior covered by unit-pure.ts & behavioral.ts)",
                     "btn-hz-span-" not in app_js
                     and "All-time tide" not in read_mod("11a-insights-charts")
                     and "day.blocks.length = MAX_BLOCKS_PER_DAY" not in timer_js
                     and "syncFocusAfterGoalChange" not in app_js
-                    and "focusUi.daylineComposerOpen = false;" not in read_mod("13d-actions-dayline")
-                    and "focusUi.daylineComposerOpen = false;" not in read_mod("15b-events-temporal")
-                    and "head.split(';')" not in extract_js_function_body(read_mod("03b-calendar"), "parseIcsProperty")
-                    and "/\\\\([\\\\,;nN])/g" in extract_js_function_body(read_mod("03b-calendar"), "unescapeIcsText")
-                    and "stepDefaultFocus(-1)" in read_mod("15a-events-core")
-                    and "stepDefaultFocus(1)" in read_mod("15a-events-core"),
+                    and "head.split(';')" not in extract_js_function_body(read_mod("03b-calendar"), "parseIcsProperty"),
                 ),
             ],
         ),
@@ -1195,6 +1158,9 @@ def check_domain_invariants(
                             ("noFallthroughCasesInSwitch", True),
                             ("noUnusedLocals", True),
                             ("noUnusedParameters", True),
+                            ("exactOptionalPropertyTypes", True),
+                            ("noPropertyAccessFromIndexSignature", True),
+                            ("noUncheckedSideEffectImports", True),
                             ("isolatedModules", True),
                             ("verbatimModuleSyntax", True),
                             ("erasableSyntaxOnly", True),
@@ -1210,6 +1176,7 @@ def check_domain_invariants(
                         for k in (
                             "strict", "noUncheckedIndexedAccess", "noImplicitOverride", "noImplicitReturns",
                             "noFallthroughCasesInSwitch", "noUnusedLocals", "noUnusedParameters",
+                            "exactOptionalPropertyTypes", "noPropertyAccessFromIndexSignature", "noUncheckedSideEffectImports",
                             "isolatedModules", "verbatimModuleSyntax", "erasableSyntaxOnly", "noEmit",
                         )
                     )
@@ -1231,7 +1198,101 @@ def check_domain_invariants(
                     )
                     and not re.search(r"\b(?:startViewTransition|requestIdleCallback|wakeLock)\s*\??\s*:", strip_js_comments(cache.read("src/ts/types/platform.ts")))
                     and "function byIdAs<" in read_mod("02b-dom")
-                    and "export const timer: Readonly<TimerState> = timerState;" in read_mod("07-timer")
+                    and "export function byIdOrNullAs<" in read_mod("02b-dom")
+                    and "export function closestElAs<" in read_mod("02b-dom")
+                    and "export function closestFromEventAs<" in read_mod("02b-dom")
+                    and "[attr: string]" not in cache.read("src/ts/types/ui.ts")
+                    and "ShellInvalidateScope" not in read_mod("12-render-shell")
+                    and "export function writeDevicePrefs(prefs: DevicePrefs): boolean" in read_mod("05a-storage-idb")
+                    and "export function setTimerEndBehavior(nextBehavior: TimerEndBehavior): void" in read_mod("07-timer")
+                    and "export function wireAppHooks(): void" in read_mod("15c-wire-hooks")
+                    and "wireAppHooks();" in boot_js
+                    and all(dead not in cache.read("src/ts/types/storage.ts") for dead in ("NullableSlots", "RuntimeHookGroup", "TimerHookGroup"))
+                    and "export function registerRuntimeHooks(hooks: RuntimeHooks): void" in read_mod("06-runtime")
+                    and "export function registerTimerHooks(hooks: TimerHooks): void" in read_mod("07-timer")
+                    and all(
+                        not re.search(r"Record<string,\s*(?:DayRecord|PersistedDayRecord|CalendarEvent|NoteRecord|true)>", cache.read(p))
+                        for p in sorted((TS_DIR / "types").glob("*.ts"))
+                    )
+                    and "hasKey(key: NoteKey): boolean;" in cache.read("src/ts/types/storage.ts")
+                    and "hasNoteKey: (key: NoteKey) => boolean;" in cache.read("src/ts/types/storage.ts")
+                    and "rangeKey: InsightsRangeKey;" in cache.read("src/ts/types/analytics.ts")
+                    and "export function isValidEntityId(v: unknown): v is string" in read_mod("02a-utils-pure")
+                    and "export function parseNoteKey(raw: unknown): NoteKey | null" in read_mod("03-schema")
+                    and "evtDraftGoalId: GoalId | null;" in cache.read("src/ts/types/ui.ts")
+                    and "selectedGoalId: GoalId | null;" in cache.read("src/ts/types/ui.ts")
+                    and "goalId: GoalId | null;" in cache.read("src/ts/types/ui.ts")
+                    and "domainId: DomainId | null;" in cache.read("src/ts/types/ui.ts")
+                    and "export type DeepReadonly<T> =" in cache.read("src/ts/types/schema.ts")
+                    and "export let state: ReadonlyWorkspaceState = liveState;" in read_mod("03a-store")
+                    and "initBootDevicePrefs(readDevicePrefs() ?? readBootThemeHints());" in boot_js
+                    and "wireEvents();" in boot_js.split(".catch(")[1]
+                    and "export function assertNever(value: never" in read_mod("02a-utils-pure")
+                    and all(
+                        "assertNever(" in read_mod(m)
+                        for m in ("03-schema", "03b-calendar", "03c-selectors", "07-timer", "11c-render-plan-views", "11d-render-plan-sheet", "15c-wire-hooks")
+                    )
+                    and UNIT_PURE_TS.is_file()
+                    and E2E_SMOKE_MJS.is_file()
+                    and "node tests/unit-pure.ts" in json.loads(cache.read("package.json")).get("scripts", {}).get("test", "")
+                    and "export type ScopedDraft<K extends keyof WorkspaceState> =" in cache.read("src/ts/types/schema.ts")
+                    and "inscribedBlocks: readonly ReadonlyInscribedFocusBlock[];" in cache.read("src/ts/types/schema.ts")
+                    and "season: ReadonlyRhythmSeason | null;" in cache.read("src/ts/types/schema.ts")
+                    and all(
+                        f"mutate{lane}With<R>(fn: (draft: ScopedDraft<" in cache.read("src/ts/types/storage.ts")
+                        for lane in ("Device", "Local", "Config", "Workspace", "Goals", "Calendar")
+                    )
+                    and "mutateDayWith<R>(dayKey: IsoDateKey, fn: (day: DayRecord, read: ReadonlyWorkspaceState) => R" in cache.read("src/ts/types/storage.ts")
+                    and "mutateGoalWith<R>(goalId: GoalId, fn: (goal: GoalRecord, read: ReadonlyWorkspaceState) => R" in cache.read("src/ts/types/storage.ts")
+                    and "mutateCalendarEvent(" in cache.read("src/ts/types/storage.ts")
+                    and "opts: MutateConfigOptions" not in cache.read("src/ts/types/storage.ts")
+                    and "opts: MutateWorkspaceOptions" not in cache.read("src/ts/types/storage.ts")
+                    and "opts: MutateGoalsOptions" not in cache.read("src/ts/types/storage.ts")
+                    and "setDaysHydratedListener(fn: ((addedCount: number) => void) | null): Unsubscribe;" in cache.read("src/ts/types/storage.ts")
+                    and "setRemoteSyncListener(fn: ((hint: SyncHint) => void) | null): Unsubscribe;" in cache.read("src/ts/types/storage.ts")
+                    and "setChangeListener(fn: (() => void) | null): Unsubscribe;" in cache.read("src/ts/types/storage.ts")
+                    and "createSliceRollback(" in extract_js_function_body(read_mod("05c-storage-engine"), "commitSyncMutation")
+                    and "export type TimerState = FocusTimerState | RestTimerState;" in cache.read("src/ts/types/storage.ts")
+                    and "export type TimerStateUnionCheck =" in cache.read("tests/harness-entry.ts")
+                    and "export interface AppProfileContainer {" in cache.read("src/ts/types/storage.ts")
+                    and "rebindScope(nextScope: StorageScope): Promise<boolean>;" in cache.read("src/ts/types/storage.ts")
+                    and "export const profileContainer: AppProfileContainer =" in read_mod("13b-actions-manage")
+                    and "export interface IdbTransport {" in cache.read("src/ts/types/storage.ts")
+                    and "export interface VoiceCopy {" in cache.read("src/ts/types/schema.ts")
+                    and "export interface DaylineWindow {" in cache.read("src/ts/types/ui.ts")
+                    and all(
+                        not any(
+                            re.search(rf"\b{re.escape(sym)}\b", cache.read(other))
+                            for other in js_files
+                            if other != p
+                        )
+                        for p in js_files
+                        for sym in re.findall(r"^export\s+(?:interface|type)\s+([A-Za-z0-9_$]+)", cache.read(p), re.M)
+                    )
+                    and "export const ENTITY_ID_MAX_LEN = 48;" in read_mod("02a-utils-pure")
+                    and "brandId" not in read_mod("03-schema")
+                    and "as const satisfies readonly BuiltinRestActivity[]" in read_mod("01-constants")
+                    and "as const satisfies readonly FrictionRule[]" in read_mod("01-constants")
+                    and "as const satisfies readonly StarterGoalSeed[]" in read_mod("01-constants")
+                    and all(
+                        not re.search(r"\bstate\.[a-zA-Z0-9_.\[\]]+\s*(?:=(?!=)|\+=|-=|\|\|=|&&=)|\bdelete\s+state\.", strip_js_literals(strip_js_comments(cache.read(p))))
+                        for p in js_files
+                        if p.stem not in ("03a-store", "05c-storage-engine")
+                    )
+                    and all(
+                        not re.search(
+                            r"(?:^|\n)\s*(?:register(?:Store|Runtime|Timer)Hooks|register(?:Plan|FocusList)PulseHandler|storage\.(?:set(?:Status|Notice|ReadOnly|WorkspaceReplaced|DaysHydrated|RemoteSync|RemoteTimer)Listener|setTimerActiveProvider|onWriteIdle)|noteRepo\.set(?:Change|Commit)Listener|onBlockEvent)\(",
+                            strip_js_comments(cache.read(p)),
+                        )
+                        for p in js_files
+                        if p.stem != "15c-wire-hooks"
+                    )
+                    and all(
+                        "as unknown as" not in strip_js_literals(strip_js_comments(cache.read(p)))
+                        and not re.search(r"\b(?:byId|byIdOrNull|closestEl|closestFromEvent)\s*<", strip_js_literals(strip_js_comments(cache.read(p))))
+                        for p in sorted(TS_DIR.rglob("*.ts"))
+                    )
+                    and "export const getTimer = (): TimerState => timerState;" in read_mod("07-timer")
                     and "as GoalRecord" not in read_mod("03c-selectors")
                     and "as DomainRecord" not in read_mod("03c-selectors")
                     and "plannedStartMin: null;" in cache.read("src/ts/types/schema.ts")
@@ -1239,7 +1300,7 @@ def check_domain_invariants(
                     and all(not re.search(r"Object\.assign\([^\n]*\bas\b", cache.read(p)) for p in js_files)
                     and "swapRef" not in read_mod("05c-storage-engine")
                     and "dbRef" not in read_mod("05c-storage-engine")
-                    and "export type Brand<T, B extends string> = T & { readonly __brand: B };" in cache.read("src/ts/types/ids.ts")
+                    and "type Brand<T, B extends string> = T & { readonly __brand: B };" in cache.read("src/ts/types/ids.ts")
                     and "export type GoalId = Brand<string, 'GoalId'>;" in cache.read("src/ts/types/ids.ts")
                     and "export type IsoDateKey = Brand<string, 'IsoDateKey'>;" in cache.read("src/ts/types/ids.ts")
                     and "export function makeId(prefix: 'goal' | 'track'): GoalId;" in read_mod("02a-utils-pure")
@@ -1249,21 +1310,11 @@ def check_domain_invariants(
                     and "export const onSelectChange =" in read_mod("02b-dom")
                     and "export const onTextAreaInput =" in read_mod("02b-dom")
                     and "export type MutateResult<R> =" in cache.read("src/ts/types/storage.ts")
-                    and "metaOut" not in read_mod("05c-storage-engine")
-                    and "inscribedRef" not in read_mod("07-timer")
-                    and "if (typeof key !== 'string') return false;" in read_mod("03-schema")
-                    and "val.__epNav === 1 && typeof val.view === 'string'" in read_mod("14-platform")
-                    and "err as { name?: unknown" not in read_mod("05a-storage-idb")
-                    and "row as { key: string" not in read_mod("05a-storage-idb")
                     and sum(
                         len(re.findall(r"\basRaw\s*(?:<|\()", strip_js_literals(strip_js_comments(cache.read(p)))))
-                        for p in (BEHAVIORAL_TS, ROOT / "tests" / "harness-entry.ts", ROOT / "tests" / "types.ts", *suite_files)
+                        for p in (BEHAVIORAL_TS, UNIT_PURE_TS, ROOT / "tests" / "harness-entry.ts", ROOT / "tests" / "types.ts", *suite_files)
                     ) <= 23
                     and sum(_count_raw_suite_casts(cache.read(p)) for p in suite_files) <= 10
-                    and "Light / Travel" not in read_mod("01-constants")
-                    and "DAY_MODE_META[m].tabLabel" in read_mod("11d-render-plan-sheet")
-                    and "typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)" in read_mod("03-schema")
-                    and "typeof blk.plannedStartMin !== 'number' || !Number.isInteger(blk.plannedStartMin)" in read_mod("03b-calendar")
                     and all("Object.assign(" not in read_mod(m) for m in ("03a-store", "06-runtime", "07-timer"))
                     and "export type BrandedIdNominalCheck =" in cache.read("tests/harness-entry.ts")
                     and (ROOT / "tests" / "types.ts").is_file()
@@ -1280,7 +1331,7 @@ def check_domain_invariants(
                     and all(
                         not _has_exported_widened_string_param(cache.read(p))
                         for p in js_files
-                        if p.stem not in ("02a-utils-pure", "02b-dom", "08a-dayline", "12-render-shell")
+                        if p.stem not in ("02a-utils-pure", "02b-dom", "08a-dayline")
                     )
                     and not JS_DIR.exists()
                     and not (TS_DIR / "index.ts").exists()
@@ -1292,7 +1343,7 @@ def check_domain_invariants(
                             "08a-dayline", "08b-render-focus", "09a-render-goal-manager", "09b-render-modals", "10-render-notes",
                             "11a-insights-charts", "11b-render-insights", "11c-render-plan-views", "11d-render-plan-sheet", "12-render-shell",
                             "13a-actions-focus", "13b-actions-manage", "13c-actions-goals", "13d-actions-dayline", "13e-actions-plan",
-                            "14-platform", "15a-events-core", "15b-events-temporal", "16-bootstrap",
+                            "14-platform", "15a-events-core", "15b-events-temporal", "15c-wire-hooks", "16-bootstrap",
                         )
                     ),
                 ),

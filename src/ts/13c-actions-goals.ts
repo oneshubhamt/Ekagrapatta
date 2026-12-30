@@ -5,7 +5,7 @@ import {
   GOAL_ACCENT_TOKENS, MAX_ACTIVE_TRACKS, MAX_CYCLES_PER_TRACK,
   MAX_DOMAINS_PER_GOAL, MAX_GOALS, MAX_PHASES_PER_GOAL
 } from './01-constants';
-import { clampInt, formatDateNice, isOneOf, isValidIsoDate, makeId } from './02a-utils-pure';
+import { clampInt, formatDateNice, isOneOf, isValidIsoDate, makeId, typedValues } from './02a-utils-pure';
 import { byId, byIdOrNull, byInput, byTextArea } from './02b-dom';
 import { defaultAccentForKind, isGoalTerminal, sanitizeGoals } from './03-schema';
 import { findDomainById, findGoalById, state } from './03a-store';
@@ -15,7 +15,7 @@ import {
   getActiveGoal, goalNoteKey
 } from './03c-selectors';
 import { noteRepo, storage } from './05c-storage-engine';
-import { focusUi, getActiveDateKey, gm, resetGmSubpanels, shellUi, showToast, syncAppNav } from './06-runtime';
+import { focusUi, getActiveDateKey, gm, notesUi, resetGmSubpanels, shellUi, showToast, syncAppNav } from './06-runtime';
 import {
   clearStagedPlannedBlock, detachActiveBlockIfGoalMismatch, isTimerRunning,
   syncActiveFocusContext, writeLiveTimer
@@ -28,7 +28,6 @@ import {
 import { renderGoalManager } from './09a-render-goal-manager';
 import { renderNotesDrawer } from './10-render-notes';
 import { invalidateViews, setWorkspaceView, syncFocusIfActive } from './12-render-shell';
-import type { ShellInvalidateScope } from './12-render-shell';
 import { ensureWritable, openModal, openNotesDrawer } from './13a-actions-focus';
 import type {
   AccentToken,
@@ -39,17 +38,22 @@ import type {
   GmUi,
   GoalId,
   GoalKind,
+  GoalPhase,
   GoalRecord,
+  InvalidateScope,
   IsoDateKey,
   PattaSnapshot,
   PhaseId,
   Posture,
-  TrackCycle,
-  TrackItem
+  ReadonlyGoalRecord,
+  ReadonlyTrackCycle,
+  ReadonlyTrackItem,
+  ScopedDraft,
+  TrackCycle
 } from './types/index';
 
-const getSelectedGoal = (): GoalRecord | null =>
-  gm.selectedGoalId ? findGoalById(gm.selectedGoalId) : null;
+export const getSelectedGoal = (): ReadonlyGoalRecord | null =>
+  (gm.selectedGoalId ? findGoalById(gm.selectedGoalId) : null) || getActiveGoal();
 
 function ensureFullHistoryReady(msg?: string): boolean {
   if (storage.getMode() !== 'idb' || storage.isAllDaysHydrated()) return true;
@@ -84,15 +88,70 @@ export function setGoalManagerView(nextMode: GmUi['viewMode']): boolean {
   return true;
 }
 
+export function openGoalFromArchivePlate(plateGoalId: GoalId): void {
+  const wasArchive = gm.viewMode === 'archive';
+  gm.viewMode = 'manage';
+  gm.selectedGoalId = plateGoalId;
+  resetGmSubpanels();
+  renderGoalManager(true);
+  if (wasArchive) syncAppNav('pop-if-match');
+}
+
+export function selectGoalInManager(goalId: GoalId): void {
+  gm.creating = false;
+  gm.selectedGoalId = goalId;
+  gm.renamingDomainId = null;
+  gm.confirmDeleteId = null;
+  resetGmSubpanels();
+  renderGoalManager(true);
+}
+
+export function startNewGoalInManager(): void {
+  if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return; }
+  gm.creating = true;
+  gm.newKind = 'goal';
+  gm.confirmDeleteId = null;
+  gm.renamingDomainId = null;
+  resetGmSubpanels();
+  byInput('gm-new-name').value = '';
+  byInput('gm-new-date').value = '';
+  byInput('gm-new-domain').value = '';
+  byInput('gm-new-tentative').value = '';
+  renderGoalManager();
+  byId('gm-new-name').focus();
+}
+
+export function setNewGoalKindInManager(kind: GoalKind): void {
+  gm.newKind = kind;
+  renderGoalManager();
+}
+
+export function cancelNewGoalInManager(): void {
+  gm.creating = false;
+  renderGoalManager();
+}
+
+export function startDomainRename(domainId: DomainId): void {
+  gm.renamingDomainId = domainId;
+  renderGoalManager(false);
+  byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-rename-input="${gm.renamingDomainId}"]`)?.focus();
+}
+
+export function cancelDomainRename(domainId: DomainId): void {
+  gm.renamingDomainId = null;
+  renderGoalManager(false);
+  focusDomainRenameBtn(domainId);
+}
+
 export function setSelectedGoalAccent(token: AccentToken): boolean {
   if (!ensureWritable() || !isOneOf(GOAL_ACCENT_TOKENS, token)) return false;
   const g = getSelectedGoal();
   if (!g || g.accentToken === token) return false;
   const goalId = g.id;
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (tgt) { tgt.accentToken = token; tgt.updatedAt = Date.now(); }
-  }, { goalId, immediate: true })) return false;
+  if (!storage.mutateGoal(goalId, (tgt) => {
+    tgt.accentToken = token;
+    tgt.updatedAt = Date.now();
+  }, { immediate: true })) return false;
   renderGoalManager(false);
   syncFocusIfActive(() => { renderGoalStrip(); renderStageChrome(); renderSessionLog(); });
   invalidateViews(['plan', 'insights']);
@@ -119,13 +178,13 @@ export function resumeGoalFromPlan(goalId: GoalId): boolean {
   return true;
 }
 
-function syncActiveDomainPosture(goal: GoalRecord): void {
-  if (goal.id !== state.workspace.activeGoalContextId) return;
+function syncActiveDomainPosture(draft: ScopedDraft<'workspace' | 'local'>, goal: ReadonlyGoalRecord): void {
+  if (goal.id !== draft.workspace.activeGoalContextId) return;
   const open = getActiveDomains(goal);
   const firstOpen = open[0];
-  if (!open.some((d) => d.id === state.workspace.activeDomainId) && firstOpen) {
-    state.workspace.activeDomainId = firstOpen.id;
-    state.local.posture = firstOpen.defaultPosture;
+  if (!open.some((d) => d.id === draft.workspace.activeDomainId) && firstOpen) {
+    draft.workspace.activeDomainId = firstOpen.id;
+    draft.local.posture = firstOpen.defaultPosture;
   }
 }
 
@@ -150,10 +209,10 @@ export function addDomainToSelectedGoal(): void {
   }
   const newDom: DomainRecord = { id: makeId('dom'), name, defaultPosture: gm.addDomainPosture, archived: false };
   const goalId = g.id;
-  storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (tgt) { tgt.domains.push(newDom); tgt.updatedAt = Date.now(); }
-  }, { goalId, immediate: true });
+  storage.mutateGoal(goalId, (tgt) => {
+    tgt.domains.push(newDom);
+    tgt.updatedAt = Date.now();
+  }, { immediate: true });
   inp.value = '';
   renderGoalManager(false);
   syncFocusIfActive(renderDomainAndIntent);
@@ -162,7 +221,7 @@ export function addDomainToSelectedGoal(): void {
   showToast(`Added domain "${name}".`);
 }
 
-export function focusDomainRenameBtn(domainId: DomainId): void {
+function focusDomainRenameBtn(domainId: DomainId): void {
   byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-start-rename="${domainId}"]`)?.focus();
 }
 
@@ -190,11 +249,10 @@ export function saveDomainRename(domainId: DomainId): void {
   }
   const goalId = g.id;
   if (g.domains.some((d) => d.id === domainId)) {
-    storage.mutateGoals(() => {
-      const tgtGoal = findGoalById(goalId);
-      const tgt = tgtGoal ? tgtGoal.domains.find((d) => d.id === domainId) : null;
-      if (tgt && tgtGoal) { tgt.name = nextName; tgtGoal.updatedAt = Date.now(); }
-    }, { goalId, immediate: true });
+    storage.mutateGoal(goalId, (tgtGoal) => {
+      const tgt = tgtGoal.domains.find((d) => d.id === domainId);
+      if (tgt) { tgt.name = nextName; tgtGoal.updatedAt = Date.now(); }
+    }, { immediate: true });
   }
   if (goalId === state.workspace.activeGoalContextId && domainId === state.workspace.activeDomainId) syncActiveFocusContext();
   gm.renamingDomainId = null;
@@ -220,7 +278,7 @@ export function createGoalFromModal(): boolean {
     return false;
   }
   const rawDate = byInput('gm-new-date').value;
-  const targetDate: IsoDateKey | '' = isValidIsoDate(rawDate) ? rawDate : '';
+  const targetDate: IsoDateKey | null = isValidIsoDate(rawDate) ? rawDate : null;
   const firstDomName = byInput('gm-new-domain').value.trim().slice(0, 40) || 'Core Focus';
   const tentative = byInput('gm-new-tentative').value.trim().slice(0, 40);
 
@@ -229,14 +287,14 @@ export function createGoalFromModal(): boolean {
   const base = {
     id: makeId(gm.newKind), name, accentToken: defaultAccentForKind(gm.newKind),
     status: 'planned' as const, sortOrder: nextOrder, createdAt: now,
-    startDate: '' as const, targetDate, tentative, pauseState: null, closedAt: null, updatedAt: now,
+    startDate: null, targetDate, tentative, pauseState: null, closedAt: null, updatedAt: now,
     domains: [{ id: makeId('dom'), name: firstDomName, defaultPosture: 'seated' as const, archived: false }],
     pattaSnapshot: null
   };
   const created: GoalRecord = gm.newKind === 'track'
     ? { ...base, kind: 'track', phases: [], cycles: [] }
     : { ...base, kind: 'goal', phases: [], cycles: [] };
-  if (!storage.mutateGoals(() => { state.goals.push(created); }, { goalId: created.id, immediate: true })) return false;
+  if (!storage.mutateGoals((draft) => { draft.goals.push(created); }, { goalId: created.id, immediate: true })) return false;
   gm.creating = false;
   gm.selectedGoalId = created.id;
   renderGoalManager();
@@ -246,7 +304,7 @@ export function createGoalFromModal(): boolean {
   return true;
 }
 
-function confirmKindSwitchLoss(goal: GoalRecord | null, nextKind: GoalKind): boolean {
+function confirmKindSwitchLoss(goal: ReadonlyGoalRecord | null, nextKind: GoalKind): boolean {
   if (!goal || goal.kind === nextKind) return true;
   if (typeof window.confirm !== 'function') return true;
   if (goal.kind === 'goal' && nextKind === 'track' && (goal.phases?.length || 0) > 0) {
@@ -268,21 +326,21 @@ export function setSelectedGoalKind(kind: GoalKind): boolean {
   if (!confirmKindSwitchLoss(g, kind)) return false;
   const goalId = g.id;
   const changedIds: GoalId[] = [goalId];
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
+  if (!storage.mutateGoals((draft) => {
+    const tgt = findGoalById(goalId, draft);
     if (!tgt) return;
     const now = Date.now();
-    const prevStatus = new Map<GoalId, string>(state.goals.map((item) => [item.id, `${item.kind}:${item.status}`]));
-    const prevContextId = state.workspace.activeGoalContextId;
-    const rawNext = state.goals.map((item) => (item.id === goalId ? { ...item, kind, updatedAt: now } : item));
-    const norm = sanitizeGoals(rawNext, state.workspace.activeGoalContextId);
-    state.goals = norm.goals;
-    state.workspace.activeGoalContextId = norm.activeGoalContextId;
-    if (state.workspace.activeGoalContextId && state.workspace.activeGoalContextId !== prevContextId) {
-      const nextCtxGoal = findGoalById(state.workspace.activeGoalContextId);
-      if (nextCtxGoal) syncActiveDomainPosture(nextCtxGoal);
+    const prevStatus = new Map<GoalId, string>(draft.goals.map((item) => [item.id, `${item.kind}:${item.status}`]));
+    const prevContextId = draft.workspace.activeGoalContextId;
+    const rawNext = draft.goals.map((item) => (item.id === goalId ? { ...item, kind, updatedAt: now } : item));
+    const norm = sanitizeGoals(rawNext, draft.workspace.activeGoalContextId);
+    draft.goals = norm.goals;
+    draft.workspace.activeGoalContextId = norm.activeGoalContextId;
+    if (draft.workspace.activeGoalContextId && draft.workspace.activeGoalContextId !== prevContextId) {
+      const nextCtxGoal = findGoalById(draft.workspace.activeGoalContextId, draft);
+      if (nextCtxGoal) syncActiveDomainPosture(draft, nextCtxGoal);
     }
-    for (const item of state.goals) {
+    for (const item of draft.goals) {
       if (prevStatus.get(item.id) !== `${item.kind}:${item.status}`) {
         item.updatedAt = now;
         if (!changedIds.includes(item.id)) changedIds.push(item.id);
@@ -306,20 +364,18 @@ export function saveSelectedGoalDetails(): boolean {
     return false;
   }
   const rawStart = byInput('gm-edit-start-date').value;
-  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? rawStart : '';
+  const startDate: IsoDateKey | null = isValidIsoDate(rawStart) ? rawStart : null;
   const rawDate = byInput('gm-edit-date').value;
-  const rawTarget: IsoDateKey | '' = isValidIsoDate(rawDate) ? rawDate : '';
-  const targetDate: IsoDateKey | '' = (startDate && rawTarget && rawTarget < startDate) ? startDate : rawTarget;
+  const rawTarget: IsoDateKey | null = isValidIsoDate(rawDate) ? rawDate : null;
+  const targetDate: IsoDateKey | null = (startDate && rawTarget && rawTarget < startDate) ? startDate : rawTarget;
   const tentative = byInput('gm-edit-tentative').value.trim().slice(0, 40);
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt) return;
+  if (!storage.mutateGoal(goalId, (tgt) => {
     tgt.name = name;
     tgt.startDate = startDate;
     tgt.targetDate = targetDate;
     tgt.tentative = tentative;
     tgt.updatedAt = Date.now();
-  }, { goalId, immediate: true })) return false;
+  }, { immediate: true })) return false;
   renderGoalManager();
   syncFocusIfActive(() => { renderGoalStrip(); renderStageChrome(); renderSessionLog(); });
   invalidateViews(['plan', 'insights']);
@@ -334,22 +390,21 @@ export function archiveSelectedGoal(): boolean {
   const goalId = g.id;
   gm.confirmDeleteId = null;
   resetGmSubpanels();
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (tgt && tgt.id !== state.workspace.activeGoalContextId && !isGoalTerminal(tgt)) {
+  if (!storage.mutateGoal(goalId, (tgt, read) => {
+    if (tgt.id !== read.workspace.activeGoalContextId && !isGoalTerminal(tgt)) {
       const now = Date.now();
       tgt.status = 'retired';
       tgt.pauseState = null;
       tgt.closedAt = now;
       tgt.updatedAt = now;
     }
-  }, { goalId, immediate: true })) return false;
+  }, { immediate: true })) return false;
   refreshGoalUi(['plan', 'insights']);
   showToast(`Retired "${g.name}".`);
   return true;
 }
 
-function confirmClearCompletedSnapshot(goal: GoalRecord | null): boolean {
+function confirmClearCompletedSnapshot(goal: ReadonlyGoalRecord | null): boolean {
   if (!goal || goal.status !== 'completed' || !goal.pattaSnapshot) return true;
   if (typeof window.confirm !== 'function') return true;
   return window.confirm(`Re-open "${goal.name}"?\n\nThis clears its frozen Completion Summary Plate and closing reflection. Your logged focus sessions remain intact.`);
@@ -361,15 +416,14 @@ export function restoreSelectedGoal(): boolean {
   if (!g || !isGoalTerminal(g) || !confirmClearCompletedSnapshot(g)) return false;
   const goalId = g.id;
   gm.confirmDeleteId = null;
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (tgt && isGoalTerminal(tgt)) {
+  if (!storage.mutateGoal(goalId, (tgt) => {
+    if (isGoalTerminal(tgt)) {
       tgt.status = 'paused';
       tgt.closedAt = null;
       tgt.pattaSnapshot = null;
       tgt.updatedAt = Date.now();
     }
-  }, { goalId, immediate: true })) return false;
+  }, { immediate: true })) return false;
   refreshGoalUi(['plan', 'insights']);
   showToast(`Restored "${g.name}" to Paused.`);
   return true;
@@ -381,27 +435,28 @@ export function toggleCompanionTrack(goalId: GoalId): boolean {
   if (!g || g.kind !== 'track' || isGoalTerminal(g) || g.id === state.workspace.activeGoalContextId) return false;
   const dirtyGoalIds: GoalId[] = [g.id];
   const wasActive = g.status === 'active';
-  const mut = { evictedName: '' };
-  const ok = storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'track' || isGoalTerminal(tgt)) return;
+  const res = storage.mutateGoalsWith((draft) => {
+    const tgt = findGoalById(goalId, draft);
+    if (!tgt || tgt.kind !== 'track' || isGoalTerminal(tgt)) return '';
     const now = Date.now();
     if (wasActive) {
       tgt.status = 'paused'; tgt.updatedAt = now;
-    } else {
-      const prevActiveIds = new Set(getActiveCompanionTracks(state).map((t) => t.id));
-      applyGoalActivationInState(tgt, now, dirtyGoalIds);
-      const nextActiveIds = new Set(getActiveCompanionTracks(state).map((t) => t.id));
-      for (const oldId of prevActiveIds) {
-        if (!nextActiveIds.has(oldId)) mut.evictedName = findGoalById(oldId)?.name || '';
-      }
+      return '';
     }
+    const prevActiveIds = new Set(getActiveCompanionTracks(draft).map((t) => t.id));
+    applyGoalActivationInState(draft, tgt, now, dirtyGoalIds);
+    const nextActiveIds = new Set(getActiveCompanionTracks(draft).map((t) => t.id));
+    let evictedName = '';
+    for (const oldId of prevActiveIds) {
+      if (!nextActiveIds.has(oldId)) evictedName = findGoalById(oldId, draft)?.name || '';
+    }
+    return evictedName;
   }, { goalIds: dirtyGoalIds, immediate: true });
-  if (!ok) return false;
+  if (!res.mutated) return false;
   refreshGoalUi(['plan', 'insights']);
   if (wasActive) showToast(`Removed "${g.name}" from active companions (Paused).`);
-  else showToast(mut.evictedName
-    ? `Added "${g.name}" as Companion Track (paused "${mut.evictedName}" — max ${MAX_ACTIVE_TRACKS}).`
+  else showToast(res.value
+    ? `Added "${g.name}" as Companion Track (paused "${res.value}" — max ${MAX_ACTIVE_TRACKS}).`
     : `Added "${g.name}" as Companion Track.`);
   return true;
 }
@@ -422,8 +477,8 @@ export function toggleGoalPausePanel(): boolean {
   return true;
 }
 
-export function applyGoalActivationInState(target: GoalRecord, now: number, dirtyGoalIds: GoalId[]): void {
-  const maxGoalTs = state.goals.reduce((m, g) => Math.max(m, Number(g.updatedAt) || 0), 0);
+export function applyGoalActivationInState(draft: ScopedDraft<'goals'>, target: GoalRecord, now: number, dirtyGoalIds: GoalId[]): void {
+  const maxGoalTs = draft.goals.reduce((m, g) => Math.max(m, Number(g.updatedAt) || 0), 0);
   const actTs = Math.max(now, maxGoalTs + 1);
   target.status = 'active';
   target.pauseState = null;
@@ -433,23 +488,23 @@ export function applyGoalActivationInState(target: GoalRecord, now: number, dirt
   if (!dirtyGoalIds.includes(target.id)) dirtyGoalIds.push(target.id);
 
   if (target.kind === 'goal') {
-    for (const g of state.goals) {
+    for (const g of draft.goals) {
       if (g.kind === 'goal' && g.id !== target.id && g.status === 'active') {
         g.status = 'paused'; g.updatedAt = now;
         if (!dirtyGoalIds.includes(g.id)) dirtyGoalIds.push(g.id);
       }
     }
   } else {
-    const peerTracks = state.goals.filter((g) => g.kind === 'track' && g.id !== target.id && g.status === 'active');
+    const peerTracks = draft.goals.filter((g) => g.kind === 'track' && g.id !== target.id && g.status === 'active');
     peerTracks.sort((a, b) => {
-      if (a.id === state.workspace.activeGoalContextId) return -1;
-      if (b.id === state.workspace.activeGoalContextId) return 1;
+      if (a.id === draft.workspace.activeGoalContextId) return -1;
+      if (b.id === draft.workspace.activeGoalContextId) return 1;
       return ((Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)) || ((Number(b.sortOrder) || 0) - (Number(a.sortOrder) || 0));
     });
     const nextTracks = [target.id, ...peerTracks.map((g) => g.id)];
     while (nextTracks.length > MAX_ACTIVE_TRACKS) {
       const evictedId = nextTracks.pop();
-      const evicted = evictedId ? findGoalById(evictedId) : null;
+      const evicted = evictedId ? findGoalById(evictedId, draft) : null;
       if (evicted && evicted.status === 'active') {
         evicted.status = 'paused'; evicted.updatedAt = now;
         if (!dirtyGoalIds.includes(evicted.id)) dirtyGoalIds.push(evicted.id);
@@ -458,22 +513,22 @@ export function applyGoalActivationInState(target: GoalRecord, now: number, dirt
   }
 }
 
-function findGoalContextFallback(leavingId: GoalId): GoalRecord | null {
+function findGoalContextFallback(leavingId: GoalId): ReadonlyGoalRecord | null {
   return state.goals.find((item) => item.id !== leavingId && item.status === 'active')
     || state.goals.find((item) => item.id !== leavingId && !isGoalTerminal(item))
     || null;
 }
 
-function handoffActiveGoalContextInState(fallbackId: GoalId, now: number, dirtyGoalIds: GoalId[]): void {
-  const fb = fallbackId ? findGoalById(fallbackId) : null;
+function handoffActiveGoalContextInState(draft: ScopedDraft<'goals' | 'workspace' | 'local'>, fallbackId: GoalId, now: number, dirtyGoalIds: GoalId[]): void {
+  const fb = fallbackId ? findGoalById(fallbackId, draft) : null;
   if (!fb) return;
-  if (fb.status !== 'active') applyGoalActivationInState(fb, now, dirtyGoalIds);
-  state.workspace.activeGoalContextId = fb.id;
+  if (fb.status !== 'active') applyGoalActivationInState(draft, fb, now, dirtyGoalIds);
+  draft.workspace.activeGoalContextId = fb.id;
   const nextDom = getActiveDomains(fb)[0];
-  if (nextDom) { state.workspace.activeDomainId = nextDom.id; state.local.posture = nextDom.defaultPosture; }
+  if (nextDom) { draft.workspace.activeDomainId = nextDom.id; draft.local.posture = nextDom.defaultPosture; }
 }
 
-function refreshGoalUi(scopes: readonly ShellInvalidateScope[] = ['plan']): void {
+function refreshGoalUi(scopes: readonly InvalidateScope[] = ['plan']): void {
   renderGoalManager(false);
   syncFocusIfActive(renderGoalStrip);
   invalidateViews(scopes);
@@ -487,7 +542,7 @@ function buildPattaSnapshot(stats: FinalizedBlockAgg, reflection: string): Patta
   };
 }
 
-function findActiveCycleForSelectedTrack(cycleId: CycleId): { goal: TrackItem; cycle: TrackCycle } | null {
+function findActiveCycleForSelectedTrack(cycleId: CycleId): { goal: ReadonlyTrackItem; cycle: ReadonlyTrackCycle } | null {
   const g = getSelectedGoal();
   if (!g || g.kind !== 'track' || isGoalTerminal(g)) return null;
   const cy = (g.cycles || []).find((item) => item.id === cycleId && item.status === 'active');
@@ -527,19 +582,19 @@ export function pauseSelectedGoal(resumeDateOverride: IsoDateKey | null = null, 
     return false;
   }
   const rawResume = resumeDateOverride !== null ? resumeDateOverride : byInput('gm-pause-resume-date').value;
-  const resumeDate: IsoDateKey | '' = isValidIsoDate(rawResume) ? rawResume : '';
+  const resumeDate: IsoDateKey | null = isValidIsoDate(rawResume) ? rawResume : null;
   const rawNote = noteOverride !== null ? noteOverride : byInput('gm-pause-note').value;
   const note = String(rawNote || '').trim().slice(0, 160);
   const goalId = g.id;
   const dirtyGoalIds: GoalId[] = [goalId];
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
+  if (!storage.mutateGoals((draft) => {
+    const tgt = findGoalById(goalId, draft);
     if (!tgt || isGoalTerminal(tgt)) return;
     const now = Date.now();
     tgt.status = 'paused';
     tgt.pauseState = { pausedAt: tgt.pauseState?.pausedAt || now, resumeDate, note };
     tgt.updatedAt = now;
-    if (isContext && fallback) handoffActiveGoalContextInState(fallback.id, now, dirtyGoalIds);
+    if (isContext && fallback) handoffActiveGoalContextInState(draft, fallback.id, now, dirtyGoalIds);
   }, { workspace: isContext, local: isContext, goalIds: dirtyGoalIds, immediate: true })) return false;
   gm.pauseOpen = false;
   renderAfterGoalLifecycleChange(isContext);
@@ -552,13 +607,12 @@ export function setSelectedGoalPlanned(): boolean {
   const g = getSelectedGoal();
   if (!g || g.status !== 'paused') return false;
   const goalId = g.id;
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt || tgt.status !== 'paused') return;
+  if (!storage.mutateGoal(goalId, (tgt) => {
+    if (tgt.status !== 'paused') return;
     tgt.status = 'planned';
     tgt.pauseState = null;
     tgt.updatedAt = Date.now();
-  }, { goalId, immediate: true })) return false;
+  }, { immediate: true })) return false;
   gm.pauseOpen = false;
   refreshGoalUi(['plan', 'insights']);
   showToast(`Moved "${g.name}" to Planned.`);
@@ -593,8 +647,8 @@ export function completeSelectedGoal(reflectionOverride: string | null = null): 
   const stats = computeGoalCompletionStats(state, g);
   const goalId = g.id;
   const dirtyGoalIds: GoalId[] = [goalId];
-  if (!storage.mutateGoals(() => {
-    const tgt = findGoalById(goalId);
+  if (!storage.mutateGoals((draft) => {
+    const tgt = findGoalById(goalId, draft);
     if (!tgt || tgt.kind !== 'goal' || isGoalTerminal(tgt)) return;
     const now = Date.now();
     tgt.status = 'completed';
@@ -602,7 +656,7 @@ export function completeSelectedGoal(reflectionOverride: string | null = null): 
     tgt.closedAt = now;
     tgt.updatedAt = now;
     tgt.pattaSnapshot = buildPattaSnapshot(stats, reflection);
-    if (isContext && fallback) handoffActiveGoalContextInState(fallback.id, now, dirtyGoalIds);
+    if (isContext && fallback) handoffActiveGoalContextInState(draft, fallback.id, now, dirtyGoalIds);
   }, { workspace: isContext, local: isContext, goalIds: dirtyGoalIds, immediate: true })) return false;
   gm.completeOpen = false;
   gm.confirmDeleteId = null;
@@ -652,10 +706,10 @@ export function saveGoalPhase(): boolean {
     return false;
   }
   const rawStart = byInput('gm-phase-start').value;
-  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? rawStart : '';
+  const startDate: IsoDateKey | null = isValidIsoDate(rawStart) ? rawStart : null;
   const rawEnd = byInput('gm-phase-end').value;
-  const validEnd: IsoDateKey | '' = isValidIsoDate(rawEnd) ? rawEnd : '';
-  const endDate: IsoDateKey | '' = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
+  const validEnd: IsoDateKey | null = isValidIsoDate(rawEnd) ? rawEnd : null;
+  const endDate: IsoDateKey | null = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
   const focusNote = byInput('gm-phase-note').value.trim().slice(0, 160);
   const editId = gm.editingPhaseId;
   const goalId = g.id;
@@ -663,9 +717,9 @@ export function saveGoalPhase(): boolean {
     showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`);
     return false;
   }
-  const phaseRes = storage.mutateGoalsWith(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'goal') return false;
+  if (editId && !g.phases.some((p) => p.id === editId)) return false;
+  const phaseRes = storage.mutateGoalWith(goalId, (tgt) => {
+    if (tgt.kind !== 'goal') return false;
     let saved = false;
     if (editId) {
       const existing = tgt.phases.find((p) => p.id === editId);
@@ -682,14 +736,14 @@ export function saveGoalPhase(): boolean {
     }
     if (saved) {
       const dated = tgt.phases
-        .filter((p) => Boolean(p.startDate))
-        .sort((a, b) => a.startDate.localeCompare(b.startDate) || (a.endDate || '').localeCompare(b.endDate || ''));
+        .filter((p): p is GoalPhase & { startDate: IsoDateKey } => p.startDate !== null)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate) || (a.endDate ?? '').localeCompare(b.endDate ?? ''));
       const undated = tgt.phases.filter((p) => !p.startDate);
       tgt.phases = [...dated, ...undated];
       tgt.updatedAt = Date.now();
     }
     return saved;
-  }, { goalId, immediate: true });
+  }, { immediate: true });
   if (!phaseRes.mutated || !phaseRes.value) return false;
   gm.phaseFormOpen = false;
   gm.editingPhaseId = null;
@@ -752,10 +806,10 @@ export function saveTrackCycle(): boolean {
     return false;
   }
   const rawStart = byInput('gm-cycle-start').value;
-  const startDate: IsoDateKey | '' = isValidIsoDate(rawStart) ? rawStart : '';
+  const startDate: IsoDateKey | null = isValidIsoDate(rawStart) ? rawStart : null;
   const rawEnd = byInput('gm-cycle-end').value;
-  const validEnd: IsoDateKey | '' = isValidIsoDate(rawEnd) ? rawEnd : '';
-  const endDate: IsoDateKey | '' = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
+  const validEnd: IsoDateKey | null = isValidIsoDate(rawEnd) ? rawEnd : null;
+  const endDate: IsoDateKey | null = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
   const weeklyTargetDays = clampInt(byInput('gm-cycle-target-days').value, 1, 7, 4);
   const weeklyTargetBlocks = clampInt(byInput('gm-cycle-target-blocks').value, 1, 112, 12);
   const editId = gm.editingCycleId;
@@ -764,9 +818,9 @@ export function saveTrackCycle(): boolean {
     showToast(`Limit of ${MAX_CYCLES_PER_TRACK} cycles per Track reached.`);
     return false;
   }
-  const cycleRes = storage.mutateGoalsWith(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'track') return false;
+  if (editId && !g.cycles.some((cy) => cy.id === editId && cy.status === 'active')) return false;
+  const cycleRes = storage.mutateGoalWith(goalId, (tgt) => {
+    if (tgt.kind !== 'track') return false;
     let saved = false;
     if (editId) {
       const existing = tgt.cycles.find((cy) => cy.id === editId && cy.status === 'active');
@@ -786,13 +840,13 @@ export function saveTrackCycle(): boolean {
       saved = true;
     }
     if (saved) {
-      const dated = tgt.cycles.filter((c) => Boolean(c.startDate)).sort((a, b) => a.startDate.localeCompare(b.startDate));
+      const dated = tgt.cycles.filter((c): c is TrackCycle & { startDate: IsoDateKey } => c.startDate !== null).sort((a, b) => a.startDate.localeCompare(b.startDate));
       const undated = tgt.cycles.filter((c) => !c.startDate);
       tgt.cycles = [...dated, ...undated];
       tgt.updatedAt = Date.now();
     }
     return saved;
-  }, { goalId, immediate: true });
+  }, { immediate: true });
   if (!cycleRes.mutated || !cycleRes.value) return false;
   gm.cycleFormOpen = false;
   gm.editingCycleId = null;
@@ -823,9 +877,8 @@ export function closeTrackCycle(cycleId: CycleId, reflectionOverride: string | n
   const reflection = String(reflectionOverride !== null ? reflectionOverride : byTextArea('gm-cycle-close-reflection').value).trim().slice(0, 500);
   const stats = computeCycleStats(state, g, cy, todayKey);
   const goalId = g.id;
-  const closeRes = storage.mutateGoalsWith(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt || tgt.kind !== 'track') return '';
+  const closeRes = storage.mutateGoalWith(goalId, (tgt) => {
+    if (tgt.kind !== 'track') return '';
     const tgtCy = tgt.cycles.find((item) => item.id === cycleId && item.status === 'active');
     if (!tgtCy) return '';
     const now = Date.now();
@@ -835,7 +888,7 @@ export function closeTrackCycle(cycleId: CycleId, reflectionOverride: string | n
     tgtCy.pattaSnapshot = buildPattaSnapshot(stats, reflection);
     tgt.updatedAt = now;
     return tgtCy.name;
-  }, { goalId, immediate: true });
+  }, { immediate: true });
   if (!closeRes.mutated || !closeRes.value) return false;
   gm.closingCycleId = null;
   refreshGoalUi(['plan']);
@@ -847,10 +900,12 @@ function removeSelectedGoalSubitem(expectedKind: GoalKind, itemId: string): stri
   if (!ensureWritable()) return '';
   const g = getSelectedGoal();
   if (!g || g.kind !== expectedKind || isGoalTerminal(g)) return '';
+  const exists = g.kind === 'track'
+    ? g.cycles.some((item) => item.id === itemId)
+    : g.phases.some((item) => item.id === itemId);
+  if (!exists) return '';
   const goalId = g.id;
-  const remRes = storage.mutateGoalsWith(() => {
-    const tgt = findGoalById(goalId);
-    if (!tgt) return '';
+  const remRes = storage.mutateGoalWith(goalId, (tgt) => {
     if (expectedKind === 'track' && tgt.kind === 'track') {
       const pos = tgt.cycles.findIndex((item) => item.id === itemId);
       if (pos < 0) return '';
@@ -866,7 +921,7 @@ function removeSelectedGoalSubitem(expectedKind: GoalKind, itemId: string): stri
       return removed;
     }
     return '';
-  }, { goalId, immediate: true });
+  }, { immediate: true });
   return remRes.mutated ? remRes.value : '';
 }
 
@@ -912,17 +967,20 @@ export function deleteSelectedGoal(): boolean {
   const goalId = g.id;
   const name = g.name;
   const orphanNoteKeys = [goalNoteKey(goalId), ...g.domains.map((d) => domainNoteKey(d.id))];
-  const touchedCalIds = Object.values(state.calendar || {}).filter((e) => e && e.goalId === goalId).map((e) => e.id);
+  const touchedCalIds = typedValues(state.calendar).filter((e) => e.goalId === goalId).map((e) => e.id);
   gm.confirmDeleteId = null;
-  if (!storage.mutateGoals(() => {
+  if (!storage.mutateGoals((draft) => {
     const now = Date.now();
     for (const cid of touchedCalIds) {
-      const calEvt = state.calendar?.[cid];
+      const calEvt = draft.calendar?.[cid];
       if (calEvt) { calEvt.goalId = null; calEvt.updatedAt = now; }
     }
-    state.goals = state.goals.filter((item) => item.id !== goalId);
-  }, { deletedGoalId: goalId, calendarIds: touchedCalIds.length > 0 ? touchedCalIds : undefined, immediate: true })) return false;
+    draft.goals = draft.goals.filter((item) => item.id !== goalId);
+  }, { deletedGoalId: goalId, calendarIds: touchedCalIds, immediate: true })) return false;
   noteRepo.deleteMany(orphanNoteKeys);
+  if (notesUi.pinnedDomainId && g.domains.some((d) => d.id === notesUi.pinnedDomainId)) {
+    notesUi.pinnedDomainId = null;
+  }
   gm.selectedGoalId = getActiveGoal().id;
   renderGoalManager(true);
   syncFocusIfActive(renderGoalStrip);
@@ -938,13 +996,13 @@ export function toggleDomainPosture(goalId: GoalId, domId: DomainId): boolean {
   if (!dom) return false;
   const nextPosture: Posture = dom.defaultPosture === 'standing' ? 'seated' : 'standing';
   const isActiveDom = goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId;
-  if (!storage.mutateGoals(() => {
-    const tgtGoal = findGoalById(goalId);
+  if (!storage.mutateGoals((draft) => {
+    const tgtGoal = findGoalById(goalId, draft);
     const tgt = tgtGoal ? tgtGoal.domains.find((d) => d.id === domId) : null;
     if (!tgt || !tgtGoal) return;
     tgt.defaultPosture = nextPosture;
     tgtGoal.updatedAt = Date.now();
-    if (isActiveDom) state.local.posture = nextPosture;
+    if (isActiveDom) draft.local.posture = nextPosture;
   }, { local: isActiveDom, goalId, immediate: true })) return false;
   const liveActive = isTimerRunning() && isActiveDom;
   if (liveActive) {
@@ -964,13 +1022,13 @@ export function archiveDomain(goalId: GoalId, domId: DomainId): boolean {
   if (!dom) return false;
   const domName = dom.name;
   const wasActiveDom = goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId;
-  if (!storage.mutateGoals(() => {
-    const tgtGoal = findGoalById(goalId);
+  if (!storage.mutateGoals((draft) => {
+    const tgtGoal = findGoalById(goalId, draft);
     const tgtDom = tgtGoal ? tgtGoal.domains.find((d) => d.id === domId) : null;
     if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
     tgtDom.archived = true;
     tgtGoal.updatedAt = Date.now();
-    syncActiveDomainPosture(tgtGoal);
+    syncActiveDomainPosture(draft, tgtGoal);
   }, { workspace: wasActiveDom, local: wasActiveDom, goalId, immediate: true })) return false;
   let clearedStage = false;
   if (wasActiveDom) {
@@ -994,11 +1052,10 @@ export function restoreDomain(goalId: GoalId, domId: DomainId): boolean {
   const dom = findDomainById(goalId, domId);
   if (!dom) return false;
   const domName = dom.name;
-  if (!storage.mutateGoals(() => {
-    const tgtGoal = findGoalById(goalId);
-    const tgtDom = tgtGoal ? tgtGoal.domains.find((d) => d.id === domId) : null;
-    if (tgtDom && tgtGoal) { tgtDom.archived = false; tgtGoal.updatedAt = Date.now(); }
-  }, { goalId, immediate: true })) return false;
+  if (!storage.mutateGoal(goalId, (tgtGoal) => {
+    const tgtDom = tgtGoal.domains.find((d) => d.id === domId);
+    if (tgtDom) { tgtDom.archived = false; tgtGoal.updatedAt = Date.now(); }
+  }, { immediate: true })) return false;
   renderGoalManager(false);
   syncFocusIfActive(renderDomainAndIntent);
   renderNotesDrawer();
@@ -1013,10 +1070,12 @@ export function activateGoal(goalId: GoalId, scrollIntoView = false): boolean {
   const openDomains = getActiveDomains(target);
   const nextDom = openDomains[0];
   const dirtyGoalIds: GoalId[] = [target.id];
-  if (!storage.mutateWorkspace(() => {
-    applyGoalActivationInState(target, Date.now(), dirtyGoalIds);
-    state.workspace.activeGoalContextId = target.id;
-    if (nextDom) { state.workspace.activeDomainId = nextDom.id; state.local.posture = nextDom.defaultPosture; }
+  if (!storage.mutateWorkspace((draft) => {
+    const mutTarget = findGoalById(target.id, draft);
+    if (!mutTarget) return;
+    applyGoalActivationInState(draft, mutTarget, Date.now(), dirtyGoalIds);
+    draft.workspace.activeGoalContextId = mutTarget.id;
+    if (nextDom) { draft.workspace.activeDomainId = nextDom.id; draft.local.posture = nextDom.defaultPosture; }
   }, { local: true, goalIds: dirtyGoalIds, immediate: true })) return false;
   const clearedStage = clearStagedPlannedBlock(target.id, nextDom?.id || null);
   const detachedLive = detachActiveBlockIfGoalMismatch(target.id);

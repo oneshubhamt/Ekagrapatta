@@ -42,10 +42,15 @@ import {
 } from './03c-selectors';
 import { storage } from './05c-storage-engine';
 import { gm } from './06-runtime';
-import type { GoalCompletionStats, GoalRecord, PattaSnapshot } from './types/index';
+import type {
+  CompletedArchivePlate,
+  GoalCompletionStats,
+  ReadonlyGoalRecord,
+  ReadonlyPattaSnapshot
+} from './types/index';
 
 export interface CompletionPlateOptions {
-  snapOverride?: PattaSnapshot | null;
+  snapOverride?: ReadonlyPattaSnapshot | null;
   closedAt?: number | null;
   title?: string;
   subtitle?: string;
@@ -53,7 +58,7 @@ export interface CompletionPlateOptions {
 }
 
 export function buildCompletionPlate(
-  goal: GoalRecord | null,
+  goal: ReadonlyGoalRecord | null,
   liveStats: GoalCompletionStats | null,
   opts: CompletionPlateOptions = {}
 ): HTMLDivElement {
@@ -108,7 +113,7 @@ export function buildCompletionPlate(
   );
 }
 
-function renderGoalPhasesSection(goal: GoalRecord, readOnly: boolean): void {
+function renderGoalPhasesSection(goal: ReadonlyGoalRecord, readOnly: boolean): void {
   const sec = byId('gm-phases-section');
   const isGoal = goal.kind === 'goal';
   sec.hidden = !isGoal;
@@ -195,7 +200,7 @@ function renderGoalPhasesSection(goal: GoalRecord, readOnly: boolean): void {
   }
 }
 
-function renderGoalCyclesSection(track: GoalRecord, readOnly: boolean): void {
+function renderGoalCyclesSection(track: ReadonlyGoalRecord, readOnly: boolean): void {
   const sec = byId('gm-cycles-section');
   const isTrack = track.kind === 'track';
   sec.hidden = !isTrack;
@@ -272,41 +277,27 @@ function renderGoalCyclesSection(track: GoalRecord, readOnly: boolean): void {
   }
 }
 
-export function renderGoalManager(syncInputs = true): void {
-  const modal = byId('goal-manager-modal');
-  if (modal.hidden) return;
-
-  const isArchive = gm.viewMode === 'archive';
-  const plates = getCompletedArchivePlates(state);
-  setActiveTab('btn-gm-view-manage', !isArchive);
-  setActiveTab('btn-gm-view-archive', isArchive);
-  byId('gm-archive-count').textContent = `${plates.length} ${plates.length === 1 ? 'plate' : 'plates'}`;
-  byId('gm-rail-bar').hidden = isArchive;
-  byId('gm-manage-body').hidden = isArchive;
-  byId('gm-archive-body').hidden = !isArchive;
-  if (isArchive) {
-    const gallery = byId('gm-archive-gallery');
-    if (plates.length === 0) {
-      gallery.replaceChildren(el('div', { className: 'gm-archive-empty' }, 'No archived plates yet. Complete a Goal or close a Track Cycle to freeze a permanent summary card here.'));
-    } else {
-      gallery.replaceChildren(...plates.map((pl) => el('div', { className: 'gm-plate', dataset: { accent: pl.accentToken } },
-        buildCompletionPlate(null, null, {
-          snapOverride: pl.snapshot,
-          closedAt: pl.closedAt,
-          title: pl.title,
-          subtitle: pl.subtitle,
-          actionBtn: el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { gmOpenPlateGoal: pl.goalId } }, pl.kind === 'goal' ? 'Inspect' : 'Open Track')
-        })
-      )));
-    }
+function renderGoalArchiveGallery(plates: readonly CompletedArchivePlate[]): void {
+  const gallery = byId('gm-archive-gallery');
+  if (plates.length === 0) {
+    gallery.replaceChildren(el('div', { className: 'gm-archive-empty' }, 'No archived plates yet. Complete a Goal or close a Track Cycle to freeze a permanent summary card here.'));
     return;
   }
+  gallery.replaceChildren(...plates.map((pl) => el('div', { className: 'gm-plate', dataset: { accent: pl.accentToken } },
+    buildCompletionPlate(null, null, {
+      snapOverride: pl.snapshot,
+      closedAt: pl.closedAt,
+      title: pl.title,
+      subtitle: pl.subtitle,
+      actionBtn: el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { gmOpenPlateGoal: pl.goalId } }, pl.kind === 'goal' ? 'Inspect' : 'Open Track')
+    })
+  )));
+}
 
+function renderGoalManagerTabList(effectiveGoal: ReadonlyGoalRecord, readOnly: boolean): void {
   const ordered = orderedGoalsList();
-  if (!gm.selectedGoalId || !findGoalById(gm.selectedGoalId)) gm.selectedGoalId = getActiveGoal().id;
-
   byId('gm-goal-list').replaceChildren(...ordered.map((g) => {
-    const sel = !gm.creating && g.id === gm.selectedGoalId;
+    const sel = !gm.creating && g.id === effectiveGoal.id;
     const isTrack = g.kind === 'track';
     const isTerm = isGoalTerminal(g);
     const meta = getGoalStatusMeta(g.status);
@@ -322,32 +313,25 @@ export function renderGoalManager(syncInputs = true): void {
       g.status !== 'active' && el('span', { className: 'txt-xs muted' }, `(${meta.label})`)
     );
   }));
-
-  const readOnly = storage.getMode() === 'readonly';
   const newGoalBtn = byButton('btn-gm-new');
   const goalsAtCap = state.goals.length >= MAX_GOALS;
   newGoalBtn.disabled = readOnly || goalsAtCap;
   newGoalBtn.title = goalsAtCap ? `Limit of ${MAX_GOALS} Goals/Tracks reached (delete an unreferenced archived item first)` : 'Create a new Goal or Track';
   byId('gm-create-panel').hidden = !gm.creating;
   byId('gm-edit-panel').hidden = gm.creating;
+}
 
-  if (gm.creating) {
-    setActiveTab('gm-new-kind-goal', gm.newKind === 'goal', 'aria-pressed');
-    setActiveTab('gm-new-kind-track', gm.newKind === 'track', 'aria-pressed');
-    byInput('gm-new-name').readOnly = readOnly;
-    byInput('gm-new-domain').readOnly = readOnly;
-    byInput('gm-new-tentative').readOnly = readOnly;
-    byInput('gm-new-date').disabled = readOnly;
-    byButton('btn-gm-create-save').disabled = readOnly;
-    return;
-  }
-
-  const g = (gm.selectedGoalId && findGoalById(gm.selectedGoalId)) || getActiveGoal();
+function renderGoalDetailsAndActions(
+  g: ReadonlyGoalRecord,
+  stats: GoalCompletionStats,
+  readOnly: boolean,
+  syncInputs: boolean,
+  historyLoading: boolean
+): void {
   const statusMeta = getGoalStatusMeta(g.status);
   const kindWord = g.kind === 'track' ? 'Track' : 'Goal';
   const accentTok = sanitizeAccentToken(g.accentToken, g.kind);
-  const editPanel = byId('gm-edit-panel');
-  editPanel.setAttribute('data-accent', accentTok);
+  byId('gm-edit-panel').setAttribute('data-accent', accentTok);
 
   const badgeEl = byId('gm-status-badge');
   badgeEl.className = `gm-state-badge ${statusMeta.badgeClass}`;
@@ -383,11 +367,10 @@ export function renderGoalManager(syncInputs = true): void {
   const isContext = g.id === state.workspace.activeGoalContextId;
   const openPeers = state.goals.filter((item) => item.id !== g.id && !isGoalTerminal(item));
   const canLeaveFocus = !isContext || openPeers.length > 0;
-  const stats = computeGoalCompletionStats(state, g);
   const hasHistory = stats.referencedBlocks > 0;
 
   byId('gm-accent-picker').querySelectorAll<HTMLButtonElement>('[data-gm-accent]').forEach((btn) => {
-    const isSel = btn.dataset.gmAccent === accentTok;
+    const isSel = btn.dataset['gmAccent'] === accentTok;
     btn.classList.toggle('is-active', isSel);
     btn.setAttribute('aria-pressed', String(isSel));
     btn.disabled = readOnly;
@@ -428,7 +411,6 @@ export function renderGoalManager(syncInputs = true): void {
   restoreBtn.hidden = !isArc;
   restoreBtn.disabled = readOnly;
 
-  const historyLoading = storage.getMode() === 'idb' && !storage.isAllDaysHydrated();
   const delBtn = byButton('btn-gm-delete');
   delBtn.hidden = !isArc || state.goals.length <= 1;
   delBtn.disabled = readOnly || hasHistory || historyLoading;
@@ -445,8 +427,16 @@ export function renderGoalManager(syncInputs = true): void {
   if (showGuard) {
     guardNote.textContent = `History protected: ${stats.referencedBlocks} ${stats.referencedBlocks === 1 ? 'block references' : 'blocks reference'} "${g.name}". Keep it ${statusMeta.label} so past Daylines and exports stay intact.`;
   }
+}
 
-  // Warm Pause Breadcrumb summary (when paused with breadcrumb or resume date)
+function renderGoalLifecycleSubpanels(
+  g: ReadonlyGoalRecord,
+  stats: GoalCompletionStats,
+  readOnly: boolean,
+  syncInputs: boolean,
+  historyLoading: boolean
+): void {
+  const isArc = isGoalTerminal(g);
   const pauseSum = byId('gm-pause-summary');
   const showPauseSum = g.status === 'paused' && !gm.pauseOpen && Boolean(g.pauseState?.note || g.pauseState?.resumeDate);
   pauseSum.hidden = !showPauseSum;
@@ -463,7 +453,6 @@ export function renderGoalManager(syncInputs = true): void {
     if (lastDom) noteBtn.textContent = `Open ${lastDom.name} Note`;
   }
 
-  // Inline Pause panel
   const pausePanel = byId('gm-pause-panel');
   const showPause = gm.pauseOpen && !isArc;
   pausePanel.hidden = !showPause;
@@ -479,7 +468,6 @@ export function renderGoalManager(syncInputs = true): void {
     }
   }
 
-  // Inline Completion composer
   const compPanel = byId('gm-complete-panel');
   const showComp = gm.completeOpen && g.kind === 'goal' && !isArc;
   compPanel.hidden = !showComp;
@@ -489,19 +477,15 @@ export function renderGoalManager(syncInputs = true): void {
     byButton('btn-gm-complete-confirm').disabled = readOnly || historyLoading;
   }
 
-  // Frozen / Live Completion Summary Plate
   const plateEl = byId('gm-completion-plate');
   const showPlate = g.status === 'completed';
   plateEl.hidden = !showPlate;
   if (showPlate) {
     plateEl.replaceChildren(buildCompletionPlate(g, stats));
   }
+}
 
-  // Goal Phases & Track Cycles sections
-  renderGoalPhasesSection(g, readOnly);
-  renderGoalCyclesSection(g, readOnly);
-
-  // Focus Domains
+function renderGoalDomainsSection(g: ReadonlyGoalRecord, stats: GoalCompletionStats, readOnly: boolean): void {
   const activeDomains = g.domains.filter((d) => !d.archived);
   const archivedDomains = g.domains.filter((d) => d.archived);
   const showPosture = getRailModules(state).posture;
@@ -572,4 +556,45 @@ export function renderGoalManager(syncInputs = true): void {
       )
     );
   }
+}
+
+export function renderGoalManager(syncInputs = true): void {
+  const modal = byId('goal-manager-modal');
+  if (modal.hidden) return;
+
+  const isArchive = gm.viewMode === 'archive';
+  const plates = getCompletedArchivePlates(state);
+  setActiveTab('btn-gm-view-manage', !isArchive);
+  setActiveTab('btn-gm-view-archive', isArchive);
+  byId('gm-archive-count').textContent = `${plates.length} ${plates.length === 1 ? 'plate' : 'plates'}`;
+  byId('gm-rail-bar').hidden = isArchive;
+  byId('gm-manage-body').hidden = isArchive;
+  byId('gm-archive-body').hidden = !isArchive;
+  if (isArchive) {
+    renderGoalArchiveGallery(plates);
+    return;
+  }
+
+  const readOnly = storage.getMode() === 'readonly';
+  const effectiveGoal = (gm.selectedGoalId && findGoalById(gm.selectedGoalId)) || getActiveGoal();
+  renderGoalManagerTabList(effectiveGoal, readOnly);
+
+  if (gm.creating) {
+    setActiveTab('gm-new-kind-goal', gm.newKind === 'goal', 'aria-pressed');
+    setActiveTab('gm-new-kind-track', gm.newKind === 'track', 'aria-pressed');
+    byInput('gm-new-name').readOnly = readOnly;
+    byInput('gm-new-domain').readOnly = readOnly;
+    byInput('gm-new-tentative').readOnly = readOnly;
+    byInput('gm-new-date').disabled = readOnly;
+    byButton('btn-gm-create-save').disabled = readOnly;
+    return;
+  }
+
+  const stats = computeGoalCompletionStats(state, effectiveGoal);
+  const historyLoading = storage.getMode() === 'idb' && !storage.isAllDaysHydrated();
+  renderGoalDetailsAndActions(effectiveGoal, stats, readOnly, syncInputs, historyLoading);
+  renderGoalLifecycleSubpanels(effectiveGoal, stats, readOnly, syncInputs, historyLoading);
+  renderGoalPhasesSection(effectiveGoal, readOnly);
+  renderGoalCyclesSection(effectiveGoal, readOnly);
+  renderGoalDomainsSection(effectiveGoal, stats, readOnly);
 }

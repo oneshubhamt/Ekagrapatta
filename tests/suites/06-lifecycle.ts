@@ -130,7 +130,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.ok(EP.getState().goals.some((item) => item.id === g0.id));
 
       // Unreferenced retired goal g2 CAN be 2-tap hard-deleted & clears dangling calendar[].goalId links
-      EP.getState().calendar.evt_g2_link = {
+      EP.getState().calendar[evtId('evt_g2_link')] = {
         id: evtId('evt_g2_link'), title: 'Linked Exam', kind: 'milestone', timeMode: 'allDay',
         startDate: todayKey, endDate: todayKey, startMin: null, endMin: null,
         recurrence: null, goalId: g2.id, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
@@ -141,8 +141,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.deleteSelectedGoal(), false);
       assert.equal(EP.deleteSelectedGoal(), true);
       assert.equal(EP.getState().goals.some((item) => item.id === g2.id), false);
-      assert.equal(must(EP.getState().calendar.evt_g2_link).goalId, null);
-      delete EP.getState().calendar.evt_g2_link;
+      assert.equal(must(EP.getState().calendar[evtId('evt_g2_link')]).goalId, null);
+      delete EP.getState().calendar[evtId('evt_g2_link')];
 
       // Completed goal hides Set Active and requires confirmation before clearing frozen pattaSnapshot
       EP.gm.selectedGoalId = g0.id;
@@ -233,13 +233,13 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     const t1 = at(s.goals, 1); // Daily Reading (track)
     const t2: TrackItem = {
       id: goalId('track_fitness'), kind: 'track', name: 'Mobility Practice', accentToken: 'plum', sortOrder: 3, createdAt: 0,
-      startDate: '', targetDate: '', tentative: 'Ongoing', status: 'planned',
+      startDate: null, targetDate: null, tentative: 'Ongoing', status: 'planned',
       pauseState: null, closedAt: null, updatedAt: 0, phases: [], cycles: [], pattaSnapshot: null,
       domains: [{ id: domId('dom_mob_1'), name: 'Stretch', defaultPosture: 'standing', archived: false }]
     };
     const t3: TrackItem = {
       id: goalId('track_music'), kind: 'track', name: 'Instrument', accentToken: 'clay', sortOrder: 4, createdAt: 0,
-      startDate: '', targetDate: '', tentative: 'Ongoing', status: 'planned',
+      startDate: null, targetDate: null, tentative: 'Ongoing', status: 'planned',
       pauseState: null, closedAt: null, updatedAt: 0, phases: [], cycles: [], pattaSnapshot: null,
       domains: [{ id: domId('dom_mus_1'), name: 'Scales', defaultPosture: 'seated', archived: false }]
     };

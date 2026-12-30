@@ -17,7 +17,7 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     assert.equal(ins.last14Days.length, 14);
     assert.ok(ins.synthesis.text.length > 0);
     // Engaged day with 0 blocks (guardrails checked only) still yields non-empty synthesis
-    s.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
+    s.days[iso('2026-12-19')] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
     const insEngaged = EP.computeInsights(s, '30d', iso('2026-12-19'), 90);
     assert.equal(insEngaged.engagedDays, 1);
     assert.ok(insEngaged.synthesis.text.includes('Workspace cues active'));
@@ -27,7 +27,7 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     // Orphaned historical friction keys (removed rules) do NOT inflate active cue counts, engagedDays, or Habit Correlations
     const sOrph = EP.createDefaultState();
     sOrph.config.frictionRules = [{ id: ruleId('cue_keep'), text: 'Keep' }, { id: ruleId('cue_keep2'), text: 'Keep 2' }];
-    sOrph.days['2026-12-19'] = EP.sanitizeDay({ friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true }, blocks: [] });
+    sOrph.days[iso('2026-12-19')] = EP.sanitizeDay({ friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true }, blocks: [] });
     const insOrph = EP.computeInsights(sOrph, '30d', iso('2026-12-19'), 90);
     assert.equal(insOrph.engagedDays, 0);
     assert.equal(insOrph.synthesis.text.includes('Workspace cues active'), false);
@@ -37,7 +37,7 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     // Even on an active focus day, removed friction rules do not push the day into highFric correlations
     const gOrph = at(sOrph.goals, 0);
     const endOrph = new Date('2026-12-19T10:00:00').getTime();
-    sOrph.days['2026-12-19'] = EP.sanitizeDay({
+    sOrph.days[iso('2026-12-19')] = EP.sanitizeDay({
       friction: { deleted_rule_1: true, deleted_rule_2: true, deleted_rule_3: true },
       blocks: [{
         id: 'blk_orph_1', kind: 'focus', state: 'inscribed',
@@ -80,7 +80,7 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
           actualMin: m, source: 'timer', rating: idx === 0 ? rating : null
         };
       });
-      s.days[k] = EP.sanitizeDay({
+      s.days[iso(k)] = EP.sanitizeDay({
         floorLocked: { value: floor, unit: 'blocks' }, napFree, headline: `Headline ${k}`, blocks: dayBlocks
       });
     }
@@ -109,7 +109,7 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     const parked = at(s.goals, 2);
     const pDom = at(parked.domains, 0);
     const endAt = new Date('2026-12-19T14:30:00').getTime();
-    s.days['2026-12-19'] = EP.sanitizeDay({
+    s.days[iso('2026-12-19')] = EP.sanitizeDay({
       dayMode: 'standard', napFree: true,
       headline: 'Quick chapter skim',
       blocks: [{
@@ -148,27 +148,27 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     const attrs = tabs.map((t) => {
       const map: Record<string, string | number | boolean> = {};
       t.setAttribute = (k, v) => { map[k] = v; };
-      t.focus = () => { map._focused = true; };
+      t.focus = () => { map['_focused'] = true; };
       return map;
     });
     EP.setRovingFocus(asRaw<HTMLElement[]>(tabs), 99, true);
-    assert.equal(at(attrs, 0).tabindex, '-1');
-    assert.equal(at(attrs, 1).tabindex, '-1');
-    assert.equal(at(attrs, 2).tabindex, '0');
-    assert.equal(at(attrs, 2)._focused, true);
+    assert.equal(at(attrs, 0)['tabindex'], '-1');
+    assert.equal(at(attrs, 1)['tabindex'], '-1');
+    assert.equal(at(attrs, 2)['tabindex'], '0');
+    assert.equal(at(attrs, 2)['_focused'], true);
   });
 
   test('27. Module-aware Insights synthesis, Settings disabled states & warning-only #storage-pill lifecycle', async () => {
     // 1) Synthesis respects railModules.cues (0 blocks) & railModules.sleep (nap-free clause falls through to sharpest focus hour)
     const s0 = EP.createDefaultState();
-    s0.days['2026-12-19'] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
+    s0.days[iso('2026-12-19')] = EP.sanitizeDay({ friction: { bed_out: true }, blocks: [] });
     s0.device.railModules = { posture: true, cues: false, sleep: true };
     const insNoCues = EP.computeInsights(s0, '30d', iso('2026-12-19'), 90);
     assert.equal(insNoCues.synthesis.text.includes('Workspace cues active'), false);
     assert.ok(insNoCues.synthesis.text.includes('Quiet rear-view mirror ready'));
 
     const sHeadlineOnly = EP.createDefaultState();
-    sHeadlineOnly.days['2026-12-19'] = EP.sanitizeDay({ headline: 'Just reflecting', blocks: [] });
+    sHeadlineOnly.days[iso('2026-12-19')] = EP.sanitizeDay({ headline: 'Just reflecting', blocks: [] });
     const insHeadlineOnly = EP.computeInsights(sHeadlineOnly, '30d', iso('2026-12-19'), 90);
     assert.equal(insHeadlineOnly.synthesis.text.includes('Workspace cues active'), false);
 
@@ -179,9 +179,9 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     const ts17 = new Date(2026, 11, 17, 15, 0).getTime();
     const ts9 = new Date(2026, 11, 18, 9, 15).getTime();
     const ts9b = new Date(2026, 11, 19, 9, 30).getTime();
-    sSleep.days['2026-12-17'] = EP.sanitizeDay({ napFree: false, blocks: [mkBlk('b17a', ts17, 2)] });
-    sSleep.days['2026-12-18'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b18a', ts9, 5), mkBlk('b18b', ts9 + 1800000, null), mkBlk('b18c', ts9 + 3600000, null)] });
-    sSleep.days['2026-12-19'] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b19a', ts9b, 5), mkBlk('b19b', ts9b + 1800000, null), mkBlk('b19c', ts9b + 3600000, null)] });
+    sSleep.days[iso('2026-12-17')] = EP.sanitizeDay({ napFree: false, blocks: [mkBlk('b17a', ts17, 2)] });
+    sSleep.days[iso('2026-12-18')] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b18a', ts9, 5), mkBlk('b18b', ts9 + 1800000, null), mkBlk('b18c', ts9 + 3600000, null)] });
+    sSleep.days[iso('2026-12-19')] = EP.sanitizeDay({ napFree: true, blocks: [mkBlk('b19a', ts9b, 5), mkBlk('b19b', ts9b + 1800000, null), mkBlk('b19c', ts9b + 3600000, null)] });
     const insSleepOn = EP.computeInsights(sSleep, '30d', iso('2026-12-19'), 90);
     assert.ok(insSleepOn.synthesis.text.includes('nap-free days average'));
     sSleep.device.railModules = { posture: true, cues: true, sleep: false };
@@ -361,23 +361,26 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     assert.ok(getMockEl('ins-tod-callout').textContent.includes('Energy Tide peaks around 09:00'));
     assert.equal(getMockEl('ins-goal-callout').className, 'ins-callout is-sage');
 
-    // Stale pinned keys pointing at zero-activity days/buckets/weekdays are pruned cleanly back to default readouts
+    // Pure renderers fall back cleanly to default readouts for stale pinned keys without mutating insightsUi mid-render
     const emptyDayKey = EP.dateKeyOffset(todayKey, -5);
     EP.insightsUi.pinnedBaseKey = emptyDayKey;
     EP.insightsUi.pinnedRhythmKey = '0'; // 00:00–02:00 bucket has 0 focus & 0 recovery
     EP.insightsUi.rhythmTab = 'hour';
     EP.renderInsightsView();
-    assert.equal(EP.insightsUi.pinnedBaseKey, null);
-    assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+    assert.equal(EP.insightsUi.pinnedBaseKey, emptyDayKey);
+    assert.equal(EP.insightsUi.pinnedRhythmKey, '0');
     assert.ok(getMockEl('ins-tod-readout').textContent.includes('08:00–10:00') || getMockEl('ins-tod-readout').textContent.includes('10:00–12:00'));
-    EP.insightsUi.rhythmTab = 'weekday';
+    EP.setInsightsRhythmTab('weekday');
+    assert.equal(EP.insightsUi.pinnedRhythmKey, null);
     const zeroWd = ins.weekdayProfile.find((w) => w.avgMinutes === 0);
     if (zeroWd) {
       EP.insightsUi.pinnedRhythmKey = zeroWd.key;
       EP.renderInsightsView();
-      assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+      assert.equal(EP.insightsUi.pinnedRhythmKey, zeroWd.key);
+      assert.notEqual(getMockEl('ins-tod-readout').textContent, '');
     }
-    EP.insightsUi.rhythmTab = 'hour';
+    EP.setInsightsRhythmTab('hour');
+    EP.insightsUi.pinnedBaseKey = null;
 
     EP.setWorkspaceView('focus');
     EP.setState(EP.createDefaultState());

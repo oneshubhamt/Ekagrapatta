@@ -7,25 +7,27 @@ import {
   NOTE_DEBOUNCE_MS,
   NOTE_MAX_CHARS
 } from './01-constants';
-import { clampInt } from './02a-utils-pure';
+import { clampInt, typedKeys, typedValues } from './02a-utils-pure';
 import {
   isValidNoteKey,
   sanitizeNote,
   sanitizeNotes
 } from './03-schema';
-import type { IdbTransport, NoteWriteOp } from './05a-storage-idb';
 import type {
+  IdbTransport,
   NoteKey,
   NoteRecord,
   NoteRepo,
   NoteSearchHit,
+  NoteWriteOp,
+  NotesMap,
   StorageMode,
   SyncChangedSummary,
   SyncCommitKind
 } from './types/index';
 
 export interface NoteRepoContext {
-  transport: IdbTransport;
+  getTransport: () => IdbTransport;
   getMode: () => StorageMode;
   isHydrated: () => boolean;
   isReadOnlyMode: () => boolean;
@@ -55,11 +57,12 @@ export interface NoteRepoInternal {
   failInFlightReplaceNotes: (failedReplaceAll: boolean) => void;
   applyRemoteNotePatch: (notePairs: ReadonlyArray<[string, unknown]>) => void;
   reconcileRemoteFullNotes: (opened: IDBDatabase | null) => Promise<boolean>;
+  resetForScopeSwitch: () => void;
 }
 
 export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal: NoteRepoInternal } {
   const {
-    transport,
+    getTransport,
     getMode,
     isHydrated,
     isReadOnlyMode,
@@ -124,7 +127,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     }
   }
 
-  function getCachedNote(key: string): NoteRecord | null {
+  function getCachedNote(key: NoteKey): NoteRecord | null {
     if (!isValidNoteKey(key)) return null;
     const rec = noteCache.get(key);
     if (!rec) return null;
@@ -133,7 +136,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     return rec;
   }
 
-  function resetNotesStore(rawNotes: unknown = null, markIndexHydrated = true): Record<string, NoteRecord> {
+  function resetNotesStore(rawNotes: unknown = null, markIndexHydrated = true): NotesMap {
     if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
     noteEpoch += 1;
     noteDataRev += 1;
@@ -148,7 +151,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     noteIndexHydrated = Boolean(markIndexHydrated);
     if (rawNotes && typeof rawNotes === 'object') {
       const cleanMap = sanitizeNotes(rawNotes);
-      const entries = Object.values(cleanMap);
+      const entries = typedValues(cleanMap);
       for (const rec of entries) noteKeysIndex.add(rec.key);
       const toCache = getMode() === 'idb'
         ? entries.slice().sort((a, b) => (b.updatedAt - a.updatedAt)).slice(0, NOTE_CACHE_MAX)
@@ -184,7 +187,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     noteInFlightBusy = true;
     let activeDb: IDBDatabase | null = null;
     try {
-      activeDb = await transport.ensureDb();
+      activeDb = await getTransport().ensureDb();
     } catch (_err) {
       noteInFlightBusy = false;
       noteWriteFailed = true;
@@ -210,8 +213,8 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     const maxOpTs = ops.reduce((m, op) => Math.max(m, Number(op.rec?.updatedAt) || 0), 0);
     const minNotesUpdatedAt = Math.max(Date.now(), maxOpTs, (Number(getNotesUpdatedAt()) || 0) + 1);
     try {
-      const committedNotesTs = await transport.runWithDbRetry(
-        (conn) => transport.commitNotesIdb(conn, ops, minNotesUpdatedAt, getLastBroadcastSeq()),
+      const committedNotesTs = await getTransport().runWithDbRetry(
+        (conn) => getTransport().commitNotesIdb(conn, ops, minNotesUpdatedAt, getLastBroadcastSeq()),
         activeDb
       );
       noteInFlight.clear();
@@ -236,7 +239,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       if (onNotesWriteIdle) onNotesWriteIdle();
       return true;
     } catch (err) {
-      transport.resetDbIfClosed(activeDb, err);
+      getTransport().resetDbIfClosed(activeDb, err);
       noteInFlight.clear();
       noteInFlightBusy = false;
       if (startEpoch !== noteEpoch) return false;
@@ -247,7 +250,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       return false;
     }
   }
-  const flushNotesNow = (): Promise<boolean> => transport.withStorageLock(() => flushNotesNowUnlocked());
+  const flushNotesNow = (): Promise<boolean> => getTransport().withStorageLock(() => flushNotesNowUnlocked());
 
   async function hydrateNoteIndexUnlocked(): Promise<boolean> {
     if (noteIndexHydrated || getMode() !== 'idb') {
@@ -256,7 +259,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     }
     const startEpoch = noteEpoch;
     try {
-      const keys = await transport.runWithDbRetry((conn) => transport.readNoteKeysIdb(conn));
+      const keys = await getTransport().runWithDbRetry((conn) => getTransport().readNoteKeysIdb(conn));
       if (startEpoch !== noteEpoch || noteIndexHydrated) return true;
 
       const diskKeySet = new Set<NoteKey>(keys);
@@ -334,14 +337,14 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       return Promise.resolve(true);
     }
     if (!noteIndexPromise) {
-      noteIndexPromise = transport.withStorageLock(hydrateNoteIndexUnlocked).finally(() => {
+      noteIndexPromise = getTransport().withStorageLock(hydrateNoteIndexUnlocked).finally(() => {
         noteIndexPromise = null;
       });
     }
     return noteIndexPromise;
   }
 
-  function saveNote(key: string, body: string, immediate = false): boolean {
+  function saveNote(key: NoteKey, body: string, immediate = false): boolean {
     if (!isValidNoteKey(key)) return false;
     if (isReadOnlyMode()) { notifyReadOnly(); return false; }
     const cleanBody = String(body || '').slice(0, NOTE_MAX_CHARS);
@@ -396,7 +399,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     return true;
   }
 
-  function hasNoteKey(key: string): boolean {
+  function hasNoteKey(key: NoteKey): boolean {
     if (!isValidNoteKey(key)) return false;
     if (noteCache.get(key)?.body?.trim()) return true;
     return getMode() === 'idb' && noteIndexHydrated && noteKeysIndex.has(key) && !loadedNoteKeys.has(key);
@@ -415,7 +418,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     return Array.from(out);
   }
 
-  function isNoteLoaded(key: string): boolean {
+  function isNoteLoaded(key: NoteKey): boolean {
     if (!isValidNoteKey(key)) return true;
     if (getMode() !== 'idb') return true;
     if (loadedNoteKeys.has(key) || notePending.has(key) || noteInFlight.has(key)) return true;
@@ -423,7 +426,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     return noteIndexHydrated && !noteKeysIndex.has(key);
   }
 
-  function deleteNotes(keys: string[]): void {
+  function deleteNotes(keys: readonly NoteKey[]): void {
     if (isReadOnlyMode()) { notifyReadOnly(); return; }
     if (getMode() === 'idb' && !noteIndexHydrated) {
       let queued = false;
@@ -466,7 +469,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     }
     const startEpoch = noteEpoch;
     try {
-      const raw = await transport.runWithDbRetry((conn) => transport.readNoteIdb(conn, key));
+      const raw = await getTransport().runWithDbRetry((conn) => getTransport().readNoteIdb(conn, key));
       if (startEpoch !== noteEpoch || isNoteLoaded(key)) return getCachedNote(key);
       const clean = raw ? sanitizeNote(key, raw) : null;
       setCachedNote(key, clean);
@@ -477,12 +480,12 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     }
   }
 
-  function ensureNoteLoaded(key: string): Promise<NoteRecord | null> {
+  function ensureNoteLoaded(key: NoteKey): Promise<NoteRecord | null> {
     if (!isValidNoteKey(key)) return Promise.resolve(null);
     if (isNoteLoaded(key)) return Promise.resolve(getCachedNote(key));
     let p = noteLoadPromises.get(key);
     if (!p) {
-      p = transport.withStorageLock(() => loadSingleNoteUnlocked(key)).finally(() => {
+      p = getTransport().withStorageLock(() => loadSingleNoteUnlocked(key)).finally(() => {
         noteLoadPromises.delete(key);
       });
       noteLoadPromises.set(key, p);
@@ -532,10 +535,10 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
         }
       } else {
         const baseHitsLen = hits.length;
-        await transport.runWithDbRetry(async (conn) => {
+        await getTransport().runWithDbRetry(async (conn) => {
           hits.length = baseHitsLen;
           if (shouldContinue && !shouldContinue()) return;
-          await transport.iterateNotesIdb(conn, (row) => {
+          await getTransport().iterateNotesIdb(conn, (row) => {
             if (!isValidNoteKey(row.key) || dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) return;
             pushIfMatch(row.key, row);
           }, shouldContinue);
@@ -550,15 +553,15 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     rawQuery: string,
     limit = 12,
     shouldContinue: (() => boolean) | null = null
-  ): Promise<NoteSearchHit[]> => transport.withStorageLock(() => searchNotesUnlocked(rawQuery, limit, shouldContinue));
+  ): Promise<NoteSearchHit[]> => getTransport().withStorageLock(() => searchNotesUnlocked(rawQuery, limit, shouldContinue));
 
-  async function exportAllNotesUnlocked(): Promise<Record<string, NoteRecord>> {
+  async function exportAllNotesUnlocked(): Promise<NotesMap> {
     if (getMode() === 'idb') {
       if (pendingReplaceNotes !== null) await flushCorePendingUnlocked();
       if (!noteIndexHydrated && pendingPreIndexDeletes.size > 0) await hydrateNoteIndexUnlocked();
       if (notePending.size > 0) await flushNotesNowUnlocked();
     }
-    const out: Record<string, NoteRecord> = {};
+    const out: NotesMap = {};
     if (getMode() !== 'idb') {
       for (const [k, rec] of noteCache.entries()) {
         const clean = sanitizeNote(k, rec);
@@ -566,7 +569,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       }
       return out;
     }
-    const dirtyKeys = new Set<string>([...notePending, ...noteInFlight]);
+    const dirtyKeys = new Set<NoteKey>([...notePending, ...noteInFlight]);
     if (pendingReplaceNotes !== null) {
       for (const row of pendingReplaceNotes) {
         if (dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) continue;
@@ -574,9 +577,9 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
         if (clean) out[clean.key] = clean;
       }
     } else {
-      await transport.runWithDbRetry(async (conn) => {
-        for (const k of Object.keys(out)) delete out[k];
-        await transport.iterateNotesIdb(conn, (row) => {
+      await getTransport().runWithDbRetry(async (conn) => {
+        for (const k of typedKeys(out)) delete out[k];
+        await getTransport().iterateNotesIdb(conn, (row) => {
           if (!isValidNoteKey(row.key) || dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) return;
           const clean = sanitizeNote(row.key, row);
           if (clean) out[clean.key] = clean;
@@ -584,7 +587,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       });
     }
     for (const k of dirtyKeys) {
-      const rec = isValidNoteKey(k) ? noteCache.get(k) : undefined;
+      const rec = noteCache.get(k);
       const clean = rec ? sanitizeNote(k, rec) : null;
       if (clean) out[clean.key] = clean;
       else delete out[k];
@@ -592,17 +595,17 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     for (const k of pendingPreIndexDeletes) delete out[k];
     return out;
   }
-  const exportAllNotes = (): Promise<Record<string, NoteRecord>> =>
-    transport.withStorageLock(() => exportAllNotesUnlocked());
+  const exportAllNotes = (): Promise<NotesMap> =>
+    getTransport().withStorageLock(() => exportAllNotesUnlocked());
 
   async function reconcileRemoteFullNotes(opened: IDBDatabase | null): Promise<boolean> {
     let notesChanged = false;
     let activeDb: IDBDatabase | null = opened || null;
     if (noteIndexHydrated) {
       try {
-        const freshKeys = await transport.runWithDbRetry((conn) => {
+        const freshKeys = await getTransport().runWithDbRetry((conn) => {
           activeDb = conn;
-          return transport.readNoteKeysIdb(conn);
+          return getTransport().readNoteKeysIdb(conn);
         }, activeDb);
         if (freshKeys) {
           if (freshKeys.length !== noteKeysIndex.size || freshKeys.some((k) => !noteKeysIndex.has(k))) notesChanged = true;
@@ -615,9 +618,9 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       const prev = noteCache.get(k);
       let raw: unknown;
       try {
-        raw = await transport.runWithDbRetry((conn) => {
+        raw = await getTransport().runWithDbRetry((conn) => {
           activeDb = conn;
-          return transport.readNoteIdb(conn, k);
+          return getTransport().readNoteIdb(conn, k);
         }, activeDb);
       } catch (_err) {
         continue;
@@ -658,8 +661,16 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     reset: resetNotesStore,
     isPending: (k) => isValidNoteKey(k) && (notePending.has(k) || noteInFlight.has(k) || pendingPreIndexDeletes.has(k)),
     isWriteFailed: () => noteWriteFailed,
-    setCommitListener: (fn) => { onNoteCommitted = fn; },
-    setChangeListener: (fn) => { onNoteIndexChange = fn; }
+    setCommitListener: (fn) => {
+      const prev = onNoteCommitted;
+      onNoteCommitted = typeof fn === 'function' ? fn : null;
+      return () => { onNoteCommitted = prev; };
+    },
+    setChangeListener: (fn) => {
+      const prev = onNoteIndexChange;
+      onNoteIndexChange = typeof fn === 'function' ? fn : null;
+      return () => { onNoteIndexChange = prev; };
+    }
   };
 
   const internal: NoteRepoInternal = {
@@ -696,7 +707,14 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
         setCachedNote(k, cleanNote);
       }
     },
-    reconcileRemoteFullNotes
+    reconcileRemoteFullNotes,
+    resetForScopeSwitch: () => {
+      noteInFlight.clear();
+      inFlightReplaceNotes = null;
+      noteIndexPromise = null;
+      noteInFlightBusy = false;
+      resetNotesStore(null, false);
+    }
   };
 
   return { api, internal };

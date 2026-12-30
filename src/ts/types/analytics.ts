@@ -1,16 +1,16 @@
 /* =========================================================================
  * 7-DAY LEDGER & LONGITUDINAL INSIGHTS DTO CONTRACTS
  * ========================================================================= */
-import type { DomainId, GoalId, IsoDateKey } from './ids';
+import type { DomainAllocKey, DomainId, GoalAllocKey, GoalId, InsightsRangeKey, IsoDateKey } from './ids';
 import type {
   AccentToken,
   DayMode,
   EnergyTide,
   FloorUnit,
   GoalKind,
-  GoalRecord,
   GoalStatus,
   Posture,
+  ReadonlyGoalRecord,
   WeekdayKey,
   WorkspaceSnapshot
 } from './schema';
@@ -103,7 +103,7 @@ export interface DomainStalenessItem {
 }
 
 export interface GoalAllocItem {
-  id: string;
+  id: GoalAllocKey;
   name: string;
   kind: GoalKind;
   status: GoalStatus;
@@ -113,9 +113,9 @@ export interface GoalAllocItem {
 }
 
 export interface DomainAllocItem {
-  id: string;
-  domainId: DomainId | '';
-  goalId: GoalId | '';
+  id: DomainAllocKey;
+  domainId: DomainId | null;
+  goalId: GoalId | null;
   goalName: string;
   name: string;
   minutes: number;
@@ -186,7 +186,7 @@ export interface PeriodSynthesis {
 }
 
 export interface InsightsResult {
-  rangeKey: string;
+  rangeKey: InsightsRangeKey;
   startKey: IsoDateKey;
   todayIso: IsoDateKey;
   spanDays: number;
@@ -257,5 +257,5 @@ export interface InsightsResult {
   workspaceSnapshot: WorkspaceSnapshot;
   staleness: DomainStalenessItem[];
   synthesis: PeriodSynthesis;
-  activeGoal: GoalRecord;
+  activeGoal: ReadonlyGoalRecord;
 }

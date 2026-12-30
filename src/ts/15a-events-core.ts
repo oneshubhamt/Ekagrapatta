@@ -1,14 +1,15 @@
 /* =========================================================================
  * 8A. CORE WORKSPACE, TIMER, NOTES, GOALS, SETTINGS & LIFECYCLE EVENTS
  * ========================================================================= */
-import { DAY_MODES, DESIGN_CRAFT_KEYS, GOAL_ACCENT_TOKENS, MAX_GOALS, SCRATCH_KEY, TIMER_MIN_LOG_SEC, TIMER_MIN_RATIO, WEEKDAY_KEYS, getVoiceCopy } from './01-constants';
-import { brandId, clampInt, isOneOf, isValidIsoDate, isValidRating } from './02a-utils-pure';
+import { DAY_MODES, DESIGN_CRAFT_KEYS, GOAL_ACCENT_TOKENS, TIMER_MIN_LOG_SEC, TIMER_MIN_RATIO, WEEKDAY_KEYS, getVoiceCopy } from './01-constants';
+import { clampInt, isOneOf, isValidIsoDate, isValidRating, parseEntityId } from './02a-utils-pure';
 import {
   byId,
   byInput,
   byTextArea,
   closestEl,
   closestFromEvent,
+  closestFromEventAs,
   dataDateKey,
   dataId,
   eventEl,
@@ -19,39 +20,40 @@ import {
   onSelectChange,
   onTextAreaInput
 } from './02b-dom';
-import { getFrictionRules, getRestActivities } from './03-schema';
+import { getFrictionRules, getRestActivities, parseNoteKey } from './03-schema';
 import { activeDateKey, findDomainById, findGoalById, state } from './03a-store';
-import { findDomainContext, getActiveDomain, getActiveDomains } from './03c-selectors';
-import { noteRepo, storage } from './05c-storage-engine';
+import { getActiveDomains } from './03c-selectors';
+import { storage } from './05c-storage-engine';
 import {
   checkMidnightRollover, clearSessionDeleteArm, dataUi, focusUi, getActiveDateKey, gm,
   isCalendarGuardStale, mlUi, notesUi, planUi, resetGmSubpanels, runCalendarGuardNow,
-  settingsUi, shellUi, showToast, startCalendarGuard, stopCalendarGuard, syncAppNav
+  settingsUi, shellUi, showToast, startCalendarGuard, stopCalendarGuard
 } from './06-runtime';
 import { acquireWakeLock, ensureAudioCtx, releaseWakeLock } from './06b-platform-cues';
 import {
   ensureTimerInterval, evaluateFocusFinish, finishCurrentPhase, flushActiveFocusContext,
   getRestRatingDayKey, handleFocusDoneClick, isRecoveryMode, isTimerIdle, isTimerOvertime,
-  isTimerRunning, launchRecoverySprint, pauseTimer, resetTimer, returnToFocusView,
+  isTimerRunning, launchRecoverySprint, resetTimer, returnToFocusView,
   selectRestActivity, setDurations, setRestActivityDone, setTimerEndBehavior,
   shuffleRestActivity, stepDefaultFocus, stepFocus, stepRest, takeStandaloneRest,
-  tickTimer, timer, toggleTimer, writeLiveTimer
+  getTimer, tickTimer, toggleTimer, writeLiveTimer
 } from './07-timer';
 import { isDaylineDragActive, renderTodayDayline } from './08a-dayline';
 import { renderDurations, renderGuardrails, renderRestView, renderSessionLog } from './08b-render-focus';
 import { renderGoalManager } from './09a-render-goal-manager';
-import { renderDataModal, renderManualLogModal, syncManualLogControls } from './09b-render-modals';
-import { getNotesDiaryDateKey, renderNotesDrawer, renderNotesSearch, renderNotesStatus, resetNotesSearch } from './10-render-notes';
+import { renderManualLogModal, syncManualLogControls } from './09b-render-modals';
+import { getNotesDiaryDateKey, renderNotesSearch } from './10-render-notes';
 import { renderPlanView } from './11d-render-plan-sheet';
-import { invalidateViews, setWorkspaceView } from './12-render-shell';
+import { setWorkspaceView } from './12-render-shell';
 import {
-  MODAL_IDS, adjustFloor, closeModal, ensureWritable, exportAllNotesMd, exportCurrentNoteMd,
-  flushPendingRemoteSync, getOpenModal, handleSessionDeleteClick, hasPendingRemoteSync,
-  insertScratchStamp, maybeApplyRemoteSync, moveScratchToActiveDomain, openManualLogModal,
-  openNotesDrawer, openRecoveryModal, resetTodayFloorPin, saveActiveNoteDraft,
-  saveDayHeadlineText, saveManualLog, selectDomain, setAutoRest, setDiaryDate, setFocusMode,
-  setIntentText, setNotesTab, setPosture, setSessionRating, shiftDiaryDate, toggleChime,
-  toggleFrictionRule, toggleGrayscale, toggleNapFree, toggleNotesSearch, toggleTheme
+  MODAL_IDS, adjustFloor, clearPendingDayHeadline, closeModal, ensureWritable, exportAllNotesMd,
+  exportCurrentNoteMd, flushPendingDayHeadline, flushPendingRemoteSync, getOpenModal,
+  handleSessionDeleteClick, hasPendingDayHeadline, hasPendingRemoteSync, insertScratchStamp,
+  jumpNotesToActiveDomain, moveScratchToActiveDomain, openManualLogModal, openNotesDrawer,
+  openNotesSearchHit, openRecoveryModal, resetTodayFloorPin, saveActiveNoteDraft, saveManualLog,
+  scheduleDayHeadlineSave, selectDomain, selectNotesDomain, setAutoRest, setDiaryDate,
+  setFocusMode, setIntentText, setNotesTab, setPosture, setSessionRating, shiftDiaryDate,
+  toggleChime, toggleFrictionRule, toggleGrayscale, toggleNapFree, toggleNotesSearch, toggleTheme
 } from './13a-actions-focus';
 import {
   addCueItemFromSettings, addRestRitualFromSettings, applyBackupJsonText, applyDayRhythmPreset,
@@ -67,13 +69,15 @@ import {
   swapListItem, toggleDataPasteDrawer, toggleRailExpanded, toggleSettingsAccordion, triggerBackupImportFile
 } from './13b-actions-manage';
 import {
-  activateGoal, addDomainToSelectedGoal, archiveDomain, archiveSelectedGoal, closeGoalPhaseEditor,
-  closeTrackCycle, closeTrackCycleEditor, completeSelectedGoal, createGoalFromModal, deleteGoalPhase,
-  deleteSelectedGoal, deleteTrackCycle, focusDomainRenameBtn, openCloseTrackCyclePanel,
-  openGoalLastDomainNote, openGoalManager, openGoalPhaseEditor, openTrackCycleEditor, pauseSelectedGoal,
-  restoreDomain, restoreSelectedGoal, saveDomainRename, saveGoalPhase, saveSelectedGoalDetails,
-  saveTrackCycle, setGoalManagerView, setSelectedGoalAccent, setSelectedGoalKind, setSelectedGoalPlanned,
-  toggleCompanionTrack, toggleDomainPosture, toggleGoalCompletePanel, toggleGoalPausePanel
+  activateGoal, addDomainToSelectedGoal, archiveDomain, archiveSelectedGoal, cancelDomainRename,
+  cancelNewGoalInManager, closeGoalPhaseEditor, closeTrackCycle, closeTrackCycleEditor,
+  completeSelectedGoal, createGoalFromModal, deleteGoalPhase, deleteSelectedGoal, deleteTrackCycle, getSelectedGoal,
+  openCloseTrackCyclePanel, openGoalFromArchivePlate, openGoalLastDomainNote, openGoalManager,
+  openGoalPhaseEditor, openTrackCycleEditor, pauseSelectedGoal, restoreDomain, restoreSelectedGoal,
+  saveDomainRename, saveGoalPhase, saveSelectedGoalDetails, saveTrackCycle, selectGoalInManager,
+  setGoalManagerView, setNewGoalKindInManager, setSelectedGoalAccent, setSelectedGoalKind,
+  setSelectedGoalPlanned, startDomainRename, startNewGoalInManager, toggleCompanionTrack,
+  toggleDomainPosture, toggleGoalCompletePanel, toggleGoalPausePanel
 } from './13c-actions-goals';
 import { closeDaylineComposer } from './13d-actions-dayline';
 import { closeCalendarEventEditor, closePlanSketchEditor, openPlanForDate, togglePlanRhythmPicker, togglePlanTools } from './13e-actions-plan';
@@ -103,33 +107,7 @@ function wireHeaderAndModalEvents(): void {
 }
 
 function wireSyncAndNotesEvents(): void {
-  // Cross-tab BroadcastChannel sync + concurrent-timer protection + Notes Drawer events
-  storage.setReadOnlyListener(() => {
-    showToast('Storage is read-only — changes cannot be saved in an older app version.');
-  });
-  noteRepo.setChangeListener(() => {
-    if (!byId('notes-drawer').hidden) renderNotesDrawer(true);
-    if (!byId('data-modal').hidden) renderDataModal();
-    invalidateViews(['plan']);
-  });
-  storage.setDaysHydratedListener((addedCount) => {
-    if (!byId('goal-manager-modal').hidden) renderGoalManager(false);
-    if (!byId('data-modal').hidden) renderDataModal();
-    if (addedCount > 0) {
-      if (shellUi.activeView === 'focus') renderTodayDayline();
-      invalidateViews(['plan', 'insights']);
-    }
-  });
-  storage.setRemoteSyncListener((msg) => {
-    void maybeApplyRemoteSync(msg || null);
-  });
-  storage.setTimerActiveProvider(() => isTimerRunning());
-  storage.setRemoteTimerListener((msg) => {
-    if (!isTimerRunning()) return;
-    const phaseLabel = msg?.phase === 'rest' ? 'Rest' : 'Focus';
-    pauseTimer({ keepLiveTimer: true, statusMsg: `Paused here — ${phaseLabel} timer started in another tab.` });
-    showToast(`Timer paused here (${phaseLabel} running in another tab).`);
-  });
+  // Deferred remote-sync flush on focusout + Notes Drawer DOM events (engine/repo listeners live in 15c-wire-hooks.ts)
   let remoteSyncBlurTimerId: ReturnType<typeof setTimeout> | null = null;
   document.addEventListener('focusout', () => {
     if (!hasPendingRemoteSync() || remoteSyncBlurTimerId !== null) return;
@@ -138,7 +116,6 @@ function wireSyncAndNotesEvents(): void {
       flushPendingRemoteSync();
     }, 0);
   });
-  noteRepo.setCommitListener(() => { renderNotesStatus(); });
   onClick('btn-open-notes', () => {
     if (byId('notes-drawer').hidden) openNotesDrawer();
     else closeModal('notes-drawer');
@@ -155,19 +132,9 @@ function wireSyncAndNotesEvents(): void {
     else inp.value = getNotesDiaryDateKey();
   });
   onSelectChange('notes-domain-select', (sel) => {
-    void noteRepo.flush();
-    const pickedId = sel.value ? brandId<DomainId>(sel.value) : null;
-    notesUi.pinnedDomainId = (!pickedId || pickedId === getActiveDomain().id) ? null : pickedId;
-    renderNotesDrawer(true);
-    syncAppNav('replace');
+    selectNotesDomain(parseEntityId<DomainId>(sel.value));
   });
-  onClick('btn-notes-jump-active', () => {
-    void noteRepo.flush();
-    notesUi.pinnedDomainId = null;
-    renderNotesDrawer(true);
-    byId('notes-textarea').focus();
-    syncAppNav('replace');
-  });
+  onClick('btn-notes-jump-active', jumpNotesToActiveDomain);
   onTextAreaInput('notes-textarea', (ta) => saveActiveNoteDraft(ta.value));
   onClick('btn-notes-search', () => toggleNotesSearch());
   onInput('notes-search-input', (inp) => {
@@ -177,32 +144,9 @@ function wireSyncAndNotesEvents(): void {
   byId('notes-search-results').addEventListener('click', (ev) => {
     const hit = closestFromEvent(ev, '[data-note-hit-key]');
     if (!hit) return;
-    void noteRepo.flush();
-    const key = hit.dataset.noteHitKey;
+    const key = parseNoteKey(hit.dataset['noteHitKey']);
     if (!key) return;
-    if (key === SCRATCH_KEY) {
-      notesUi.tab = 'scratch';
-    } else if (key.startsWith('diary:')) {
-      const dk = hit.dataset.noteHitDate || key.slice(6);
-      if (!isValidIsoDate(dk)) return;
-      notesUi.tab = 'diary';
-      notesUi.diaryDateKey = dk === getActiveDateKey() ? null : dk;
-    } else if (key.startsWith('goal:')) {
-      showToast('Goal strategy notes open in a future update — included in backups & exports.');
-      return;
-    } else {
-      const dId = dataId<DomainId>(hit, 'noteHitDomain');
-      if (!dId || !findDomainContext(dId)) {
-        showToast('That domain was removed — note is kept for export only.');
-        return;
-      }
-      notesUi.tab = 'domain';
-      notesUi.pinnedDomainId = dId === getActiveDomain().id ? null : dId;
-    }
-    resetNotesSearch();
-    renderNotesDrawer(true);
-    byId('notes-textarea').focus();
-    syncAppNav('pop-if-match');
+    openNotesSearchHit(key, dataId<DomainId>(hit, 'noteHitDomain'), hit.dataset['noteHitDate'] || '');
   });
   onClick('btn-notes-stamp', insertScratchStamp);
   onClick('btn-notes-move', moveScratchToActiveDomain);
@@ -225,56 +169,26 @@ function wireGoalManagerEvents(): void {
   onClick('btn-gm-view-manage', () => setGoalManagerView('manage'));
   onClick('btn-gm-view-archive', () => setGoalManagerView('archive'));
   onClick('gm-archive-gallery', (ev) => {
-    const btn = closestFromEvent(ev, '[data-gm-open-plate-goal]');
-    if (!btn) return;
-    const wasArchive = gm.viewMode === 'archive';
-    gm.viewMode = 'manage';
-    const plateGoalId = dataId<GoalId>(btn, 'gmOpenPlateGoal');
-    if (!plateGoalId) return;
-    gm.selectedGoalId = plateGoalId;
-    resetGmSubpanels();
-    renderGoalManager(true);
-    if (wasArchive) syncAppNav('pop-if-match');
+    const plateGoalId = dataId<GoalId>(closestFromEvent(ev, '[data-gm-open-plate-goal]'), 'gmOpenPlateGoal');
+    if (plateGoalId) openGoalFromArchivePlate(plateGoalId);
   });
   onClick('gm-accent-picker', (ev) => {
     const btn = closestFromEvent(ev, '[data-gm-accent]');
-    const accent = btn?.dataset.gmAccent;
+    const accent = btn?.dataset['gmAccent'];
     if (isOneOf(GOAL_ACCENT_TOKENS, accent)) setSelectedGoalAccent(accent);
   });
-  onClick('btn-gm-companion', () => { if (gm.selectedGoalId) toggleCompanionTrack(gm.selectedGoalId); });
-  onClick('btn-gm-open-last-note', () => { if (gm.selectedGoalId) openGoalLastDomainNote(gm.selectedGoalId); });
+  onClick('btn-gm-companion', () => { const g = getSelectedGoal(); if (g) toggleCompanionTrack(g.id); });
+  onClick('btn-gm-open-last-note', () => { const g = getSelectedGoal(); if (g) openGoalLastDomainNote(g.id); });
 
   onClick('gm-goal-list', (ev) => {
-    const tab = closestFromEvent(ev, '[data-gm-goal-id]');
-    if (!tab) return;
-    gm.creating = false;
-    const tabGoalId = dataId<GoalId>(tab, 'gmGoalId');
-    if (!tabGoalId) return;
-    gm.selectedGoalId = tabGoalId;
-    gm.renamingDomainId = null;
-    gm.confirmDeleteId = null;
-    resetGmSubpanels();
-    renderGoalManager(true);
+    const tabGoalId = dataId<GoalId>(closestFromEvent(ev, '[data-gm-goal-id]'), 'gmGoalId');
+    if (tabGoalId) selectGoalInManager(tabGoalId);
   });
 
-  onClick('btn-gm-new', () => {
-    if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return; }
-    gm.creating = true;
-    gm.newKind = 'goal';
-    gm.confirmDeleteId = null;
-    gm.renamingDomainId = null;
-    resetGmSubpanels();
-    byInput('gm-new-name').value = '';
-    byInput('gm-new-date').value = '';
-    byInput('gm-new-domain').value = '';
-    byInput('gm-new-tentative').value = '';
-    renderGoalManager();
-    byId('gm-new-name').focus();
-  });
-
-  onClick('gm-new-kind-goal', () => { gm.newKind = 'goal'; renderGoalManager(); });
-  onClick('gm-new-kind-track', () => { gm.newKind = 'track'; renderGoalManager(); });
-  onClick('btn-gm-create-cancel', () => { gm.creating = false; renderGoalManager(); });
+  onClick('btn-gm-new', startNewGoalInManager);
+  onClick('gm-new-kind-goal', () => setNewGoalKindInManager('goal'));
+  onClick('gm-new-kind-track', () => setNewGoalKindInManager('track'));
+  onClick('btn-gm-create-cancel', cancelNewGoalInManager);
   onClick('btn-gm-create-save', createGoalFromModal);
   byId('gm-create-panel').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && eventEl(ev)?.tagName === 'INPUT') {
@@ -298,7 +212,7 @@ function wireGoalManagerEvents(): void {
   });
   onClick('btn-gm-activate', () => {
     if (!ensureWritable()) return;
-    const g = (gm.selectedGoalId ? findGoalById(gm.selectedGoalId) : null);
+    const g = getSelectedGoal();
     if (!g || !activateGoal(g.id, false)) return;
     renderGoalManager(false);
     showToast(`"${g.name}" is now your Active Focus.`);
@@ -382,26 +296,16 @@ function wireGoalManagerEvents(): void {
 
   onClick('gm-domain-list', (ev) => {
     const target = eventEl(ev);
-    const g = (gm.selectedGoalId ? findGoalById(gm.selectedGoalId) : null);
+    const g = getSelectedGoal();
     if (!target || !g) return;
     const postDomId = dataId<DomainId>(closestEl(target, '[data-gm-toggle-posture]'), 'gmTogglePosture');
     if (postDomId) { toggleDomainPosture(g.id, postDomId); return; }
     const startRenId = dataId<DomainId>(closestEl(target, '[data-gm-start-rename]'), 'gmStartRename');
-    if (startRenId) {
-      gm.renamingDomainId = startRenId;
-      renderGoalManager(false);
-      byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-rename-input="${gm.renamingDomainId}"]`)?.focus();
-      return;
-    }
+    if (startRenId) { startDomainRename(startRenId); return; }
     const saveRenId = dataId<DomainId>(closestEl(target, '[data-gm-save-rename]'), 'gmSaveRename');
     if (saveRenId) { saveDomainRename(saveRenId); return; }
     const cancelRenId = dataId<DomainId>(closestEl(target, '[data-gm-cancel-rename]'), 'gmCancelRename');
-    if (cancelRenId) {
-      gm.renamingDomainId = null;
-      renderGoalManager(false);
-      focusDomainRenameBtn(cancelRenId);
-      return;
-    }
+    if (cancelRenId) { cancelDomainRename(cancelRenId); return; }
     const arcDomId = dataId<DomainId>(closestEl(target, '[data-gm-archive-domain]'), 'gmArchiveDomain');
     if (arcDomId) archiveDomain(g.id, arcDomId);
   });
@@ -413,16 +317,15 @@ function wireGoalManagerEvents(): void {
     if (ev.key === 'Enter') { ev.preventDefault(); saveDomainRename(domId); }
     else if (ev.key === 'Escape') {
       ev.stopPropagation();
-      gm.renamingDomainId = null;
-      renderGoalManager(false);
-      focusDomainRenameBtn(domId);
+      cancelDomainRename(domId);
     }
   });
 
   onClick('gm-archived-domains', (ev) => {
     const resBtn = closestFromEvent(ev, '[data-gm-restore-domain]');
     const restoreDomId = dataId<DomainId>(resBtn, 'gmRestoreDomain');
-    if (restoreDomId && gm.selectedGoalId) restoreDomain(gm.selectedGoalId, restoreDomId);
+    const g = getSelectedGoal();
+    if (restoreDomId && g) restoreDomain(g.id, restoreDomId);
   });
 }
 
@@ -477,7 +380,7 @@ function wireStageAndTimerEvents(): void {
 
   onClick('preset-strip', (ev) => {
     const btn = closestFromEvent(ev, '[data-preset-focus]');
-    if (btn) setDurations(Number(btn.dataset.presetFocus), Number(btn.dataset.presetRest));
+    if (btn) setDurations(Number(btn.dataset['presetFocus']), Number(btn.dataset['presetRest']));
   });
   onClick('btn-end-overtime', () => setTimerEndBehavior('overtime'));
   onClick('btn-end-auto', () => setTimerEndBehavior('auto'));
@@ -486,7 +389,7 @@ function wireStageAndTimerEvents(): void {
   // Rest rituals & optional 1-5 rating
   onClick('rest-rating-pills', (ev) => {
     const btn = closestFromEvent(ev, '[data-rest-rating]');
-    if (btn) setSessionRating(0, Number(btn.dataset.restRating), getRestRatingDayKey());
+    if (btn) setSessionRating(0, Number(btn.dataset['restRating']), getRestRatingDayKey());
   });
   onClick('btn-toggle-rest-list', () => {
     focusUi.restListOpen = !focusUi.restListOpen;
@@ -500,7 +403,7 @@ function wireStageAndTimerEvents(): void {
     if (!opt) return;
     const maxIdx = Math.max(0, getRestActivities(state).length - 1);
     focusUi.restListOpen = false;
-    selectRestActivity(clampInt(opt.dataset.restIdx, 0, maxIdx, 0));
+    selectRestActivity(clampInt(opt.dataset['restIdx'], 0, maxIdx, 0));
   });
 
   // Focus Domain, Block Intent & Posture
@@ -521,8 +424,13 @@ function wireStageAndTimerEvents(): void {
 }
 
 let focusHeadlineDirty = false;
+let focusHeadlineDateKey: IsoDateKey | null = null;
+export function resetFocusHeadlineDirty(): void {
+  focusHeadlineDirty = false;
+  focusHeadlineDateKey = null;
+}
 function syncFocusHeadlineCommitted(): void {
-  if (!focusHeadlineDirty) return;
+  if (!focusHeadlineDirty || hasPendingDayHeadline()) return;
   focusHeadlineDirty = false;
   const inp = byInput('input-day-headline');
   const st = byId('day-headline-status');
@@ -535,15 +443,15 @@ export function handleSessionRatingOrDeleteClick(target: Element): boolean {
   if (!target) return false;
   const pickBtn = closestEl(target, '[data-pick-session-rating]');
   if (pickBtn) {
-    const idx = Number(pickBtn.dataset.sessionIdx);
-    const val = Number(pickBtn.dataset.pickSessionRating);
+    const idx = Number(pickBtn.dataset['sessionIdx']);
+    const val = Number(pickBtn.dataset['pickSessionRating']);
     if (Number.isInteger(idx) && idx >= 0) setSessionRating(idx, val);
     return true;
   }
   const delBtn = closestEl(target, '[data-del-session-idx]');
   if (delBtn) {
-    const idx = Number(delBtn.dataset.delSessionIdx);
-    if (Number.isInteger(idx) && idx >= 0) handleSessionDeleteClick(idx, delBtn.dataset.delSessionKey || '');
+    const idx = Number(delBtn.dataset['delSessionIdx']);
+    if (Number.isInteger(idx) && idx >= 0) handleSessionDeleteClick(idx, delBtn.dataset['delSessionKey'] || '');
     return true;
   }
   return false;
@@ -561,7 +469,7 @@ function wireGuardrailsAndLogEvents(): void {
   onClick('btn-floor-inc', () => adjustFloor(1));
 
   byId('friction-list').addEventListener('change', (ev) => {
-    const cb = closestFromEvent<HTMLInputElement>(ev, '[data-friction-id]');
+    const cb = closestFromEventAs(ev, '[data-friction-id]', HTMLInputElement);
     const ruleId = dataId<RuleId>(cb, 'frictionId');
     if (cb && ruleId) toggleFrictionRule(ruleId, cb.checked);
   });
@@ -592,7 +500,8 @@ function wireGuardrailsAndLogEvents(): void {
   onClick('btn-close-manual-log', () => closeModal('manual-log-modal'));
   onClick('btn-ml-cancel', () => closeModal('manual-log-modal'));
   onSelectChange('ml-goal-select', (sel) => {
-    const g = sel.value ? findGoalById(brandId<GoalId>(sel.value)) : null;
+    const parsedGoalId = parseEntityId<GoalId>(sel.value);
+    const g = parsedGoalId ? findGoalById(parsedGoalId) : null;
     if (!g) return;
     mlUi.goalId = g.id;
     const firstDom = getActiveDomains(g)[0];
@@ -615,7 +524,7 @@ function wireGuardrailsAndLogEvents(): void {
   onClick('ml-dur-presets', (ev) => {
     const btn = closestFromEvent(ev, '[data-ml-preset-min]');
     if (!btn) return;
-    mlUi.minutes = clampInt(btn.dataset.mlPresetMin, 1, 180, 25);
+    mlUi.minutes = clampInt(btn.dataset['mlPresetMin'], 1, 180, 25);
     byInput('ml-minutes').value = String(mlUi.minutes);
     syncManualLogControls();
   });
@@ -631,7 +540,7 @@ function wireGuardrailsAndLogEvents(): void {
   onClick('ml-rating-pills', (ev) => {
     const btn = closestFromEvent(ev, '[data-ml-rating]');
     if (!btn) return;
-    const n = clampInt(btn.dataset.mlRating, 1, 5, 0);
+    const n = clampInt(btn.dataset['mlRating'], 1, 5, 0);
     if (isValidRating(n)) {
       mlUi.rating = mlUi.rating === n ? null : n;
       syncManualLogControls();
@@ -652,8 +561,8 @@ function wireGuardrailsAndLogEvents(): void {
     const target = eventEl(ev);
     if (!target) return;
     const rateBtn = closestEl(target, '[data-rate-session-key]');
-    if (rateBtn?.dataset.rateSessionKey) {
-      const k = rateBtn.dataset.rateSessionKey;
+    if (rateBtn?.dataset['rateSessionKey']) {
+      const k = rateBtn.dataset['rateSessionKey'];
       clearSessionDeleteArm();
       focusUi.ratingSessionKey = focusUi.ratingSessionKey === k ? null : k;
       renderSessionLog();
@@ -663,28 +572,45 @@ function wireGuardrailsAndLogEvents(): void {
   });
 
   const dayHeadInp = byInput('input-day-headline');
-  let headlineDateKey: IsoDateKey | null = null;
+  focusHeadlineDateKey = null;
   focusHeadlineDirty = false;
   storage.onStateCommit('focus-headline', syncFocusHeadlineCommitted);
   const saveDayHeadline = (immediate: boolean): void => {
     if (storage.getMode() === 'readonly') return;
-    const key = headlineDateKey || getActiveDateKey();
+    const key = focusHeadlineDateKey || getActiveDateKey();
     const val = dayHeadInp.value.trim().slice(0, 300);
     const prev = state.days[key]?.headline || '';
-    if (prev === val && !(immediate && focusHeadlineDirty)) return;
+    if (prev === val && !focusHeadlineDirty) return;
+    if (prev === val && !immediate) {
+      clearPendingDayHeadline(key);
+      focusHeadlineDirty = false;
+      byId('day-headline-status').textContent = prev ? 'Saved' : '';
+      return;
+    }
     focusHeadlineDirty = !immediate;
     byId('day-headline-status').textContent = val ? (immediate ? 'Saved' : 'Saving…') : '';
-    if (!saveDayHeadlineText(key, val, immediate)) {
+    const scheduled = scheduleDayHeadlineSave(key, val, {
+      immediate,
+      onCommitted: (ok) => {
+        if (!ok) {
+          focusHeadlineDirty = false;
+          byId('day-headline-status').textContent = (state.days[key]?.headline || '') ? 'Saved' : '';
+        } else if (!immediate && storage.getMode() !== 'idb') {
+          syncFocusHeadlineCommitted();
+        }
+      }
+    });
+    if (!scheduled) {
       focusHeadlineDirty = false;
       byId('day-headline-status').textContent = prev ? 'Saved' : '';
     }
   };
-  dayHeadInp.addEventListener('focus', () => { headlineDateKey = getActiveDateKey(); });
+  dayHeadInp.addEventListener('focus', () => { focusHeadlineDateKey = getActiveDateKey(); });
   dayHeadInp.addEventListener('input', () => saveDayHeadline(false));
   dayHeadInp.addEventListener('blur', () => {
-    const prevKey = headlineDateKey;
+    const prevKey = focusHeadlineDateKey;
     saveDayHeadline(true);
-    headlineDateKey = null;
+    focusHeadlineDateKey = null;
     focusHeadlineDirty = false;
     if (prevKey && prevKey !== activeDateKey) {
       const todayHeadline = state.days[activeDateKey]?.headline || '';
@@ -719,13 +645,13 @@ function wireSettingsAndBackupEvents(): void {
   onClick('btn-mode-calc-explicit', () => setFloorModeCalc('explicit'));
   onClick('btn-mode-calc-relative', () => setFloorModeCalc('relative'));
   onClick('settings-floor-modes-grid', (ev) => {
-    const btn = closestFromEvent<HTMLButtonElement>(ev, '[data-floor-mode-step]');
-    const modeKey = btn?.dataset.floorModeStep;
-    if (btn && !btn.disabled && isOneOf(DAY_MODES, modeKey)) stepDefaultFloorMode(modeKey, Number(btn.dataset.floorStepDelta));
+    const btn = closestFromEventAs(ev, '[data-floor-mode-step]', HTMLButtonElement);
+    const modeKey = btn?.dataset['floorModeStep'];
+    if (btn && !btn.disabled && isOneOf(DAY_MODES, modeKey)) stepDefaultFloorMode(modeKey, Number(btn.dataset['floorStepDelta']));
   });
   onClick('settings-week-rhythm-grid', (ev) => {
-    const btn = closestFromEvent<HTMLButtonElement>(ev, '[data-floor-week-day]');
-    const dowKey = btn?.dataset.floorWeekDay;
+    const btn = closestFromEventAs(ev, '[data-floor-week-day]', HTMLButtonElement);
+    const dowKey = btn?.dataset['floorWeekDay'];
     if (btn && !btn.disabled && isOneOf(WEEKDAY_KEYS, dowKey)) cycleDefaultWeekdayMode(dowKey);
   });
   onClick('btn-reset-week-rhythm', resetDefaultWeekRhythm);
@@ -739,14 +665,14 @@ function wireSettingsAndBackupEvents(): void {
   onClick('btn-season-calc-explicit', () => setSeasonDraftModeCalc('explicit'));
   onClick('btn-season-calc-relative', () => setSeasonDraftModeCalc('relative'));
   onClick('season-modes-grid', (ev) => {
-    const btn = closestFromEvent<HTMLButtonElement>(ev, '[data-floor-mode-step]');
-    const modeKey = btn?.dataset.floorModeStep;
-    if (btn && !btn.disabled && isOneOf(DAY_MODES, modeKey)) stepSeasonDraftMode(modeKey, Number(btn.dataset.floorStepDelta));
+    const btn = closestFromEventAs(ev, '[data-floor-mode-step]', HTMLButtonElement);
+    const modeKey = btn?.dataset['floorModeStep'];
+    if (btn && !btn.disabled && isOneOf(DAY_MODES, modeKey)) stepSeasonDraftMode(modeKey, Number(btn.dataset['floorStepDelta']));
   });
   onChange('chk-season-custom-week', (cb) => setSeasonDraftCustomWeek(cb.checked));
   onClick('season-week-grid', (ev) => {
-    const btn = closestFromEvent<HTMLButtonElement>(ev, '[data-floor-week-day]');
-    const dowKey = btn?.dataset.floorWeekDay;
+    const btn = closestFromEventAs(ev, '[data-floor-week-day]', HTMLButtonElement);
+    const dowKey = btn?.dataset['floorWeekDay'];
     if (btn && !btn.disabled && isOneOf(WEEKDAY_KEYS, dowKey)) cycleSeasonDraftWeekday(dowKey);
   });
   onClick('settings-seasons-list', (ev) => {
@@ -769,8 +695,8 @@ function wireSettingsAndBackupEvents(): void {
   });
 
   onClick('settings-day-presets', (ev) => {
-    const btn = closestFromEvent<HTMLButtonElement>(ev, '[data-day-rhythm-preset]');
-    if (btn && !btn.disabled && btn.dataset.dayRhythmPreset) applyDayRhythmPreset(btn.dataset.dayRhythmPreset);
+    const btn = closestFromEventAs(ev, '[data-day-rhythm-preset]', HTMLButtonElement);
+    if (btn && !btn.disabled && btn.dataset['dayRhythmPreset']) applyDayRhythmPreset(btn.dataset['dayRhythmPreset']);
   });
   onSelectChange('settings-day-start', (sel) => { setDayRhythm({ dayStartMin: Number(sel.value) }); });
   onSelectChange('settings-day-end', (sel) => { setDayRhythm({ dayEndMin: Number(sel.value) }); });
@@ -779,8 +705,8 @@ function wireSettingsAndBackupEvents(): void {
   onClick('btn-text-scale-reset', () => setTextScale(100));
   onClick('btn-text-scale-inc', () => stepTextScale(1));
   byId('settings-craft-list').addEventListener('change', (ev) => {
-    const inp = closestFromEvent<HTMLInputElement>(ev, '[data-craft-key]');
-    const craftKey = inp?.dataset.craftKey;
+    const inp = closestFromEventAs(ev, '[data-craft-key]', HTMLInputElement);
+    const craftKey = inp?.dataset['craftKey'];
     if (inp && isOneOf(DESIGN_CRAFT_KEYS, craftKey)) setDesignCraft(craftKey, inp.checked);
   });
   onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
@@ -813,7 +739,7 @@ function wireSettingsAndBackupEvents(): void {
     const moveBtn = closestEl(target, '[data-ritual-move]');
     const moveRitId = dataId<RestActivityId>(moveBtn, 'ritualMove');
     if (moveBtn && moveRitId) {
-      const dir = Number(moveBtn.dataset.ritualDir);
+      const dir = Number(moveBtn.dataset['ritualDir']);
       if (mutateRestActivities((list) => swapListItem(list, moveRitId, dir))) {
         focusMovedRowControl('settings-rituals-list', 'data-ritual-move', 'data-ritual-dir', 'data-ritual-edit', moveRitId, dir);
       }
@@ -862,7 +788,7 @@ function wireSettingsAndBackupEvents(): void {
     const moveBtn = closestEl(target, '[data-cue-move]');
     const moveCueId = dataId<RuleId>(moveBtn, 'cueMove');
     if (moveBtn && moveCueId) {
-      const dir = Number(moveBtn.dataset.cueDir);
+      const dir = Number(moveBtn.dataset['cueDir']);
       if (mutateFrictionRules((list) => swapListItem(list, moveCueId, dir))) {
         focusMovedRowControl('settings-cues-list', 'data-cue-move', 'data-cue-dir', 'data-cue-edit', moveCueId, dir);
       }
@@ -884,8 +810,8 @@ function wireSettingsAndBackupEvents(): void {
 
   // Recovery modal & Data Vault modal (Local Storage, JSON Backups, Clipboard Restore & CSV)
   onClick('btn-close-recovery', () => closeModal('recovery-modal'));
-  onClick('btn-launch-10m', () => launchRecoverySprint(10));
-  onClick('btn-launch-15m', () => launchRecoverySprint(15));
+  onClick('btn-launch-10m', () => launchRecoverySprint(10, byInput('input-recovery-intent').value));
+  onClick('btn-launch-15m', () => launchRecoverySprint(15, byInput('input-recovery-intent').value));
   onClick('btn-open-data', () => openDataModal(false));
   onClick('btn-close-data', () => closeModal('data-modal'));
   onClick('btn-export-csv', () => { void exportCsv(); });
@@ -902,7 +828,7 @@ function wireSettingsAndBackupEvents(): void {
 function wireGlobalLifecycleEvents(): void {
   // Global keyboard handler: WAI-ARIA tablists, Modal Tab Focus Trap, Esc & shortcuts
   document.addEventListener('keydown', (ev) => {
-    const tab = closestFromEvent(ev, '[role="tab"]');
+    const tab = closestFromEventAs(ev, '[role="tab"]', HTMLElement);
     const list = tab ? closestEl(tab, '[role="tablist"]') : null;
     if (tab && list) {
       const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]')).filter((t) => !('disabled' in t && Boolean(t.disabled)) && !t.hidden);
@@ -949,10 +875,7 @@ function wireGlobalLifecycleEvents(): void {
       if (openModalEl && openModalEl.id === 'notes-drawer' && notesUi.searchOpen) {
         toggleNotesSearch(false);
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.renamingDomainId) {
-        const domId = gm.renamingDomainId;
-        gm.renamingDomainId = null;
-        renderGoalManager(false);
-        focusDomainRenameBtn(domId);
+        cancelDomainRename(gm.renamingDomainId);
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && (gm.creating || gm.pauseOpen || gm.completeOpen || gm.phaseFormOpen || gm.cycleFormOpen || gm.closingCycleId)) {
         gm.creating = false;
         resetGmSubpanels();
@@ -979,7 +902,7 @@ function wireGlobalLifecycleEvents(): void {
         renderPlanView();
       }
       else if (shellUi.activeView === 'plan' && planUi.selectedBlockId) { planUi.selectedBlockId = null; renderPlanView(); }
-      else if (shellUi.activeView === 'plan' || shellUi.activeView === 'insights') setWorkspaceView('focus');
+      else if (shellUi.activeView === 'plan' || shellUi.activeView === 'insights') { flushPendingDayHeadline(true); setWorkspaceView('focus'); }
       else if (focusUi.intervalsOpen) { focusUi.intervalsOpen = false; renderDurations(); }
       else if (focusUi.restListOpen) { focusUi.restListOpen = false; renderRestView(); }
       else if (focusUi.daylineComposerOpen) { closeDaylineComposer(); }
@@ -1007,7 +930,7 @@ function wireGlobalLifecycleEvents(): void {
       ev.preventDefault();
       toggleTimer();
     } else if (ev.key === 'd' || ev.key === 'D') {
-      if (timer.phase === 'focus') {
+      if (getTimer().phase === 'focus') {
         if (isTimerIdle()) return;
         ev.preventDefault();
         const evRes = evaluateFocusFinish();
@@ -1071,6 +994,7 @@ function wireGlobalLifecycleEvents(): void {
       clearStaleWakeTimer();
       stopCalendarGuard();
       releaseWakeLock();
+      flushPendingDayHeadline(true);
       if (isTimerRunning()) writeLiveTimer();
       storage.flushPending();
     } else {
@@ -1109,6 +1033,7 @@ function wireGlobalLifecycleEvents(): void {
     clearStaleWakeTimer();
     stopCalendarGuard();
     releaseWakeLock();
+    flushPendingDayHeadline(true);
     if (isTimerRunning()) writeLiveTimer();
     storage.flushPending();
   });

@@ -1,5 +1,5 @@
 /* =========================================================================
- * 1. CONSTANTS & DEFAULTS (Clean Schema v5 — Grouped State, Typed Lanes, Pure IDB & Sparse Streams)
+ * 1. CONSTANTS & DEFAULTS (Clean Schema v6 — Grouped State, Typed Lanes, Pure IDB & Sparse Streams)
  * ========================================================================= */
 import type {
   AccentToken,
@@ -7,34 +7,34 @@ import type {
   BlockBucket,
   BlockSource,
   BlockState,
+  BrandedId,
   CalendarEventKind,
   CalendarTimeMode,
   DayMode,
   DayWindow,
   DesignCraft,
   DomainId,
+  DurationPreset,
   FloorModesMap,
   FloorOffsetsMap,
   FloorUnit,
   FrictionRule,
   GoalId,
-  GoalKind,
-  GoalPhase,
   GoalStatus,
-  ModeCalcType,
-  Posture,
   RailModules,
   RestActivityId,
   RhythmWeek,
+  RuleId,
+  StarterGoalSeed,
   TextScale,
-  TrackCycle,
+  VoiceCopy,
   WeekdayKey
 } from './types/index';
 
-export const APP_VERSION = 'a131';
-export const SCHEMA_VERSION = 5;
+export const APP_VERSION = 'a155';
+export const SCHEMA_VERSION = 6;
 export const IDB_NAME = 'ekagrapatta_db';
-export const IDB_VERSION = 5;
+export const IDB_VERSION = 6;
 export const STORE_META = 'meta';
 export const STORE_GOALS = 'goals';
 export const STORE_DAYS = 'days';
@@ -47,10 +47,13 @@ export const META_LOCAL_KEY = 'local';
 export const SCRATCH_KEY = 'scratch';
 export const LIVE_KEY = `ekagrapatta.v${SCHEMA_VERSION}.live`;
 export const DEVICE_PREFS_KEY = `ekagrapatta.v${SCHEMA_VERSION}.device`;
+export const PROFILES_KEY = `ekagrapatta.v${SCHEMA_VERSION}.profiles`;
+export const MAX_PROFILES = 12;
 export const STORAGE_LOCK_NAME = `ekagrapatta.v${SCHEMA_VERSION}.storage`;
 export const SYNC_CHANNEL_NAME = `ekagrapatta.v${SCHEMA_VERSION}.sync`;
 export const STALE_THRESHOLD_DAYS = 5;
 export const NOTE_DEBOUNCE_MS = 400;
+export const HEADLINE_DEBOUNCE_MS = 200;
 export const NOTE_MAX_CHARS = 100000;
 export const MAX_NOTES = 5000;
 export const NOTE_CACHE_MAX = 32;
@@ -74,8 +77,6 @@ export const MAX_REST_ACTIVITIES = 12;
 
 export const DAY_MODES: readonly DayMode[] = ['standard', 'sprint', 'light', 'rest'];
 export const DAY_MODE_CYCLE: readonly DayMode[] = ['standard', 'light', 'rest', 'sprint'];
-export const FLOOR_UNITS: readonly FloorUnit[] = ['blocks', 'minutes'];
-export const MODE_CALC_TYPES: readonly ModeCalcType[] = ['explicit', 'relative'];
 
 export interface DayModeMetaEntry {
   key: DayMode;
@@ -177,14 +178,6 @@ export const WEEKDAYS: readonly WeekdayEntry[] = [
 ];
 export const WEEKDAY_KEYS: readonly WeekdayKey[] = WEEKDAYS.map((w) => w.key);
 
-export interface DurationPreset {
-  id: string;
-  label: string;
-  directLabel?: string;
-  focus: number;
-  rest: number;
-}
-
 export const PRESETS: readonly DurationPreset[] = [
   { id: 'ignition', label: '10/5 Ignition', focus: 10, rest: 5 },
   { id: 'rebuild',  label: '15/5 Warm-Up',  directLabel: '15/5 Rebuild', focus: 15, rest: 5 },
@@ -193,55 +186,46 @@ export const PRESETS: readonly DurationPreset[] = [
   { id: 'deep',     label: '50/10 Deep',    focus: 50, rest: 10 }
 ];
 
-export const DEFAULT_GOAL_ID: GoalId = 'goal_primary' as GoalId;
-export const DEFAULT_DOMAIN_ID: DomainId = 'dom_pri_core' as DomainId;
+const brandStatic = <T extends BrandedId>(raw: string): T => raw as T;
+
+export const DEFAULT_GOAL_ID: GoalId = brandStatic<GoalId>('goal_primary');
+export const DEFAULT_DOMAIN_ID: DomainId = brandStatic<DomainId>('dom_pri_core');
 
 export interface BuiltinRestActivity {
-  id: RestActivityId;
-  title: string;
-  directTitle?: string;
-  desc: string;
-  directDesc?: string;
+  readonly id: RestActivityId;
+  readonly title: string;
+  readonly directTitle?: string;
+  readonly desc: string;
+  readonly directDesc?: string;
 }
 
-interface RawBuiltinRestActivity {
-  id: string;
-  title: string;
-  directTitle?: string;
-  desc: string;
-  directDesc?: string;
-}
+export const REST_ACTIVITIES: readonly BuiltinRestActivity[] = [
+  { id: brandStatic<RestActivityId>('pace'),     title: 'Leave Chair & Pace',        desc: 'Step away from the desk. Walk laps around the room, hallway, or balcony until the chime.' },
+  { id: brandStatic<RestActivityId>('shakeout'), title: 'Short Physical Shake-Out',  desc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to refresh circulation.', directDesc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to reset blood flow.' },
+  { id: brandStatic<RestActivityId>('eyes'),     title: 'Far-Distance Eye Rest',     desc: 'Stand by a window and look at distant trees, buildings, or the sky to unfocus your eyes.' },
+  { id: brandStatic<RestActivityId>('water'),    title: 'Water & Cool Face Splash',  directTitle: 'Water & Cold Face Splash', desc: 'Drink a full glass of water and splash cool water on your face to feel refreshed.', directDesc: 'Drink a full glass of water and splash cold water on your face to clear sluggishness.' },
+  { id: brandStatic<RestActivityId>('chore'),    title: 'Mindless Micro-Chore',      desc: 'Refill your water bottle, straighten your desk, or put away 3 stray items. No planning.' }
+] as const satisfies readonly BuiltinRestActivity[];
 
-const RAW_REST_ACTIVITIES: readonly RawBuiltinRestActivity[] = [
-  { id: 'pace',     title: 'Leave Chair & Pace',        desc: 'Step away from the desk. Walk laps around the room, hallway, or balcony until the chime.' },
-  { id: 'shakeout', title: 'Short Physical Shake-Out',  desc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to refresh circulation.', directDesc: 'Do 10–15 push-ups, shoulder rolls, or a standing back stretch to reset blood flow.' },
-  { id: 'eyes',     title: 'Far-Distance Eye Rest',     desc: 'Stand by a window and look at distant trees, buildings, or the sky to unfocus your eyes.' },
-  { id: 'water',    title: 'Water & Cool Face Splash',  directTitle: 'Water & Cold Face Splash', desc: 'Drink a full glass of water and splash cool water on your face to feel refreshed.', directDesc: 'Drink a full glass of water and splash cold water on your face to clear sluggishness.' },
-  { id: 'chore',    title: 'Mindless Micro-Chore',      desc: 'Refill your water bottle, straighten your desk, or put away 3 stray items. No planning.' }
-];
+export const CALM_FRICTION_RULES = [
+  { id: brandStatic<RuleId>('bed_out'),     text: 'Workspace clear and ready for one task' },
+  { id: brandStatic<RuleId>('no_screens'),  text: 'Single-task screen (only active work tabs open)' },
+  { id: brandStatic<RuleId>('phone_away'),  text: 'Phone out of sight or on Do Not Disturb' },
+  { id: brandStatic<RuleId>('apps_block'),  text: 'Distracting feeds closed or feed blocker active' },
+  { id: brandStatic<RuleId>('light_shoes'), text: 'Good workspace lighting and water within reach' },
+  { id: brandStatic<RuleId>('stand_ready'), text: 'Clear space ready for standing or reading blocks' },
+  { id: brandStatic<RuleId>('first_hour'),  text: 'Calm, screen-free first hour of the morning' }
+] as const satisfies readonly FrictionRule[];
 
-export const REST_ACTIVITIES: readonly BuiltinRestActivity[] =
-  RAW_REST_ACTIVITIES as readonly BuiltinRestActivity[];
-
-export const CALM_FRICTION_RULES: readonly FrictionRule[] = [
-  { id: 'bed_out',     text: 'Workspace clear and ready for one task' },
-  { id: 'no_screens',  text: 'Single-task screen (only active work tabs open)' },
-  { id: 'phone_away',  text: 'Phone out of sight or on Do Not Disturb' },
-  { id: 'apps_block',  text: 'Distracting feeds closed or feed blocker active' },
-  { id: 'light_shoes', text: 'Good workspace lighting and water within reach' },
-  { id: 'stand_ready', text: 'Clear space ready for standing or reading blocks' },
-  { id: 'first_hour',  text: 'Calm, screen-free first hour of the morning' }
-] as FrictionRule[];
-
-export const DIRECT_FRICTION_RULES: readonly FrictionRule[] = [
-  { id: 'bed_out',     text: 'Bed out of play (pillows stowed / blanket folded / bag on mattress)' },
-  { id: 'no_screens',  text: 'Zero screens on the mattress' },
-  { id: 'phone_away',  text: 'Phone physically in another room / zipped bag' },
-  { id: 'apps_block',  text: 'YouTube & Instagram uninstalled / browser feed blocker active' },
-  { id: 'light_shoes', text: 'Bright overhead light on & indoor footwear worn at desk' },
-  { id: 'stand_ready', text: 'Standing stack / clear floor space ready for reading blocks' },
-  { id: 'first_hour',  text: 'Protected first hour of morning (no YT/IG)' }
-] as FrictionRule[];
+export const DIRECT_FRICTION_RULES = [
+  { id: brandStatic<RuleId>('bed_out'),     text: 'Bed out of play (pillows stowed / blanket folded / bag on mattress)' },
+  { id: brandStatic<RuleId>('no_screens'),  text: 'Zero screens on the mattress' },
+  { id: brandStatic<RuleId>('phone_away'),  text: 'Phone physically in another room / zipped bag' },
+  { id: brandStatic<RuleId>('apps_block'),  text: 'YouTube & Instagram uninstalled / browser feed blocker active' },
+  { id: brandStatic<RuleId>('light_shoes'), text: 'Bright overhead light on & indoor footwear worn at desk' },
+  { id: brandStatic<RuleId>('stand_ready'), text: 'Standing stack / clear floor space ready for reading blocks' },
+  { id: brandStatic<RuleId>('first_hour'),  text: 'Protected first hour of morning (no YT/IG)' }
+] as const satisfies readonly FrictionRule[];
 
 function formatQualSub(mods: Partial<RailModules> | null | undefined, sleepWord: string): string {
   const dims: string[] = [];
@@ -252,114 +236,6 @@ function formatQualSub(mods: Partial<RailModules> | null | undefined, sleepWord:
     ? `${dims[0] ?? ''} and ${dims[1] ?? ''}`
     : `${dims.slice(0, -1).join(', ')}, and ${dims[dims.length - 1] ?? ''}`;
   return `Optional 1–5 session ratings across ${joined}.`;
-}
-
-export interface VoiceCopy {
-  voiceNote: string;
-  railTitle: string;
-  railNapFreeChip: string;
-  railNapTakenChip: string;
-  railCuesChip: (done: number, total: number, allLocked: boolean) => string;
-  railQuickChip: string;
-  railRecoveryFull: string;
-  railRecoveryTitle: string;
-  postureTitle: string;
-  postureHint: string;
-  postureGroupAria: string;
-  postureSeatedLbl: string;
-  postureStandingLbl: string;
-  postureSeatedLive: string;
-  postureStandingLive: string;
-  postureSeatTitle: string;
-  postureStandTitle: string;
-  floorTitle: string;
-  floorIdle: string;
-  floorMet: string;
-  cuesTitle: string;
-  cuesSub: string;
-  cuesAllLocked: (n: number) => string;
-  sleepTitle: string;
-  napFreeTitle: string;
-  napFreeSub: string;
-  napTakenSub: string;
-  napBtnTake: string;
-  napBtnClear: string;
-  drowsyBtn: string;
-  drowsyShow: string;
-  drowsyHead: string;
-  drowsySteps: readonly [string, string];
-  drowsyStep3Parts: readonly [string, string, string];
-  winsTitle: string;
-  winsSub: string;
-  headlinePlaceholder: string;
-  ledgerTitle: string;
-  ledgerFlagR: string;
-  ledgerFlagTitle: (n: number) => string;
-  scratchPlaceholder: string;
-  domainNotePlaceholder: (name: string) => string;
-  diaryPlaceholder: (dateLbl: string) => string;
-  recBadge: string;
-  recTitle: string;
-  recDesc: string;
-  recBoxKicker: string;
-  recChecks: readonly [string, string, string];
-  recIntentLabel: string;
-  recIntentPlaceholder: string;
-  recLaunch10: string;
-  recLaunch15: string;
-  timerInit: string;
-  timerActiveSub: string;
-  timerPaused: string;
-  timerOvertimeFocus: string;
-  timerOvertimeRest: string;
-  timerRecRunning: (m: number) => string;
-  timerRecLaunch: (m: number, norm: number) => string;
-  timerRecToast: (m: number) => string;
-  phaseRec: (name: string) => string;
-  restCue: (minWord: string) => string;
-  recPill: string;
-  insBaselinePartial: string;
-  insBaselineBelow: string;
-  insQualSub: (mods: Partial<RailModules> | null | undefined) => string;
-  insGoalSub: string;
-  insDomSub: string;
-  insRhyHourSub: string;
-  insRhyRecLegend: string;
-  insRhyAria: string;
-  insRhyBarTip: (span: string, n: number) => string;
-  insRhyReadoutRec: string;
-  insRhyPeakRecOnly: string;
-  insRhyCalloutRec: (span: string, n: number) => string;
-  insBaselineLighter: (avg: string, p25: string, p75: string) => string;
-  insRadarTitle: string;
-  insRadarSub: (name: string, days: number) => string;
-  insRadarWaiting: (n: number) => string;
-  insRadarAllOk: string;
-  insCorrTitle: string;
-  insCorrSub: string;
-  insCorrNapCard: string;
-  insCorrNapEmpty: string;
-  insCorrNapTaken: string;
-  insCorrNapHigher: (d: string) => string;
-  insCorrCuesCard: (min: number, total: number) => string;
-  insCorrCuesHigh: (min: number) => string;
-  insCorrCuesLow: (min: number) => string;
-  insCorrCuesEmpty: (min: number, total: number) => string;
-  insCorrCuesPos: (min: number, total: number, d: string) => string;
-  insCorrCuesNeg: (d: string) => string;
-  insCorrCuesEven: string;
-  insCorrCuesAll: (days: number, min: number, total: number) => string;
-  insCorrPosCard: string;
-  insCorrPosEmpty: string;
-  insCorrPosSeated: string;
-  insKpiRecShort: string;
-  insKpiWinEmpty: (n: number) => string;
-  insKpiWinSuffix: (n: number) => string;
-  insDriftZero: (name: string, tot: string) => string;
-  insDriftPart: (name: string, pct: number) => string;
-  insHeatRec: (n: number) => string;
-  synthCuesActive: (d: number) => string;
-  synthRadarTop: (name: string, d: number) => string;
 }
 
 export const VOICE_COPY: Record<AppVoice, VoiceCopy> = {
@@ -593,64 +469,38 @@ export const VOICE_COPY: Record<AppVoice, VoiceCopy> = {
   }
 };
 
-export function getVoiceCopy(voice: unknown): VoiceCopy {
+export function getVoiceCopy(voice: AppVoice | null | undefined): VoiceCopy {
   return voice === 'direct' ? VOICE_COPY.direct : VOICE_COPY.calm;
 }
 
-export interface StarterGoalSeed {
-  id: GoalId;
-  kind: GoalKind;
-  name: string;
-  accentToken: AccentToken;
-  sortOrder: number;
-  startDate: '';
-  targetDate: '';
-  tentative: string;
-  status: GoalStatus;
-  pauseState: null;
-  closedAt: null;
-  phases: readonly GoalPhase[];
-  cycles: readonly TrackCycle[];
-  pattaSnapshot: null;
-  domains: Array<{ id: DomainId; name: string; defaultPosture: Posture; archived: boolean }>;
-}
-
-interface RawStarterGoalSeed extends Omit<StarterGoalSeed, 'id' | 'domains'> {
-  id: string;
-  domains: Array<{ id: string; name: string; defaultPosture: Posture; archived: boolean }>;
-}
-
-const RAW_STARTER_GOALS: readonly RawStarterGoalSeed[] = [
+export const STARTER_GOALS = [
   {
     id: DEFAULT_GOAL_ID, kind: 'goal', name: 'Primary Goal', accentToken: 'sage', sortOrder: 0,
-    startDate: '', targetDate: '', tentative: 'Main Focus', status: 'active',
+    startDate: null, targetDate: null, tentative: 'Main Focus', status: 'active',
     pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
-      { id: DEFAULT_DOMAIN_ID, name: 'Core Focus',          defaultPosture: 'seated',   archived: false },
-      { id: 'dom_pri_prac',    name: 'Deep Practice',       defaultPosture: 'seated',   archived: false },
-      { id: 'dom_pri_read',    name: 'Reading & Notes',     defaultPosture: 'standing', archived: false },
-      { id: 'dom_pri_review',  name: 'Review & Synthesis',  defaultPosture: 'seated',   archived: false }
+      { id: DEFAULT_DOMAIN_ID,                      name: 'Core Focus',          defaultPosture: 'seated',   archived: false },
+      { id: brandStatic<DomainId>('dom_pri_prac'),   name: 'Deep Practice',       defaultPosture: 'seated',   archived: false },
+      { id: brandStatic<DomainId>('dom_pri_read'),   name: 'Reading & Notes',     defaultPosture: 'standing', archived: false },
+      { id: brandStatic<DomainId>('dom_pri_review'), name: 'Review & Synthesis',  defaultPosture: 'seated',   archived: false }
     ]
   },
   {
-    id: 'track_reading', kind: 'track', name: 'Daily Reading', accentToken: 'slate', sortOrder: 1,
-    startDate: '', targetDate: '', tentative: 'Ongoing Track', status: 'planned',
+    id: brandStatic<GoalId>('track_reading'), kind: 'track', name: 'Daily Reading', accentToken: 'slate', sortOrder: 1,
+    startDate: null, targetDate: null, tentative: 'Ongoing Track', status: 'planned',
     pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
-      { id: 'dom_read_books',  name: 'Books & Longform',    defaultPosture: 'standing', archived: false },
-      { id: 'dom_read_notes',  name: 'Notes & Highlights',  defaultPosture: 'seated',   archived: false }
+      { id: brandStatic<DomainId>('dom_read_books'), name: 'Books & Longform',    defaultPosture: 'standing', archived: false },
+      { id: brandStatic<DomainId>('dom_read_notes'), name: 'Notes & Highlights',  defaultPosture: 'seated',   archived: false }
     ]
   },
   {
-    id: 'goal_project', kind: 'goal', name: 'Side Project', accentToken: 'amber', sortOrder: 2,
-    startDate: '', targetDate: '', tentative: 'Planned', status: 'planned',
+    id: brandStatic<GoalId>('goal_project'), kind: 'goal', name: 'Side Project', accentToken: 'amber', sortOrder: 2,
+    startDate: null, targetDate: null, tentative: 'Planned', status: 'planned',
     pauseState: null, closedAt: null, phases: [], cycles: [], pattaSnapshot: null,
     domains: [
-      { id: 'dom_proj_build',  name: 'Build',               defaultPosture: 'seated',   archived: false },
-      { id: 'dom_proj_res',    name: 'Research',            defaultPosture: 'standing', archived: false }
+      { id: brandStatic<DomainId>('dom_proj_build'), name: 'Build',               defaultPosture: 'seated',   archived: false },
+      { id: brandStatic<DomainId>('dom_proj_res'),   name: 'Research',            defaultPosture: 'standing', archived: false }
     ]
   }
-];
-
-export const STARTER_GOALS: readonly StarterGoalSeed[] =
-  RAW_STARTER_GOALS as readonly StarterGoalSeed[];
+] as const satisfies readonly StarterGoalSeed[];

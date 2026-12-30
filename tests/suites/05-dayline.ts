@@ -113,36 +113,36 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
 
     // Load into Focus -> setDurations clears overrideFocusMin -> switching Domain detaches activeBlockId
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
-    assert.equal(EP.timer.activeBlockId, created.id);
-    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.getTimer().activeBlockId, created.id);
+    assert.equal(EP.getTimer().overrideFocusMin, 90);
     assert.equal(EP.getState().local.intentText, 'Core algebra');
     assert.equal(EP.setDurations(25, 5), true);
-    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
 
     // Re-load and switch Domain while idle -> clears stale staged activeBlockId
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
     const secondDom = at(at(EP.getState().goals, 0).domains, 1);
     if (secondDom) {
       assert.equal(EP.selectDomain(secondDom.id), true);
-      assert.equal(EP.timer.activeBlockId, null);
-      assert.equal(EP.timer.overrideFocusMin, null);
+      assert.equal(EP.getTimer().activeBlockId, null);
+      assert.equal(EP.getTimer().overrideFocusMin, null);
     }
 
     // Resizing, editing intent, nudging, or deleting a staged planned block keeps Focus synced without mutating default focusMin
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
-    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.getTimer().overrideFocusMin, 90);
     assert.equal(EP.stepFocus(-1), true);
-    assert.equal(EP.timer.overrideFocusMin, 85);
+    assert.equal(EP.getTimer().overrideFocusMin, 85);
     assert.equal(EP.getState().config.focusMin, 25); // default focusMin untouched!
     assert.equal(EP.resizePlannedBlock(created.id, 60), true);
-    assert.equal(EP.timer.overrideFocusMin, 60);
-    assert.equal(EP.timer.targetSec, 3600);
+    assert.equal(EP.getTimer().overrideFocusMin, 60);
+    assert.equal(EP.getTimer().targetSec, 3600);
     assert.equal(EP.openDaylineComposer(null, created.id), true);
     getMockEl('dl-start-time').value = '09:00';
     getMockEl('dl-duration-min').value = '90';
     getMockEl('dl-intent-input').value = 'Core algebra revised';
     assert.equal(EP.saveDaylineSketch(), true);
-    assert.equal(EP.timer.overrideFocusMin, 90);
+    assert.equal(EP.getTimer().overrideFocusMin, 90);
     assert.equal(EP.getState().local.intentText, 'Core algebra revised');
     EP.shellUi.dirtyViews.clear();
     assert.equal(EP.setDurations(30, 5), true);
@@ -156,11 +156,11 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     };
     must(EP.getState().days[todayKey]).blocks.push(tempStage);
     assert.equal(EP.loadPlannedBlockIntoFocus(tempStage.id), true);
-    assert.equal(EP.timer.overrideFocusMin, 75);
+    assert.equal(EP.getTimer().overrideFocusMin, 75);
     assert.equal(EP.removePlannedBlock(tempStage.id), true);
-    assert.equal(EP.timer.activeBlockId, null);
-    assert.equal(EP.timer.overrideFocusMin, null);
-    assert.equal(EP.timer.targetSec, EP.getState().config.focusMin * 60);
+    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
+    assert.equal(EP.getTimer().targetSec, EP.getState().config.focusMin * 60);
 
     // Reload recovery preserves >60m staged overrideFocusMin (90m) without clamping to 60m
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
@@ -172,16 +172,16 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(EP.movePlannedBlock(created.id, 720), false);
     assert.equal(EP.resizePlannedBlock(created.id, 60), false);
     assert.equal(EP.removePlannedBlock(created.id), false);
-    const liveRaw = must(lsStore.get('ekagrapatta.v5.live'));
+    const liveRaw = must(lsStore.get('ekagrapatta.v6.live'));
     assert.ok(liveRaw);
     assert.equal(EP.resetTimer({ resetPhase: true }), true);
-    assert.equal(EP.timer.activeBlockId, null);
-    lsStore.set('ekagrapatta.v5.live', liveRaw);
+    assert.equal(EP.getTimer().activeBlockId, null);
+    lsStore.set('ekagrapatta.v6.live', liveRaw);
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.timer.overrideFocusMin, 90);
-    assert.equal(EP.timer.activeBlockId, created.id);
+    assert.equal(EP.getTimer().overrideFocusMin, 90);
+    assert.equal(EP.getTimer().activeBlockId, created.id);
     assert.equal(EP.resetTimer({ resetPhase: true }), true);
-    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
 
     // Loading a sketch belonging to a paused Goal & archived Domain promotes the Goal and falls back to an active Domain
     const pausedGoal = at(EP.getState().goals, 2);
@@ -236,9 +236,9 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     must(EP.getState().days[todayKey]).blocks.push(g0Sketch);
     assert.equal(EP.loadPlannedBlockIntoFocus(g0Sketch.id), true);
     assert.equal(EP.dispatchTimer('START'), true);
-    assert.equal(EP.timer.activeBlockId, g0Sketch.id);
+    assert.equal(EP.getTimer().activeBlockId, g0Sketch.id);
     assert.equal(EP.activateGoal(otherGoal.id, false), true);
-    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
     assert.equal(EP.isBlockLiveActive(g0Sketch.id), false);
     assert.equal(EP.resetTimer({ resetPhase: true }), true);
     assert.equal(EP.activateGoal(at(EP.getState().goals, 0).id, false), true);
@@ -263,7 +263,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
     const endAt = Date.now() - 1000;
     const mins = EP.logFocusBlock(todayKey, 80, false, {
-      ts: endAt, startAt: endAt - 80 * 60000, plannedMinutes: 90, blockId: EP.timer.activeBlockId
+      ts: endAt, startAt: endAt - 80 * 60000, plannedMinutes: 90, blockId: EP.getTimer().activeBlockId
     });
     assert.equal(mins, 80);
     const inscribedCreated = asInscribed(must(EP.getState().days[todayKey]).blocks.find((b) => b.id === created.id));
@@ -302,7 +302,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     // Remove planned sketch clears activeBlockId if bound
     EP.setTimerActiveBlock(toRemove.id);
     assert.equal(EP.removePlannedBlock(toRemove.id), true);
-    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
 
     // MAX_BLOCKS_PER_DAY guard rejects new sketch without evicting completed blocks[0]
     const dayBlocks = must(EP.getState().days[todayKey]).blocks;
@@ -434,7 +434,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
 
     // Next civil day early-AM event projects onto logical night window [1440..1440+cut]
     const nextCivil = EP.dateKeyOffset(activeKey, 1);
-    EP.getState().calendar.evt_night_anchor = {
+    EP.getState().calendar[evtId('evt_night_anchor')] = {
       id: evtId('evt_night_anchor'), title: 'Late Call', kind: 'anchor', timeMode: 'interval',
       startDate: nextCivil, endDate: nextCivil, startMin: 60, endMin: 120,
       recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
@@ -443,9 +443,9 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(spans.length, 1);
     assert.equal(at(spans, 0).startMin, 1500);
     assert.equal(at(spans, 0).endMin, 1560);
-    delete EP.getState().calendar.evt_night_anchor;
+    delete EP.getState().calendar[evtId('evt_night_anchor')];
     // Post-midnight timed point event projects onto logical night window [1440..1440+cut] via getDaylinePointMarkers()
-    EP.getState().calendar.evt_night_pt = {
+    EP.getState().calendar[evtId('evt_night_pt')] = {
       id: evtId('evt_night_pt'), title: 'Midnight Cutoff', kind: 'milestone', timeMode: 'point',
       startDate: nextCivil, endDate: nextCivil, startMin: 90, endMin: null,
       recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
@@ -454,7 +454,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(nightPts.length, 1);
     assert.equal(at(nightPts, 0).timeMin, 1530);
     assert.equal(EP.getDaylineEventSpans(EP.getState(), activeKey).length, 0);
-    delete EP.getState().calendar.evt_night_pt;
+    delete EP.getState().calendar[evtId('evt_night_pt')];
 
     // Manual Quick-Log on a past logical day at 01:30 stores timestamp on civil day + 1
     const pastLogical = EP.dateKeyOffset(activeKey, -2);
@@ -539,9 +539,9 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     // Settings End select rebuilds cleanly for WebKit/iOS Safari when Start changes (state is already 'night' from above)
     EP.openSettingsModal('prefs');
     try {
-      assert.equal(getMockEl('settings-day-end').dataset.rangeKey, '600:1800');
+      assert.equal(getMockEl('settings-day-end').dataset['rangeKey'], '600:1800');
       assert.equal(EP.applyDayRhythmPreset('full'), true);
-      assert.equal(getMockEl('settings-day-end').dataset.rangeKey, '0:1440');
+      assert.equal(getMockEl('settings-day-end').dataset['rangeKey'], '0:1440');
     } finally {
       EP.closeModal('settings-modal');
     }
@@ -582,17 +582,17 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     // Start Focus from idle with blank intent auto-claims matching bead -> live Now -> reload survives -> inscribes in place
     assert.equal(EP.findAutoStartBead(EP.getState(), todayKey)?.id, bead.id);
     assert.equal(EP.dispatchTimer('START'), true);
-    assert.equal(EP.timer.activeBlockId, bead.id);
-    assert.equal(EP.timer.overrideFocusMin, 35);
+    assert.equal(EP.getTimer().activeBlockId, bead.id);
+    assert.equal(EP.getTimer().overrideFocusMin, 35);
     assert.equal(EP.getState().local.intentText, 'Read chapter 4');
     assert.equal(EP.isBlockLiveActive(bead.id), true);
 
-    const liveRaw = must(lsStore.get('ekagrapatta.v5.live'));
+    const liveRaw = must(lsStore.get('ekagrapatta.v6.live'));
     assert.ok(liveRaw && JSON.parse(liveRaw).activeBlockId === bead.id);
     EP.resetTimer({ resetPhase: true });
-    lsStore.set('ekagrapatta.v5.live', liveRaw);
+    lsStore.set('ekagrapatta.v6.live', liveRaw);
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.timer.activeBlockId, bead.id);
+    assert.equal(EP.getTimer().activeBlockId, bead.id);
 
     // Inscribe the claimed bead in place (state bead -> inscribed, stale bucket cleared)
     EP.logFocusBlock(todayKey, 35, false, { blockId: bead.id });
@@ -689,8 +689,8 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
 
     // Reload recovery of a finished Rest timer records a screen-free Rest spacer cleanly
     const restDoneNow = Date.now();
-    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
-      v: 5, phase: 'rest', mode: 'standard', status: 'running',
+    lsStore.set('ekagrapatta.v6.live', JSON.stringify({
+      v: 6, phase: 'rest', mode: 'standard', status: 'running',
       targetSec: 300, accumulatedMs: 0, segmentStartedAt: restDoneNow - 90 * 60000,
       endsAt: restDoneNow - 85 * 60000, overtimeChimed: false, startedDateKey: todayKey
     }));
@@ -703,6 +703,19 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(EP.removeRestBlock(todayKey, firstRestId), true);
     assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 2);
     EP.setWorkspaceView('focus');
+
+    // No-op dayline deletes/resizes/moves on missing dates or unchanged values never create phantom DayRecords or bump clock.seq
+    const phantomDate = EP.dateKeyOffset(todayKey, 21);
+    delete EP.getState().days[phantomDate];
+    const seqBeforeNoop = EP.getState().clock.seq;
+    const daysRevBeforeNoop = EP.storage.getRev('days');
+    assert.equal(EP.removePlanDateBlock(phantomDate, blkId('blk_missing_noop')), false);
+    assert.equal(EP.removeRestBlock(phantomDate, blkId('blk_missing_rest')), false);
+    assert.equal(EP.movePlanDateBlock(phantomDate, blkId('blk_missing_move'), 600), false);
+    assert.equal(EP.resizePlanDateBlock(phantomDate, blkId('blk_missing_resize'), 30), false);
+    assert.equal(EP.getState().days[phantomDate], undefined);
+    assert.equal(EP.getState().clock.seq, seqBeforeNoop);
+    assert.equal(EP.storage.getRev('days'), daysRevBeforeNoop);
 
     // openDaylineComposer() returns false on missing or live-active editBlockId (never opens blank new-block form)
     EP.closeDaylineComposer();

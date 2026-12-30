@@ -131,6 +131,16 @@ export const insightsChartCache: InsightsChartCache = {
   defaultRhythmReadout: ''
 };
 
+export function resetInsightsChartCache(): void {
+  insightsChartCache.heatmapMap.clear();
+  insightsChartCache.baselineMap.clear();
+  insightsChartCache.hourMap.clear();
+  insightsChartCache.weekdayMap.clear();
+  insightsChartCache.recentHeadlines = [];
+  insightsChartCache.defaultBaselineReadout = '';
+  insightsChartCache.defaultRhythmReadout = '';
+}
+
 export function renderHeatmapSvg(data: InsightsResult): void {
   const wrap = byId('ins-heatmap-wrap');
   const readout = byId('ins-heat-readout');
@@ -140,13 +150,13 @@ export function renderHeatmapSvg(data: InsightsResult): void {
   if (!firstDay || !lastDay) return;
   const prevScroll = wrap.scrollLeft;
   const sameSpan = wrap.childElementCount > 0
-    && wrap.dataset.heatSpan === String(data.heatSpan)
-    && wrap.dataset.heatAligned === '1';
+    && wrap.dataset['heatSpan'] === String(data.heatSpan)
+    && wrap.dataset['heatAligned'] === '1';
   insightsChartCache.heatmapMap = new Map(days.map((d) => [d.key, d]));
   insightsChartCache.recentHeadlines = data.recentHeadlines;
-  if (insightsUi.selectedHeatKey && !insightsChartCache.heatmapMap.has(insightsUi.selectedHeatKey)) {
-    insightsUi.selectedHeatKey = null;
-  }
+  const effectiveHeatKey = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.has(insightsUi.selectedHeatKey))
+    ? insightsUi.selectedHeatKey
+    : null;
 
   const cell = 14;
   const gap = 3;
@@ -178,9 +188,7 @@ export function renderHeatmapSvg(data: InsightsResult): void {
     }, lbl));
   }
 
-  const focusHeatKey = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.has(insightsUi.selectedHeatKey))
-    ? insightsUi.selectedHeatKey
-    : lastDay.key;
+  const focusHeatKey = effectiveHeatKey ?? lastDay.key;
 
   // Month labels: only mark a month as labeled once rendered (prevents dropping adjacent months like Oct)
   let lastLabeledMonth = '';
@@ -196,7 +204,7 @@ export function renderHeatmapSvg(data: InsightsResult): void {
       lastLabelCol = col;
     }
 
-    const isSelected = insightsUi.selectedHeatKey === d.key;
+    const isSelected = effectiveHeatKey === d.key;
     const summary = formatHeatDaySummary(d);
     const cls = `heat-cell heat-l${d.level}${d.isToday ? ' heat-today' : ''}${isSelected ? ' heat-selected' : ''}`;
     const rect = svgEl('rect', {
@@ -217,12 +225,12 @@ export function renderHeatmapSvg(data: InsightsResult): void {
   });
 
   wrap.replaceChildren(svg);
-  wrap.dataset.heatSpan = String(data.heatSpan);
-  wrap.dataset.heatAligned = wrap.scrollWidth > 0 ? '1' : '0';
+  wrap.dataset['heatSpan'] = String(data.heatSpan);
+  wrap.dataset['heatAligned'] = wrap.scrollWidth > 0 ? '1' : '0';
   wrap.scrollLeft = sameSpan ? prevScroll : wrap.scrollWidth;
-  const picked = (insightsUi.selectedHeatKey && insightsChartCache.heatmapMap.get(insightsUi.selectedHeatKey)) || lastDay;
+  const picked = (effectiveHeatKey && insightsChartCache.heatmapMap.get(effectiveHeatKey)) || lastDay;
   readout.textContent = formatHeatDaySummary(picked);
-  byId('btn-ins-open-plan').dataset.openPlanDate = picked.key;
+  byId('btn-ins-open-plan').dataset['openPlanDate'] = picked.key;
 }
 
 export function renderKpiVisuals(data: InsightsResult): void {
@@ -285,7 +293,6 @@ export function renderTimeOfDaySvg(data: InsightsResult): void {
   const maxTotal = buckets.reduce((m, b) => Math.max(m, b.focus + b.recovery), 0);
 
   if (maxTotal === 0) {
-    insightsUi.pinnedRhythmKey = null;
     peakPill.textContent = 'No data';
     callout.hidden = true;
     readout.hidden = true;
@@ -379,11 +386,10 @@ export function renderTimeOfDaySvg(data: InsightsResult): void {
     insightsChartCache.defaultRhythmReadout = formatHourBucketReadout(defBucket);
     const rawPinnedH = insightsUi.pinnedRhythmKey ? insightsChartCache.hourMap.get(insightsUi.pinnedRhythmKey) : null;
     const pinnedH = (rawPinnedH && (rawPinnedH.focus + rawPinnedH.recovery) > 0) ? rawPinnedH : null;
-    if (insightsUi.pinnedRhythmKey && !pinnedH) insightsUi.pinnedRhythmKey = null;
     readout.textContent = pinnedH ? formatHourBucketReadout(pinnedH) : insightsChartCache.defaultRhythmReadout;
     const todBars = Array.from(svg.querySelectorAll<HTMLElement>('[data-tod-idx]'));
     const activeTodKey = pinnedH ? String(pinnedH.idx) : String(defBucket.idx);
-    const todIdx = todBars.findIndex((n) => n.dataset.todIdx === activeTodKey);
+    const todIdx = todBars.findIndex((n) => n.dataset['todIdx'] === activeTodKey);
     setRovingFocus(todBars, todIdx >= 0 ? todIdx : todBars.length - 1, false);
   }
 
@@ -410,7 +416,6 @@ export function renderWeekdayRhythmSvg(data: InsightsResult): void {
   const maxMin = prof.reduce((m, w) => Math.max(m, w.avgMinutes), 0);
 
   if (maxMin === 0) {
-    insightsUi.pinnedRhythmKey = null;
     peakPill.textContent = 'No data';
     callout.hidden = true;
     readout.hidden = true;
@@ -476,11 +481,10 @@ export function renderWeekdayRhythmSvg(data: InsightsResult): void {
     insightsChartCache.defaultRhythmReadout = formatWeekdayReadout(bestWd);
     const rawPinnedW = insightsUi.pinnedRhythmKey ? insightsChartCache.weekdayMap.get(insightsUi.pinnedRhythmKey) : null;
     const pinnedW = (rawPinnedW && rawPinnedW.avgMinutes > 0) ? rawPinnedW : null;
-    if (insightsUi.pinnedRhythmKey && !pinnedW) insightsUi.pinnedRhythmKey = null;
     readout.textContent = pinnedW ? formatWeekdayReadout(pinnedW) : insightsChartCache.defaultRhythmReadout;
     const wdBars = Array.from(svg.querySelectorAll<HTMLElement>('[data-wd-key]'));
     const activeWdKey = pinnedW ? pinnedW.key : bestWd.key;
-    const wdIdx = wdBars.findIndex((n) => n.dataset.wdKey === activeWdKey);
+    const wdIdx = wdBars.findIndex((n) => n.dataset['wdKey'] === activeWdKey);
     setRovingFocus(wdBars, wdIdx >= 0 ? wdIdx : wdBars.length - 1, false);
   }
 
@@ -551,7 +555,6 @@ export function renderWeeklyBaseline(data: InsightsResult): void {
   const maxDayMin = last14Days.reduce((m, d) => Math.max(m, d.minutes), 0);
 
   if (maxDayMin === 0) {
-    insightsUi.pinnedBaseKey = null;
     wrap.replaceChildren(el('div', { className: 'ins-empty' }, 'Log focus blocks across 3+ days to draw your 14-day usual range band.'));
     readout.hidden = true;
     callout.hidden = true;
@@ -624,10 +627,9 @@ export function renderWeeklyBaseline(data: InsightsResult): void {
   insightsChartCache.defaultBaselineReadout = lastBaseDay ? formatBaselineDaySummary(lastBaseDay) : '';
   const rawPinnedB = insightsUi.pinnedBaseKey ? insightsChartCache.baselineMap.get(insightsUi.pinnedBaseKey) : null;
   const pinnedB = (rawPinnedB && rawPinnedB.minutes > 0) ? rawPinnedB : null;
-  if (insightsUi.pinnedBaseKey && !pinnedB) insightsUi.pinnedBaseKey = null;
   readout.textContent = pinnedB ? formatBaselineDaySummary(pinnedB) : insightsChartCache.defaultBaselineReadout;
   const baseBars = Array.from(svg.querySelectorAll<HTMLElement>('[data-base-key]'));
-  const baseIdx = pinnedB ? baseBars.findIndex((n) => n.dataset.baseKey === pinnedB.key) : baseBars.length - 1;
+  const baseIdx = pinnedB ? baseBars.findIndex((n) => n.dataset['baseKey'] === pinnedB.key) : baseBars.length - 1;
   setRovingFocus(baseBars, baseIdx >= 0 ? baseIdx : baseBars.length - 1, false);
 
   callout.hidden = false;

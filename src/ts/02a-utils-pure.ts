@@ -16,6 +16,7 @@ import type {
   FloorUnit,
   GoalId,
   IsoDateKey,
+  IsoParts,
   PhaseId,
   RestActivityId,
   RuleId,
@@ -23,23 +24,70 @@ import type {
   WeekdayKey
 } from './types/index';
 
-export interface IsoParts {
-  year: number;
-  month: number;
-  day: number;
+/** Compile-time exhaustiveness guard for discriminated union switches. */
+export function assertNever(value: never, context = 'Unexpected value'): never {
+  throw new Error(`${context}: ${String(value)}`);
 }
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === 'object' && !Array.isArray(v));
 }
 
+/** Readonly-preserving array guard (avoids lib.es5 Array.isArray widening readonly T[] to any[]). */
+export function isReadonlyArray(v: unknown): v is readonly unknown[] {
+  return Array.isArray(v);
+}
+
 export function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v);
+}
+
+export const ENTITY_ID_MAX_LEN = 48;
+const ENTITY_ID_RE = /^[a-zA-Z0-9_-]{1,48}$/;
+
+export function isValidEntityId(v: unknown): v is string {
+  return typeof v === 'string' && ENTITY_ID_RE.test(v);
 }
 
 /** Zero-runtime-cost phantom brand boundary helper (use only after validating format/source). */
 export function brandId<T extends BrandedId>(raw: string): T {
   return raw as T;
+}
+
+/** Validated phantom brand boundary helper for entity IDs (returns null on empty/malformed strings). */
+export function parseEntityId<T extends Exclude<BrandedId, IsoDateKey>>(raw: unknown): T | null {
+  return isValidEntityId(raw) ? brandId<T>(raw) : null;
+}
+
+/** Branded-key iteration helpers for Partial<Record<BrandedKey, V>> domain maps. */
+export function typedKeys<K extends string>(
+  obj: Readonly<Partial<Record<K, unknown>>> | null | undefined
+): K[] {
+  return obj ? (Object.keys(obj) as K[]) : [];
+}
+
+export function typedEntries<K extends string, V extends {}>(
+  obj: Readonly<Partial<Record<K, V>>> | null | undefined
+): Array<[K, V]> {
+  if (!obj) return [];
+  const out: Array<[K, V]> = [];
+  for (const k of typedKeys(obj)) {
+    const v: V | undefined = obj[k];
+    if (v !== undefined) out.push([k, v]);
+  }
+  return out;
+}
+
+export function typedValues<K extends string, V extends {}>(
+  obj: Readonly<Partial<Record<K, V>>> | null | undefined
+): V[] {
+  if (!obj) return [];
+  const out: V[] = [];
+  for (const k of typedKeys(obj)) {
+    const v: V | undefined = obj[k];
+    if (v !== undefined) out.push(v);
+  }
+  return out;
 }
 
 export function lsGet(k: string): string | null {
@@ -52,7 +100,7 @@ export function lsDel(k: string): void {
   try { localStorage.removeItem(k); } catch (_err) { /* ignore */ }
 }
 
-export function formatDurationCompact(totalMin: number | string | null | undefined): string {
+export function formatDurationCompact(totalMin: number | null | undefined): string {
   const mins = Math.max(0, Math.round(Number(totalMin) || 0));
   const h = Math.floor(mins / 60);
   const m = mins % 60;
@@ -60,26 +108,26 @@ export function formatDurationCompact(totalMin: number | string | null | undefin
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-export function formatFloorValue(val: number | string | null | undefined, unit: FloorUnit = 'blocks'): string {
+export function formatFloorValue(val: number, unit: FloorUnit = 'blocks'): string {
   const n = Math.max(0, Math.round(Number(val) || 0));
   return unit === 'minutes' ? formatDurationCompact(n) : String(n);
 }
 
-export function formatFloorTargetLabel(val: number | string | null | undefined, unit: FloorUnit = 'blocks'): string {
+export function formatFloorTargetLabel(val: number, unit: FloorUnit = 'blocks'): string {
   const n = Math.max(0, Math.round(Number(val) || 0));
   if (unit === 'minutes') return formatDurationCompact(n);
   return `${n} ${n === 1 ? 'block' : 'blocks'}`;
 }
 
 export function formatFloorRatio(
-  done: number | string | null | undefined,
-  floor: number | string | null | undefined,
+  done: number,
+  floor: number,
   unit: FloorUnit = 'blocks'
 ): string {
   return `${formatFloorValue(done, unit)}/${formatFloorValue(floor, unit)}`;
 }
 
-export function formatFloorOffset(offset: number | string | null | undefined, unit: FloorUnit = 'blocks'): string {
+export function formatFloorOffset(offset: number, unit: FloorUnit = 'blocks'): string {
   const n = Math.round(Number(offset) || 0);
   const sign = n > 0 ? '+' : (n < 0 ? '−' : '');
   const mag = Math.abs(n);
@@ -87,7 +135,7 @@ export function formatFloorOffset(offset: number | string | null | undefined, un
 }
 
 export function convertFloorValue(
-  val: number | string | null | undefined,
+  val: number,
   fromUnit: FloorUnit,
   toUnit: FloorUnit,
   focusMin = 25,
@@ -125,7 +173,7 @@ export function parseBlockHour(block: {
   return null;
 }
 
-export function isLeapYear(year: number): boolean {
+function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
 }
 
@@ -291,11 +339,12 @@ export function parseIsoDate(iso: unknown): Date | null {
 export const daysUntil = (iso: string | null | undefined, fromIso: IsoDateKey = localDateKey()): number | null => daysBetweenIso(fromIso, iso);
 
 const dateFmtCache = new Map<string, Intl.DateTimeFormat>();
-export function formatDateLocale(dt: Date | null | undefined, cacheKey: string, options: Intl.DateTimeFormatOptions): string {
+export function formatDateLocale(dt: Date | null, cacheKey: string, options: Intl.DateTimeFormatOptions): string {
   if (!dt) return '';
   if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
     let fmt = dateFmtCache.get(cacheKey);
     if (!fmt) {
+      if (dateFmtCache.size >= 32) dateFmtCache.clear();
       fmt = new Intl.DateTimeFormat(undefined, options);
       dateFmtCache.set(cacheKey, fmt);
     }
@@ -345,7 +394,7 @@ export function formatSignedClock(remainingSec: number): string {
   return `+${formatClock(Math.floor(Math.abs(remainingSec)))}`;
 }
 
-export function formatTimeFromTs(ts: number | null | undefined): string {
+export function formatTimeFromTs(ts: number | null): string {
   if (!ts) return '';
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -353,21 +402,21 @@ export function formatTimeFromTs(ts: number | null | undefined): string {
 
 export const formatTimeNow = (): string => formatTimeFromTs(Date.now());
 
-export function formatMinAsClock(totalMin: unknown): string {
+export function formatMinAsClock(totalMin: number): string {
   const safe = clampInt(totalMin, 0, 1440, 0);
   const h = Math.floor(safe / 60);
   const m = safe % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-export function formatLogicalClock(totalMin: unknown, withNextDay = false): string {
+export function formatLogicalClock(totalMin: number, withNextDay = false): string {
   const safe = clampInt(totalMin, 0, MAX_DAY_END_MIN, 0);
   if (safe < 1440) return formatMinAsClock(safe);
   if (safe === 1440 && !withNextDay) return '24:00';
   return `${formatMinAsClock(safe % 1440)}${withNextDay ? ' (+1)' : ''}`;
 }
 
-export function formatDayWindowSpan(startMin: unknown, endMin: unknown): string {
+export function formatDayWindowSpan(startMin: number, endMin: number): string {
   const s = clampInt(startMin, 0, 1439, DEFAULT_DAY_WINDOW.dayStartMin);
   const e = clampInt(endMin, s + 60, MAX_DAY_END_MIN, DEFAULT_DAY_WINDOW.dayEndMin);
   return `${formatMinAsClock(s)}–${formatLogicalClock(e, e > 1440)}`;
@@ -406,7 +455,7 @@ export function formatBackupFreshness(ts: number, nowDateKey: IsoDateKey = local
   return `Last JSON backup: ${formatDateNice(iso, false)}`;
 }
 
-export function slugifyName(str: unknown): string {
+export function slugifyName(str: string): string {
   return String(str || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'note';
 }
 

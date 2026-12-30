@@ -26,7 +26,7 @@ import type {
   RestActivityId,
   RuleId,
   SeasonId,
-  TimerState,
+  TimerStatePatch,
   TrackItem
 } from '../src/ts/types/index.ts';
 import type { EkagraTestBridge } from './harness-entry.ts';
@@ -192,7 +192,7 @@ export interface SandboxDocument {
   addEventListener(type: string, fn: MockEventListener, capture?: boolean): void;
   removeEventListener(type: string, fn: MockEventListener, capture?: boolean): void;
   dispatchEvent(typeOrEv: string | MockEventInit): boolean;
-  startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+  startViewTransition?: ((cb: () => void) => { finished: Promise<void> }) | undefined;
 }
 
 export interface SandboxNavigator {
@@ -250,11 +250,11 @@ export interface SandboxContext {
   clearTimeout: (id?: number) => void;
   setInterval: (fn: (...args: unknown[]) => void, ms?: number) => number;
   clearInterval: (id?: number) => void;
-  requestAnimationFrame?: (cb: (ts: number) => void) => number;
-  cancelAnimationFrame?: (id: number) => void;
-  requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
-  cancelIdleCallback?: (id: number) => void;
-  confirm?: (msg?: string) => boolean;
+  requestAnimationFrame?: ((cb: (ts: number) => void) => number) | undefined;
+  cancelAnimationFrame?: ((id: number) => void) | undefined;
+  requestIdleCallback?: ((cb: () => void, opts?: { timeout?: number }) => number) | undefined;
+  cancelIdleCallback?: ((id: number) => void) | undefined;
+  confirm?: ((msg?: string) => boolean) | undefined;
   localStorage: SandboxLocalStorage;
   document: SandboxDocument;
   navigator: SandboxNavigator;
@@ -266,35 +266,39 @@ export interface SandboxContext {
     updateCurrentEntry(opts: { state: unknown }): void;
     addEventListener(type: string, fn: (ev: unknown) => void): void;
     removeEventListener(type: string, fn: (ev: unknown) => void): void;
-  };
+  } | undefined;
   indexedDB?: {
     open(name: string, version?: number): unknown;
-  };
+    deleteDatabase?(name: string): unknown;
+  } | undefined;
   IDBKeyRange?: {
     lowerBound(lower: unknown, lowerOpen?: boolean): unknown;
     upperBound(upper: unknown, upperOpen?: boolean): unknown;
-  };
-  BroadcastChannel?: new (name: string) => MockBroadcastChannelInstance;
-  __testBroadcastChannel?: MockBroadcastChannelInstance;
+  } | undefined;
+  BroadcastChannel?: (new (name: string) => MockBroadcastChannelInstance) | undefined;
+  __testBroadcastChannel?: MockBroadcastChannelInstance | undefined;
   trustedTypes?: {
     createPolicy(name: string, rules: { createScriptURL: (input: string) => string }): {
       createScriptURL(input: string): unknown;
     };
-  };
+  } | undefined;
   launchQueue?: {
     setConsumer(fn: (params: { targetURL?: string }) => void): void;
-  };
-  AudioContext?: new () => unknown;
-  webkitAudioContext?: new () => unknown;
+  } | undefined;
+  AudioContext?: (new () => unknown) | undefined;
+  webkitAudioContext?: (new () => unknown) | undefined;
   Node: unknown;
   Element: unknown;
   HTMLElement: unknown;
-  HTMLButtonElement: unknown;
-  HTMLInputElement: unknown;
-  HTMLTextAreaElement: unknown;
-  HTMLSelectElement: unknown;
+  HTMLButtonElement: abstract new () => HTMLButtonElement;
+  HTMLInputElement: abstract new () => HTMLInputElement;
+  HTMLTextAreaElement: abstract new () => HTMLTextAreaElement;
+  HTMLSelectElement: abstract new () => HTMLSelectElement;
+  HTMLOptionElement: abstract new () => HTMLOptionElement;
+  HTMLOptGroupElement: abstract new () => HTMLOptGroupElement;
+  HTMLAnchorElement: abstract new () => HTMLAnchorElement;
   SVGElement: unknown;
-  SVGSVGElement: unknown;
+  SVGSVGElement: abstract new () => SVGSVGElement;
   URL: unknown;
   Blob: unknown;
   window: SandboxContext;
@@ -317,7 +321,7 @@ export interface SuiteContext {
   assert: TestAssert;
   deepEq(actual: unknown, expected: unknown): void;
   withReadOnly<T>(fn: () => T): T;
-  patchTimer(patch: Partial<TimerState>): void;
+  patchTimer(patch: TimerStatePatch): void;
   EP: EkagraTestBridge;
   ctx: SandboxContext;
   lsStore: Map<string, string>;

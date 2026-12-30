@@ -6,7 +6,6 @@ import {
   DESIGN_CRAFT_KEYS,
   getVoiceCopy
 } from './01-constants';
-import type { VoiceCopy } from './01-constants';
 import { isOneOf } from './02a-utils-pure';
 import {
   byButton,
@@ -24,20 +23,14 @@ import {
 import { state } from './03a-store';
 import { storage } from './05c-storage-engine';
 import {
+  clearViewDirty,
   checkMidnightRollover,
   clearPendingMidnightInvalidate,
-  emitBlockLifecycle,
   isAppNavVtSuppressed,
-  onBlockEvent,
-  registerRuntimeHooks,
   shellUi,
-  showToast,
   syncAppNav
 } from './06-runtime';
-import {
-  registerTimerHooks,
-  syncTimerVoiceCopy
-} from './07-timer';
+import { syncTimerVoiceCopy } from './07-timer';
 import {
   renderClockTick,
   renderDomainAndIntent,
@@ -61,20 +54,29 @@ import { renderNotesDrawer } from './10-render-notes';
 import { renderInsightsView } from './11b-render-insights';
 import { renderPlanView } from './11d-render-plan-sheet';
 import type {
+  DevicePrefs,
   InvalidateScope,
+  ReadonlyWorkspaceState,
   ThemeName,
-  WorkspaceState,
+  VoiceCopy,
   WorkspaceViewId,
   WorkspaceViewsRegistry
 } from './types/index';
-
-export type ShellInvalidateScope = InvalidateScope | 'shell' | 'modals' | 'notes';
 
 type VoiceBindingTarget = 'aria-label' | 'title' | 'placeholder';
 type VoiceDomBinding = readonly [string, (vc: VoiceCopy) => string, VoiceBindingTarget?];
 
 let themeSwitchRafId: number | null = null;
-export function applyThemeSurface(theme: ThemeName, grayscale = false, textScale: number | string | null | undefined = 100): void {
+export function readBootThemeHints(): Partial<DevicePrefs> {
+  const rootEl = document.documentElement;
+  return {
+    theme: rootEl?.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
+    grayscale: Boolean(rootEl?.classList?.contains('grayscale-mode')),
+    textScale: sanitizeTextScale(rootEl?.getAttribute('data-text-scale') || 100)
+  };
+}
+
+export function applyThemeSurface(theme: ThemeName, grayscale = false, textScale: number | null | undefined = 100): void {
   const dark = theme === 'dark';
   const gray = Boolean(grayscale);
   const scale = sanitizeTextScale(textScale);
@@ -124,21 +126,21 @@ export function runViewTransition(
     return false;
   }
   const rootEl = document.documentElement;
-  if (vtType) rootEl.dataset.vt = vtType;
+  if (vtType) rootEl.dataset['vt'] = vtType;
   activeViewTransition = true;
   let vt: ViewTransition;
   try {
     vt = document.startViewTransition(() => { updateFn(true); });
   } catch (_err) {
     activeViewTransition = false;
-    if (vtType && rootEl.dataset.vt === vtType) delete rootEl.dataset.vt;
+    if (vtType && rootEl.dataset['vt'] === vtType) delete rootEl.dataset['vt'];
     updateFn(false);
     if (typeof onSettled === 'function') onSettled();
     return false;
   }
   const cleanup = (): void => {
     activeViewTransition = false;
-    if (vtType && rootEl.dataset.vt === vtType) delete rootEl.dataset.vt;
+    if (vtType && rootEl.dataset['vt'] === vtType) delete rootEl.dataset['vt'];
     if (typeof onSettled === 'function') onSettled();
   };
   Promise.resolve(vt?.finished).then(cleanup, cleanup);
@@ -146,7 +148,7 @@ export function runViewTransition(
 }
 
 export function renderFocusWorkspace(): void {
-  shellUi.dirtyViews.delete('focus');
+  clearViewDirty('focus');
   renderGoalStrip();
   renderStageChrome();
   renderClockTick();
@@ -226,7 +228,7 @@ function syncToggleBtn(id: string, active: boolean, label: string): void {
   btn.classList.toggle('is-on', active);
 }
 
-export function applyDesignCraft(s: WorkspaceState = state): void {
+export function applyDesignCraft(s: ReadonlyWorkspaceState = state): void {
   const craft = getDesignCraft(s);
   const rootEl = document.documentElement;
   for (const k of DESIGN_CRAFT_KEYS) rootEl.classList.toggle(DESIGN_CRAFT_CLASSES[k], craft[k]);
@@ -328,9 +330,9 @@ function renderOpenModals(): void {
   if (!byId('recovery-modal').hidden) syncRecoveryModalReadOnly();
 }
 
-export function invalidateViews(scopes: ShellInvalidateScope | readonly ShellInvalidateScope[] = ['all']): void {
+export function invalidateViews(scopes: InvalidateScope | readonly InvalidateScope[] = ['all']): void {
   const list = Array.isArray(scopes) ? scopes : [scopes];
-  const set = new Set<ShellInvalidateScope>(list);
+  const set = new Set<InvalidateScope>(list);
   const all = set.has('all');
   if (all) clearPendingMidnightInvalidate();
 
@@ -363,6 +365,15 @@ export function renderAll(): void {
   invalidateViews(['all']);
 }
 
+let toastTimerId: ReturnType<typeof setTimeout> | null = null;
+export function showToastImpl(msg: string): void {
+  const t = byId('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  if (toastTimerId !== null) clearTimeout(toastTimerId);
+  toastTimerId = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
 export function renderStorageStatus(label: string, warn: boolean): void {
   const isWarn = Boolean(warn);
   const pill = byIdOrNull('storage-pill');
@@ -377,17 +388,3 @@ export function renderStorageStatus(label: string, warn: boolean): void {
     pill.classList.toggle('is-warn', isWarn);
   }
 }
-
-storage.setStatusListener(renderStorageStatus);
-storage.setNoticeListener(showToast);
-storage.setWorkspaceReplacedListener((payload) => {
-  emitBlockLifecycle('workspace:replaced', payload);
-});
-
-onBlockEvent((...args) => {
-  if (args[0] === 'workspace:replaced') return;
-  invalidateViews(['plan', 'insights']);
-});
-
-registerRuntimeHooks({ onMidnightInvalidate: () => invalidateViews(['all']) });
-registerTimerHooks({ invalidateViews, syncFocusIfActive, runViewTransition, setWorkspaceView });

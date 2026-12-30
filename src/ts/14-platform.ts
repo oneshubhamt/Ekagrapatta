@@ -7,7 +7,7 @@ import { byButton, byId } from './02b-dom';
 import { activeDateKey } from './03a-store';
 import { noteRepo, storage } from './05c-storage-engine';
 import {
-  checkMidnightRollover, gm, notesUi, planUi, registerRuntimeHooks,
+  checkMidnightRollover, gm, notesUi, planUi,
   resetPlanEventFormState, resetPlanSketchFormState, resetPlanTransientUi,
   settingsUi, shellUi, showToast
 } from './06-runtime';
@@ -15,7 +15,7 @@ import { isTimerRunning, writeLiveTimer } from './07-timer';
 import { getNotesDiaryDateKey, renderNotesDrawer } from './10-render-notes';
 import { WORKSPACE_VIEW_IDS, invalidateViews, setWorkspaceView } from './12-render-shell';
 import {
-  MODAL_IDS, closeModal, getOpenModal, openManualLogModal,
+  MODAL_IDS, closeModal, flushPendingDayHeadline, getOpenModal, openManualLogModal,
   openNotesDrawer, openRecoveryModal, setFocusMode, toggleNotesSearch
 } from './13a-actions-focus';
 import { openDataModal, openSettingsModal, setSettingsTab } from './13b-actions-manage';
@@ -48,8 +48,8 @@ export function readLaunchParams(searchStr = window.location?.search || ''): Lau
   return { view, action };
 }
 
-export function applyLaunchParams(launch: LaunchParamsResult | string | null | undefined): boolean {
-  const parsed = typeof launch === 'string' ? readLaunchParams(launch) : launch;
+export function applyLaunchParams(launch: LaunchParamsResult | null | undefined): boolean {
+  const parsed = launch;
   if (!parsed || (!parsed.view && !parsed.action)) return false;
   let handled = false;
   if (parsed.view === 'plan' || parsed.view === 'insights' || parsed.view === 'focus') {
@@ -92,7 +92,7 @@ export function initPwa(): void {
       try {
         const parsedUrl = new URL(launchParams.targetURL, window.location?.href || undefined);
         if ((!window.location?.origin || parsedUrl.origin === window.location.origin) && parsedUrl.search) {
-          applyLaunchParams(parsedUrl.search);
+          applyLaunchParams(readLaunchParams(parsedUrl.search));
         }
       } catch (_err) { /* ignore malformed launch URLs */ }
     });
@@ -151,6 +151,7 @@ export function initPwa(): void {
 
   const flushAndReload = async (): Promise<void> => {
     reloadOnControl = false;
+    flushPendingDayHeadline(true);
     if (isTimerRunning()) writeLiveTimer();
     try {
       await Promise.race([
@@ -246,11 +247,11 @@ function getNavigationApi(): EpNavigation | null {
 }
 
 function isNavSnapshot(val: unknown): val is NavSnapshot {
-  return isRecord(val) && val.__epNav === 1 && typeof val.view === 'string';
+  return isRecord(val) && val['__epNav'] === 1 && typeof val['view'] === 'string';
 }
 
 function isFallbackNavHistoryState(val: unknown): val is FallbackNavHistoryState {
-  return isRecord(val) && val.__epNav === 1 && typeof val.view === 'string' && typeof val.__epIdx === 'number';
+  return isRecord(val) && val['__epNav'] === 1 && typeof val['view'] === 'string' && typeof val['__epIdx'] === 'number';
 }
 
 function captureNavSnapshot(): NavSnapshot {
@@ -362,8 +363,10 @@ export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: 
     };
 
     if (shellUi.activeView !== nextView) {
+      flushPendingDayHeadline(true);
       const opened = willOpenPlanEditor ? openRestoredPlanEditor() : false;
       const focusRestoredEditor = opened ? (): void => {
+        if (snap.planEditor === 'event') planUi.evtDraftGoalId = null;
         byId(snap.planEditor === 'event' ? 'plan-event-editor' : 'plan-sketch-editor').scrollIntoView?.({ behavior: 'auto', block: 'nearest' });
         byId(snap.planEditor === 'event' ? 'plan-evt-title' : 'plan-sk-intent').focus();
       } : null;
@@ -521,7 +524,7 @@ export function flushAppNav(): boolean {
   return true;
 }
 
-function syncAppNavImpl(intent: NavIntent = 'push'): void {
+export function syncAppNavImpl(intent: NavIntent = 'push'): void {
   if (!appNavReady || appNavApplying) return;
   const rank: Record<NavIntent, number> = { replace: 1, 'pop-if-match': 2, push: 3 };
   if (!appNavPendingIntent || (rank[intent] || 0) >= (rank[appNavPendingIntent] || 0)) {
@@ -558,7 +561,7 @@ export function initAppNavigation(): 'navigation' | 'history' | 'none' {
       if (!ev || !ev.canIntercept || ev.downloadRequest || ev.formData) return;
       if (ev.navigationType === 'reload') return;
       const info = isRecord(ev.info) ? ev.info : null;
-      const src = info?.epSource;
+      const src = info?.['epSource'];
       const destState = ev.destination?.getState?.();
       const interceptWith = (handler: () => void): void => {
         try {
@@ -568,7 +571,7 @@ export function initAppNavigation(): 'navigation' | 'history' | 'none' {
         }
       };
       if (src === 'push' || src === 'silent-pop') {
-        const nextSnap = info?.epUpdateState;
+        const nextSnap = info?.['epUpdateState'];
         interceptWith(() => {
           if (isNavSnapshot(nextSnap)) {
             try { nav.updateCurrentEntry({ state: nextSnap }); } catch (_err) { /* ignore */ }
@@ -624,7 +627,6 @@ export function initAppNavigation(): 'navigation' | 'history' | 'none' {
   return 'history';
 }
 
-registerRuntimeHooks({
-  syncNav: syncAppNavImpl,
-  isNavVtSuppressed: () => appNavSuppressVt
-});
+export function isAppNavVtSuppressedImpl(): boolean {
+  return appNavSuppressVt;
+}

@@ -23,6 +23,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setState(EP.createDefaultState());
     EP.setActiveDateKey(EP.localDateKey());
     EP.wireEvents();
+    EP.wireEvents(); // Idempotent guard prevents duplicate DOM listener binding
     EP.renderAll();
 
     // 1) Header preference buttons toggle device prefs via real click events
@@ -81,7 +82,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const s = EP.createDefaultState();
     const g0 = at(s.goals, 0);
     const d0 = at(g0.domains, 0);
-    s.calendar.evt_live_pt = {
+    s.calendar[evtId('evt_live_pt')] = {
       id: evtId('evt_live_pt'),
       title: 'Submission Deadline',
       kind: 'milestone',
@@ -440,8 +441,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       EP.flushAppNav();
       assert.equal(curIdx, 2);
       const fakeHit = makeEl('', 'BUTTON');
-      fakeHit.dataset.noteHitKey = `diary:${searchDiaryKey}`;
-      fakeHit.dataset.noteHitDate = searchDiaryKey;
+      fakeHit.dataset['noteHitKey'] = `diary:${searchDiaryKey}`;
+      fakeHit.dataset['noteHitDate'] = searchDiaryKey;
       getMockEl('notes-search-results').replaceChildren(fakeHit);
       fakeHit.click();
       EP.flushAppNav();
@@ -515,7 +516,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       EP.flushAppNav();
       assert.equal(curIdx, 2);
       const plateJumpBtn = makeEl('', 'BUTTON');
-      plateJumpBtn.dataset.gmOpenPlateGoal = at(EP.getState().goals, 0).id;
+      plateJumpBtn.dataset['gmOpenPlateGoal'] = at(EP.getState().goals, 0).id;
       getMockEl('gm-archive-gallery').replaceChildren(plateJumpBtn);
       plateJumpBtn.click();
       EP.flushAppNav();
@@ -781,7 +782,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const evtForm = getMockEl('plan-event-editor');
     const origParent = must(evtForm.parentElement);
     assert.ok(origParent);
-    assert.equal(origParent.dataset.planSlot, 'editor');
+    assert.equal(origParent.dataset['planSlot'], 'editor');
     assert.notEqual(origParent.id, 'plan-editors-dock');
     let appendCount = 0;
     const origAppend = origParent.append.bind(origParent);
@@ -797,7 +798,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     // 7) O(7) countTrackWeekDays matches computeCycleStats.weekDays & computeGoalCompletionStats memoizes cleanly
     const trk = must(EP.getState().goals.find((g) => g.kind === 'track'));
-    const cy: TrackCycle = { id: cycId('cyc_perf'), name: 'Sprint', startDate: at(EP.getWeekDates(todayKey), 0), endDate: '', weeklyTargetDays: 4, weeklyTargetBlocks: 8, status: 'active', closedAt: null, pattaSnapshot: null };
+    const cy: TrackCycle = { id: cycId('cyc_perf'), name: 'Sprint', startDate: at(EP.getWeekDates(todayKey), 0), endDate: null, weeklyTargetDays: 4, weeklyTargetBlocks: 8, status: 'active', closedAt: null, pattaSnapshot: null };
     const stNow = EP.getState();
     stNow.days[todayKey] = EP.sanitizeDay({
       blocks: [
@@ -826,8 +827,29 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     foot.dispatchEvent({ type: 'focusout', target: hlInp, bubbles: true });
     assert.equal(EP.storage.getRev('days'), revBeforeNoop);
     hlInp.value = 'Quiet focused day';
+    const hlDateKey = iso(must(hlInp.dataset['planHeadlineDate']));
+    const revBeforeInput = EP.storage.getRev('days');
     foot.dispatchEvent({ type: 'input', target: hlInp, bubbles: true });
-    assert.equal(EP.getState().days[hlInp.dataset.planHeadlineDate || '']?.headline, 'Quiet focused day');
+    // Debounced input defers mutateDay() off the hot keystroke path while surfacing 'Saving…'
+    assert.equal(EP.storage.getRev('days'), revBeforeInput);
+    assert.equal(foot.querySelector('[data-plan-headline-status]')?.textContent, 'Saving…');
+    // Focusout flushes the debounced headline immediately
+    foot.dispatchEvent({ type: 'focusout', target: hlInp, bubbles: true });
+    assert.equal(EP.getState().days[hlDateKey]?.headline, 'Quiet focused day');
+
+    // Backgrounding the tab (visibilitychange hidden) flushes a debounced Focus headline before storage.flushPending()
+    const focusHeadInp = getMockEl('input-day-headline');
+    const revBeforeBg = EP.storage.getRev('days');
+    focusHeadInp.dispatchEvent({ type: 'focus' });
+    focusHeadInp.value = 'Saved on backgrounding';
+    focusHeadInp.dispatchEvent({ type: 'input' });
+    assert.equal(EP.storage.getRev('days'), revBeforeBg);
+    assert.equal(getMockEl('day-headline-status').textContent, 'Saving…');
+    ctx.document.hidden = true;
+    ctx.document.dispatchEvent({ type: 'visibilitychange' });
+    assert.equal(EP.getState().days[todayKey]?.headline, 'Saved on backgrounding');
+    assert.equal(EP.storage.getRev('days') > revBeforeBg, true);
+    ctx.document.hidden = false;
     assert.equal(foot.querySelector('[data-plan-headline-status]')?.textContent, 'Saved');
     // Same-date Plan re-render reuses the live headline <input> in-place and preserves focus/status
     ctx.document.activeElement = hlInp;
@@ -886,11 +908,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     todayRec.blocks.push(stagedBlk);
     assert.equal(EP.loadPlannedBlockIntoFocus(stagedBlk.id, { switchToFocus: true }), true);
     assert.equal(EP.shellUi.activeView, 'focus');
-    assert.equal(EP.timer.activeBlockId, stagedBlk.id);
+    assert.equal(EP.getTimer().activeBlockId, stagedBlk.id);
 
     // 9b) Non-clickable inspector Dayline SVG point marker inserts zero coerced "false" text nodes
     const ptState = EP.createDefaultState();
-    ptState.calendar.evt_insp_pt = must(EP.sanitizeCalendarEvent({
+    ptState.calendar[evtId('evt_insp_pt')] = must(EP.sanitizeCalendarEvent({
       id: 'evt_insp_pt', title: 'Exam Cutoff', startDate: todayKey, endDate: todayKey,
       timeMode: 'point', startMin: 600, endMin: null, kind: 'milestone', source: 'local'
     }));
@@ -909,16 +931,24 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     // 11) Strict-TS EventTarget narrowing helpers (eventEl & closestFromEvent)
     const parentEl = makeEl('evt-parent', 'DIV');
-    parentEl.dataset.testDelegate = 'ok';
+    parentEl.dataset['testDelegate'] = 'ok';
     const childEl = makeEl('evt-child', 'SPAN');
     parentEl.append(childEl);
     assert.equal(EP.eventEl(asRaw<Event>({ target: childEl })), childEl);
     assert.equal(EP.eventEl(asRaw<Event>({ target: ctx.document })), null);
     assert.equal(EP.eventEl(asRaw<Event>({ target: { tagName: 'DIV' } })), null);
     assert.equal(EP.eventEl(null), null);
-    assert.equal(EP.closestFromEvent(asRaw<Event>({ target: childEl }), '[data-test-delegate]'), parentEl);
+    const childEv = asRaw<Event>({ target: childEl });
+    assert.equal(EP.closestFromEvent(childEv, '[data-test-delegate]'), parentEl);
     assert.equal(EP.closestFromEvent(asRaw<Event>({ target: ctx.document }), '[data-test-delegate]'), null);
     assert.equal(EP.closestFromEvent(undefined, '[data-test-delegate]'), null);
+    // Runtime-checked closestElAs / closestFromEventAs enforce element constructor match
+    const typedBtn = EP.el('button', { type: 'button', dataset: { typedProbe: '1' } });
+    const typedSpan = EP.el('span', null, 'inner');
+    typedBtn.append(typedSpan);
+    assert.equal(EP.closestElAs(typedSpan, '[data-typed-probe]', ctx.HTMLButtonElement), typedBtn);
+    assert.equal(EP.closestElAs(typedSpan, '[data-typed-probe]', ctx.HTMLInputElement), null);
+    assert.equal(EP.closestFromEventAs(childEv, '[data-test-delegate]', ctx.HTMLButtonElement), null);
   });
 
   test('55e. Overnight iPadOS/WebKit wake resilience, active timer interval restart, coalescing, gesture-safe watchdog, List pulse & scroll preservation', () => {
@@ -952,8 +982,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_staged_overnight')), true);
-    assert.equal(EP.timer.activeBlockId, 'blk_staged_overnight');
-    assert.equal(EP.timer.overrideFocusMin, 45);
+    assert.equal(EP.getTimer().activeBlockId, 'blk_staged_overnight');
+    assert.equal(EP.getTimer().overrideFocusMin, 45);
     EP.setActiveDateKey(yestKey);
     EP.stopCalendarGuard();
     assert.equal(EP.isCalendarGuardStale(), true);
@@ -961,8 +991,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     ctx.window.dispatchEvent({ type: 'pageshow' });
     assert.equal(EP.getActiveDateKey(), todayKey);
     assert.equal(EP.isCalendarGuardStale(), false);
-    assert.equal(EP.timer.activeBlockId, null);
-    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
 
     // 3) Active running timer restarts its 250ms interval on wake, and rapid pageshow + focus coalesce (no double/triple restart)
     const origSetInterval = ctx.setInterval;
@@ -1080,8 +1110,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setActiveDateKey(todayKey);
     const overnightHeadInp = getMockEl('input-day-headline');
     const overnightHeadSt = getMockEl('day-headline-status');
+    const revBeforeHeadInput = EP.storage.getRev('days');
     overnightHeadInp.dispatchEvent({ type: 'focus' });
     overnightHeadInp.value = 'Typed before midnight';
+    overnightHeadInp.dispatchEvent({ type: 'input' });
+    assert.equal(EP.storage.getRev('days'), revBeforeHeadInput);
+    assert.equal(overnightHeadSt.textContent, 'Saving…');
     EP.setActiveDateKey(EP.dateKeyOffset(todayKey, 1));
     overnightHeadInp.dispatchEvent({ type: 'blur' });
     assert.equal(EP.getState().days[todayKey]?.headline, 'Typed before midnight');
@@ -1146,7 +1180,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.renderNotesDrawer(false);
     assert.equal(domSel.children[0], firstOptGroup);
     ctx.document.activeElement = domSel;
-    domSel.dataset.domSig = 'stale-sig';
+    domSel.dataset['domSig'] = 'stale-sig';
     EP.renderNotesDrawer(false);
     assert.equal(domSel.children[0], firstOptGroup);
     ctx.document.activeElement = null;
@@ -1209,31 +1243,31 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     heatWrap.scrollWidth = 420;
     EP.insightsUi.heatSpan = 90;
     EP.renderInsightsView();
-    assert.equal(heatWrap.dataset.heatSpan, '90');
+    assert.equal(heatWrap.dataset['heatSpan'], '90');
     assert.equal(heatWrap.scrollLeft, 420);
     heatWrap.scrollLeft = 180;
     EP.renderInsightsView();
     assert.equal(heatWrap.scrollLeft, 180);
     EP.insightsUi.heatSpan = 30;
     EP.renderInsightsView();
-    assert.equal(heatWrap.dataset.heatSpan, '30');
+    assert.equal(heatWrap.dataset['heatSpan'], '30');
     heatWrap.scrollLeft = 0;
     EP.insightsUi.heatSpan = 90;
     EP.renderInsightsView();
-    assert.equal(heatWrap.dataset.heatSpan, '90');
+    assert.equal(heatWrap.dataset['heatSpan'], '90');
     assert.equal(heatWrap.scrollLeft, 420);
 
     // Focused same-key #notes-textarea is protected from background re-sync while tab switch updates cleanly
     EP.setWorkspaceView('focus');
     EP.openNotesDrawer('scratch');
     const noteTa = getMockEl('notes-textarea');
-    assert.equal(noteTa.dataset.noteKey, 'scratch');
+    assert.equal(noteTa.dataset['noteKey'], 'scratch');
     ctx.document.activeElement = noteTa;
     noteTa.value = 'In-flight IME draft';
     EP.renderNotesDrawer(true);
     assert.equal(noteTa.value, 'In-flight IME draft');
     EP.setNotesTab('diary');
-    assert.equal(noteTa.dataset.noteKey, `diary:${todayKey}`);
+    assert.equal(noteTa.dataset['noteKey'], `diary:${todayKey}`);
     assert.equal(noteTa.value, '');
     ctx.document.activeElement = null;
 
@@ -1241,7 +1275,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.openSettingsModal('prefs');
     assert.equal(getMockEl('notes-drawer').hidden, true);
     assert.equal(getMockEl('settings-modal').hidden, false);
-    assert.equal(noteTa.dataset.noteKey, undefined);
+    assert.equal(noteTa.dataset['noteKey'], undefined);
     EP.openGoalManager(false, compTrack.id);
     assert.equal(getMockEl('settings-modal').hidden, true);
     assert.equal(getMockEl('goal-manager-modal').hidden, false);
@@ -1299,15 +1333,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_arch_stage')), true);
-    assert.equal(EP.timer.activeBlockId, 'blk_arch_stage');
-    assert.equal(EP.timer.overrideFocusMin, 50);
+    assert.equal(EP.getTimer().activeBlockId, 'blk_arch_stage');
+    assert.equal(EP.getTimer().overrideFocusMin, 50);
     assert.equal(EP.openDaylineComposer(780), true);
     assert.ok(getMockEl('dl-composer-context').textContent.includes(domA.name));
     assert.equal(EP.archiveDomain(archGoal.id, domA.id), true);
     assert.equal(EP.getState().workspace.activeDomainId, domB.id);
     assert.equal(EP.getState().local.posture, 'standing');
-    assert.equal(EP.timer.activeBlockId, null);
-    assert.equal(EP.timer.overrideFocusMin, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
     assert.equal(getMockEl('btn-posture-standing').classList.contains('is-active'), true);
     assert.equal(getMockEl('btn-posture-seated').classList.contains('is-active'), false);
     assert.ok(getMockEl('dl-composer-context').textContent.includes(domB.name));
@@ -1378,10 +1412,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(queuedRafs.length, 1);
       // Shift to next week before the queued rAF executes -> sets dataset.weekScrollReset = '1'
       EP.shiftPlanPeriod(1);
-      assert.equal(wkEl.dataset.weekScrollReset, '1');
+      assert.equal(wkEl.dataset['weekScrollReset'], '1');
       while (queuedRafs.length > 0) must(queuedRafs.shift())(0);
       assert.equal(must(wkEl.querySelector('.dl-svg-scroll')).scrollLeft, 0);
-      assert.equal(wkEl.dataset.weekScrollReset, undefined);
+      assert.equal(wkEl.dataset['weekScrollReset'], undefined);
     } finally {
       ctx.requestAnimationFrame = origRaf;
     }
@@ -1389,7 +1423,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     // 17) Pre-threshold Dayline drag aborts cleanly if a minute pulse replaces the SVG before crossing 5px
     EP.setWorkspaceView('focus');
     const detachHost = getMockEl('dayline-ribbon-host');
-    delete detachHost.dataset.suppressClick;
+    delete detachHost.dataset['suppressClick'];
     const detachRec = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
     detachRec.blocks.push({
       id: blkId('blk_drag_detach'), kind: 'focus', state: 'anchored',
@@ -1408,7 +1442,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.notEqual(detachHost.querySelector('svg'), oldDragSvg);
     detachHost.dispatchEvent({ type: 'pointermove', pointerId: 19, clientX: 170, clientY: 20, target: detachHost });
     assert.equal(oldDragBlk.classList.contains('is-dragging'), false);
-    assert.equal(detachHost.dataset.suppressClick, undefined);
+    assert.equal(detachHost.dataset['suppressClick'], undefined);
     assert.equal(asAnchored(detachRec.blocks.find((b) => b.id === 'blk_drag_detach')).plannedStartMin, 720);
 
     // Secondary pointerdown during an active moved drag must not overwrite dragState or strand .is-dragging
@@ -1496,10 +1530,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     focusRibbon.scrollWidth = 0;
     focusRibbon.clientWidth = 0;
     focusRibbon.scrollLeft = 0;
-    delete focusRibbon.dataset.dlCenteredKey;
-    delete focusRibbon.dataset.dlCenteredAligned;
+    delete focusRibbon.dataset['dlCenteredKey'];
+    delete focusRibbon.dataset['dlCenteredAligned'];
     EP.renderTodayDayline();
-    assert.equal(focusRibbon.dataset.dlCenteredAligned, '0');
+    assert.equal(focusRibbon.dataset['dlCenteredAligned'], '0');
     assert.equal(EP.openDaylineComposer(600), true);
     const compInp = getMockEl('dl-intent-input');
     ctx.document.activeElement = compInp;
@@ -1510,7 +1544,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.renderTodayDayline(null, { pulseOnly: true });
     assert.notEqual(focusRibbon.querySelector('svg'), svgBeforePulse);
     assert.equal(compInp.value, 'Mid-draft composer text');
-    assert.equal(focusRibbon.dataset.dlCenteredAligned, '1');
+    assert.equal(focusRibbon.dataset['dlCenteredAligned'], '1');
     ctx.document.activeElement = null;
     EP.closeDaylineComposer();
     focusRibbon.scrollWidth = 0;
@@ -1547,8 +1581,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setPlanMode('week');
     const wkLed18 = getMockEl('plan-week-ledger');
     const wkRows18 = Array.from(wkLed18.querySelectorAll('[data-plan-week-date]'));
-    const todayWkRow = must(wkRows18.find((r) => r.dataset.planWeekDate === todayKey));
-    const otherWkRow = must(wkRows18.find((r) => r.dataset.planWeekDate !== todayKey));
+    const todayWkRow = must(wkRows18.find((r) => r.dataset['planWeekDate'] === todayKey));
+    const otherWkRow = must(wkRows18.find((r) => r.dataset['planWeekDate'] !== todayKey));
     assert.ok(todayWkRow && otherWkRow);
     const todayWkSvgBefore = todayWkRow.querySelector('svg');
     const otherWkSvgBefore = otherWkRow.querySelector('svg');
@@ -1586,11 +1620,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.planUi.selectedDateKey = null;
     EP.renderPlanView();
     // Focused headline input must NOT be clobbered while typing across midnight
-    assert.equal(planHl19.dataset.planHeadlineDate, todayKey);
+    assert.equal(planHl19.dataset['planHeadlineDate'], todayKey);
     assert.equal(planHl19.value, 'Unsaved overnight Plan headline');
     planFoot19.dispatchEvent({ type: 'focusout', target: planHl19, bubbles: true });
     assert.equal(EP.getState().days[todayKey]?.headline, 'Unsaved overnight Plan headline');
-    assert.equal(planHl19.dataset.planHeadlineDate, nextDay19);
+    assert.equal(planHl19.dataset['planHeadlineDate'], nextDay19);
     assert.equal(planHl19.value, '');
     ctx.document.activeElement = null;
     EP.setActiveDateKey(todayKey);
@@ -1605,14 +1639,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.notEqual(getMockEl('plan-agenda-pane').querySelector('.dl-ribbon-shell svg'), agRibbonSvgBefore);
     EP.closeCalendarEventEditor();
 
-    // agendaPane.dataset.suppressClick does NOT swallow clicks on #plan-sheet-head / #plan-sheet-bar
+    // agendaPane.dataset['suppressClick'] does NOT swallow clicks on #plan-sheet-head / #plan-sheet-bar
     const agPane19 = getMockEl('plan-agenda-pane');
-    agPane19.dataset.suppressClick = '1';
+    agPane19.dataset['suppressClick'] = '1';
     const hoursTabBtn19 = must(getMockEl('plan-sheet-head').querySelector('[data-plan-day-tab="hours"]'));
     assert.ok(hoursTabBtn19);
     hoursTabBtn19.click();
     assert.equal(EP.planUi.dayTab, 'hours');
-    delete agPane19.dataset.suppressClick;
+    delete agPane19.dataset['suppressClick'];
     EP.setPlanDayTab('agenda');
 
     // Escape disarms Goal Manager confirmDeleteId and Focus session delete/rating before closing modal or exiting Zen
@@ -1880,14 +1914,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setDurations(25, 5);
     assert.equal(EP.stageTimerForBlock(blkId('blk_p3_drawer_vs_hero'), 45), true);
     getMockEl('btn-nudge-plus').click();
-    assert.equal(EP.timer.overrideFocusMin, 50);
-    assert.equal(EP.timer.activeBlockId, 'blk_p3_drawer_vs_hero');
+    assert.equal(EP.getTimer().overrideFocusMin, 50);
+    assert.equal(EP.getTimer().activeBlockId, 'blk_p3_drawer_vs_hero');
     assert.equal(EP.getState().config.focusMin, 25);
     getMockEl('btn-focus-inc').click();
     assert.equal(EP.getState().config.focusMin, 30);
     assert.equal(getMockEl('input-focus-min').value, '30');
-    assert.equal(EP.timer.overrideFocusMin, null);
-    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
     EP.setDurations(25, 5);
 
     // 24) va109: Typing multi-digit focus duration does not detach staged block mid-keystroke; Recovery modal locks controls in read-only mode
@@ -1895,12 +1929,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const fInp = getMockEl('input-focus-min');
     fInp.value = '3';
     fInp.dispatchEvent({ type: 'input', bubbles: true });
-    assert.equal(EP.timer.activeBlockId, 'blk_p3_drawer_vs_hero');
+    assert.equal(EP.getTimer().activeBlockId, 'blk_p3_drawer_vs_hero');
     assert.equal(EP.getState().config.focusMin, 25);
     fInp.value = '30';
     fInp.dispatchEvent({ type: 'change', bubbles: true });
     assert.equal(EP.getState().config.focusMin, 30);
-    assert.equal(EP.timer.activeBlockId, null);
+    assert.equal(EP.getTimer().activeBlockId, null);
     EP.setDurations(25, 5);
 
     withReadOnly(() => {
@@ -1910,6 +1944,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(getMockEl('btn-launch-15m').disabled, true);
       EP.closeModal('recovery-modal');
     });
+
+    // Clicking #btn-launch-10m forwards #input-recovery-intent.value to DOM-free launchRecoverySprint()
+    getMockEl('btn-open-recovery').click();
+    getMockEl('input-recovery-intent').value = '  DOM recovery intent  ';
+    getMockEl('btn-launch-10m').click();
+    assert.equal(EP.getTimer().mode, 'recovery');
+    assert.equal(EP.getState().local.intentText, 'DOM recovery intent');
+    EP.resetTimer({ resetPhase: true });
 
     // Rapid applyThemeSurface() cancels prior theme-switching rAF and cleans up cleanly
     const origRaf24 = ctx.requestAnimationFrame;
@@ -1962,12 +2004,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setActiveDateKey(yestKey);
     EP.notesUi.diaryDateKey = null;
     EP.renderNotesDrawer(true);
-    assert.equal(noteTa25.dataset.noteKey, `diary:${yestKey}`);
+    assert.equal(noteTa25.dataset['noteKey'], `diary:${yestKey}`);
     ctx.document.activeElement = noteTa25;
     noteTa25.value = 'Writing across midnight';
     assert.equal(EP.checkMidnightRollover(), true);
     assert.equal(EP.notesUi.diaryDateKey, yestKey);
-    assert.equal(noteTa25.dataset.noteKey, `diary:${yestKey}`);
+    assert.equal(noteTa25.dataset['noteKey'], `diary:${yestKey}`);
     assert.equal(noteTa25.value, 'Writing across midnight');
     assert.equal(getMockEl('btn-notes-diary-today').hidden, false);
     ctx.document.activeElement = null;
@@ -1990,9 +2032,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
     // Enter overtime off-view via TICK without mutating hidden Focus DOM synchronously
     EP.shellUi.dirtyViews.clear();
-    patchTimer({ accumulatedMs: EP.timer.targetSec * 1000 + 2000 });
+    patchTimer({ accumulatedMs: EP.getTimer().targetSec * 1000 + 2000 });
     EP.tickTimer();
-    assert.equal(EP.timer.status, 'overtime');
+    assert.equal(EP.getTimer().status, 'overtime');
     assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
     assert.equal(EP.planUi.eventFormOpen, true);
     EP.pauseTimer();
@@ -2069,7 +2111,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setActiveDateKey(yestKey);
     EP.openNotesDrawer('diary');
     assert.equal(EP.getActiveDateKey(), todayKey);
-    assert.equal(getMockEl('notes-textarea').dataset.noteKey, `diary:${todayKey}`);
+    assert.equal(getMockEl('notes-textarea').dataset['noteKey'], `diary:${todayKey}`);
     EP.closeModal('notes-drawer');
 
     EP.setWorkspaceView('plan');
@@ -2089,7 +2131,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.insightsUi.range = '30d';
     EP.setActiveDateKey(yestKey);
     const rangeBtn90 = makeEl('', 'BUTTON');
-    rangeBtn90.dataset.insRange = '90d';
+    rangeBtn90.dataset['insRange'] = '90d';
     getMockEl('ins-range-tabs').append(rangeBtn90);
     getMockEl('ins-range-tabs').dispatchEvent({ type: 'click', target: rangeBtn90, bubbles: true });
     assert.equal(EP.insightsUi.range, '90d');
@@ -2109,6 +2151,35 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.planUi.selectedDateKey, targetPlanDay);
     assert.equal(EP.planUi.cursorDateKey, targetPlanDay);
 
-    EP.setWorkspaceView('focus');
+    // 25h) Pressing Escape out of Plan flushes a pending debounced day headline before switching to Focus
+    EP.setWorkspaceView('plan');
+    EP.selectPlanDate(todayKey, false);
+    const escFoot = getMockEl('plan-sheet-foot');
+    const escHlInp = must(escFoot.querySelector('[data-plan-headline-date]'));
+    const revBeforeEscHl = EP.storage.getRev('days');
+    escHlInp.value = 'Flushed on Plan Escape';
+    escFoot.dispatchEvent({ type: 'input', target: escHlInp, bubbles: true });
+    assert.equal(EP.storage.getRev('days'), revBeforeEscHl);
+    ctx.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: escHlInp });
+    assert.equal(EP.getState().days[todayKey]?.headline, 'Flushed on Plan Escape');
+    assert.equal(EP.shellUi.activeView, 'focus');
+
+    // 25i) Modal-to-modal replacement preserves original trigger focus restoration when final modal closes
+    const triggerBtn = getMockEl('btn-open-settings');
+    let triggerFocusCount = 0;
+    const origTriggerFocus = triggerBtn.focus;
+    triggerBtn.focus = () => { triggerFocusCount += 1; origTriggerFocus.call(triggerBtn); };
+    try {
+      ctx.document.activeElement = triggerBtn;
+      EP.openSettingsModal('prefs');
+      EP.openDataModal();
+      assert.equal(getMockEl('settings-modal').hidden, true);
+      assert.equal(getMockEl('data-modal').hidden, false);
+      EP.closeModal('data-modal');
+      assert.equal(triggerFocusCount, 1);
+    } finally {
+      triggerBtn.focus = origTriggerFocus;
+      ctx.document.activeElement = null;
+    }
   });
 }

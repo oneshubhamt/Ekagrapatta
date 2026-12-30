@@ -6,7 +6,6 @@ import {
   PRESETS,
   getVoiceCopy
 } from './01-constants';
-import type { DurationPreset } from './01-constants';
 import {
   clampInt,
   daysUntil,
@@ -73,21 +72,22 @@ import {
   isRecoveryMode,
   isTimerIdle,
   isTimerOvertime,
-  isTimerRunning,
-  registerTimerHooks,
-  timer
+  getTimer,
+  isTimerRunning
 } from './07-timer';
 import {
   buildListPlannedRows,
   getNowLocalMin,
   markDaylinePulseRendered,
-  registerFocusListPulseHandler,
   renderDaylinePulse,
   renderTodayDayline
 } from './08a-dayline';
 import type {
-  GoalRecord,
-  RestActivity
+  DeepReadonly,
+  DurationPreset,
+  ReadonlyGoalRecord,
+  RestActivity,
+  TimerPhase
 } from './types/index';
 
 function syncLivePill(id: string, show: boolean, label: string): void {
@@ -104,25 +104,39 @@ let lastRenderedTitle = '';
 let lastRenderedFocusPct = '';
 let lastRenderedRestPct = '';
 let lastFocusDoneSig = '';
+let lastRenderedStagePhase: TimerPhase = 'focus';
+let lastIgnitedFloorKey = '';
 let lastClockTickSig = '';
 
-function syncFocusDoneButton(force = false): void {
+export function resetFocusRenderCache(): void {
+  lastRenderedClock = '';
+  lastRenderedTitle = '';
+  lastRenderedFocusPct = '';
+  lastRenderedRestPct = '';
+  lastFocusDoneSig = '';
+  lastRenderedStagePhase = 'focus';
+  lastIgnitedFloorKey = '';
+  lastClockTickSig = '';
+}
+
+export function syncFocusDoneButton(force = false): void {
+  const t = getTimer();
   const btn = byId('btn-focus-done');
-  if (timer.phase !== 'focus' || isTimerIdle()) {
+  if (t.phase !== 'focus' || t.status === 'idle') {
     if (!btn.hidden) btn.hidden = true;
     lastFocusDoneSig = 'hidden';
     return;
   }
   const now = Date.now();
-  const ev = evaluateFocusFinish(getTimerElapsedSec(now), timer.targetSec);
+  const ev = evaluateFocusFinish(getTimerElapsedSec(now), t.targetSec);
   if (!ev.canLog) {
     if (!btn.hidden) btn.hidden = true;
     lastFocusDoneSig = 'hidden';
     return;
   }
   const pastTarget = getTimerRemainingSec(now) <= 0;
-  const running = timer.status === 'running';
-  const armed = running && timer.doneArmedUntil > now;
+  const running = t.status === 'running';
+  const armed = running && t.doneArmedUntil > now;
   let text = 'Done';
   let cls = 'btn-sec';
   let title = '';
@@ -164,8 +178,8 @@ function syncHorizonTicks(elId: string, mins: number): void {
   const host = byId(elId);
   const cleanMins = Math.max(1, Math.round(Number(mins) || 5));
   const sig = String(cleanMins);
-  if (host.dataset.mins === sig) return;
-  host.dataset.mins = sig;
+  if (host.dataset['mins'] === sig) return;
+  host.dataset['mins'] = sig;
   const step = cleanMins <= 10 ? 1 : (cleanMins <= 60 ? 5 : (cleanMins <= 120 ? 10 : 15));
   const intervals = Math.min(12, Math.max(2, Math.round(cleanMins / step)));
   const mid = intervals % 2 === 0 ? intervals / 2 : -1;
@@ -175,8 +189,8 @@ function syncHorizonTicks(elId: string, mins: number): void {
 }
 
 function renderClockNode(dispEl: HTMLElement, clockStr: string, ticking: boolean): void {
-  if (dispEl.dataset.clock !== clockStr) {
-    dispEl.dataset.clock = clockStr;
+  if (dispEl.dataset['clock'] !== clockStr) {
+    dispEl.dataset['clock'] = clockStr;
     const sep = clockStr.indexOf(':');
     if (sep >= 0) {
       dispEl.replaceChildren(
@@ -192,32 +206,33 @@ function renderClockNode(dispEl: HTMLElement, clockStr: string, ticking: boolean
 }
 
 export function renderClockTick(): void {
+  const t = getTimer();
   const now = Date.now();
   const remSec = getTimerRemainingSec(now);
   const elapsedSec = getTimerElapsedSec(now);
   const clockStr = formatSignedClock(remSec);
-  const pct = timer.targetSec > 0 ? Math.min(100, Math.max(0, (elapsedSec / timer.targetSec) * 100)) : 0;
+  const pct = t.targetSec > 0 ? Math.min(100, Math.max(0, (elapsedSec / t.targetSec) * 100)) : 0;
   const pctStr = `${pct.toFixed(1)}%`;
   const running = isTimerRunning();
   const overtime = isTimerOvertime();
-  const pastTarget = !isTimerIdle() && remSec <= 0;
-  const isActiveTimer = running || !isTimerIdle();
-  const phaseWord = timer.phase === 'focus' ? 'Focus' : 'Rest';
+  const pastTarget = t.status !== 'idle' && remSec <= 0;
+  const isActiveTimer = running || t.status !== 'idle';
+  const phaseWord = t.phase === 'focus' ? 'Focus' : 'Rest';
   const stateSuffix = running ? (overtime ? ' over' : '') : ' paused';
   const compactLive = `${phaseWord}${stateSuffix} · ${clockStr}`;
   const clockChanged = lastRenderedClock !== clockStr;
   const notesOpen = !byId('notes-drawer').hidden;
-  const doneArmed = running && timer.doneArmedUntil > now;
+  const doneArmed = running && t.doneArmedUntil > now;
   const recMode = isRecoveryMode();
-  const dispEl = byId(timer.phase === 'focus' ? 'clock-display' : 'rest-clock-display');
-  const tickSig = `${timer.phase}|${clockStr}|${pctStr}|${running ? 1 : 0}|${overtime ? 1 : 0}|${pastTarget ? 1 : 0}|${isActiveTimer ? 1 : 0}|${recMode ? 1 : 0}|${doneArmed ? 1 : 0}|${shellUi.activeView}|${notesOpen ? 1 : 0}`;
-  if (tickSig === lastClockTickSig && dispEl.dataset.clock === clockStr && document.title === lastRenderedTitle) {
+  const dispEl = byId(t.phase === 'focus' ? 'clock-display' : 'rest-clock-display');
+  const tickSig = `${t.phase}|${clockStr}|${pctStr}|${running ? 1 : 0}|${overtime ? 1 : 0}|${pastTarget ? 1 : 0}|${isActiveTimer ? 1 : 0}|${recMode ? 1 : 0}|${doneArmed ? 1 : 0}|${shellUi.activeView}|${notesOpen ? 1 : 0}`;
+  if (tickSig === lastClockTickSig && dispEl.dataset['clock'] === clockStr && document.title === lastRenderedTitle) {
     renderDaylinePulse(false);
     return;
   }
   lastClockTickSig = tickSig;
 
-  if (timer.phase === 'focus') {
+  if (t.phase === 'focus') {
     const disp = byId('clock-display');
     renderClockNode(disp, clockStr, running);
     disp.classList.toggle('is-overtime', pastTarget);
@@ -227,8 +242,8 @@ export function renderClockTick(): void {
       lastRenderedFocusPct = pctStr;
     }
     fill.classList.toggle('is-recovery', isRecoveryMode());
-    fill.classList.toggle('is-active-fill', pct > 0 || !isTimerIdle());
-    if (clockChanged || timer.doneArmedUntil > 0) syncFocusDoneButton(false);
+    fill.classList.toggle('is-active-fill', pct > 0 || t.status !== 'idle');
+    if (clockChanged || t.doneArmedUntil > 0) syncFocusDoneButton(false);
   } else {
     const disp = byId('rest-clock-display');
     renderClockNode(disp, clockStr, running);
@@ -256,8 +271,19 @@ export function renderClockTick(): void {
   if (clockChanged) lastRenderedClock = clockStr;
 }
 
+export function renderStatusLine(): void {
+  const t = getTimer();
+  const activeStatusEl = byId(t.phase === 'focus' ? 'status-line' : 'rest-status-line');
+  if (activeStatusEl.textContent !== t.statusMsg) activeStatusEl.textContent = t.statusMsg;
+}
+
+export function renderRestDoneState(): void {
+  byId('rest-featured-box').classList.toggle('is-done', getTimer().restDone);
+}
+
 export function renderStageChrome(): void {
-  const isFocus = timer.phase === 'focus';
+  const t = getTimer();
+  const isFocus = t.phase === 'focus';
   const running = isTimerRunning();
   const overtime = isTimerOvertime();
   const idle = isTimerIdle();
@@ -271,7 +297,7 @@ export function renderStageChrome(): void {
   syncSessionVeil();
 
   const pastTarget = !idle && getTimerRemainingSec() <= 0;
-  const isPaused = timer.status === 'paused';
+  const isPaused = t.status === 'paused';
   const stagePill = byId('stage-phase-pill');
   stagePill.classList.toggle('is-overtime', isFocus && pastTarget);
   stagePill.classList.toggle('is-rest-overtime', !isFocus && pastTarget);
@@ -292,10 +318,10 @@ export function renderStageChrome(): void {
   byId('view-focus').hidden = !isFocus;
   byId('view-rest').hidden = isFocus;
 
-  const phaseChanged = focusUi.lastStagePhase !== timer.phase;
-  focusUi.lastStagePhase = timer.phase;
+  const phaseChanged = lastRenderedStagePhase !== t.phase;
+  lastRenderedStagePhase = t.phase;
   const hero = byId('focus-hero-canvas');
-  hero.classList.toggle('is-running', isFocus && timer.status === 'running' && !rec);
+  hero.classList.toggle('is-running', isFocus && t.status === 'running' && !rec);
   hero.classList.toggle('is-overtime', isFocus && pastTarget);
   hero.classList.toggle('is-paused', isFocus && isPaused);
   hero.classList.toggle('is-recovery', isFocus && rec);
@@ -317,7 +343,7 @@ export function renderStageChrome(): void {
   const plusBtn = byButton('btn-nudge-plus');
   minusBtn.hidden = plusBtn.hidden = !showNudges;
   if (showNudges) {
-    const baseFocus = timer.overrideFocusMin ?? state.config.focusMin;
+    const baseFocus = t.overrideFocusMin ?? state.config.focusMin;
     const mStep = getFocusStep(baseFocus, -1);
     const pStep = getFocusStep(baseFocus, 1);
     minusBtn.textContent = `−${mStep}m`;
@@ -339,8 +365,7 @@ export function renderStageChrome(): void {
 
   byId('btn-reset').hidden = isFocus && ((idle && !rec) || overtime);
   byId('btn-rest-reset').hidden = !isFocus && (idle || overtime);
-  const activeStatusEl = byId(isFocus ? 'status-line' : 'rest-status-line');
-  if (activeStatusEl.textContent !== timer.statusMsg) activeStatusEl.textContent = timer.statusMsg;
+  renderStatusLine();
 
   const startBtn = byId('btn-start-pause');
   if (isFocus && pastTarget) {
@@ -353,7 +378,7 @@ export function renderStageChrome(): void {
   syncFocusDoneButton(true);
 
   const restBar = byId('rest-clock-bar');
-  restBar.classList.toggle('is-running', !isFocus && timer.status === 'running');
+  restBar.classList.toggle('is-running', !isFocus && t.status === 'running');
   restBar.classList.toggle('is-overtime', !isFocus && pastTarget);
   restBar.classList.toggle('is-paused', !isFocus && isPaused);
   byId('rest-phase-dot').classList.toggle('is-warn', !isFocus && pastTarget);
@@ -380,7 +405,6 @@ export function renderStageChrome(): void {
   syncHorizonTicks('rest-horizon-ticks', !isFocus ? getTargetMinutes() : state.config.restMin);
 
   const skipMorph = focusUi.skipMorphOnce;
-  focusUi.skipMorphOnce = false;
   if (phaseChanged && !skipMorph) {
     const activeHero = isFocus ? hero : restBar;
     const otherHero = isFocus ? restBar : hero;
@@ -402,9 +426,9 @@ function syncSessionVeil(): void {
   document.body.classList.toggle('is-session-veiled', veilOn && shellUi.activeView === 'focus');
 }
 
-function syncIntentPin(): void {
+export function syncIntentPin(): void {
   const txt = state.local.intentText.trim();
-  const showPin = timer.phase === 'focus' && isTimerRunning() && getDesignCraft(state).veil && Boolean(txt);
+  const showPin = getTimer().phase === 'focus' && isTimerRunning() && getDesignCraft(state).veil && Boolean(txt);
   const pinEl = byId('focus-intent-pin');
   pinEl.hidden = !showPin;
   if (showPin) pinEl.textContent = txt;
@@ -484,7 +508,7 @@ export function renderDurations(): void {
   renderDurationNote();
 }
 
-function buildRestDrawerRows(list: readonly RestActivity[], activeIdx: number): HTMLButtonElement[] {
+function buildRestDrawerRows(list: readonly DeepReadonly<RestActivity>[], activeIdx: number): HTMLButtonElement[] {
   return list.map((act, idx) => {
     const sel = idx === activeIdx;
     return el('button', {
@@ -516,34 +540,35 @@ export function renderRestView(): void {
     byId('rest-rating-pills').replaceChildren(...buildRatingPills(latest.rating, 'restRating', {}, storage.getMode() === 'readonly'));
   }
 
+  const t = getTimer();
   const list = getRestActivities(state);
-  const activeIdx = clampInt(timer.selectedRestIdx, 0, Math.max(0, list.length - 1), 0);
+  const activeIdx = clampInt(t.selectedRestIdx, 0, Math.max(0, list.length - 1), 0);
   const picked = list[activeIdx] || list[0];
   byId('rest-featured-title').textContent = picked ? picked.title : '';
   const descEl = byId('rest-featured-desc');
   descEl.textContent = picked?.desc || '';
   descEl.hidden = !picked?.desc;
-  byInput('chk-rest-done').checked = timer.restDone;
-  byId('rest-featured-box').classList.toggle('is-done', timer.restDone);
+  byInput('chk-rest-done').checked = t.restDone;
+  renderRestDoneState();
 
   const canSwitch = list.length > 1;
-  if (!canSwitch && focusUi.restListOpen) focusUi.restListOpen = false;
+  const isRestListOpen = canSwitch && focusUi.restListOpen;
   const switchBtn = byButton('btn-toggle-rest-list');
   switchBtn.disabled = !canSwitch;
-  switchBtn.classList.toggle('is-on', focusUi.restListOpen);
-  switchBtn.setAttribute('aria-expanded', String(focusUi.restListOpen));
+  switchBtn.classList.toggle('is-on', isRestListOpen);
+  switchBtn.setAttribute('aria-expanded', String(isRestListOpen));
   byId('rest-switch-label').textContent = `Switch (${list.length})`;
-  byId('rest-switch-caret').textContent = focusUi.restListOpen ? '▴' : '▾';
+  byId('rest-switch-caret').textContent = isRestListOpen ? '▴' : '▾';
   byButton('btn-shuffle-rest').disabled = !canSwitch;
 
   const drawer = byId('rest-options-list');
-  drawer.hidden = !focusUi.restListOpen;
-  if (focusUi.restListOpen) {
+  drawer.hidden = !isRestListOpen;
+  if (isRestListOpen) {
     drawer.replaceChildren(...buildRestDrawerRows(list, activeIdx));
   }
 }
 
-function formatGoalCountdown(g: GoalRecord): string {
+function formatGoalCountdown(g: ReadonlyGoalRecord): string {
   if (!g.targetDate) return g.kind === 'track' ? 'Ongoing' : 'No Date';
   const days = daysUntil(g.targetDate, activeDateKey);
   if (days === null) return 'No Date';
@@ -685,8 +710,11 @@ export function renderFloorAndStats(): void {
   st.classList.toggle('txt-sage', met || (isZeroFloor && sum.focusMinutes > 0));
   st.classList.toggle('fw-600', met);
 
-  const igniteIdx = focusUi.igniteFloorIdx;
-  focusUi.igniteFloorIdx = null;
+  const rawIgniteIdx = focusUi.igniteFloorIdx;
+  const latestBlkId = getInscribedFocusBlocks(day)[0]?.id || '';
+  const igniteKey = rawIgniteIdx !== null ? `${activeDateKey}:${sum.blocks}:${latestBlkId}:${rawIgniteIdx}` : '';
+  const igniteIdx = (igniteKey && igniteKey !== lastIgnitedFloorKey) ? rawIgniteIdx : null;
+  lastIgnitedFloorKey = igniteKey;
   const floorHost = byId('floor-blocks');
   if (unit === 'minutes') {
     floorHost.classList.remove('is-dense');
@@ -954,15 +982,3 @@ export function renderLedger(): void {
     ? 'Rest week · 7 rest'
     : (restCount > 0 ? `${metCount}/${targetDays} floors · ${restCount} rest` : `${metCount}/7 floors`);
 }
-
-registerFocusListPulseHandler(() => renderSessionLog());
-registerTimerHooks({
-  renderClockTick,
-  renderDomainAndIntent,
-  renderDurations,
-  renderGuardrails,
-  renderRestView,
-  renderStageChrome,
-  syncFocusDoneButton,
-  syncIntentPin
-});

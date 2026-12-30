@@ -18,7 +18,7 @@
 (() => {
   let prefs = null;
   try {
-    const raw = localStorage.getItem('ekagrapatta.v5.device');
+    const raw = localStorage.getItem('ekagrapatta.v6.device');
     if (raw) prefs = JSON.parse(raw);
   } catch (_err) { /* ignore */ }
   const theme = prefs?.theme;
@@ -41,6 +41,15 @@
 </style>
 </head>
 <body>
+
+  <svg class="svg-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="ico-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </symbol>
+    </defs>
+  </svg>
 
   <!-- STICKY HEADER -->
   <header class="topbar">
@@ -1094,10 +1103,7 @@
             <h2 id="gm-modal-title">Manage Goals, Tracks &amp; Domains</h2>
           </div>
           <button id="btn-close-goals" type="button" class="modal-close" aria-label="Close manager">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
           </button>
         </div>
 
@@ -1418,10 +1424,7 @@
             </svg>
           </button>
           <button id="btn-close-notes" type="button" class="modal-close" aria-label="Close Notes">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
           </button>
         </div>
       </div>
@@ -1476,10 +1479,7 @@
           <h2 id="manual-log-modal-title">Quick-Log Focus Session</h2>
         </div>
         <button id="btn-close-manual-log" type="button" class="modal-close" aria-label="Close quick-log modal">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
         </button>
       </div>
 
@@ -1544,14 +1544,11 @@
     <div class="card modal modal-wide col">
       <div class="between align-start">
         <div>
-          <span class="badge-sage">Local Vault · IndexedDB v5</span>
+          <span class="badge-sage">Local Vault · IndexedDB v6</span>
           <h2 id="data-modal-title">Data &amp; Backups</h2>
         </div>
         <button id="btn-close-data" type="button" class="modal-close" aria-label="Close data and backups modal">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
         </button>
       </div>
 
@@ -1582,7 +1579,7 @@
         </div>
         <div id="data-paste-drawer" class="data-paste-drawer col gap-sm" hidden>
           <p class="muted modal-desc">Paste JSON copied via <strong>Copy JSON</strong> or from an exported backup file. You will see a confirmation summary before replacing current data.</p>
-          <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Ekagra Patta v5 JSON backup here…"></textarea>
+          <textarea id="input-paste-backup" class="notes-editor paste-backup-area" spellcheck="false" aria-label="Backup JSON text" placeholder="Paste exported Ekagra Patta v6 JSON backup here…"></textarea>
           <div class="modal-launch row-wrap gap-sm">
             <button id="btn-paste-backup-apply" type="button" class="btn-sage btn-sm btn-modal-cta">Import Pasted JSON</button>
             <button id="btn-paste-backup-cancel" type="button" class="btn-sm">Cancel</button>
@@ -1611,10 +1608,7 @@
           <h2 id="recovery-modal-title">Re-center &amp; Begin Gently</h2>
         </div>
         <button id="btn-close-recovery" type="button" class="modal-close" aria-label="Close modal">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
         </button>
       </div>
 
@@ -1646,12 +1640,9 @@
     <div class="card modal modal-wide modal-sticky col">
       <div class="settings-head col gap-sm">
         <div class="between gap-sm">
-          <span class="badge-sage m-0">Personalize · Local-First · va131</span>
+          <span class="badge-sage m-0">Personalize · Local-First · va155</span>
           <button id="btn-close-settings" type="button" class="modal-close" aria-label="Close settings and guide">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
           </button>
         </div>
         <div class="between-wrap gap-sm">
@@ -1992,7 +1983,7 @@
           </div>
           <div class="guide-card col">
             <h3>4. Personalize, Notes &amp; Local Privacy</h3>
-            <p>Open <strong>Preferences</strong> for <strong>Calm</strong> vs. <strong>Direct</strong> voice, Workspace Panel toggles, <strong>Floor &amp; Rhythm</strong>, <strong>Dayline Hours &amp; Rollover</strong>, Text Size (90–120%), Living Atmosphere, Session Veil, Rest Rituals, and Environment Checklist. Open <strong>Data</strong> anytime for local storage health, strict v5 JSON backups, clipboard restore, and CSV exports. Press <strong>N</strong> for Scratchpad, Domain Notes, and Daily Diary. Everything stays 100% offline in local IndexedDB. Shortcuts: <strong>Space</strong> Start/Pause · <strong>D</strong> Done · <strong>R</strong> Reset · <strong>F</strong> Zen · <strong>N</strong> Notes · <strong>Esc</strong> Close.</p>
+            <p>Open <strong>Preferences</strong> for <strong>Calm</strong> vs. <strong>Direct</strong> voice, Workspace Panel toggles, <strong>Floor &amp; Rhythm</strong>, <strong>Dayline Hours &amp; Rollover</strong>, Text Size (90–120%), Living Atmosphere, Session Veil, Rest Rituals, and Environment Checklist. Open <strong>Data</strong> anytime for local storage health, strict v6 JSON backups, clipboard restore, and CSV exports. Press <strong>N</strong> for Scratchpad, Domain Notes, and Daily Diary. Everything stays 100% offline in local IndexedDB. Shortcuts: <strong>Space</strong> Start/Pause · <strong>D</strong> Done · <strong>R</strong> Reset · <strong>F</strong> Zen · <strong>N</strong> Notes · <strong>Esc</strong> Close.</p>
           </div>
         </div>
       </div>

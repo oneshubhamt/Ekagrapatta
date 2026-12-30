@@ -1,5 +1,5 @@
 /* =========================================================================
- * 2B-2. PURE v5 SELECTORS, RHYTHM RESOLUTION, DAY PROJECTION & SNAPSHOT SEAMS
+ * 2B-2. PURE v6 SELECTORS, RHYTHM RESOLUTION, DAY PROJECTION & SNAPSHOT SEAMS
  * ========================================================================= */
 import {
   DAY_MODES,
@@ -9,6 +9,8 @@ import {
   MAX_ACTIVE_TRACKS
 } from './01-constants';
 import {
+  assertNever,
+  isReadonlyArray,
   civilDayNumber,
   dateKeyOffset,
   dayNumToIso,
@@ -19,7 +21,9 @@ import {
   isValidRating,
   localDateKey,
   parseBlockHour,
-  parseIsoDate
+  parseIsoDate,
+  typedEntries,
+  typedValues
 } from './02a-utils-pure';
 import {
   createDefaultRhythmProfile,
@@ -45,11 +49,7 @@ import {
 } from './03a-store';
 import { expandCalendarRange } from './03b-calendar';
 import type {
-  BeadFocusBlock,
-  Block,
   BlockBucket,
-  CalendarEvent,
-  CalendarOccurrence,
   CompletedArchivePlate,
   CrossMidnightSpillover,
   CurrentGoalPhaseInfo,
@@ -58,55 +58,60 @@ import type {
   DayMode,
   DayProjection,
   DayProjectionPrecomputed,
-  DayRecord,
   DaySummary,
   DaylineEventSpan,
   DaylinePointMarker,
   DiaryNoteKey,
   DomainId,
   DomainNoteKey,
-  DomainRecord,
   EnergyTide,
   EnergyTideHour,
   FinalizedBlockAgg,
   FloorUnit,
   GoalCompletionStats,
   GoalId,
-  GoalItem,
   GoalNoteKey,
-  GoalRecord,
   GoalStatus,
   GoalStatusMetaEntry,
-  InscribedFocusBlock,
   IsoDateKey,
   PattaSnapshotDomain,
   PhaseDayCue,
-  PlannedFocusBlock,
   PointDayCue,
+  ReadonlyBeadFocusBlock,
+  ReadonlyBlock,
+  ReadonlyCalendarEvent,
+  ReadonlyCalendarOccurrence,
+  ReadonlyDayRecord,
+  ReadonlyDaysMap,
+  ReadonlyDomainRecord,
+  ReadonlyGoalItem,
+  ReadonlyGoalRecord,
+  ReadonlyInscribedFocusBlock,
+  ReadonlyPlannedFocusBlock,
+  ReadonlyRestBlock,
+  ReadonlyRhythmProfile,
+  ReadonlyRhythmSeason,
+  ReadonlyTrackCycle,
+  ReadonlyTrackItem,
+  ReadonlyWorkspaceState,
   ResolvedDayRhythm,
-  RestBlock,
   ResumeDayCue,
-  RhythmProfile,
-  RhythmSeason,
   TargetDayCue,
-  TrackCycle,
   TrackCycleStats,
-  TrackItem,
   WarmPauseCue,
   WeekdayKey,
   WorkspaceSnapshot,
-  WorkspaceSnapshotOptions,
-  WorkspaceState
+  WorkspaceSnapshotOptions
 } from './types/index';
 
 const BUCKET_ORDER_MAP: Record<BlockBucket, number> = { morning: 0, afternoon: 1, evening: 2, anytime: 3 };
 const getBucketOrder = (b: { bucket?: BlockBucket | null } | null | undefined): number =>
   (b?.bucket ? BUCKET_ORDER_MAP[b.bucket] : undefined) ?? 3;
-const cmpInscribedDesc = (a: InscribedFocusBlock, b: InscribedFocusBlock): number =>
+const cmpInscribedDesc = (a: ReadonlyInscribedFocusBlock, b: ReadonlyInscribedFocusBlock): number =>
   ((b.endAt || b.startAt || 0) - (a.endAt || a.startAt || 0));
-const cmpRestAsc = (a: RestBlock, b: RestBlock): number =>
+const cmpRestAsc = (a: ReadonlyRestBlock, b: ReadonlyRestBlock): number =>
   ((a.startAt || a.endAt || 0) - (b.startAt || b.endAt || 0));
-const cmpBeadOrder = (a: BeadFocusBlock, b: BeadFocusBlock): number =>
+const cmpBeadOrder = (a: ReadonlyBeadFocusBlock, b: ReadonlyBeadFocusBlock): number =>
   (getBucketOrder(a) - getBucketOrder(b)) || String(a.id).localeCompare(String(b.id));
 
 interface BlockAggregator {
@@ -119,16 +124,16 @@ interface BlockAggregator {
 }
 
 interface CycleWeekWindow {
-  startBound: IsoDateKey | '';
-  endBound: IsoDateKey | '';
+  startBound: IsoDateKey | null;
+  endBound: IsoDateKey | null;
   wkStartDn: number;
   wkStart: IsoDateKey;
   wkEnd: IsoDateKey;
 }
 
-export function getInscribedFocusBlocks(dayRec: DayRecord | null | undefined): InscribedFocusBlock[] {
-  if (!dayRec || !Array.isArray(dayRec.blocks) || dayRec.blocks.length === 0) return [];
-  const out: InscribedFocusBlock[] = [];
+export function getInscribedFocusBlocks(dayRec: ReadonlyDayRecord | null | undefined): ReadonlyInscribedFocusBlock[] {
+  if (!dayRec || !isReadonlyArray(dayRec.blocks) || dayRec.blocks.length === 0) return [];
+  const out: ReadonlyInscribedFocusBlock[] = [];
   for (const b of dayRec.blocks) {
     if (b && b.kind === 'focus' && b.state === 'inscribed') out.push(b);
   }
@@ -136,9 +141,9 @@ export function getInscribedFocusBlocks(dayRec: DayRecord | null | undefined): I
   return out;
 }
 
-export function getUnscheduledBeads(dayRec: { readonly blocks?: readonly Block[] } | null | undefined): BeadFocusBlock[] {
-  if (!dayRec || !Array.isArray(dayRec.blocks) || dayRec.blocks.length === 0) return [];
-  const out: BeadFocusBlock[] = [];
+export function getUnscheduledBeads(dayRec: { readonly blocks?: readonly ReadonlyBlock[] } | null | undefined): ReadonlyBeadFocusBlock[] {
+  if (!dayRec || !isReadonlyArray(dayRec.blocks) || dayRec.blocks.length === 0) return [];
+  const out: ReadonlyBeadFocusBlock[] = [];
   for (const b of dayRec.blocks) {
     if (b && b.kind === 'focus' && b.state === 'bead') out.push(b);
   }
@@ -158,15 +163,15 @@ export function getCurrentDayBucket(nowMs = Date.now(), cutoffMin: number | null
 
 interface DayBlockListsResult {
   summary: DaySummary;
-  inscribedBlocks: InscribedFocusBlock[];
-  restBlocks: RestBlock[];
-  unscheduledBlocks: BeadFocusBlock[];
-  plannedBlocks: PlannedFocusBlock[];
+  inscribedBlocks: ReadonlyInscribedFocusBlock[];
+  restBlocks: ReadonlyRestBlock[];
+  unscheduledBlocks: ReadonlyBeadFocusBlock[];
+  plannedBlocks: ReadonlyPlannedFocusBlock[];
 }
 
-function summarizeDayBlocks(dayRec: DayRecord | null | undefined, collectLists: true): DayBlockListsResult;
-function summarizeDayBlocks(dayRec: DayRecord | null | undefined, collectLists?: false): { summary: DaySummary };
-function summarizeDayBlocks(dayRec: DayRecord | null | undefined, collectLists = false): { summary: DaySummary } | DayBlockListsResult {
+function summarizeDayBlocks(dayRec: ReadonlyDayRecord | null | undefined, collectLists: true): DayBlockListsResult;
+function summarizeDayBlocks(dayRec: ReadonlyDayRecord | null | undefined, collectLists?: false): { summary: DaySummary };
+function summarizeDayBlocks(dayRec: ReadonlyDayRecord | null | undefined, collectLists = false): { summary: DaySummary } | DayBlockListsResult {
   let blocks = 0;
   let focusMinutes = 0;
   let standingBlocks = 0;
@@ -176,36 +181,44 @@ function summarizeDayBlocks(dayRec: DayRecord | null | undefined, collectLists =
   let plannedMinutes = 0;
   let ratingSum = 0;
   let ratingCount = 0;
-  const inscribedBlocks: InscribedFocusBlock[] = [];
-  const restBlocks: RestBlock[] = [];
-  const unscheduledBlocks: BeadFocusBlock[] = [];
-  const plannedBlocks: PlannedFocusBlock[] = [];
-  if (dayRec && Array.isArray(dayRec.blocks) && dayRec.blocks.length > 0) {
+  const inscribedBlocks: ReadonlyInscribedFocusBlock[] = [];
+  const restBlocks: ReadonlyRestBlock[] = [];
+  const unscheduledBlocks: ReadonlyBeadFocusBlock[] = [];
+  const plannedBlocks: ReadonlyPlannedFocusBlock[] = [];
+  if (dayRec && isReadonlyArray(dayRec.blocks) && dayRec.blocks.length > 0) {
     for (const b of dayRec.blocks) {
       if (!b) continue;
       if (b.kind === 'focus') {
-        if (b.state === 'inscribed') {
-          if (collectLists) inscribedBlocks.push(b);
-          const mins = Math.max(0, Number(b.actualMin) || 0);
-          focusMinutes += mins;
-          if (isValidRating(b.rating)) {
-            ratingSum += b.rating;
-            ratingCount += 1;
+        switch (b.state) {
+          case 'inscribed': {
+            if (collectLists) inscribedBlocks.push(b);
+            const mins = Math.max(0, Number(b.actualMin) || 0);
+            focusMinutes += mins;
+            if (isValidRating(b.rating)) {
+              ratingSum += b.rating;
+              ratingCount += 1;
+            }
+            if (b.source === 'partial') {
+              partialBlocks += 1;
+            } else {
+              blocks += 1;
+              if (b.posture === 'standing') standingBlocks += 1;
+              if (b.source === 'recovery') recoveryWins += 1;
+            }
+            break;
           }
-          if (b.source === 'partial') {
-            partialBlocks += 1;
-          } else {
-            blocks += 1;
-            if (b.posture === 'standing') standingBlocks += 1;
-            if (b.source === 'recovery') recoveryWins += 1;
+          case 'bead':
+          case 'anchored': {
+            if (collectLists) {
+              plannedBlocks.push(b);
+              if (b.state === 'bead') unscheduledBlocks.push(b);
+            }
+            plannedCount += 1;
+            plannedMinutes += Math.max(0, Number(b.plannedMin) || 0);
+            break;
           }
-        } else if (b.state === 'bead' || b.state === 'anchored') {
-          if (collectLists) {
-            plannedBlocks.push(b);
-            if (b.state === 'bead') unscheduledBlocks.push(b);
-          }
-          plannedCount += 1;
-          plannedMinutes += Math.max(0, Number(b.plannedMin) || 0);
+          default:
+            assertNever(b, 'FocusBlock state');
         }
       } else if (collectLists && b.kind === 'rest' && b.state === 'inscribed') {
         restBlocks.push(b);
@@ -224,17 +237,17 @@ function summarizeDayBlocks(dayRec: DayRecord | null | undefined, collectLists =
     : { summary };
 }
 
-export function getDaySummary(dayRec: DayRecord | null | undefined): DaySummary {
+export function getDaySummary(dayRec: ReadonlyDayRecord | null | undefined): DaySummary {
   return summarizeDayBlocks(dayRec, false).summary;
 }
 
-export function findRhythmSeasonForDate(s: WorkspaceState | null | undefined, dateKey: IsoDateKey): RhythmSeason | null {
-  if (!isValidIsoDate(dateKey) || !Array.isArray(s?.config?.seasons) || s.config.seasons.length === 0) return null;
+export function findRhythmSeasonForDate(s: ReadonlyWorkspaceState | null | undefined, dateKey: IsoDateKey): ReadonlyRhythmSeason | null {
+  if (!isValidIsoDate(dateKey) || !isReadonlyArray(s?.config?.seasons) || s.config.seasons.length === 0) return null;
   return s.config.seasons.find((sn) => sn && sn.startDate <= dateKey && sn.endDate >= dateKey) || null;
 }
 
 export function computeScheduledModeFloor(
-  profile: RhythmProfile | null | undefined,
+  profile: ReadonlyRhythmProfile | null | undefined,
   unit: FloorUnit,
   mode: DayMode
 ): number {
@@ -261,15 +274,15 @@ export function computeScheduledModeFloor(
 }
 
 export function resolveDayRhythm(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   dateKey: IsoDateKey,
-  rec: DayRecord | null = null
+  rec: ReadonlyDayRecord | null = null
 ): ResolvedDayRhythm {
   const day = rec || s?.days?.[dateKey] || null;
   const season = findRhythmSeasonForDate(s, dateKey);
   const defUnit = sanitizeFloorUnit(s?.config?.floorUnit);
   const defRhythm = s?.config?.defaultRhythm || createDefaultRhythmProfile(defUnit);
-  const profile: RhythmProfile = season || defRhythm;
+  const profile: ReadonlyRhythmProfile = season || defRhythm;
   const scheduledUnit = season ? sanitizeFloorUnit(season.unit) : defUnit;
 
   const dowKey: WeekdayKey = getCivilWeekdayKey(dateKey, '1');
@@ -334,26 +347,26 @@ export function isDayFloorMet(
   return getDayFloorProgress(summary, rhythm).met;
 }
 
-export function isDayRecordPristine(day: DayRecord | null | undefined): boolean {
+export function isDayRecordPristine(day: ReadonlyDayRecord | null | undefined): boolean {
   if (!day || typeof day !== 'object') return true;
   if (day.dayMode !== null || day.floorLocked !== null || day.floorPinned) return false;
   if (day.napFree === false || Boolean(day.headline)) return false;
   if (Array.isArray(day.blocks) && day.blocks.length > 0) return false;
-  for (const v of Object.values(day.friction || {})) {
+  for (const v of typedValues(day.friction)) {
     if (v) return false;
   }
   return true;
 }
 
 const energyTideCache: {
-  stateRef: WorkspaceState | null;
+  stateRef: ReadonlyWorkspaceState | null;
   rev: string;
   dayCount: number;
   todayIso: string;
   value: EnergyTide | null;
 } = { stateRef: null, rev: '', dayCount: -1, todayIso: '', value: null };
 
-export function computeEnergyTide(s: WorkspaceState | null | undefined, todayIso: IsoDateKey = localDateKey()): EnergyTide {
+export function computeEnergyTide(s: ReadonlyWorkspaceState | null | undefined, todayIso: IsoDateKey = localDateKey()): EnergyTide {
   const daysObj = s?.days || {};
   const dayCount = Object.keys(daysObj).length;
   const rev = getCacheRevToken(s, 'days');
@@ -371,7 +384,7 @@ export function computeEnergyTide(s: WorkspaceState | null | undefined, todayIso
   }));
   let maxMinutes = 0;
   const startKey = isValidIsoDate(todayIso) ? dateKeyOffset(todayIso, -(ENERGY_TIDE_WINDOW_DAYS - 1)) : '';
-  for (const [k, rec] of Object.entries(daysObj)) {
+  for (const [k, rec] of typedEntries(daysObj)) {
     if (!isValidIsoDate(k) || k > todayIso || (startKey && k < startKey) || !rec || !Array.isArray(rec.blocks)) continue;
     for (const blk of rec.blocks) {
       if (!blk || blk.kind !== 'focus' || blk.state !== 'inscribed') continue;
@@ -406,10 +419,10 @@ export function computeEnergyTide(s: WorkspaceState | null | undefined, todayIso
 }
 
 // Domain & Goal lookup helpers (goal.status === 'active' is the sole source of truth)
-export const getPrimaryGoal = (s: WorkspaceState = state): GoalItem | null =>
-  (s.goals.find((g): g is GoalItem => g.kind === 'goal' && g.status === 'active') || null);
+const getPrimaryGoal = (s: ReadonlyWorkspaceState = state): ReadonlyGoalItem | null =>
+  (s.goals.find((g): g is ReadonlyGoalItem => g.kind === 'goal' && g.status === 'active') || null);
 
-export const getActiveGoal = (s: WorkspaceState = state): GoalRecord => {
+export const getActiveGoal = (s: ReadonlyWorkspaceState = state): ReadonlyGoalRecord => {
   const picked = s.goals.find((g) => g.id === s.workspace.activeGoalContextId)
     || getPrimaryGoal(s)
     || s.goals.find((g) => g.status === 'active')
@@ -418,12 +431,12 @@ export const getActiveGoal = (s: WorkspaceState = state): GoalRecord => {
   return picked;
 };
 
-export const getActiveCompanionTracks = (s: WorkspaceState = state): TrackItem[] =>
+export const getActiveCompanionTracks = (s: ReadonlyWorkspaceState = state): ReadonlyTrackItem[] =>
   (Array.isArray(s?.goals) ? s.goals : [])
-    .filter((g): g is TrackItem => Boolean(g && g.kind === 'track' && g.status === 'active'))
+    .filter((g): g is ReadonlyTrackItem => Boolean(g && g.kind === 'track' && g.status === 'active'))
     .slice(0, MAX_ACTIVE_TRACKS);
 
-export function getActiveFocusGoalIds(s: WorkspaceState = state): Set<GoalId> {
+export function getActiveFocusGoalIds(s: ReadonlyWorkspaceState = state): Set<GoalId> {
   const ids = new Set<GoalId>();
   const active = getActiveGoal(s);
   if (active.id) ids.add(active.id);
@@ -433,15 +446,15 @@ export function getActiveFocusGoalIds(s: WorkspaceState = state): Set<GoalId> {
   return ids;
 }
 
-export const orderedGoalsList = (s: WorkspaceState = state): GoalRecord[] => [
+export const orderedGoalsList = (s: ReadonlyWorkspaceState = state): ReadonlyGoalRecord[] => [
   ...s.goals.filter((g) => g.status === 'active'),
   ...s.goals.filter((g) => g.status === 'planned' || g.status === 'paused'),
   ...s.goals.filter((g) => g.status === 'completed' || g.status === 'retired')
 ];
 
-export const getActiveDomains = (goal: GoalRecord): DomainRecord[] => goal.domains.filter((d) => !d.archived);
+export const getActiveDomains = (goal: ReadonlyGoalRecord): ReadonlyDomainRecord[] => goal.domains.filter((d) => !d.archived);
 
-export const getActiveDomain = (s: WorkspaceState = state): DomainRecord => {
+export const getActiveDomain = (s: ReadonlyWorkspaceState = state): ReadonlyDomainRecord => {
   const g = getActiveGoal(s);
   const open = getActiveDomains(g);
   const picked = open.find((d) => d.id === s.workspace.activeDomainId) || open[0] || g.domains[0];
@@ -451,8 +464,8 @@ export const getActiveDomain = (s: WorkspaceState = state): DomainRecord => {
 
 export function findDomainContext(
   domainId: DomainId,
-  s: WorkspaceState = state
-): { goal: GoalRecord; domain: DomainRecord } | null {
+  s: ReadonlyWorkspaceState = state
+): { goal: ReadonlyGoalRecord; domain: ReadonlyDomainRecord } | null {
   for (const g of s.goals) {
     const d = g.domains.find((item) => item.id === domainId);
     if (d) return { goal: g, domain: d };
@@ -464,20 +477,19 @@ export const domainNoteKey = (domainId: DomainId): DomainNoteKey => `domain:${do
 export const goalNoteKey = (goalId: GoalId): GoalNoteKey => `goal:${goalId}`;
 export const diaryNoteKey = (dateKey: IsoDateKey): DiaryNoteKey => `diary:${dateKey}`;
 
-export const pickNextRestIdx = (cur: number, s: WorkspaceState = state): number => {
+export const pickNextRestIdx = (cur: number, s: ReadonlyWorkspaceState = state): number => {
   const len = getRestActivities(s).length;
   return len <= 1 ? 0 : (cur + 1 + Math.floor(Math.random() * (len - 1))) % len;
 };
 
-export const getDayReadOnly = (s: WorkspaceState, k: IsoDateKey): DayRecord => s.days[k] || createEmptyDay();
-export const ensureDay = (s: WorkspaceState, k: IsoDateKey): DayRecord => (s.days[k] ||= createEmptyDay());
+export const getDayReadOnly = (s: ReadonlyWorkspaceState, k: IsoDateKey): ReadonlyDayRecord => s.days[k] || createEmptyDay();
 
 export function indexCalendarEventsByDate(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   startIso: IsoDateKey,
   endIso: IsoDateKey
-): Map<IsoDateKey, CalendarOccurrence[]> {
-  const map = new Map<IsoDateKey, CalendarOccurrence[]>();
+): Map<IsoDateKey, ReadonlyCalendarOccurrence[]> {
+  const map = new Map<IsoDateKey, ReadonlyCalendarOccurrence[]>();
   if (!isValidIsoDate(startIso) || !isValidIsoDate(endIso) || endIso < startIso) return map;
   for (const evt of expandCalendarRange(s?.calendar, startIso, endIso)) {
     const evtEnd = evt.endDate || evt.startDate;
@@ -498,7 +510,7 @@ export function indexCalendarEventsByDate(
 }
 
 export function getDayProjection(
-  s: WorkspaceState,
+  s: ReadonlyWorkspaceState,
   dateKey: IsoDateKey,
   precomputed: DayProjectionPrecomputed | null = null
 ): DayProjection {
@@ -550,7 +562,7 @@ export function getDayProjection(
 }
 
 export function buildWorkspaceSnapshot(
-  s: WorkspaceState,
+  s: ReadonlyWorkspaceState,
   dateKey: IsoDateKey = localDateKey(),
   opts: WorkspaceSnapshotOptions = {}
 ): WorkspaceSnapshot {
@@ -598,7 +610,7 @@ export function buildWorkspaceSnapshot(
       kind: activeGoal.kind,
       name: activeGoal.name,
       status: activeGoal.status,
-      targetDate: activeGoal.targetDate || '',
+      targetDate: activeGoal.targetDate ?? null,
       accentToken: activeGoal.accentToken
     },
     companionTracks,
@@ -609,13 +621,13 @@ export function buildWorkspaceSnapshot(
   if (includePrivateText) {
     snap.notesCount = s === state
       ? getLiveNoteKeyCount(s)
-      : (opts?.notes ? Object.values(opts.notes).filter((n) => n && n.body && n.body.trim()).length : 0);
+      : (opts?.notes ? typedValues(opts.notes).filter((n) => n && n.body && n.body.trim()).length : 0);
   }
   return snap;
 }
 
 export function getCrossMidnightSpillover(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   dateKey: IsoDateKey
 ): CrossMidnightSpillover | null {
   const dayDt = parseIsoDate(dateKey);
@@ -633,8 +645,8 @@ export function getCrossMidnightSpillover(
   return { prevDateKey: prevKey, block: latest, startMin: cut, endMin: Math.min(1440 + cut, cut + overMin) };
 }
 
-export function getCalendarEventDaySpan(
-  evt: CalendarEvent | null | undefined,
+function getCalendarEventDaySpan(
+  evt: ReadonlyCalendarEvent | null | undefined,
   dateKey: IsoDateKey
 ): { startMin: number; endMin: number } | null {
   if (!evt || evt.timeMode !== 'interval' || !Number.isInteger(evt.startMin) || !Number.isInteger(evt.endMin)) return null;
@@ -648,7 +660,7 @@ export function getCalendarEventDaySpan(
 }
 
 export function getDaylineEventSpans(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   dateKey: IsoDateKey,
   proj: Pick<DayProjection, 'events'> | null = null
 ): DaylineEventSpan[] {
@@ -678,13 +690,13 @@ export function getDaylineEventSpans(
 }
 
 export function getDaylinePointMarkers(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   dateKey: IsoDateKey,
   proj: Pick<DayProjection, 'events'> | null = null
 ): DaylinePointMarker[] {
   const cut = sanitizeDayCutoff(s?.config?.dayCutoffMin);
   const points: DaylinePointMarker[] = [];
-  const pushPoint = (evt: CalendarOccurrence, timeMin: number): void => {
+  const pushPoint = (evt: ReadonlyCalendarOccurrence, timeMin: number): void => {
     const g = (evt.goalId && s) ? findGoalById(evt.goalId, s) : null;
     points.push({
       evt,
@@ -714,7 +726,7 @@ export function getDaylinePointMarkers(
 }
 
 export function computeEffectiveDayWindow(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   dateKey: IsoDateKey,
   proj: Pick<DayProjection, 'inscribedBlocks' | 'restBlocks' | 'plannedBlocks' | 'events'> | null | undefined,
   liveSeg: { startMin: number; endMin: number } | null = null,
@@ -770,7 +782,7 @@ export function getGoalStatusMeta(status: GoalStatus): GoalStatusMetaEntry {
   return GOAL_STATUS_META[status] || GOAL_STATUS_META.planned;
 }
 
-function createBlockAgg(domains: readonly DomainRecord[] | null | undefined): BlockAggregator {
+function createBlockAgg(domains: readonly ReadonlyDomainRecord[] | null | undefined): BlockAggregator {
   return {
     domNames: new Map<DomainId, string>((domains || []).map((d) => [d.id, d.name])),
     domMins: new Map<DomainId, number>(),
@@ -781,7 +793,7 @@ function createBlockAgg(domains: readonly DomainRecord[] | null | undefined): Bl
   };
 }
 
-function recordAggBlock(agg: BlockAggregator, dateKey: IsoDateKey, blk: InscribedFocusBlock): void {
+function recordAggBlock(agg: BlockAggregator, dateKey: IsoDateKey, blk: ReadonlyInscribedFocusBlock): void {
   const mins = Math.max(0, Number(blk.actualMin) || 0);
   agg.totalMinutes += mins;
   if (blk.source !== 'partial') agg.totalBlocks += 1;
@@ -811,25 +823,38 @@ function finalizeBlockAgg(agg: BlockAggregator): FinalizedBlockAgg {
   };
 }
 
-function resolveCycleWeekWindow(cycle: Pick<TrackCycle, 'startDate' | 'endDate'>, todayIso: IsoDateKey): CycleWeekWindow {
-  const startBound: IsoDateKey | '' = isValidIsoDate(cycle.startDate) ? cycle.startDate : '';
-  const endBound: IsoDateKey | '' = isValidIsoDate(cycle.endDate) ? cycle.endDate : '';
+function resolveCycleWeekWindow(cycle: Pick<ReadonlyTrackCycle, 'startDate' | 'endDate'>, todayIso: IsoDateKey): CycleWeekWindow {
+  const startBound: IsoDateKey | null = isValidIsoDate(cycle.startDate) ? cycle.startDate : null;
+  const endBound: IsoDateKey | null = isValidIsoDate(cycle.endDate) ? cycle.endDate : null;
   const todayDn = civilDayNumber(todayIso) ?? civilDayNumber(localDateKey()) ?? 0;
   const wkStartDn = getMondayDayNum(todayDn);
   return { startBound, endBound, wkStartDn, wkStart: dayNumToIso(wkStartDn), wkEnd: dayNumToIso(wkStartDn + 6) };
 }
 
 const goalCompletionCache: {
-  stateRef: WorkspaceState | null;
-  daysRef: Record<string, DayRecord> | null;
+  stateRef: ReadonlyWorkspaceState | null;
+  daysRef: ReadonlyDaysMap | null;
   rev: string;
   dayCount: number;
   byGoal: Map<GoalId, { domSig: string; stats: GoalCompletionStats }>;
 } = { stateRef: null, daysRef: null, rev: '', dayCount: -1, byGoal: new Map() };
 
+export function resetSelectorCaches(): void {
+  energyTideCache.stateRef = null;
+  energyTideCache.rev = '';
+  energyTideCache.dayCount = -1;
+  energyTideCache.todayIso = '';
+  energyTideCache.value = null;
+  goalCompletionCache.stateRef = null;
+  goalCompletionCache.daysRef = null;
+  goalCompletionCache.rev = '';
+  goalCompletionCache.dayCount = -1;
+  goalCompletionCache.byGoal.clear();
+}
+
 export function computeGoalCompletionStats(
-  s: WorkspaceState | null | undefined,
-  goal: GoalRecord | null | undefined
+  s: ReadonlyWorkspaceState | null | undefined,
+  goal: ReadonlyGoalRecord | null | undefined
 ): GoalCompletionStats {
   if (!goal || !goal.id) {
     return { totalMinutes: 0, totalBlocks: 0, activeDays: 0, peakHour: null, topDomains: [], referencedBlocks: 0, referencedDomainIds: new Set() };
@@ -858,7 +883,7 @@ export function computeGoalCompletionStats(
   const referencedDomainIds = new Set<DomainId>();
   let referencedBlocks = 0;
 
-  for (const [dateKey, day] of Object.entries(daysObj)) {
+  for (const [dateKey, day] of typedEntries(daysObj)) {
     if (!isValidIsoDate(dateKey) || !day || !Array.isArray(day.blocks)) continue;
     for (const blk of day.blocks) {
       if (!blk || blk.kind !== 'focus' || blk.goalId !== goalId) continue;
@@ -878,15 +903,15 @@ export function computeGoalCompletionStats(
   return stats;
 }
 
-export function getActiveTrackCycle(track: GoalRecord | null | undefined): TrackCycle | null {
+export function getActiveTrackCycle(track: ReadonlyGoalRecord | null | undefined): ReadonlyTrackCycle | null {
   if (!track || track.kind !== 'track' || !Array.isArray(track.cycles) || track.cycles.length === 0) return null;
   return track.cycles.find((cy) => cy && cy.status === 'active') || null;
 }
 
 export function countTrackWeekDays(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   trackId: GoalId,
-  cycle: TrackCycle | null | undefined,
+  cycle: ReadonlyTrackCycle | null | undefined,
   todayIso: IsoDateKey = activeDateKey
 ): number {
   if (!trackId || !cycle) return 0;
@@ -911,9 +936,9 @@ export function countTrackWeekDays(
 }
 
 export function computeCycleStats(
-  s: WorkspaceState | null | undefined,
-  track: GoalRecord | null | undefined,
-  cycle: TrackCycle | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
+  track: ReadonlyGoalRecord | null | undefined,
+  cycle: ReadonlyTrackCycle | null | undefined,
   todayIso: IsoDateKey = activeDateKey
 ): TrackCycleStats {
   if (!track || !track.id || !cycle) {
@@ -924,7 +949,7 @@ export function computeCycleStats(
   const weekDayKeys = new Set<IsoDateKey>();
   let weekBlocks = 0;
 
-  for (const [dateKey, day] of Object.entries(s?.days || {})) {
+  for (const [dateKey, day] of typedEntries(s?.days)) {
     if (!isValidIsoDate(dateKey) || !day || !Array.isArray(day.blocks)) continue;
     const inCycle = (!startBound || dateKey >= startBound) && (!endBound || dateKey <= endBound);
     const inWeek = dateKey >= wkStart && dateKey <= wkEnd && (!startBound || dateKey >= startBound) && (!endBound || dateKey <= endBound);
@@ -947,15 +972,15 @@ export function computeCycleStats(
 }
 
 export function findLastTouchedDomainForGoal(
-  s: WorkspaceState | null | undefined,
-  goal: GoalRecord | null | undefined
-): DomainRecord | null {
-  if (!goal || !Array.isArray(goal.domains) || goal.domains.length === 0) return null;
-  const domById = new Map<DomainId, DomainRecord>(goal.domains.map((d) => [d.id, d]));
+  s: ReadonlyWorkspaceState | null | undefined,
+  goal: ReadonlyGoalRecord | null | undefined
+): ReadonlyDomainRecord | null {
+  if (!goal || !isReadonlyArray(goal.domains) || goal.domains.length === 0) return null;
+  const domById = new Map<DomainId, ReadonlyDomainRecord>(goal.domains.map((d) => [d.id, d]));
   let bestDate = '';
   let bestTs = -1;
-  let bestDomId: DomainId | '' = '';
-  for (const [dk, rec] of Object.entries(s?.days || {})) {
+  let bestDomId: DomainId | null = null;
+  for (const [dk, rec] of typedEntries(s?.days)) {
     if (!rec || !Array.isArray(rec.blocks) || rec.blocks.length === 0) continue;
     if (bestDate && dk < bestDate) continue;
     if (!isValidIsoDate(dk)) continue;
@@ -971,14 +996,14 @@ export function findLastTouchedDomainForGoal(
     }
   }
   if (bestDomId) return domById.get(bestDomId) || null;
-  const hasDomNote = (d: DomainRecord): boolean => hasLiveNoteKey(s, domainNoteKey(d.id));
+  const hasDomNote = (d: ReadonlyDomainRecord): boolean => hasLiveNoteKey(s, domainNoteKey(d.id));
   const withNote = goal.domains.find((d) => !d.archived && hasDomNote(d))
     || goal.domains.find((d) => hasDomNote(d));
   if (withNote) return withNote;
   return getActiveDomains(goal)[0] || goal.domains[0] || null;
 }
 
-export function getCompletedArchivePlates(s: WorkspaceState = state): CompletedArchivePlate[] {
+export function getCompletedArchivePlates(s: ReadonlyWorkspaceState = state): CompletedArchivePlate[] {
   const plates: CompletedArchivePlate[] = [];
   for (const g of (s?.goals || [])) {
     const accentToken = sanitizeAccentToken(g.accentToken, g.kind);
@@ -997,7 +1022,7 @@ export function getCompletedArchivePlates(s: WorkspaceState = state): CompletedA
           totalBlocks: snap.totalBlocks || 0,
           activeDays: snap.activeDays || 0,
           peakHour: snap.peakHour ?? null,
-          topDomains: Array.isArray(snap.topDomains) ? snap.topDomains : [],
+          topDomains: Array.isArray(snap.topDomains) ? [...snap.topDomains] : [],
           reflection: 'reflection' in snap ? (snap.reflection || '') : ''
         }
       });
@@ -1014,7 +1039,7 @@ export function getCompletedArchivePlates(s: WorkspaceState = state): CompletedA
           subtitle: `Closed Track Cycle (${cy.weeklyTargetDays}d/wk · ${cy.weeklyTargetBlocks} blk/wk)`,
           accentToken,
           closedAt: cy.closedAt || g.updatedAt || 0,
-          snapshot: cy.pattaSnapshot
+          snapshot: { ...cy.pattaSnapshot, topDomains: [...cy.pattaSnapshot.topDomains] }
         });
       }
     }
@@ -1024,7 +1049,7 @@ export function getCompletedArchivePlates(s: WorkspaceState = state): CompletedA
 }
 
 export function getWarmPauseCuesForDate(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   dateKey: IsoDateKey,
   todayIso: IsoDateKey = activeDateKey
 ): WarmPauseCue[] {
@@ -1045,7 +1070,7 @@ export function getWarmPauseCuesForDate(
       resumeDate: rd,
       isOverdueDue: matchesDueToday,
       note: g.pauseState.note || '',
-      lastDomainId: lastDom?.id || '',
+      lastDomainId: lastDom?.id ?? null,
       lastDomainName: lastDom?.name || ''
     });
   }
@@ -1053,7 +1078,7 @@ export function getWarmPauseCuesForDate(
 }
 
 export function getCurrentGoalPhase(
-  goal: GoalRecord | null | undefined,
+  goal: ReadonlyGoalRecord | null | undefined,
   dateKey: IsoDateKey = localDateKey()
 ): CurrentGoalPhaseInfo | null {
   if (!goal || goal.kind !== 'goal' || !Array.isArray(goal.phases) || goal.phases.length === 0) return null;
@@ -1070,7 +1095,7 @@ export function getCurrentGoalPhase(
 }
 
 export function getGoalPhaseHorizonMarkers(
-  s: WorkspaceState | null | undefined,
+  s: ReadonlyWorkspaceState | null | undefined,
   startIso: IsoDateKey,
   endIso: IsoDateKey
 ): Array<TargetDayCue | ResumeDayCue | PhaseDayCue> {

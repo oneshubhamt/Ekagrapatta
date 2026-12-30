@@ -32,6 +32,7 @@ import {
 import { computeInsights } from './04-analytics';
 import { storage } from './05c-storage-engine';
 import {
+  clearViewDirty,
   insightsUi,
   shellUi
 } from './06-runtime';
@@ -47,7 +48,7 @@ import {
   renderWeekdayRhythmSvg,
   renderWeeklyBaseline
 } from './11a-insights-charts';
-import type { AccentToken, InsightsResult, IsoDateKey } from './types/index';
+import type { GoalAllocKey, AccentToken, InsightsResult, IsoDateKey } from './types/index';
 
 function renderRecentReflections(): void {
   const body = byId('ins-reflections-body');
@@ -80,14 +81,14 @@ export function updateHeatmapSelection(key: IsoDateKey): void {
   const d = insightsChartCache.heatmapMap.get(key);
   if (!d) return;
   byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
-  byId('btn-ins-open-plan').dataset.openPlanDate = key;
+  byId('btn-ins-open-plan').dataset['openPlanDate'] = key;
   const wrap = byId('ins-heatmap-wrap');
   wrap.querySelectorAll('.heat-selected').forEach((n) => {
     n.classList.remove('heat-selected');
     n.setAttribute('aria-pressed', 'false');
   });
   const cells = Array.from(wrap.querySelectorAll<HTMLElement>('[data-heat-key]'));
-  const selIdx = cells.findIndex((n) => n.dataset.heatKey === key);
+  const selIdx = cells.findIndex((n) => n.dataset['heatKey'] === key);
   if (selIdx >= 0) {
     const selCell = cells[selIdx];
     if (selCell) {
@@ -198,14 +199,14 @@ export function renderRhythmCard(data: InsightsResult): void {
 
 export function renderInsightsView(): void {
   if (shellUi.activeView !== 'insights') return;
-  shellUi.dirtyViews.delete('insights');
+  clearViewDirty('insights');
   if (storage.getMode() === 'idb' && !storage.isAllDaysHydrated()) {
     void storage.ensureAllDaysHydrated();
   }
   const data = computeInsights(state, insightsUi.range, activeDateKey, insightsUi.heatSpan);
 
   // Timeframe tabs & caption
-  byId('ins-range-tabs').querySelectorAll<HTMLButtonElement>('[data-ins-range]').forEach((btn) => setActiveTab(btn, btn.dataset.insRange === insightsUi.range, 'aria-pressed'));
+  byId('ins-range-tabs').querySelectorAll<HTMLButtonElement>('[data-ins-range]').forEach((btn) => setActiveTab(btn, btn.dataset['insRange'] === insightsUi.range, 'aria-pressed'));
   const rangeLabel = insightsUi.range === 'all'
     ? `All recorded history (${formatDateNice(data.startKey, false)} – Today)`
     : `Last ${data.spanDays} days (${formatDateNice(data.startKey, false)} – Today)`;
@@ -251,7 +252,7 @@ export function renderInsightsView(): void {
     goalCallout.hidden = true;
   } else {
     const denom = Math.max(1, data.sessionMinsTotal);
-    const activeFocusIds = new Set<string>(getActiveFocusGoalIds(state));
+    const activeFocusIds = new Set<GoalAllocKey>(getActiveFocusGoalIds(state));
     renderInsBars(
       goalBars, data.goalAlloc, denom,
       (g) => g.id === data.activeGoal.id

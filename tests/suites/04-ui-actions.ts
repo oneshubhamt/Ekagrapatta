@@ -1,5 +1,5 @@
 import type { BlockLifecycleEventType, GoalId } from '../../src/ts/types/index.ts';
-import { asGoal, asInscribed, asRaw, at, blkId, domId, evtId, iso, must, phsId, restId, ruleId, seaId } from '../types.ts';
+import { asGoal, asInscribed, asRaw, at, blkId, domId, evtId, goalId, iso, must, phsId, restId, ruleId, seaId } from '../types.ts';
 import type { BlockLifecyclePayload, MockBroadcastChannelInstance, MockEventListener, SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: PWA, Voice/Cues, Right Panel, Settings, Modals, Veil, Transitions & Pass 1B Architecture
@@ -15,7 +15,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(replacedUrl, '/');
     assert.equal(EP.applyLaunchParams({ view: 'insights', action: null }), true);
     assert.equal(EP.shellUi.activeView, 'insights');
-    assert.equal(EP.applyLaunchParams('?view=focus'), true);
+    assert.equal(EP.applyLaunchParams(EP.readLaunchParams('?view=focus')), true);
     assert.equal(EP.shellUi.activeView, 'focus');
     getMockEl('notes-drawer').hidden = true;
     assert.equal(EP.applyLaunchParams({ view: null, action: 'notes' }), true);
@@ -168,7 +168,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     patchTimer({ statusMsg: EP.getVoiceCopy('calm').timerInit });
     EP.setState({ ...s, config: { ...s.config, voice: 'direct' } });
     EP.renderAll();
-    assert.equal(EP.timer.statusMsg, EP.getVoiceCopy('direct').timerInit);
+    assert.equal(EP.getTimer().statusMsg, EP.getVoiceCopy('direct').timerInit);
 
     EP.setState(s);
     EP.setAppVoice('direct');
@@ -191,7 +191,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(hydrated.config.voice, 'direct');
     assert.equal(must(hydrated.config.frictionRules).length, 4);
     assert.equal(EP.getHighFrictionMin(hydrated), 3); // ceil(4 * 0.7) = 3
-    assert.equal(must(hydrated.days['2026-12-19']).friction.cue_desk, true);
+    assert.equal(must(hydrated.days[iso('2026-12-19')]).friction[ruleId('cue_desk')], true);
 
     // Direct & Calm insCorrCuesEmpty include min/total ratio
     assert.ok(EP.getVoiceCopy('direct').insCorrCuesEmpty(5, 7).includes('5/7'));
@@ -227,9 +227,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.setState(withTodayOrphan);
     EP.applyFrictionPreset('calm'); // opposite voice -> stored as custom 7-item list; today's cue_desk pruned, past day preserved
     assert.equal(must(EP.getState().config.frictionRules).length, 7);
-    assert.equal(must(EP.getState().days[todayIso]).friction.cue_desk, undefined);
-    assert.equal(must(EP.getState().days[todayIso]).friction.bed_out, true);
-    assert.equal(must(EP.getState().days['2026-12-19']).friction.cue_desk, true);
+    assert.equal(must(EP.getState().days[todayIso]).friction[ruleId('cue_desk')], undefined);
+    assert.equal(must(EP.getState().days[todayIso]).friction[ruleId('bed_out')], true);
+    assert.equal(must(EP.getState().days[iso('2026-12-19')]).friction[ruleId('cue_desk')], true);
     EP.applyFrictionPreset('direct'); // same as active voice -> links cleanly to voice default (null)
     assert.equal(EP.getState().config.frictionRules, null);
 
@@ -240,8 +240,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     }));
     assert.equal(EP.deleteFrictionRule(ruleId('cue_a')), true);
     assert.equal(must(EP.getState().config.frictionRules).length, 1);
-    assert.equal(must(EP.getState().days[todayIso]).friction.cue_a, undefined);
-    assert.equal(must(EP.getState().days[todayIso]).friction.cue_b, true);
+    assert.equal(must(EP.getState().days[todayIso]).friction[ruleId('cue_a')], undefined);
+    assert.equal(must(EP.getState().days[todayIso]).friction[ruleId('cue_b')], true);
     assert.equal(EP.deleteFrictionRule(ruleId('cue_b')), false); // 1-item floor guard
     assert.equal(EP.ensureWritable(), true);
 
@@ -313,30 +313,34 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         }
       };
     }
-    EP.storage.setTimerActiveProvider(() => EP.isTimerRunning());
-    EP.resetTimer({ resetPhase: true });
-    lsStore.set('ekagrapatta.v5.live', JSON.stringify({
-      v: 5, tabId: 'tab_owner', phase: 'focus', mode: 'standard', status: 'running',
-      targetSec: 1500, accumulatedMs: 0, segmentStartedAt: Date.now() - 1000, endsAt: Date.now() + 1499000,
-      startedDateKey: '2026-12-20'
-    }));
-    assert.equal(await EP.restoreLiveTimerIfUnowned(), false);
-    assert.equal(EP.isTimerRunning(), false);
-
-    // When owning tab is gone (timeout), restoreLiveTimerIfUnowned resumes cleanly
-    respondAlive = false;
-    const origSetTimeout = ctx.setTimeout;
-    ctx.setTimeout = (fn) => { fn(); return 1; };
+    const restoreTimerProvider = EP.storage.setTimerActiveProvider(() => EP.isTimerRunning());
     try {
-      assert.equal(await EP.restoreLiveTimerIfUnowned(), true);
-      assert.equal(EP.isTimerRunning(), true);
-    } finally {
-      ctx.setTimeout = origSetTimeout;
-      if (activeChannel && origPost) activeChannel.postMessage = origPost;
       EP.resetTimer({ resetPhase: true });
+      lsStore.set('ekagrapatta.v6.live', JSON.stringify({
+        v: 6, tabId: 'tab_owner', phase: 'focus', mode: 'standard', status: 'running',
+        targetSec: 1500, accumulatedMs: 0, segmentStartedAt: Date.now() - 1000, endsAt: Date.now() + 1499000,
+        startedDateKey: '2026-12-20'
+      }));
+      assert.equal(await EP.restoreLiveTimerIfUnowned(), false);
+      assert.equal(EP.isTimerRunning(), false);
+
+      // When owning tab is gone (timeout), restoreLiveTimerIfUnowned resumes cleanly
+      respondAlive = false;
+      const origSetTimeout = ctx.setTimeout;
+      ctx.setTimeout = (fn) => { fn(); return 1; };
+      try {
+        assert.equal(await EP.restoreLiveTimerIfUnowned(), true);
+        assert.equal(EP.isTimerRunning(), true);
+      } finally {
+        ctx.setTimeout = origSetTimeout;
+        if (activeChannel && origPost) activeChannel.postMessage = origPost;
+        EP.resetTimer({ resetPhase: true });
+      }
+      assert.ok(activeChannel);
+    } finally {
+      restoreTimerProvider();
+      delete ctx.BroadcastChannel;
     }
-    assert.ok(activeChannel);
-    delete ctx.BroadcastChannel;
 
     // 3) Goal & Domain schema caps enforced in UI helpers
     const base = EP.createDefaultState();
@@ -364,7 +368,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         EP.insertScratchStamp();
         assert.equal(getMockEl('notes-textarea').value, 'hello');
         EP.setSessionRating(0, 5);
-        assert.equal(at(EP.getInscribedFocusBlocks(EP.getState().days['2026-12-20']), 0).rating, null);
+        assert.equal(at(EP.getInscribedFocusBlocks(EP.getState().days[iso('2026-12-20')]), 0).rating, null);
         EP.launchRecoverySprint(10);
         assert.equal(EP.isTimerRunning(), false);
       });
@@ -386,10 +390,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
 
     // 1) typed storage lane mutators and noteRepo.save() return false and invoke setReadOnlyListener in readonly mode
     let roNotified = 0;
-    EP.storage.setReadOnlyListener(() => { roNotified += 1; });
+    const restoreRo04 = EP.storage.setReadOnlyListener(() => { roNotified += 1; });
     try {
       withReadOnly(() => {
-        const mOk = EP.storage.mutateDevice(() => { EP.getState().device.chime = false; });
+        const mOk = EP.storage.mutateDevice((draft) => { draft.device.chime = false; });
         assert.equal(mOk, false);
         assert.equal(EP.getState().device.chime, true);
         assert.equal(roNotified, 1);
@@ -413,7 +417,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         assert.equal(getMockEl('preset-strip').querySelectorAll('.preset-btn').every((b) => b.disabled), true);
       });
     } finally {
-      EP.storage.setReadOnlyListener(null);
+      restoreRo04();
     }
     EP.renderDomainAndIntent();
     EP.renderDurations();
@@ -491,7 +495,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(getMockEl('wins-meta').hidden, false); // Expanded shows Posture -> Urge/Wins -> Sleep -> Envt Guardrails
     const recTs = new Date('2026-12-20T10:00:00').getTime();
     const recG = at(EP.getState().goals, 0);
-    EP.getState().days['2026-12-20'] = EP.sanitizeDay({
+    EP.getState().days[iso('2026-12-20')] = EP.sanitizeDay({
       blocks: [
         { id: 'blk_rec_ui_1', kind: 'focus', state: 'inscribed', goalId: recG.id, domainId: at(recG.domains, 0).id, plannedMin: 10, startAt: recTs - 600000, endAt: recTs, actualMin: 10, source: 'recovery' },
         { id: 'blk_rec_ui_2', kind: 'focus', state: 'inscribed', goalId: recG.id, domainId: at(recG.domains, 0).id, plannedMin: 10, startAt: recTs + 600000, endAt: recTs + 1200000, actualMin: 10, source: 'recovery' }
@@ -700,7 +704,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(getMockEl('focus-intent-pin').hidden, false);
     assert.equal(getMockEl('focus-intent-pin').textContent, 'Draft section 2');
     assert.equal(getMockEl('progress-fill').classList.contains('is-active-fill'), true);
-    assert.equal(getMockEl('focus-horizon-ticks').dataset.mins, '25');
+    assert.equal(getMockEl('focus-horizon-ticks').dataset['mins'], '25');
 
     // Disabling Veil live removes .is-veiled and hides pin immediately while keeping other 4 flags on
     assert.equal(EP.setDesignCraft('veil', false), true);
@@ -723,20 +727,23 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.focusUi.restListOpen, false);
     assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), true);
     assert.equal(ctx.document.body.classList.contains('is-session-veiled'), true);
-    assert.equal(getMockEl('rest-horizon-ticks').dataset.mins, '5');
+    assert.equal(getMockEl('rest-horizon-ticks').dataset['mins'], '5');
     assert.equal(EP.setDesignCraft('veil', false), true);
     assert.equal(getMockEl('session-stage').classList.contains('is-veiled'), false);
     assert.equal(ctx.document.body.classList.contains('is-session-veiled'), false);
     assert.equal(EP.setDesignCraft('veil', true), true);
     EP.resetTimer({ resetPhase: true });
 
-    // 4) Floor Block Ignition arms on full block only (not partial) and clears after one render
+    // 4) Floor Block Ignition arms on full block only (not partial) and animates once without mutating focusUi during render
     EP.logFocusBlock(todayKey, 10, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() });
     assert.equal(EP.focusUi.igniteFloorIdx, null);
     EP.logFocusBlock(todayKey, 25, false, { isPartial: false, plannedMinutes: 25, ts: Date.now() });
     assert.equal(EP.focusUi.igniteFloorIdx, 0);
     EP.renderFloorAndStats();
-    assert.equal(EP.focusUi.igniteFloorIdx, null);
+    assert.equal(EP.focusUi.igniteFloorIdx, 0); // Pure renderer does not mutate focusUi
+    assert.equal(at(getMockEl('floor-blocks').children, 0).classList.contains('is-igniting'), true);
+    EP.renderFloorAndStats();
+    assert.equal(at(getMockEl('floor-blocks').children, 0).classList.contains('is-igniting'), false);
 
     // 5) Individual toggles switch both flags off independently; read-only blocks mutations
     assert.equal(EP.setDesignCraft('atmosphere', false), true);
@@ -819,7 +826,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const origMatchMedia = ctx.matchMedia;
     const rootEl = ctx.document.documentElement;
     ctx.document.startViewTransition = (cb) => {
-      vtCalls.push(rootEl.dataset.vt || '');
+      vtCalls.push(rootEl.dataset['vt'] || '');
       cb();
       return { finished: Promise.resolve() };
     };
@@ -828,7 +835,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       EP.setFocusMode(true);
       await flushMicrotasks();
       assert.deepEqual(vtCalls.slice(-1), ['layout']);
-      assert.equal(rootEl.dataset.vt, undefined);
+      assert.equal(rootEl.dataset['vt'], undefined);
       EP.setFocusMode(false);
       await flushMicrotasks();
 
@@ -836,7 +843,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       EP.toggleRailExpanded();
       await flushMicrotasks();
       assert.deepEqual(vtCalls.slice(-1), ['layout']);
-      assert.equal(rootEl.dataset.vt, undefined);
+      assert.equal(rootEl.dataset['vt'], undefined);
 
       // 3) Focus <-> Rest phase switch uses 'phase' VT and skips redundant CSS .is-morphing
       EP.takeStandaloneRest();
@@ -989,7 +996,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(getMockEl('btn-text-scale-reset').classList.contains('is-custom'), true);
       assert.equal(EP.toggleTheme(), true);
       assert.equal(EP.toggleGrayscale(), true);
-      const dev110 = JSON.parse(must(lsStore.get('ekagrapatta.v5.device')));
+      const dev110 = JSON.parse(must(lsStore.get('ekagrapatta.v6.device')));
       assert.equal(dev110.theme, 'dark');
       assert.equal(dev110.grayscale, true);
       assert.equal(dev110.textScale, 110);
@@ -1029,7 +1036,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(attrs.has('data-text-scale'), false);
       assert.equal(EP.toggleTheme(), true);
       assert.equal(EP.toggleGrayscale(), true);
-      const devReset = JSON.parse(must(lsStore.get('ekagrapatta.v5.device')));
+      const devReset = JSON.parse(must(lsStore.get('ekagrapatta.v6.device')));
       assert.equal(devReset.theme, 'light');
       assert.equal(devReset.grayscale, false);
       assert.equal(devReset.textScale, 100);
@@ -1095,7 +1102,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
         const staleBtnsRo = Array.from(getMockEl('ins-stale-list').querySelectorAll('[data-ins-focus-domain]'));
         assert.ok(staleBtnsRo.length >= 1);
         for (const sb of staleBtnsRo) {
-          assert.equal(sb.disabled, sb.dataset.insFocusDomain !== EP.getState().workspace.activeDomainId);
+          assert.equal(sb.disabled, sb.dataset['insFocusDomain'] !== EP.getState().workspace.activeDomainId);
         }
         EP.setWorkspaceView('focus');
       });
@@ -1164,7 +1171,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     at(s.goals, 2).status = 'paused';
     at(s.goals, 2).pauseState = { pausedAt: nowMs - 86400000, resumeDate: todayKey, note: 'Pick up docs' };
     s.calendar = {
-      evt_m: { id: evtId('evt_m'), title: 'Exam Anchor', kind: 'anchor', timeMode: 'interval', startDate: todayKey, endDate: todayKey, startMin: 600, endMin: 720, recurrence: null, goalId: at(s.goals, 0).id, source: 'local', externalUid: null, sourceTag: null, updatedAt: nowMs }
+      [evtId('evt_m')]: { id: evtId('evt_m'), title: 'Exam Anchor', kind: 'anchor', timeMode: 'interval', startDate: todayKey, endDate: todayKey, startMin: 600, endMin: 720, recurrence: null, goalId: at(s.goals, 0).id, source: 'local', externalUid: null, sourceTag: null, updatedAt: nowMs }
     };
     const endAt = nowMs - 60000;
     s.days[todayKey] = EP.sanitizeDay({
@@ -1237,7 +1244,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.setIntentText('Clean action intent'), true);
     assert.equal(EP.getState().local.intentText, 'Clean action intent');
     assert.equal(EP.toggleFrictionRule(ruleId('bed_out'), true), true);
-    assert.equal(must(EP.getState().days[todayKey]).friction.bed_out, true);
+    assert.equal(must(EP.getState().days[todayKey]).friction[ruleId('bed_out')], true);
     assert.equal(EP.toggleNapFree(), true);
     assert.equal(must(EP.getState().days[todayKey]).napFree, false);
     assert.equal(EP.saveDayHeadlineText(todayKey, 'Saved via named action', true), true);
@@ -1479,34 +1486,100 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.throws(() => EP.bySelect('clock-display'), (err) => errName(err) === 'TypeError' && /expected <select>, got <div>/.test(errMsg(err)));
     assert.throws(() => EP.byTextArea('btn-theme'), (err) => errName(err) === 'TypeError' && /expected <textarea>, got <button>/.test(errMsg(err)));
 
+    // Runtime-checked optional lookup (byIdOrNullAs) returns null on missing ID or tag mismatch
+    assert.equal(EP.byIdOrNullAs('notes-textarea', ctx.HTMLTextAreaElement), getMockEl('notes-textarea'));
+    assert.equal(EP.byIdOrNullAs('btn-theme', ctx.HTMLTextAreaElement), null);
+    assert.equal(EP.byIdOrNullAs('nonexistent-dom-id', ctx.HTMLButtonElement), null);
+
+    // el() skips undefined dataset keys (no "undefined" string coercion) and applies instanceof-narrowed props
+    const probeBtn = EP.el('button', { type: 'button', disabled: true, dataset: { okKey: 'yes', skipKey: undefined }, 'aria-pressed': 'true' }, 'Go');
+    assert.equal(probeBtn.type, 'button');
+    assert.equal(probeBtn.disabled, true);
+    assert.equal(probeBtn.dataset['okKey'], 'yes');
+    assert.equal(Object.prototype.hasOwnProperty.call(probeBtn.dataset, 'skipKey'), false);
+    assert.equal(probeBtn.getAttribute('aria-pressed'), 'true');
+    const probeLink = EP.el('a', { href: 'blob:test', download: 'ep.json' }, 'DL');
+    assert.equal(probeLink.href, 'blob:test');
+    assert.equal(probeLink.download, 'ep.json');
+
+    // Centralized composition root wireAppHooks() is idempotent and routes 07-timer UI cues cleanly via TimerHooks
+    EP.wireAppHooks();
+    assert.equal(EP.takeStandaloneRest(), true);
+    EP.setRestActivityDone(true);
+    assert.equal(getMockEl('rest-featured-box').classList.contains('is-done'), true);
+    EP.setRestActivityDone(false);
+    assert.equal(getMockEl('rest-featured-box').classList.contains('is-done'), false);
+    assert.equal(EP.returnToFocusView(), true);
+
     // Runtime-checked event wrappers (onInput/onTextAreaInput/onChange/onSelectChange) enforce element tags
     assert.throws(() => EP.onInput('btn-theme', () => {}), (err) => errName(err) === 'TypeError' && /expected <input>, got <button>/.test(errMsg(err)));
     assert.throws(() => EP.onTextAreaInput('input-intent', () => {}), (err) => errName(err) === 'TypeError' && /expected <textarea>, got <input>/.test(errMsg(err)));
     assert.throws(() => EP.onChange('ml-goal-select', () => {}), (err) => errName(err) === 'TypeError' && /expected <input>, got <select>/.test(errMsg(err)));
     assert.throws(() => EP.onSelectChange('input-intent', () => {}), (err) => errName(err) === 'TypeError' && /expected <select>, got <input>/.test(errMsg(err)));
 
-    // Validated date-key DOM extractors reject malformed dates while entity dataId/attrId extract non-empty IDs
+    // Validated DOM extractors reject malformed dates & malformed/whitespace entity IDs
     const dateProbe = makeEl('', 'DIV');
     dateProbe.setAttribute('data-ok-date', '2026-12-27');
     dateProbe.setAttribute('data-bad-date', '2026-02-30');
     dateProbe.setAttribute('data-entity-id', 'goal_probe');
+    dateProbe.setAttribute('data-bad-space', '  goal bad  ');
+    dateProbe.setAttribute('data-bad-chars', 'goal:bad/id');
+    dateProbe.setAttribute('data-bad-long', 'g'.repeat(49));
     const dateProbeEl = asRaw<HTMLElement>(dateProbe);
     assert.equal(EP.dataDateKey(dateProbeEl, 'okDate'), '2026-12-27');
     assert.equal(EP.dataDateKey(dateProbeEl, 'badDate'), null);
     assert.equal(EP.attrDateKey(dateProbeEl, 'data-ok-date'), '2026-12-27');
     assert.equal(EP.attrDateKey(dateProbeEl, 'data-bad-date'), null);
     assert.equal(EP.dataId<GoalId>(dateProbeEl, 'entityId'), 'goal_probe');
+    assert.equal(EP.dataId<GoalId>(dateProbeEl, 'badSpace'), null);
+    assert.equal(EP.dataId<GoalId>(dateProbeEl, 'badChars'), null);
+    assert.equal(EP.dataId<GoalId>(dateProbeEl, 'badLong'), null);
     assert.equal(EP.dataId<GoalId>(dateProbeEl, 'missingKey'), null);
     assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-entity-id'), 'goal_probe');
+    assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-bad-space'), null);
+    assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-bad-chars'), null);
+    assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-bad-long'), null);
     assert.equal(EP.attrId<GoalId>(dateProbeEl, 'data-missing'), null);
+    assert.equal(EP.isValidEntityId('dom_ok-1'), true);
+    assert.equal(EP.isValidEntityId(' '), false);
+    assert.equal(EP.parseEntityId<GoalId>('goal_1'), 'goal_1');
+    assert.equal(EP.parseEntityId<GoalId>('bad id'), null);
 
-    // Generic mutateDayWith / mutateGoalsWith return discriminated MutateResult<R> without closure boxing
-    const dayRes = EP.storage.mutateDayWith(iso('2026-12-20'), () => 42);
+    // parseNoteKey() & branded NoteRepo NoteKey round-trips
+    assert.equal(EP.parseNoteKey('scratch'), 'scratch');
+    assert.equal(EP.parseNoteKey('diary:2026-12-27'), 'diary:2026-12-27');
+    assert.equal(EP.parseNoteKey('diary:2026-02-30'), null);
+    assert.equal(EP.parseNoteKey('domain:bad id'), null);
+    const rtNoteKey = must(EP.parseNoteKey('diary:2026-12-27'));
+    assert.equal(EP.noteRepo.save(rtNoteKey, 'Nominal NoteKey round-trip', true), true);
+    assert.equal(EP.noteRepo.hasKey(rtNoteKey), true);
+    assert.equal(EP.noteRepo.getCached(rtNoteKey)?.body, 'Nominal NoteKey round-trip');
+    EP.noteRepo.deleteMany([rtNoteKey]);
+    assert.equal(EP.noteRepo.hasKey(rtNoteKey), false);
+
+    // Uniform *With<R> mutation lanes pass mutable draft: WorkspaceState & return discriminated MutateResult<R>
+    const dayRes = EP.storage.mutateDayWith(iso('2026-12-20'), (day, read) => { assert.equal(typeof read.config.focusMin, 'number'); day.napFree = true; return 42; });
     assert.equal(dayRes.mutated, true);
     assert.equal(dayRes.value, 42);
-    const goalRes = EP.storage.mutateGoalsWith(() => 'ok', { goalId: at(EP.getState().goals, 0).id });
+    const goalRes = EP.storage.mutateGoalsWith((draft) => draft.goals.length, { goalId: at(EP.getState().goals, 0).id });
     assert.equal(goalRes.mutated, true);
-    assert.equal(goalRes.value, 'ok');
+    assert.equal(goalRes.value, EP.getState().goals.length);
+    const cfgRes = EP.storage.mutateConfigWith((draft) => draft.config.focusMin);
+    assert.equal(cfgRes.mutated, true);
+    assert.equal(cfgRes.value, EP.getState().config.focusMin);
+    const wsRes = EP.storage.mutateWorkspaceWith((draft) => draft.workspace.activeGoalContextId);
+    assert.equal(wsRes.mutated, true);
+    const devRes = EP.storage.mutateDeviceWith((draft) => draft.device.theme);
+    assert.equal(devRes.mutated, true);
+    const locRes = EP.storage.mutateLocalWith((draft) => draft.local.posture);
+    assert.equal(locRes.mutated, true);
+    const calRes = EP.storage.mutateCalendarWith((draft) => Object.keys(draft.calendar).length, { calendarId: evtId('evt_noop_probe') });
+    assert.equal(calRes.mutated, true);
+    // Dedicated pre-hydration boot setter updates device prefs without exposing mutable state
+    EP.initBootDevicePrefs({ theme: 'dark', grayscale: true, textScale: 110 });
+    assert.equal(EP.getState().device.theme, 'dark');
+    assert.equal(EP.getState().device.grayscale, true);
+    assert.equal(EP.getState().device.textScale, 110);
     withReadOnly(() => {
       const roDay = EP.storage.mutateDayWith(iso('2026-12-20'), () => 99);
       assert.equal(roDay.mutated, false);
@@ -1514,10 +1587,137 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       const roGoal = EP.storage.mutateGoalsWith(() => 'blocked', { goalId: at(EP.getState().goals, 0).id });
       assert.equal(roGoal.mutated, false);
       assert.equal(roGoal.value, undefined);
+      const roDev = EP.storage.mutateDeviceWith(() => 'blocked');
+      assert.equal(roDev.mutated, false);
+      assert.equal(roDev.value, undefined);
+      const roLoc = EP.storage.mutateLocalWith(() => 'blocked');
+      assert.equal(roLoc.mutated, false);
+      assert.equal(roLoc.value, undefined);
     });
 
+    // Exception atomicity: throwing halfway through any lane mutator rolls back liveState cleanly without bumping clock.seq or revs
+    const seqBeforeThrow = EP.getState().clock.seq;
+    const devRevBefore = EP.storage.getRev('device');
+    const cfgRevBefore = EP.storage.getRev('config');
+    const wsRevBefore = EP.storage.getRev('workspace');
+    const dayRevBefore = EP.storage.getRev('days');
+    const goalsRevBefore = EP.storage.getRev('goals');
+    const calRevBefore = EP.storage.getRev('calendar');
+    const prevAtomTheme = EP.getState().device.theme;
+    const prevIntent = EP.getState().local.intentText;
+    const prevFocusMin = EP.getState().config.focusMin;
+    const prevActiveGoalId = EP.getState().workspace.activeGoalContextId;
+    const prevGoalName = at(EP.getState().goals, 0).name;
+    const atomDayKey = iso('2026-12-21');
+    const atomEvtId = evtId('evt_atom_throw');
+    assert.equal(EP.getState().days[atomDayKey], undefined);
+    assert.equal(EP.getState().calendar[atomEvtId], undefined);
+
+    assert.throws(() => {
+      EP.storage.mutateDevice((draft) => {
+        draft.device.theme = prevAtomTheme === 'dark' ? 'light' : 'dark';
+        throw new Error('boom-device');
+      });
+    }, /boom-device/);
+    assert.equal(EP.getState().device.theme, prevAtomTheme);
+    assert.equal(EP.storage.getRev('device'), devRevBefore);
+
+    assert.throws(() => {
+      EP.storage.mutateLocal((draft) => {
+        draft.local.intentText = 'half-written-intent';
+        throw new Error('boom-local');
+      });
+    }, /boom-local/);
+    assert.equal(EP.getState().local.intentText, prevIntent);
+
+    assert.throws(() => {
+      EP.storage.mutateConfig((draft) => {
+        draft.config.focusMin = 99;
+        throw new Error('boom-config');
+      });
+    }, /boom-config/);
+    assert.equal(EP.getState().config.focusMin, prevFocusMin);
+    assert.equal(EP.storage.getRev('config'), cfgRevBefore);
+
+    assert.throws(() => {
+      EP.storage.mutateWorkspace((draft) => {
+        draft.workspace.activeGoalContextId = at(EP.getState().goals, 1).id;
+        throw new Error('boom-workspace');
+      });
+    }, /boom-workspace/);
+    assert.equal(EP.getState().workspace.activeGoalContextId, prevActiveGoalId);
+    assert.equal(EP.storage.getRev('workspace'), wsRevBefore);
+
+    assert.throws(() => {
+      EP.storage.mutateDay(atomDayKey, (day) => {
+        day.headline = 'Partial write';
+        throw new Error('boom-day');
+      });
+    }, /boom-day/);
+    assert.equal(EP.getState().days[atomDayKey], undefined);
+    assert.equal(EP.storage.getRev('days'), dayRevBefore);
+
+    assert.throws(() => {
+      EP.storage.mutateGoals((draft) => {
+        at(draft.goals, 0).name = 'Half-mutated Goal';
+        throw new Error('boom-goals');
+      }, { goalId: at(EP.getState().goals, 0).id });
+    }, /boom-goals/);
+    assert.equal(at(EP.getState().goals, 0).name, prevGoalName);
+    assert.equal(EP.storage.getRev('goals'), goalsRevBefore);
+
+    assert.throws(() => {
+      EP.storage.mutateCalendar((draft) => {
+        draft.calendar[atomEvtId] = {
+          id: atomEvtId, title: 'Half Event', kind: 'anchor', timeMode: 'allDay',
+          startDate: atomDayKey, endDate: atomDayKey, startMin: null, endMin: null,
+          recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
+        };
+        throw new Error('boom-cal');
+      }, { calendarId: atomEvtId });
+    }, /boom-cal/);
+    assert.equal(EP.getState().calendar[atomEvtId], undefined);
+    assert.equal(EP.storage.getRev('calendar'), calRevBefore);
+
+    // Key-isolated mutateGoal & mutateCalendarEvent: O(1) rollback on throw, missing-ID & undefined no-op safety
+    const g0Id = at(EP.getState().goals, 0).id;
+    assert.throws(() => {
+      EP.storage.mutateGoal(g0Id, (g) => {
+        g.name = 'Half-mutated Single Goal';
+        throw new Error('boom-single-goal');
+      });
+    }, /boom-single-goal/);
+    assert.equal(at(EP.getState().goals, 0).name, prevGoalName);
+    assert.equal(EP.storage.getRev('goals'), goalsRevBefore);
+    assert.equal(EP.storage.mutateGoal(goalId('goal_nonexistent_atom'), () => {}), false);
+    assert.equal(EP.storage.getRev('goals'), goalsRevBefore);
+
+    assert.throws(() => {
+      EP.storage.mutateCalendarEvent(atomEvtId, () => { throw new Error('boom-single-evt'); });
+    }, /boom-single-evt/);
+    assert.equal(EP.storage.mutateCalendarEvent(atomEvtId, () => undefined), false);
+    assert.equal(EP.storage.mutateCalendarEvent(atomEvtId, () => null), false);
+    assert.equal(EP.getState().calendar[atomEvtId], undefined);
+    assert.equal(EP.storage.getRev('calendar'), calRevBefore);
+
+    // No-target calls (mutated: false) also roll back any partial RAM edits cleanly
+    const noopGoalRes = EP.storage.mutateGoalsWith((draft) => { at(draft.goals, 0).name = 'No-Target Leak'; return 'x'; }, {});
+    assert.equal(noopGoalRes.mutated, false);
+    assert.equal(at(EP.getState().goals, 0).name, prevGoalName);
+    const noopCalRes = EP.storage.mutateCalendarWith((draft) => {
+      draft.calendar[atomEvtId] = {
+        id: atomEvtId, title: 'No-Target Event', kind: 'anchor', timeMode: 'allDay',
+        startDate: atomDayKey, endDate: atomDayKey, startMin: null, endMin: null,
+        recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
+      };
+      return 'x';
+    }, {});
+    assert.equal(noopCalRes.mutated, false);
+    assert.equal(EP.getState().calendar[atomEvtId], undefined);
+    assert.equal(EP.getState().clock.seq, seqBeforeThrow);
+
     EP.applyThemeSurface('light', false, 100);
-    lsStore.delete('ekagrapatta.v5.device');
+    lsStore.delete('ekagrapatta.v6.device');
     EP.setState(EP.createDefaultState());
     EP.renderAll();
   });

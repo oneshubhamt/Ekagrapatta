@@ -7,6 +7,7 @@ import type {
   DomainId,
   EventId,
   GoalId,
+  InsightsRangeKey,
   IsoDateKey,
   ModalId,
   PhaseId,
@@ -28,6 +29,8 @@ import type {
   Posture,
   RhythmWeek
 } from './schema';
+import type { CrossMidnightSpillover } from './selectors';
+import type { LiveFocusTimelineSegment } from './storage';
 
 export interface ShellUi {
   activeView: WorkspaceViewId;
@@ -42,14 +45,11 @@ export interface FocusUi {
   intervalsOpen: boolean;
   restListOpen: boolean;
   igniteFloorIdx: number | null;
-  lastStagePhase: 'focus' | 'rest';
   skipMorphOnce: boolean;
   daylineMode: 'stream' | 'list';
   daylineSelectedId: BlockId | null;
   daylineComposerOpen: boolean;
   daylineEditId: BlockId | null;
-  daylineDraftStartMin: number | null;
-  daylineDraftMin: number | null;
   daylineDraftKind: 'anchored' | 'bead';
   daylineDraftBucket: BlockBucket;
   daylineLegendOpen: boolean;
@@ -69,12 +69,11 @@ export interface PlanUi {
   eventFormOpen: boolean;
   evtMoreOpen: boolean;
   editingEventId: EventId | null;
-  evtDraftGoalId: GoalId | '' | null;
+  evtDraftGoalId: GoalId | null;
   evtDraftTimeMode: CalendarTimeMode;
   evtRecWeekdays: number[];
   sketchFormOpen: boolean;
   editingBlockId: BlockId | null;
-  sketchDraftStartMin: number | null;
   sketchDraftKind: 'anchored' | 'bead';
   sketchDraftBucket: BlockBucket;
   studioPadBeforeMin: number;
@@ -82,7 +81,7 @@ export interface PlanUi {
 }
 
 export interface InsightsUi {
-  range: '7d' | '30d' | '90d' | 'all';
+  range: InsightsRangeKey;
   domainScope: 'active' | 'all';
   heatSpan: 30 | 90;
   selectedHeatKey: IsoDateKey | null;
@@ -94,7 +93,7 @@ export interface InsightsUi {
 export interface GmUi {
   viewMode: 'manage' | 'archive';
   creating: boolean;
-  selectedGoalId: GoalId | '';
+  selectedGoalId: GoalId | null;
   newKind: GoalKind;
   addDomainPosture: Posture;
   renamingDomainId: DomainId | null;
@@ -139,8 +138,8 @@ export interface DataUi {
 
 export interface MlUi {
   dateKey: IsoDateKey | null;
-  goalId: GoalId | '';
-  domainId: DomainId | '';
+  goalId: GoalId | null;
+  domainId: DomainId | null;
   minutes: number;
   posture: Posture;
   rating: BlockRating | null;
@@ -187,6 +186,7 @@ export interface NavSnapshot {
 
 /* --- Typed DOM / SVG Builder Props --- */
 
+export type DomElement = HTMLElement | SVGElement;
 export type DomChild = Node | string | false | null | undefined;
 
 export interface ElProps {
@@ -196,6 +196,8 @@ export interface ElProps {
   title?: string | null;
   hidden?: boolean;
   tabIndex?: number;
+  role?: string | null;
+  label?: string | null;
   type?: string;
   value?: string | null;
   disabled?: boolean;
@@ -205,5 +207,22 @@ export interface ElProps {
   placeholder?: string | null;
   href?: string | null;
   download?: string | null;
-  [attr: string]: string | number | boolean | Record<string, string | undefined> | null | undefined;
+  [ariaAttr: `aria-${string}`]: string | number | boolean | null | undefined;
+}
+
+/* --- Shared Dayline & Plan Geometry Contracts --- */
+
+export interface DaylineWindow {
+  startMin: number;
+  endMin: number;
+}
+
+export interface DaylineRenderContext {
+  todayKey: IsoDateKey;
+  nowMs: number;
+  nowMin: number;
+  isToday: boolean;
+  liveSeg: LiveFocusTimelineSegment | null;
+  spillover: CrossMidnightSpillover | null;
+  win: DaylineWindow;
 }

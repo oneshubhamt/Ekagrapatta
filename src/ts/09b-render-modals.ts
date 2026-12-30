@@ -77,12 +77,14 @@ import {
 } from './06-runtime';
 import type {
   DayMode,
+  DeepReadonly,
   FloorUnit,
-  RhythmProfile,
+  RailModules,
+  ReadonlyRhythmProfile,
   RhythmWeek
 } from './types/index';
 
-function buildFloorModeRows(profile: RhythmProfile, unit: FloorUnit, readOnly: boolean): HTMLDivElement[] {
+function buildFloorModeRows(profile: ReadonlyRhythmProfile, unit: FloorUnit, readOnly: boolean): HTMLDivElement[] {
   const u = sanitizeFloorUnit(unit);
   const isRel = profile.modeCalc === 'relative';
   const fMin = clampInt(state.config.focusMin, 1, 180, 25);
@@ -126,7 +128,7 @@ function buildFloorModeRows(profile: RhythmProfile, unit: FloorUnit, readOnly: b
   });
 }
 
-function buildWeekRhythmChips(weekMap: RhythmWeek | null | undefined, readOnly: boolean): HTMLButtonElement[] {
+function buildWeekRhythmChips(weekMap: DeepReadonly<RhythmWeek> | null | undefined, readOnly: boolean): HTMLButtonElement[] {
   const modeClsMap: Record<DayMode, string> = { standard: '', light: ' is-light', sprint: ' is-sprint', rest: ' is-rest' };
   return WEEKDAYS.map((wd) => {
     const raw = weekMap?.[wd.key];
@@ -151,9 +153,9 @@ function replaceRhythmGridPreservingFocus(host: HTMLElement, nodes: readonly HTM
   const activeEl = (active instanceof HTMLElement && host && typeof host.contains === 'function' && host.contains(active))
     ? active
     : null;
-  const modeStep = activeEl ? activeEl.dataset?.floorModeStep : null;
-  const stepDelta = activeEl ? activeEl.dataset?.floorStepDelta : null;
-  const weekDay = activeEl ? activeEl.dataset?.floorWeekDay : null;
+  const modeStep = activeEl ? activeEl.dataset?.['floorModeStep'] : null;
+  const stepDelta = activeEl ? activeEl.dataset?.['floorStepDelta'] : null;
+  const weekDay = activeEl ? activeEl.dataset?.['floorWeekDay'] : null;
   host.replaceChildren(...nodes);
   if (!activeEl) return;
   const isEnabledBtn = (node: Element | null): node is HTMLButtonElement => node instanceof HTMLButtonElement && !node.disabled;
@@ -283,6 +285,187 @@ function renderSettingsFloorAndSeasons(readOnly: boolean): void {
   }
 }
 
+function renderSettingsDayWindow(readOnly: boolean): void {
+  const cut = sanitizeDayCutoff(state.config.dayCutoffMin);
+  const win = sanitizeDayWindow(state.config.dayWindow, cut);
+  const matchedRhythm = DAY_RHYTHM_PRESETS.find((p) => (
+    p.dayStartMin === win.dayStartMin && p.dayEndMin === win.dayEndMin && p.dayCutoffMin === cut
+  ));
+  byId('settings-day-span-pill').textContent = formatDayWindowSpan(win.dayStartMin, win.dayEndMin);
+  byId('settings-day-presets').querySelectorAll<HTMLButtonElement>('[data-day-rhythm-preset]').forEach((btn) => {
+    const act = Boolean(matchedRhythm && matchedRhythm.id === btn.dataset['dayRhythmPreset']);
+    btn.classList.toggle('is-active', act);
+    btn.setAttribute('aria-pressed', String(act));
+    btn.disabled = readOnly;
+  });
+  const startSel = bySelect('settings-day-start');
+  const endSel = bySelect('settings-day-end');
+  const cutSel = bySelect('settings-day-cutoff');
+  const startHrMin = Math.floor(win.dayStartMin / 60) * 60;
+  const maxAllowedEnd = 1440 + Math.min(MAX_DAY_CUTOFF_MIN, startHrMin);
+  const endRangeKey = `${startHrMin}:${maxAllowedEnd}`;
+  if (endSel.dataset['rangeKey'] !== endRangeKey) {
+    endSel.dataset['rangeKey'] = endRangeKey;
+    const endOpts: HTMLOptionElement[] = [];
+    for (let m = startHrMin + 60; m <= maxAllowedEnd; m += 60) {
+      endOpts.push(el('option', { value: String(m) }, formatLogicalClock(m, m > 1440)));
+    }
+    endSel.replaceChildren(...endOpts);
+  }
+  startSel.value = String(startHrMin);
+  endSel.value = String(Math.ceil(win.dayEndMin / 60) * 60);
+  cutSel.value = String(Math.floor(cut / 60) * 60);
+  startSel.disabled = readOnly;
+  endSel.disabled = readOnly;
+  cutSel.disabled = readOnly;
+  byId('settings-day-summary').textContent = cut > 0
+    ? `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)}. Sessions before ${formatMinAsClock(cut)} count toward the previous day.`
+    : `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)} (auto-expands if you log outside). New day starts at midnight.`;
+}
+
+function renderSettingsTypographyAndCraft(readOnly: boolean): void {
+  const scale = sanitizeTextScale(state.device.textScale);
+  const scaleIdx = TEXT_SCALES.indexOf(scale);
+  byButton('btn-text-scale-dec').disabled = readOnly || scaleIdx <= 0;
+  byButton('btn-text-scale-inc').disabled = readOnly || scaleIdx >= TEXT_SCALES.length - 1;
+  const resetScaleBtn = byButton('btn-text-scale-reset');
+  resetScaleBtn.textContent = `${scale}%`;
+  resetScaleBtn.disabled = readOnly || scale === 100;
+  resetScaleBtn.classList.toggle('is-custom', scale !== 100);
+  resetScaleBtn.title = scale === 100 ? 'Default text size (100%)' : `Text size ${scale}% — tap to reset to 100%`;
+  resetScaleBtn.setAttribute('aria-label', scale === 100 ? 'Text size 100%' : `Text size ${scale}%, tap to reset to 100%`);
+
+  const craft = getDesignCraft(state);
+  const craftList = byIdOrNull('settings-craft-list');
+  for (const k of DESIGN_CRAFT_KEYS) {
+    const cb = craftList?.querySelector<HTMLInputElement>(`[data-craft-key="${k}"]`);
+    if (!cb) continue;
+    cb.checked = craft[k];
+    cb.disabled = readOnly;
+  }
+}
+
+function renderSettingsRitualsSection(readOnly: boolean): void {
+  const rituals = getRestActivities(state);
+  const ritualsCustom = Array.isArray(state.config.restActivities) && state.config.restActivities.length > 0;
+  const ritualsAtCap = rituals.length >= MAX_REST_ACTIVITIES;
+  byId('settings-rituals-count').textContent = `${rituals.length}/${MAX_REST_ACTIVITIES}${ritualsCustom ? ' · Custom' : ' · Default'}`;
+  const ritualsOpen = Boolean(settingsUi.ritualsOpen);
+  byId('btn-toggle-settings-rituals').setAttribute('aria-expanded', String(ritualsOpen));
+  byId('settings-rituals-caret').textContent = ritualsOpen ? '▾' : '▸';
+  byId('settings-rituals-body').hidden = !ritualsOpen;
+  if (!ritualsOpen) return;
+
+  const ritResetBtn = byButton('btn-rituals-reset-default');
+  ritResetBtn.hidden = !ritualsCustom;
+  ritResetBtn.disabled = readOnly;
+  byButton('btn-rituals-add').disabled = readOnly || ritualsAtCap;
+  const ritTitleInp = byInput('settings-ritual-add-title');
+  const ritDescInp = byInput('settings-ritual-add-desc');
+  ritTitleInp.disabled = ritualsAtCap;
+  ritDescInp.disabled = ritualsAtCap;
+  ritTitleInp.readOnly = readOnly;
+  ritDescInp.readOnly = readOnly;
+
+  byId('settings-rituals-list').replaceChildren(...rituals.map((r, idx) => {
+    const editing = settingsUi.editingRestId === r.id;
+    return el('div', { className: 'settings-list-row cue-row between' },
+      editing
+        ? el('div', { className: 'col gap-xs min-w-0 flex-1' },
+            el('input', {
+              type: 'text', className: 'text-field gm-domain-input', value: r.title, maxLength: 64,
+              dataset: { ritualTitleInput: r.id }, 'aria-label': 'Edit rest ritual title'
+            }),
+            el('input', {
+              type: 'text', className: 'text-field gm-domain-input', value: r.desc || '', maxLength: 160,
+              placeholder: 'Optional 1-line cue…', dataset: { ritualDescInput: r.id }, 'aria-label': 'Edit rest ritual cue'
+            })
+          )
+        : el('div', { className: 'min-w-0 flex-1 col gap-xs' },
+            el('span', { className: 'settings-row-text', title: r.title }, r.title),
+            r.desc && el('span', { className: 'muted txt-xs ritual-row-desc' }, r.desc)
+          ),
+      el('div', { className: 'row gap-xs cue-row-actions' },
+        !editing && el('button', {
+          type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly || idx === 0,
+          dataset: { ritualMove: r.id, ritualDir: '-1' }, 'aria-label': `Move "${r.title}" up`, title: 'Move up'
+        }, '↑'),
+        !editing && el('button', {
+          type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly || idx === rituals.length - 1,
+          dataset: { ritualMove: r.id, ritualDir: '1' }, 'aria-label': `Move "${r.title}" down`, title: 'Move down'
+        }, '↓'),
+        editing
+          ? el('button', { type: 'button', className: 'btn-sage btn-xs', disabled: readOnly, dataset: { ritualSave: r.id } }, 'Save')
+          : el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { ritualEdit: r.id } }, 'Edit'),
+        editing
+          ? el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { ritualCancel: r.id } }, 'Cancel')
+          : el('button', {
+              type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly || rituals.length <= 1,
+              dataset: { ritualDel: r.id }, 'aria-label': `Remove "${r.title}"`,
+              title: rituals.length <= 1 ? 'Keep at least 1 rest ritual' : 'Remove ritual'
+            }, '×')
+      )
+    );
+  }));
+}
+
+function renderSettingsCuesSection(mods: RailModules, readOnly: boolean): void {
+  const rules = getFrictionRules(state);
+  const isCustom = Array.isArray(state.config.frictionRules) && state.config.frictionRules.length > 0;
+  const cuesAtCap = rules.length >= MAX_FRICTION_RULES;
+  byId('settings-cues-count').textContent = `${rules.length}/${MAX_FRICTION_RULES}${isCustom ? ' · Custom' : ' · Default'}`;
+  byId('settings-cues-hidden-note').hidden = mods.cues;
+  const cuesOpen = mods.cues && Boolean(settingsUi.cuesOpen);
+  const cuesToggleBtn = byButton('btn-toggle-settings-cues');
+  cuesToggleBtn.disabled = !mods.cues;
+  cuesToggleBtn.setAttribute('aria-expanded', String(cuesOpen));
+  byId('settings-cues-caret').textContent = cuesOpen ? '▾' : '▸';
+  byId('settings-cues-body').hidden = !cuesOpen;
+  if (!cuesOpen) return;
+
+  byButton('btn-cues-preset-calm').disabled = readOnly;
+  byButton('btn-cues-preset-direct').disabled = readOnly;
+  const cuesResetBtn = byButton('btn-cues-reset-default');
+  cuesResetBtn.hidden = !isCustom;
+  cuesResetBtn.disabled = readOnly;
+  byButton('btn-cues-add').disabled = readOnly || cuesAtCap;
+  const cueAddInp = byInput('settings-cue-add-input');
+  cueAddInp.disabled = cuesAtCap;
+  cueAddInp.readOnly = readOnly;
+
+  byId('settings-cues-list').replaceChildren(...rules.map((r, idx) => {
+    const editing = settingsUi.editingRuleId === r.id;
+    return el('div', { className: 'settings-list-row cue-row between' },
+      editing
+        ? el('input', {
+            type: 'text', className: 'text-field gm-domain-input flex-1', value: r.text, maxLength: 96,
+            dataset: { cueInput: r.id }, 'aria-label': 'Edit daily cue text'
+          })
+        : el('span', { className: 'settings-row-text flex-1', title: r.text }, r.text),
+      el('div', { className: 'row gap-xs cue-row-actions' },
+        !editing && el('button', {
+          type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly || idx === 0,
+          dataset: { cueMove: r.id, cueDir: '-1' }, 'aria-label': `Move "${r.text}" up`, title: 'Move up'
+        }, '↑'),
+        !editing && el('button', {
+          type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly || idx === rules.length - 1,
+          dataset: { cueMove: r.id, cueDir: '1' }, 'aria-label': `Move "${r.text}" down`, title: 'Move down'
+        }, '↓'),
+        editing
+          ? el('button', { type: 'button', className: 'btn-sage btn-xs', disabled: readOnly, dataset: { cueSave: r.id } }, 'Save')
+          : el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { cueEdit: r.id } }, 'Edit'),
+        editing
+          ? el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { cueCancel: r.id } }, 'Cancel')
+          : el('button', {
+              type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly || rules.length <= 1,
+              dataset: { cueDel: r.id }, 'aria-label': `Remove "${r.text}"`,
+              title: rules.length <= 1 ? 'Keep at least 1 checklist item' : 'Remove item'
+            }, '×')
+      )
+    );
+  }));
+}
+
 export function renderSettingsModal(): void {
   const modal = byId('settings-modal');
   if (modal.hidden) return;
@@ -331,219 +514,12 @@ export function renderSettingsModal(): void {
   chkCues.disabled = readOnly;
   chkSleep.disabled = readOnly;
   chkRating.disabled = readOnly;
+
   renderSettingsFloorAndSeasons(readOnly);
-
-  const cut = sanitizeDayCutoff(state.config.dayCutoffMin);
-  const win = sanitizeDayWindow(state.config.dayWindow, cut);
-  const matchedRhythm = DAY_RHYTHM_PRESETS.find((p) => (
-    p.dayStartMin === win.dayStartMin && p.dayEndMin === win.dayEndMin && p.dayCutoffMin === cut
-  ));
-  byId('settings-day-span-pill').textContent = formatDayWindowSpan(win.dayStartMin, win.dayEndMin);
-  byId('settings-day-presets').querySelectorAll<HTMLButtonElement>('[data-day-rhythm-preset]').forEach((btn) => {
-    const act = Boolean(matchedRhythm && matchedRhythm.id === btn.dataset.dayRhythmPreset);
-    btn.classList.toggle('is-active', act);
-    btn.setAttribute('aria-pressed', String(act));
-    btn.disabled = readOnly;
-  });
-  const startSel = bySelect('settings-day-start');
-  const endSel = bySelect('settings-day-end');
-  const cutSel = bySelect('settings-day-cutoff');
-  const startHrMin = Math.floor(win.dayStartMin / 60) * 60;
-  const maxAllowedEnd = 1440 + Math.min(MAX_DAY_CUTOFF_MIN, startHrMin);
-  const endRangeKey = `${startHrMin}:${maxAllowedEnd}`;
-  if (endSel.dataset.rangeKey !== endRangeKey) {
-    endSel.dataset.rangeKey = endRangeKey;
-    const endOpts: HTMLOptionElement[] = [];
-    for (let m = startHrMin + 60; m <= maxAllowedEnd; m += 60) {
-      endOpts.push(el('option', { value: String(m) }, formatLogicalClock(m, m > 1440)));
-    }
-    endSel.replaceChildren(...endOpts);
-  }
-  startSel.value = String(startHrMin);
-  endSel.value = String(Math.ceil(win.dayEndMin / 60) * 60);
-  cutSel.value = String(Math.floor(cut / 60) * 60);
-  startSel.disabled = readOnly;
-  endSel.disabled = readOnly;
-  cutSel.disabled = readOnly;
-  byId('settings-day-summary').textContent = cut > 0
-    ? `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)}. Sessions before ${formatMinAsClock(cut)} count toward the previous day.`
-    : `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)} (auto-expands if you log outside). New day starts at midnight.`;
-
-  const scale = sanitizeTextScale(state.device.textScale);
-  const scaleIdx = TEXT_SCALES.indexOf(scale);
-  byButton('btn-text-scale-dec').disabled = readOnly || scaleIdx <= 0;
-  byButton('btn-text-scale-inc').disabled = readOnly || scaleIdx >= TEXT_SCALES.length - 1;
-  const resetScaleBtn = byButton('btn-text-scale-reset');
-  resetScaleBtn.textContent = `${scale}%`;
-  resetScaleBtn.disabled = readOnly || scale === 100;
-  resetScaleBtn.classList.toggle('is-custom', scale !== 100);
-  resetScaleBtn.title = scale === 100 ? 'Default text size (100%)' : `Text size ${scale}% — tap to reset to 100%`;
-  resetScaleBtn.setAttribute('aria-label', scale === 100 ? 'Text size 100%' : `Text size ${scale}%, tap to reset to 100%`);
-
-  const craft = getDesignCraft(state);
-  const craftList = byIdOrNull('settings-craft-list');
-  for (const k of DESIGN_CRAFT_KEYS) {
-    const cb = craftList?.querySelector<HTMLInputElement>(`[data-craft-key="${k}"]`);
-    if (!cb) continue;
-    cb.checked = craft[k];
-    cb.disabled = readOnly;
-  }
-
-  const rituals = getRestActivities(state);
-  const ritualsCustom = Array.isArray(state.config.restActivities) && state.config.restActivities.length > 0;
-  const ritualsAtCap = rituals.length >= MAX_REST_ACTIVITIES;
-  byId('settings-rituals-count').textContent = `${rituals.length}/${MAX_REST_ACTIVITIES}${ritualsCustom ? ' · Custom' : ' · Default'}`;
-  const ritualsOpen = Boolean(settingsUi.ritualsOpen);
-  byId('btn-toggle-settings-rituals').setAttribute('aria-expanded', String(ritualsOpen));
-  byId('settings-rituals-caret').textContent = ritualsOpen ? '▾' : '▸';
-  byId('settings-rituals-body').hidden = !ritualsOpen;
-  if (ritualsOpen) {
-    const ritResetBtn = byButton('btn-rituals-reset-default');
-    ritResetBtn.hidden = !ritualsCustom;
-    ritResetBtn.disabled = readOnly;
-    byButton('btn-rituals-add').disabled = readOnly || ritualsAtCap;
-    const ritTitleInp = byInput('settings-ritual-add-title');
-    const ritDescInp = byInput('settings-ritual-add-desc');
-    ritTitleInp.disabled = ritualsAtCap;
-    ritDescInp.disabled = ritualsAtCap;
-    ritTitleInp.readOnly = readOnly;
-    ritDescInp.readOnly = readOnly;
-
-    byId('settings-rituals-list').replaceChildren(...rituals.map((r, idx) => {
-      const editing = settingsUi.editingRestId === r.id;
-      return el('div', { className: 'settings-list-row cue-row between' },
-        editing
-          ? el('div', { className: 'col gap-xs min-w-0 flex-1' },
-              el('input', {
-                type: 'text',
-                className: 'text-field gm-domain-input',
-                value: r.title,
-                maxLength: 64,
-                dataset: { ritualTitleInput: r.id },
-                'aria-label': 'Edit rest ritual title'
-              }),
-              el('input', {
-                type: 'text',
-                className: 'text-field gm-domain-input',
-                value: r.desc || '',
-                maxLength: 160,
-                placeholder: 'Optional 1-line cue…',
-                dataset: { ritualDescInput: r.id },
-                'aria-label': 'Edit rest ritual cue'
-              })
-            )
-          : el('div', { className: 'min-w-0 flex-1 col gap-xs' },
-              el('span', { className: 'settings-row-text', title: r.title }, r.title),
-              r.desc && el('span', { className: 'muted txt-xs ritual-row-desc' }, r.desc)
-            ),
-        el('div', { className: 'row gap-xs cue-row-actions' },
-          !editing && el('button', {
-            type: 'button',
-            className: 'btn-ghost btn-xs',
-            disabled: readOnly || idx === 0,
-            dataset: { ritualMove: r.id, ritualDir: '-1' },
-            'aria-label': `Move "${r.title}" up`,
-            title: 'Move up'
-          }, '↑'),
-          !editing && el('button', {
-            type: 'button',
-            className: 'btn-ghost btn-xs',
-            disabled: readOnly || idx === rituals.length - 1,
-            dataset: { ritualMove: r.id, ritualDir: '1' },
-            'aria-label': `Move "${r.title}" down`,
-            title: 'Move down'
-          }, '↓'),
-          editing
-            ? el('button', { type: 'button', className: 'btn-sage btn-xs', disabled: readOnly, dataset: { ritualSave: r.id } }, 'Save')
-            : el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { ritualEdit: r.id } }, 'Edit'),
-          editing
-            ? el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { ritualCancel: r.id } }, 'Cancel')
-            : el('button', {
-                type: 'button',
-                className: 'btn-ghost btn-xs',
-                disabled: readOnly || rituals.length <= 1,
-                dataset: { ritualDel: r.id },
-                'aria-label': `Remove "${r.title}"`,
-                title: rituals.length <= 1 ? 'Keep at least 1 rest ritual' : 'Remove ritual'
-              }, '×')
-        )
-      );
-    }));
-  }
-
-  const rules = getFrictionRules(state);
-  const isCustom = Array.isArray(state.config.frictionRules) && state.config.frictionRules.length > 0;
-  const cuesAtCap = rules.length >= MAX_FRICTION_RULES;
-  byId('settings-cues-count').textContent = `${rules.length}/${MAX_FRICTION_RULES}${isCustom ? ' · Custom' : ' · Default'}`;
-  byId('settings-cues-hidden-note').hidden = mods.cues;
-  if (!mods.cues) {
-    settingsUi.cuesOpen = false;
-    settingsUi.editingRuleId = null;
-  }
-  const cuesOpen = mods.cues && Boolean(settingsUi.cuesOpen);
-  const cuesToggleBtn = byButton('btn-toggle-settings-cues');
-  cuesToggleBtn.disabled = !mods.cues;
-  cuesToggleBtn.setAttribute('aria-expanded', String(cuesOpen));
-  byId('settings-cues-caret').textContent = cuesOpen ? '▾' : '▸';
-  byId('settings-cues-body').hidden = !cuesOpen;
-  if (!cuesOpen) return;
-
-  byButton('btn-cues-preset-calm').disabled = readOnly;
-  byButton('btn-cues-preset-direct').disabled = readOnly;
-  const cuesResetBtn = byButton('btn-cues-reset-default');
-  cuesResetBtn.hidden = !isCustom;
-  cuesResetBtn.disabled = readOnly;
-  byButton('btn-cues-add').disabled = readOnly || cuesAtCap;
-  const cueAddInp = byInput('settings-cue-add-input');
-  cueAddInp.disabled = cuesAtCap;
-  cueAddInp.readOnly = readOnly;
-
-  byId('settings-cues-list').replaceChildren(...rules.map((r, idx) => {
-    const editing = settingsUi.editingRuleId === r.id;
-    return el('div', { className: 'settings-list-row cue-row between' },
-      editing
-        ? el('input', {
-            type: 'text',
-            className: 'text-field gm-domain-input flex-1',
-            value: r.text,
-            maxLength: 96,
-            dataset: { cueInput: r.id },
-            'aria-label': 'Edit daily cue text'
-          })
-        : el('span', { className: 'settings-row-text flex-1', title: r.text }, r.text),
-      el('div', { className: 'row gap-xs cue-row-actions' },
-        !editing && el('button', {
-          type: 'button',
-          className: 'btn-ghost btn-xs',
-          disabled: readOnly || idx === 0,
-          dataset: { cueMove: r.id, cueDir: '-1' },
-          'aria-label': `Move "${r.text}" up`,
-          title: 'Move up'
-        }, '↑'),
-        !editing && el('button', {
-          type: 'button',
-          className: 'btn-ghost btn-xs',
-          disabled: readOnly || idx === rules.length - 1,
-          dataset: { cueMove: r.id, cueDir: '1' },
-          'aria-label': `Move "${r.text}" down`,
-          title: 'Move down'
-        }, '↓'),
-        editing
-          ? el('button', { type: 'button', className: 'btn-sage btn-xs', disabled: readOnly, dataset: { cueSave: r.id } }, 'Save')
-          : el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { cueEdit: r.id } }, 'Edit'),
-        editing
-          ? el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { cueCancel: r.id } }, 'Cancel')
-          : el('button', {
-              type: 'button',
-              className: 'btn-ghost btn-xs',
-              disabled: readOnly || rules.length <= 1,
-              dataset: { cueDel: r.id },
-              'aria-label': `Remove "${r.text}"`,
-              title: rules.length <= 1 ? 'Keep at least 1 checklist item' : 'Remove item'
-            }, '×')
-      )
-    );
-  }));
+  renderSettingsDayWindow(readOnly);
+  renderSettingsTypographyAndCraft(readOnly);
+  renderSettingsRitualsSection(readOnly);
+  renderSettingsCuesSection(mods, readOnly);
 }
 
 export function renderDataModal(): void {
@@ -584,7 +560,7 @@ export function syncManualLogControls(readOnly = storage.getMode() === 'readonly
     ));
   }
   presetsHost.querySelectorAll<HTMLButtonElement>('[data-ml-preset-min]').forEach((btn) => {
-    btn.classList.toggle('is-active', Number(btn.dataset.mlPresetMin) === mlUi.minutes);
+    btn.classList.toggle('is-active', Number(btn.dataset['mlPresetMin']) === mlUi.minutes);
     btn.disabled = readOnly;
   });
 
@@ -607,7 +583,7 @@ export function syncManualLogControls(readOnly = storage.getMode() === 'readonly
     ratingHost.replaceChildren(...buildRatingPills(mlUi.rating, 'mlRating', {}, readOnly));
   } else {
     ratingHost.querySelectorAll<HTMLButtonElement>('[data-ml-rating]').forEach((btn) => {
-      const n = Number(btn.dataset.mlRating);
+      const n = Number(btn.dataset['mlRating']);
       const isSel = mlUi.rating === n;
       btn.classList.toggle('is-active', isSel);
       btn.setAttribute('aria-pressed', String(isSel));
@@ -630,10 +606,8 @@ export function renderManualLogModal(): void {
     ...state.goals.filter((g) => g.status === 'planned' || g.status === 'paused')
   ];
   const chosenGoal = selectableGoals.find((g) => g.id === mlUi.goalId) || getActiveGoal();
-  mlUi.goalId = chosenGoal.id;
   const openDomains = getActiveDomains(chosenGoal);
   const chosenDom = openDomains.find((d) => d.id === mlUi.domainId) || openDomains[0];
-  if (chosenDom) mlUi.domainId = chosenDom.id;
 
   const sel = bySelect('ml-goal-select');
   sel.disabled = readOnly;
@@ -642,22 +616,22 @@ export function renderManualLogModal(): void {
     label: `${g.name}${g.status === 'active' ? ' (Active)' : (g.status === 'paused' ? ' (Paused)' : ' (Planned)')}`
   }));
   const goalSig = goalOpts.map((item) => `${item.id}:${item.label}`).join('|');
-  if (sel.childElementCount === 0 || sel.dataset.mlGoalSig !== goalSig) {
+  if (sel.childElementCount === 0 || sel.dataset['mlGoalSig'] !== goalSig) {
     sel.replaceChildren(...goalOpts.map((item) => el('option', { value: item.id }, item.label)));
-    sel.dataset.mlGoalSig = goalSig;
+    sel.dataset['mlGoalSig'] = goalSig;
   }
   if (sel.value !== chosenGoal.id) sel.value = chosenGoal.id;
 
   const domHost = byId('ml-domain-chips');
   const domSig = openDomains.map((d) => `${d.id}:${d.name}`).join('|');
-  if (domHost.childElementCount === 0 || domHost.dataset.mlDomSig !== domSig) {
+  if (domHost.childElementCount === 0 || domHost.dataset['mlDomSig'] !== domSig) {
     domHost.replaceChildren(...openDomains.map((d) =>
       el('button', { type: 'button', className: 'chip', disabled: readOnly, dataset: { mlDomainId: d.id } }, d.name)
     ));
-    domHost.dataset.mlDomSig = domSig;
+    domHost.dataset['mlDomSig'] = domSig;
   }
   domHost.querySelectorAll<HTMLButtonElement>('[data-ml-domain-id]').forEach((btn) => {
-    const active = Boolean(chosenDom && btn.dataset.mlDomainId === chosenDom.id);
+    const active = Boolean(chosenDom && btn.dataset['mlDomainId'] === chosenDom.id);
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
     btn.disabled = readOnly;

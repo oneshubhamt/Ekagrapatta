@@ -6,10 +6,12 @@ import {
   SCRATCH_KEY,
   getVoiceCopy
 } from './01-constants';
-import { brandId, formatDateNice, formatTimeFromTs, isValidIsoDate } from './02a-utils-pure';
+import { formatDateNice, formatTimeFromTs, isValidIsoDate, parseEntityId } from './02a-utils-pure';
 import {
   byButton,
   byId,
+  byIdOrNull,
+  byIdOrNullAs,
   byInput,
   bySelect,
   byTextArea,
@@ -34,26 +36,31 @@ import {
   noteRepo,
   storage
 } from './05c-storage-engine';
-import {
-  notesUi,
-  registerRuntimeHooks
-} from './06-runtime';
+import { notesUi } from './06-runtime';
 import { renderClockTick } from './08b-render-focus';
 import type {
   DomainId,
-  DomainRecord,
   GoalId,
-  GoalRecord,
   IsoDateKey,
   NoteKey,
   NoteSearchHit,
-  WorkspaceState
+  ReadonlyDomainRecord,
+  ReadonlyGoalRecord,
+  ReadonlyWorkspaceState
 } from './types/index';
 
 export type EffectiveNoteTarget =
   | { kind: 'scratch'; key: NoteKey; goal: null; domain: null; dateKey: null; isActiveDomain: true }
   | { kind: 'diary'; key: NoteKey; goal: null; domain: null; dateKey: IsoDateKey; isActiveDomain: boolean }
-  | { kind: 'domain'; key: NoteKey; goal: GoalRecord; domain: DomainRecord; dateKey: null; isActiveDomain: boolean };
+  | { kind: 'domain'; key: NoteKey; goal: ReadonlyGoalRecord; domain: ReadonlyDomainRecord; dateKey: null; isActiveDomain: boolean };
+
+export function getActiveFocusedDiaryNoteKey(): string {
+  const drawer = byIdOrNull('notes-drawer');
+  const noteTa = byIdOrNullAs('notes-textarea', HTMLTextAreaElement);
+  return (drawer && !drawer.hidden && document.activeElement === noteTa)
+    ? (noteTa?.dataset?.['noteKey'] || '')
+    : '';
+}
 
 export function getNotesDiaryDateKey(): IsoDateKey {
   return isValidIsoDate(notesUi.diaryDateKey) ? notesUi.diaryDateKey : activeDateKey;
@@ -81,7 +88,6 @@ export function getEffectiveNoteTarget(): EffectiveNoteTarget {
         isActiveDomain: ctx.domain.id === activeDom.id
       };
     }
-    notesUi.pinnedDomainId = null;
   }
   return {
     kind: 'domain',
@@ -95,7 +101,7 @@ export function getEffectiveNoteTarget(): EffectiveNoteTarget {
 
 let notesSearchSeq = 0;
 let notesSearchDebounceId: ReturnType<typeof setTimeout> | null = null;
-let notesSearchStateRef: WorkspaceState | null = null;
+let notesSearchStateRef: ReadonlyWorkspaceState | null = null;
 let notesSearchRenderedSig = '';
 let notesSearchPendingSig = '';
 
@@ -105,15 +111,17 @@ function clearNotesSearchTracking(): void {
   notesSearchPendingSig = '';
 }
 
-export function resetNotesSearch(): void {
+function resetNotesSearchState(): void {
   if (notesSearchDebounceId !== null) {
     clearTimeout(notesSearchDebounceId);
     notesSearchDebounceId = null;
   }
   notesSearchSeq += 1;
   clearNotesSearchTracking();
-  notesUi.searchOpen = false;
-  notesUi.searchQuery = '';
+}
+
+export function cancelNotesSearchPending(): void {
+  resetNotesSearchState();
   byInput('notes-search-input').value = '';
 }
 
@@ -201,11 +209,12 @@ function renderNotesSearchHits(rawHits: readonly NoteSearchHit[], rawQuery: stri
     let diaryDate = '';
     if (key.startsWith('domain:')) {
       domainId = key.slice(7);
-      const ctx = domainId ? findDomainContext(brandId<DomainId>(domainId)) : null;
+      const parsedDomId = parseEntityId<DomainId>(domainId);
+      const ctx = parsedDomId ? findDomainContext(parsedDomId) : null;
       title = ctx ? `${ctx.goal.name} · ${ctx.domain.name}` : key;
     } else if (key.startsWith('goal:')) {
-      const rawGoalId = key.slice(5);
-      const g = rawGoalId ? findGoalById(brandId<GoalId>(rawGoalId)) : null;
+      const parsedGoalId = parseEntityId<GoalId>(key.slice(5));
+      const g = parsedGoalId ? findGoalById(parsedGoalId) : null;
       title = g ? `${g.name} · Strategy Note` : key;
     } else if (key.startsWith('diary:')) {
       diaryDate = key.slice(6);
@@ -230,12 +239,7 @@ export function renderNotesSearch(immediate = true, force = false): void {
   btn.setAttribute('aria-expanded', String(notesUi.searchOpen));
   btn.classList.toggle('is-on', notesUi.searchOpen);
   if (!notesUi.searchOpen) {
-    if (notesSearchDebounceId !== null) {
-      clearTimeout(notesSearchDebounceId);
-      notesSearchDebounceId = null;
-    }
-    notesSearchSeq += 1;
-    clearNotesSearchTracking();
+    resetNotesSearchState();
     resultsEl.hidden = true;
     return;
   }
@@ -243,12 +247,7 @@ export function renderNotesSearch(immediate = true, force = false): void {
   const rawQuery = notesUi.searchQuery.trim();
   const q = rawQuery.toLowerCase();
   if (!q) {
-    if (notesSearchDebounceId !== null) {
-      clearTimeout(notesSearchDebounceId);
-      notesSearchDebounceId = null;
-    }
-    notesSearchSeq += 1;
-    clearNotesSearchTracking();
+    resetNotesSearchState();
     resultsEl.hidden = true;
     resultsEl.replaceChildren();
     return;
@@ -351,11 +350,11 @@ export function renderNotesDrawer(syncTextarea = true): void {
       sigParts.push(`${grpLabel}=[${domItems.map((d) => `${d.id}:${d.label}`).join(',')}]`);
     }
     const domSig = sigParts.join('|');
-    if (sel.childElementCount === 0 || (document.activeElement !== sel && sel.dataset.domSig !== domSig)) {
+    if (sel.childElementCount === 0 || (document.activeElement !== sel && sel.dataset['domSig'] !== domSig)) {
       sel.replaceChildren(...groupSpecs.map(({ grpLabel, domItems }) =>
         el('optgroup', { label: grpLabel }, ...domItems.map((d) => el('option', { value: d.id }, d.label)))
       ));
-      sel.dataset.domSig = domSig;
+      sel.dataset['domSig'] = domSig;
     }
     if (sel.value !== targetDomId) sel.value = targetDomId;
   }
@@ -373,9 +372,9 @@ export function renderNotesDrawer(syncTextarea = true): void {
             : getVoiceCopy(state.config.voice).domainNotePlaceholder(target.domain.name)));
   if (syncTextarea) {
     const nextBody = noteLoading ? '' : (noteRepo.getCached(target.key)?.body || '');
-    const sameFocusedKey = document.activeElement === ta && ta.dataset.noteKey === target.key && !noteLoading;
+    const sameFocusedKey = document.activeElement === ta && ta.dataset['noteKey'] === target.key && !noteLoading;
     if (!sameFocusedKey && ta.value !== nextBody) ta.value = nextBody;
-    ta.dataset.noteKey = noteLoading ? '' : target.key;
+    ta.dataset['noteKey'] = noteLoading ? '' : target.key;
   }
   if (noteLoading) {
     void noteRepo.load(target.key);
@@ -390,4 +389,3 @@ export function renderNotesDrawer(syncTextarea = true): void {
   renderClockTick();
 }
 
-registerRuntimeHooks({ onResetNotesSearch: resetNotesSearch });

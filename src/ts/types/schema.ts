@@ -1,5 +1,5 @@
 /* =========================================================================
- * CANONICAL SCHEMA v5 DOMAIN MODEL & SPARSE PERSISTED DTOs
+ * CANONICAL SCHEMA v6 DOMAIN MODEL & SPARSE PERSISTED DTOs
  * ========================================================================= */
 import type {
   BlockId,
@@ -129,8 +129,8 @@ export interface MetaConfig {
 }
 
 export interface MetaWorkspace {
-  activeGoalContextId: GoalId | '';
-  activeDomainId: DomainId | '';
+  activeGoalContextId: GoalId | null;
+  activeDomainId: DomainId | null;
 }
 
 export interface MetaLocal {
@@ -154,7 +154,7 @@ export interface DevicePrefs {
 
 export interface PauseState {
   pausedAt: number;
-  resumeDate: IsoDateKey | '';
+  resumeDate: IsoDateKey | null;
   note: string;
 }
 
@@ -176,16 +176,16 @@ export interface PattaSnapshot {
 export interface GoalPhase {
   id: PhaseId;
   name: string;
-  startDate: IsoDateKey | '';
-  endDate: IsoDateKey | '';
+  startDate: IsoDateKey | null;
+  endDate: IsoDateKey | null;
   focusNote: string;
 }
 
 export interface TrackCycle {
   id: CycleId;
   name: string;
-  startDate: IsoDateKey | '';
-  endDate: IsoDateKey | '';
+  startDate: IsoDateKey | null;
+  endDate: IsoDateKey | null;
   weeklyTargetDays: number;
   weeklyTargetBlocks: number;
   status: 'active' | 'closed';
@@ -207,8 +207,8 @@ interface GoalRecordBase {
   status: GoalStatus;
   sortOrder: number;
   createdAt: number;
-  startDate: IsoDateKey | '';
-  targetDate: IsoDateKey | '';
+  startDate: IsoDateKey | null;
+  targetDate: IsoDateKey | null;
   tentative: string;
   pauseState: PauseState | null;
   closedAt: number | null;
@@ -238,7 +238,7 @@ export interface BlockRef {
   id: string;
 }
 
-export interface RestBlock {
+interface RestBlock {
   id: BlockId;
   kind: 'rest';
   state: 'inscribed';
@@ -253,8 +253,8 @@ export interface RestBlock {
 interface FocusBlockBase {
   id: BlockId;
   kind: 'focus';
-  goalId: GoalId | '';
-  domainId: DomainId | '';
+  goalId: GoalId | null;
+  domainId: DomainId | null;
   intent: string;
   posture: Posture;
   plannedMin: number;
@@ -304,7 +304,7 @@ export interface DayRecord {
   floorPinned: boolean;
   napFree: boolean;
   headline: string;
-  friction: Record<string, true>;
+  friction: FrictionMap;
   blocks: Block[];
   updatedAt: number;
 }
@@ -315,7 +315,7 @@ export interface RecurrenceRule {
   freq: RecurrenceFreq;
   interval: number;
   byWeekday: number[];
-  until: IsoDateKey | '';
+  until: IsoDateKey | null;
   exDates: IsoDateKey[];
 }
 
@@ -358,12 +358,18 @@ interface CalendarOccurrenceMeta {
   isOccurrence: boolean;
 }
 
-export type CalendarOccurrence =
+type CalendarOccurrence =
   | (AllDayCalendarEvent & CalendarOccurrenceMeta)
   | (IntervalCalendarEvent & CalendarOccurrenceMeta)
   | (PointCalendarEvent & CalendarOccurrenceMeta);
 
 /* --- Root 8-Slot Workspace State --- */
+
+export type FrictionMap = Partial<Record<RuleId, true>>;
+export type DaysMap = Partial<Record<IsoDateKey, DayRecord>>;
+export type PersistedDaysMap = Partial<Record<IsoDateKey, PersistedDayRecord>>;
+export type CalendarMap = Partial<Record<EventId, CalendarEvent>>;
+export type NotesMap = Partial<Record<NoteKey, NoteRecord>>;
 
 export interface WorkspaceState {
   clock: MetaClock;
@@ -372,9 +378,40 @@ export interface WorkspaceState {
   local: MetaLocal;
   device: DevicePrefs;
   goals: GoalRecord[];
-  days: Record<string, DayRecord>;
-  calendar: Record<string, CalendarEvent>;
+  days: DaysMap;
+  calendar: CalendarMap;
 }
+
+type DeepReadonlyPrimitive = string | number | boolean | bigint | symbol | null | undefined;
+export type DeepReadonly<T> =
+  T extends DeepReadonlyPrimitive | ((...args: never[]) => unknown)
+    ? T
+    : { readonly [K in keyof T]: DeepReadonly<T[K]> };
+
+export type ReadonlyWorkspaceState = DeepReadonly<WorkspaceState>;
+export type ScopedDraft<K extends keyof WorkspaceState> =
+  Omit<ReadonlyWorkspaceState, K> & Pick<WorkspaceState, K>;
+export type ReadonlyGoalRecord = DeepReadonly<GoalRecord>;
+export type ReadonlyGoalItem = DeepReadonly<GoalItem>;
+export type ReadonlyTrackItem = DeepReadonly<TrackItem>;
+export type ReadonlyTrackCycle = DeepReadonly<TrackCycle>;
+export type ReadonlyGoalPhase = DeepReadonly<GoalPhase>;
+export type ReadonlyDomainRecord = DeepReadonly<DomainRecord>;
+export type ReadonlyDayRecord = DeepReadonly<DayRecord>;
+export type ReadonlyBlock = DeepReadonly<Block>;
+export type ReadonlyRestBlock = DeepReadonly<RestBlock>;
+export type ReadonlyBeadFocusBlock = DeepReadonly<BeadFocusBlock>;
+export type ReadonlyAnchoredFocusBlock = DeepReadonly<AnchoredFocusBlock>;
+export type ReadonlyInscribedFocusBlock = DeepReadonly<InscribedFocusBlock>;
+export type ReadonlyPlannedFocusBlock = DeepReadonly<PlannedFocusBlock>;
+export type ReadonlyCalendarEvent = DeepReadonly<CalendarEvent>;
+export type ReadonlyCalendarOccurrence = DeepReadonly<CalendarOccurrence>;
+export type ReadonlyCalendarMap = DeepReadonly<CalendarMap>;
+export type ReadonlyDaysMap = DeepReadonly<DaysMap>;
+export type ReadonlyRecurrenceRule = DeepReadonly<RecurrenceRule>;
+export type ReadonlyPattaSnapshot = DeepReadonly<PattaSnapshot>;
+export type ReadonlyRhythmProfile = DeepReadonly<RhythmProfile>;
+export type ReadonlyRhythmSeason = DeepReadonly<RhythmSeason>;
 
 /* --- Notes & Projections --- */
 
@@ -400,7 +437,7 @@ export interface ResolvedDayRhythm {
   floor: number;
   mode: DayMode;
   modeSource: 'day' | 'season' | 'week';
-  season: RhythmSeason | null;
+  season: ReadonlyRhythmSeason | null;
   isLocked: boolean;
   isPinned: boolean;
   isZeroRest: boolean;
@@ -452,7 +489,7 @@ export type DayCue = TargetDayCue | ResumeDayCue | PhaseDayCue | PointDayCue;
 
 export interface DayProjection {
   dateKey: IsoDateKey;
-  day: DayRecord;
+  day: ReadonlyDayRecord;
   rhythm: ResolvedDayRhythm;
   dayMode: DayMode;
   floor: number;
@@ -461,12 +498,12 @@ export interface DayProjection {
   floorMet: boolean;
   isZeroRest: boolean;
   summary: DaySummary;
-  inscribedBlocks: InscribedFocusBlock[];
-  restBlocks: RestBlock[];
-  unscheduledBlocks: BeadFocusBlock[];
-  plannedBlocks: PlannedFocusBlock[];
-  events: CalendarOccurrence[];
-  cues: DayCue[];
+  inscribedBlocks: readonly ReadonlyInscribedFocusBlock[];
+  restBlocks: readonly ReadonlyRestBlock[];
+  unscheduledBlocks: readonly ReadonlyBeadFocusBlock[];
+  plannedBlocks: readonly ReadonlyPlannedFocusBlock[];
+  events: readonly ReadonlyCalendarOccurrence[];
+  cues: readonly DayCue[];
 }
 
 export interface EnergyTideHour {
@@ -493,7 +530,7 @@ export interface WorkspaceSnapshot {
     kind: GoalKind;
     name: string;
     status: GoalStatus;
-    targetDate: IsoDateKey | '';
+    targetDate: IsoDateKey | null;
     accentToken: AccentToken;
   };
   companionTracks: Array<{
@@ -514,8 +551,8 @@ export interface WorkspaceSnapshot {
   };
   blocks: Array<{
     id: BlockId;
-    goalId: GoalId | '';
-    domainId: DomainId | '';
+    goalId: GoalId | null;
+    domainId: DomainId | null;
     startAt: number | null;
     endAt: number | null;
     actualMin: number;
@@ -530,7 +567,7 @@ export interface WorkspaceSnapshot {
   notesCount?: number;
 }
 
-/* --- Sparse Persisted DTOs (IDB & Backup v5) --- */
+/* --- Sparse Persisted DTOs (IDB & Backup v6) --- */
 
 export interface PersistedMetaClock extends MetaClock {
   key: 'clock';
@@ -553,8 +590,8 @@ export interface PersistedBlock {
   kind: 'focus' | 'rest';
   state: BlockState;
   plannedMin: number;
-  goalId?: GoalId | '';
-  domainId?: DomainId | '';
+  goalId?: GoalId;
+  domainId?: DomainId;
   posture?: Posture;
   intent?: string;
   bucket?: BlockBucket;
@@ -575,11 +612,11 @@ export interface PersistedDayRecord {
   floorPinned?: true;
   napFree?: false;
   headline?: string;
-  friction?: Record<string, true>;
+  friction?: FrictionMap;
   blocks?: PersistedBlock[];
 }
 
-export interface BackupPayloadV5 {
+export interface BackupPayloadV6 {
   app: 'ekagrapatta';
   schemaVersion: number;
   exportedAt: number;
@@ -588,7 +625,143 @@ export interface BackupPayloadV5 {
     workspace: MetaWorkspace;
   };
   goals: GoalRecord[];
-  days: Record<string, PersistedDayRecord>;
-  calendar: Record<string, CalendarEvent>;
-  notes: Record<string, NoteRecord>;
+  days: PersistedDaysMap;
+  calendar: CalendarMap;
+  notes: NotesMap;
+}
+
+/* --- Static Configuration & Voice Copy Contracts --- */
+
+export interface DurationPreset {
+  id: string;
+  label: string;
+  directLabel?: string;
+  focus: number;
+  rest: number;
+}
+
+export interface VoiceCopy {
+  voiceNote: string;
+  railTitle: string;
+  railNapFreeChip: string;
+  railNapTakenChip: string;
+  railCuesChip: (done: number, total: number, allLocked: boolean) => string;
+  railQuickChip: string;
+  railRecoveryFull: string;
+  railRecoveryTitle: string;
+  postureTitle: string;
+  postureHint: string;
+  postureGroupAria: string;
+  postureSeatedLbl: string;
+  postureStandingLbl: string;
+  postureSeatedLive: string;
+  postureStandingLive: string;
+  postureSeatTitle: string;
+  postureStandTitle: string;
+  floorTitle: string;
+  floorIdle: string;
+  floorMet: string;
+  cuesTitle: string;
+  cuesSub: string;
+  cuesAllLocked: (n: number) => string;
+  sleepTitle: string;
+  napFreeTitle: string;
+  napFreeSub: string;
+  napTakenSub: string;
+  napBtnTake: string;
+  napBtnClear: string;
+  drowsyBtn: string;
+  drowsyShow: string;
+  drowsyHead: string;
+  drowsySteps: readonly [string, string];
+  drowsyStep3Parts: readonly [string, string, string];
+  winsTitle: string;
+  winsSub: string;
+  headlinePlaceholder: string;
+  ledgerTitle: string;
+  ledgerFlagR: string;
+  ledgerFlagTitle: (n: number) => string;
+  scratchPlaceholder: string;
+  domainNotePlaceholder: (name: string) => string;
+  diaryPlaceholder: (dateLbl: string) => string;
+  recBadge: string;
+  recTitle: string;
+  recDesc: string;
+  recBoxKicker: string;
+  recChecks: readonly [string, string, string];
+  recIntentLabel: string;
+  recIntentPlaceholder: string;
+  recLaunch10: string;
+  recLaunch15: string;
+  timerInit: string;
+  timerActiveSub: string;
+  timerPaused: string;
+  timerOvertimeFocus: string;
+  timerOvertimeRest: string;
+  timerRecRunning: (m: number) => string;
+  timerRecLaunch: (m: number, norm: number) => string;
+  timerRecToast: (m: number) => string;
+  phaseRec: (name: string) => string;
+  restCue: (minWord: string) => string;
+  recPill: string;
+  insBaselinePartial: string;
+  insBaselineBelow: string;
+  insQualSub: (mods: Partial<RailModules> | null | undefined) => string;
+  insGoalSub: string;
+  insDomSub: string;
+  insRhyHourSub: string;
+  insRhyRecLegend: string;
+  insRhyAria: string;
+  insRhyBarTip: (span: string, n: number) => string;
+  insRhyReadoutRec: string;
+  insRhyPeakRecOnly: string;
+  insRhyCalloutRec: (span: string, n: number) => string;
+  insBaselineLighter: (avg: string, p25: string, p75: string) => string;
+  insRadarTitle: string;
+  insRadarSub: (name: string, days: number) => string;
+  insRadarWaiting: (n: number) => string;
+  insRadarAllOk: string;
+  insCorrTitle: string;
+  insCorrSub: string;
+  insCorrNapCard: string;
+  insCorrNapEmpty: string;
+  insCorrNapTaken: string;
+  insCorrNapHigher: (d: string) => string;
+  insCorrCuesCard: (min: number, total: number) => string;
+  insCorrCuesHigh: (min: number) => string;
+  insCorrCuesLow: (min: number) => string;
+  insCorrCuesEmpty: (min: number, total: number) => string;
+  insCorrCuesPos: (min: number, total: number, d: string) => string;
+  insCorrCuesNeg: (d: string) => string;
+  insCorrCuesEven: string;
+  insCorrCuesAll: (days: number, min: number, total: number) => string;
+  insCorrPosCard: string;
+  insCorrPosEmpty: string;
+  insCorrPosSeated: string;
+  insKpiRecShort: string;
+  insKpiWinEmpty: (n: number) => string;
+  insKpiWinSuffix: (n: number) => string;
+  insDriftZero: (name: string, tot: string) => string;
+  insDriftPart: (name: string, pct: number) => string;
+  insHeatRec: (n: number) => string;
+  synthCuesActive: (d: number) => string;
+  synthRadarTop: (name: string, d: number) => string;
+}
+
+export interface StarterGoalSeed {
+  id: GoalId;
+  kind: GoalKind;
+  name: string;
+  accentToken: AccentToken;
+  sortOrder: number;
+  startDate: null;
+  targetDate: null;
+  tentative: string;
+  status: GoalStatus;
+  pauseState: null;
+  closedAt: null;
+  phases: readonly GoalPhase[];
+  cycles: readonly TrackCycle[];
+  pattaSnapshot: null;
+  domains: readonly { readonly id: DomainId; readonly name: string; readonly defaultPosture: Posture; readonly archived: boolean }[];
 }

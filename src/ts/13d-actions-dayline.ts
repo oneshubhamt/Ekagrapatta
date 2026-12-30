@@ -3,18 +3,19 @@
  * ========================================================================= */
 import { BLOCK_BUCKETS, BLOCK_BUCKET_META, MAX_BLOCKS_PER_DAY } from './01-constants';
 import {
+  formatMinAsClock,
   clampInt, formatLogicalClock, fromLogicalDayMin, isOneOf,
   isValidIsoDate, makeId, parseClockToMin, toLogicalDayMin
 } from './02a-utils-pure';
 import { byIdOrNull, byInput, bySelect } from './02b-dom';
 import { isGoalTerminal, sanitizeDayCutoff } from './03-schema';
 import { activeDateKey, findDomainById, findGoalById, state } from './03a-store';
-import { ensureDay, getActiveDomain, getActiveDomains, getActiveGoal, getCurrentDayBucket } from './03c-selectors';
+import { getActiveDomain, getActiveDomains, getActiveGoal, getCurrentDayBucket } from './03c-selectors';
 import { storage } from './05c-storage-engine';
 import { focusUi, getActiveDateKey, planUi, resetFocusDaylineComposer, shellUi, showToast } from './06-runtime';
 import {
   clearStagedPlannedBlock, isBlockLiveActive, isRecoveryMode, isTimerIdle,
-  setTimerActiveBlock, stageTimerForBlock, syncStagedPlannedBlockDuration, timer
+  getTimer, setTimerActiveBlock, stageTimerForBlock, syncStagedPlannedBlockDuration
 } from './07-timer';
 import {
   formatPlannedStartLabel, getBucketLabel, getDefaultSketchStartMin,
@@ -25,7 +26,7 @@ import { renderNotesDrawer } from './10-render-notes';
 import { getPlanSelectedKey } from './11c-render-plan-views';
 import { renderPlanEditors } from './11d-render-plan-sheet';
 import { invalidateViews, renderFocusWorkspace, setWorkspaceView, syncFocusIfActive } from './12-render-shell';
-import { ensureWritable, flushPendingRemoteSync } from './13a-actions-focus';
+import { ensureWritable, flushPendingDayHeadline, flushPendingRemoteSync } from './13a-actions-focus';
 import { applyGoalActivationInState } from './13c-actions-goals';
 import type {
   AnchoredFocusBlock, BeadFocusBlock, BlockBucket, BlockId,
@@ -101,8 +102,10 @@ export function openDaylineComposer(
     focusUi.daylineEditId = blk.id;
     focusUi.daylineDraftKind = blk.state === 'bead' ? 'bead' : 'anchored';
     focusUi.daylineDraftBucket = isOneOf(BLOCK_BUCKETS, blk.bucket) ? blk.bucket : getCurrentDayBucket(Date.now(), state.config.dayCutoffMin);
-    focusUi.daylineDraftStartMin = blk.state === 'anchored' ? blk.plannedStartMin : getDefaultSketchStartMin();
-    focusUi.daylineDraftMin = clampInt(blk.plannedMin, 5, 180, 25);
+    const editStartMin = blk.state === 'anchored' ? blk.plannedStartMin : getDefaultSketchStartMin();
+    const editDurMin = clampInt(blk.plannedMin, 5, 180, 25);
+    byInput('dl-start-time').value = formatMinAsClock(editStartMin);
+    byInput('dl-duration-min').value = String(editDurMin);
     byInput('dl-intent-input').value = blk.intent || '';
     renderSessionLog();
     byIdOrNull(blk.state === 'bead' ? 'dl-bucket-select' : 'dl-start-time')?.focus();
@@ -114,9 +117,11 @@ export function openDaylineComposer(
   const fallbackStart = getDefaultSketchStartMin();
   focusUi.daylineDraftKind = initialKind === 'bead' ? 'bead' : 'anchored';
   focusUi.daylineDraftBucket = getCurrentDayBucket(Date.now(), state.config.dayCutoffMin);
-  focusUi.daylineDraftStartMin = (typeof startMin === 'number' && Number.isInteger(startMin))
+  const newStartMin = (typeof startMin === 'number' && Number.isInteger(startMin))
     ? clampInt(startMin, 0, 1435, fallbackStart) : fallbackStart;
-  focusUi.daylineDraftMin = clampInt(state.config.focusMin, 5, 180, 25);
+  const newDurMin = clampInt(state.config.focusMin, 5, 180, 25);
+  byInput('dl-start-time').value = formatMinAsClock(newStartMin);
+  byInput('dl-duration-min').value = String(newDurMin);
   byInput('dl-intent-input').value = '';
   renderSessionLog();
   byIdOrNull('dl-intent-input')?.focus();
@@ -153,15 +158,18 @@ export function upsertPlannedBlock({
     return null;
   }
   const durMin = clampInt(Math.round(rawDur / 5) * 5, 5, 180, 25);
-  if (!editId && (state.days[dateKey]?.blocks?.length || 0) >= MAX_BLOCKS_PER_DAY) {
+  const preDayBlocks = state.days[dateKey]?.blocks;
+  const editTargetExists = Boolean(
+    editId && preDayBlocks?.some((b) => b.kind === 'focus' && b.id === editId && (b.state === 'anchored' || b.state === 'bead'))
+  );
+  if (!editTargetExists && (preDayBlocks?.length || 0) >= MAX_BLOCKS_PER_DAY) {
     showToast(`Daily limit of ${MAX_BLOCKS_PER_DAY} blocks reached.`);
     return null;
   }
   const intent = String(intentRaw || '').trim().slice(0, 100);
   const goal = getActiveGoal();
   const dom = getActiveDomain();
-  const res = storage.mutateDayWith<BlockId | null>(dateKey, () => {
-    const day = ensureDay(state, dateKey);
+  const res = storage.mutateDayWith<BlockId | null>(dateKey, (day) => {
     if (editId) {
       const existingIdx = day.blocks.findIndex(
         (b) => b.kind === 'focus' && b.id === editId && (b.state === 'anchored' || b.state === 'bead')
@@ -198,11 +206,11 @@ export function upsertPlannedBlock({
     return blk.id;
   }, { immediate: true });
   const savedId = res.mutated ? res.value : null;
-  if (savedId && editId && dateKey === activeDateKey && isTimerIdle() && !isRecoveryMode() && timer.activeBlockId === savedId) {
+  if (savedId && editId && dateKey === activeDateKey && isTimerIdle() && !isRecoveryMode() && getTimer().activeBlockId === savedId) {
     const durSynced = syncStagedPlannedBlockDuration(savedId, durMin);
     let intentChanged = false;
     if (state.local.intentText !== intent) {
-      storage.mutateLocal(() => { state.local.intentText = intent; });
+      storage.mutateLocal((draft) => { draft.local.intentText = intent; });
       intentChanged = true;
     }
     if (intentChanged || durSynced) {
@@ -220,16 +228,16 @@ export function deletePlannedBlock(dateKey: IsoDateKey, blockId: BlockId): boole
     showToast('Finish or reset the active timer before removing this block.');
     return false;
   }
-  const res = storage.mutateDayWith(dateKey, () => {
-    const day = state.days[dateKey];
-    if (!day) return false;
+  const preBlocks = state.days[dateKey]?.blocks;
+  if (!preBlocks || !preBlocks.some((b) => b.id === blockId && (b.state === 'anchored' || b.state === 'bead'))) return false;
+  const res = storage.mutateDayWith(dateKey, (day) => {
     const pos = day.blocks.findIndex((b) => b.id === blockId && (b.state === 'anchored' || b.state === 'bead'));
     if (pos < 0) return false;
     day.blocks.splice(pos, 1);
     return true;
   }, { immediate: true });
   if (!res.mutated || !res.value) return false;
-  if (dateKey === activeDateKey && timer.activeBlockId === blockId) {
+  if (dateKey === activeDateKey && getTimer().activeBlockId === blockId) {
     if (isTimerIdle() && !isRecoveryMode()) {
       clearStagedPlannedBlock();
       syncFocusIfActive(() => { renderStageChrome(); renderClockTick(); });
@@ -260,9 +268,7 @@ export function pinUnscheduledBlock(dateKey: IsoDateKey | null | undefined, bloc
     ? clampInt(Math.round(explicitStartMin / 5) * 5, 0, 1435, getDefaultSketchStartMin(cut))
     : ((typeof bucketDefault === 'number' && Number.isInteger(bucketDefault))
         ? bucketDefault : (key === activeDateKey ? getDefaultSketchStartMin(cut) : 540));
-  const ok = storage.mutateDay(key, () => {
-    const day = state.days[key];
-    if (!day) return;
+  const ok = storage.mutateDay(key, (day) => {
     const pos = day.blocks.findIndex((b) => b.kind === 'focus' && b.id === blockId && b.state === 'bead');
     const blk = pos >= 0 ? day.blocks[pos] : undefined;
     if (!blk || blk.kind !== 'focus' || blk.state !== 'bead') return;
@@ -285,9 +291,9 @@ export function pinUnscheduledBlock(dateKey: IsoDateKey | null | undefined, bloc
 export function removeRestBlock(dateKey: IsoDateKey | null | undefined, blockId: BlockId): boolean {
   if (!ensureWritable()) return false;
   const key = isValidIsoDate(dateKey) ? dateKey : getActiveDateKey();
-  const res = storage.mutateDayWith(key, () => {
-    const day = state.days[key];
-    if (!day) return false;
+  const preBlocks = state.days[key]?.blocks;
+  if (!preBlocks || !preBlocks.some((b) => b.id === blockId && b.kind === 'rest' && b.state === 'inscribed')) return false;
+  const res = storage.mutateDayWith(key, (day) => {
     const pos = day.blocks.findIndex((b) => b.id === blockId && b.kind === 'rest' && b.state === 'inscribed');
     if (pos < 0) return false;
     day.blocks.splice(pos, 1);
@@ -349,8 +355,11 @@ function updatePlannedBlockTiming(dateKey: IsoDateKey | null | undefined, blockI
   }
   if (snapped === null) return false;
   const cleanVal = snapped;
-  const res = storage.mutateDayWith(key, () => {
-    const blk = (state.days[key]?.blocks || []).find(
+  const preBlk = state.days[key]?.blocks?.find((b) => b.kind === 'focus' && b.id === blockId && b.state === 'anchored');
+  if (!preBlk || preBlk.kind !== 'focus' || preBlk.state !== 'anchored') return false;
+  if (field === 'plannedMin' ? preBlk.plannedMin === cleanVal : preBlk.plannedStartMin === cleanVal) return false;
+  const res = storage.mutateDayWith(key, (day) => {
+    const blk = day.blocks.find(
       (b): b is AnchoredFocusBlock => b.kind === 'focus' && b.id === blockId && b.state === 'anchored'
     );
     if (!blk) return false;
@@ -449,17 +458,19 @@ export function loadPlannedBlockIntoFocus(blockId: BlockId, opts: { switchToFocu
   const dom = (rawDom && !rawDom.archived) ? rawDom : (getActiveDomains(goal)[0] || getActiveDomain());
   const prevGoalId = state.workspace.activeGoalContextId;
   const dirtyGoalIds: GoalId[] = [];
-  const ok = storage.mutateWorkspace(() => {
-    if (goal.status !== 'active') applyGoalActivationInState(goal, Date.now(), dirtyGoalIds);
-    state.workspace.activeGoalContextId = goal.id;
-    state.workspace.activeDomainId = dom.id;
-    state.local.posture = blk.posture === 'standing' ? 'standing' : 'seated';
-    state.local.intentText = String(blk.intent || '').slice(0, 100);
+  const ok = storage.mutateWorkspace((draft) => {
+    const mutGoal = findGoalById(goal.id, draft);
+    if (mutGoal && mutGoal.status !== 'active') applyGoalActivationInState(draft, mutGoal, Date.now(), dirtyGoalIds);
+    draft.workspace.activeGoalContextId = goal.id;
+    draft.workspace.activeDomainId = dom.id;
+    draft.local.posture = blk.posture === 'standing' ? 'standing' : 'seated';
+    draft.local.intentText = String(blk.intent || '').slice(0, 100);
   }, { local: true, goalIds: dirtyGoalIds, immediate: goal.status !== 'active' });
   if (!ok) return false;
   stageTimerForBlock(blk.id, blk.plannedMin);
   const contextOrStatusChanged = dirtyGoalIds.length > 0 || prevGoalId !== goal.id;
   if (opts?.switchToFocus && shellUi.activeView !== 'focus') {
+    flushPendingDayHeadline(true);
     invalidateViews(['focus']);
     setWorkspaceView('focus');
   } else if (shellUi.activeView === 'focus') {
