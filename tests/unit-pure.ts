@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va155 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va156 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
  * Imports DOM-free pure TS modules directly (01, 02a, 03, 03b, 03c, 04, 05a)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
@@ -307,7 +307,7 @@ unit('8. 04-analytics: Insights baselines, streaks, correlations, staleness & fo
 });
 
 unit('9. 01-constants & 05a-storage-idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a155');
+  assert.equal(constants.APP_VERSION, 'a156');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);
@@ -358,9 +358,15 @@ unit('10. 05a-storage-idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD 
   assert.equal(regDefault.activeProfileId, '');
   assert.equal(regDefault.profiles[0]?.id, '');
   storageIdb.writeProfileRegistry(cleanReg);
+  assert.equal(storageIdb.renameProfileEntry('!!!', 'Hacked'), false);
+  assert.equal(storageIdb.removeProfileEntry('!!!'), false);
   const tr = storageIdb.createIdbTransport(storageIdb.createStorageScope('work'));
   assert.equal(tr.scope.dbName, 'ekagrapatta_db_work');
   tr.dispose();
+  tr.ensureDb().then(
+    () => { throw new Error('disposed transport must not reopen DB'); },
+    (err: unknown) => { assert.ok(String(err).includes('disposed')); }
+  );
 });
 
 const t0 = Date.now();

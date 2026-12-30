@@ -184,11 +184,13 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       if (!isHydrated() || getMode() !== 'idb' || !noteIndexHydrated || notePending.size === 0) return true;
     }
 
+    const startTransport = getTransport();
     noteInFlightBusy = true;
     let activeDb: IDBDatabase | null = null;
     try {
-      activeDb = await getTransport().ensureDb();
+      activeDb = await startTransport.ensureDb();
     } catch (_err) {
+      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
       noteInFlightBusy = false;
       noteWriteFailed = true;
       setStatus('Storage: IndexedDB Note Save Retry Queued', true);
@@ -196,8 +198,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       return false;
     }
 
-    if (startEpoch !== noteEpoch) {
-      noteInFlightBusy = false;
+    if (startEpoch !== noteEpoch || getTransport() !== startTransport) {
       return false;
     }
 
@@ -213,17 +214,15 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     const maxOpTs = ops.reduce((m, op) => Math.max(m, Number(op.rec?.updatedAt) || 0), 0);
     const minNotesUpdatedAt = Math.max(Date.now(), maxOpTs, (Number(getNotesUpdatedAt()) || 0) + 1);
     try {
-      const committedNotesTs = await getTransport().runWithDbRetry(
-        (conn) => getTransport().commitNotesIdb(conn, ops, minNotesUpdatedAt, getLastBroadcastSeq()),
+      const committedNotesTs = await startTransport.runWithDbRetry(
+        (conn) => startTransport.commitNotesIdb(conn, ops, minNotesUpdatedAt, getLastBroadcastSeq()),
         activeDb
       );
-      noteInFlight.clear();
-      noteInFlightBusy = false;
-
-      if (startEpoch !== noteEpoch) {
-        if (notePending.size > 0) return flushNotesNowUnlocked();
+      if (startEpoch !== noteEpoch || getTransport() !== startTransport) {
         return false;
       }
+      noteInFlight.clear();
+      noteInFlightBusy = false;
 
       setNotesUpdatedAt(Math.max(Number(getNotesUpdatedAt()) || 0, committedNotesTs));
       noteWriteFailed = false;
@@ -239,10 +238,10 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       if (onNotesWriteIdle) onNotesWriteIdle();
       return true;
     } catch (err) {
-      getTransport().resetDbIfClosed(activeDb, err);
+      startTransport.resetDbIfClosed(activeDb, err);
+      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
       noteInFlight.clear();
       noteInFlightBusy = false;
-      if (startEpoch !== noteEpoch) return false;
       keys.forEach((k) => notePending.add(k));
       noteWriteFailed = true;
       setStatus('Storage: IndexedDB Note Save Retry Queued', true);
@@ -599,32 +598,40 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     getTransport().withStorageLock(() => exportAllNotesUnlocked());
 
   async function reconcileRemoteFullNotes(opened: IDBDatabase | null): Promise<boolean> {
+    const startEpoch = noteEpoch;
+    const startTransport = getTransport();
     let notesChanged = false;
     let activeDb: IDBDatabase | null = opened || null;
     if (noteIndexHydrated) {
       try {
-        const freshKeys = await getTransport().runWithDbRetry((conn) => {
+        const freshKeys = await startTransport.runWithDbRetry((conn) => {
           activeDb = conn;
-          return getTransport().readNoteKeysIdb(conn);
+          return startTransport.readNoteKeysIdb(conn);
         }, activeDb);
+        if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
         if (freshKeys) {
           if (freshKeys.length !== noteKeysIndex.size || freshKeys.some((k) => !noteKeysIndex.has(k))) notesChanged = true;
           noteKeysIndex.clear();
           for (const k of freshKeys) noteKeysIndex.add(k);
         }
-      } catch (_err) { /* keep existing note index on transient read failure */ }
+      } catch (_err) {
+        if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
+      }
     }
     for (const k of Array.from(noteCache.keys())) {
+      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
       const prev = noteCache.get(k);
       let raw: unknown;
       try {
-        raw = await getTransport().runWithDbRetry((conn) => {
+        raw = await startTransport.runWithDbRetry((conn) => {
           activeDb = conn;
-          return getTransport().readNoteIdb(conn, k);
+          return startTransport.readNoteIdb(conn, k);
         }, activeDb);
       } catch (_err) {
+        if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
         continue;
       }
+      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
       const clean = raw ? sanitizeNote(k, raw) : null;
       if (clean) {
         if (!prev || prev.updatedAt !== clean.updatedAt || prev.body !== clean.body) {
@@ -663,13 +670,15 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     isWriteFailed: () => noteWriteFailed,
     setCommitListener: (fn) => {
       const prev = onNoteCommitted;
-      onNoteCommitted = typeof fn === 'function' ? fn : null;
-      return () => { onNoteCommitted = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onNoteCommitted = next;
+      return () => { if (onNoteCommitted === next) onNoteCommitted = prev; };
     },
     setChangeListener: (fn) => {
       const prev = onNoteIndexChange;
-      onNoteIndexChange = typeof fn === 'function' ? fn : null;
-      return () => { onNoteIndexChange = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onNoteIndexChange = next;
+      return () => { if (onNoteIndexChange === next) onNoteIndexChange = prev; };
     }
   };
 

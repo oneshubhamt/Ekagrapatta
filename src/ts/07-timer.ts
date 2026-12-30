@@ -166,11 +166,11 @@ function buildTimerState(base: TimerState, patch: TimerStatePatch): TimerState {
     statusMsg: patch.statusMsg ?? base.statusMsg
   };
   const accMs = patch.accumulatedMs !== undefined ? Math.max(0, patch.accumulatedMs) : base.accumulatedMs;
-  const segStart = patch.segmentStartedAt !== undefined
+  const otChimed = patch.overtimeChimed !== undefined ? Boolean(patch.overtimeChimed) : base.overtimeChimed;
+  const resolveSegStart = (): number => patch.segmentStartedAt !== undefined
     ? Math.max(0, patch.segmentStartedAt)
     : (base.status === 'running' || base.status === 'overtime' ? base.segmentStartedAt : Date.now());
-  const otChimed = patch.overtimeChimed !== undefined ? Boolean(patch.overtimeChimed) : base.overtimeChimed;
-  const startedKey: IsoDateKey = (patch.startedDateKey !== undefined && isValidIsoDate(patch.startedDateKey))
+  const resolveStartedKey = (): IsoDateKey => (patch.startedDateKey !== undefined && isValidIsoDate(patch.startedDateKey))
     ? patch.startedDateKey
     : (base.startedDateKey ?? getActiveDateKey());
 
@@ -187,11 +187,11 @@ function buildTimerState(base: TimerState, patch: TimerStatePatch): TimerState {
       case 'idle':
         return { ...focusFields, status: 'idle', mode: 'standard', accumulatedMs: 0, segmentStartedAt: 0, overtimeChimed: false, doneArmedUntil: 0, startedDateKey: null };
       case 'running':
-        return { ...focusFields, status: 'running', mode, accumulatedMs: accMs, segmentStartedAt: segStart, overtimeChimed: false, doneArmedUntil: patch.doneArmedUntil !== undefined ? Math.max(0, patch.doneArmedUntil) : base.doneArmedUntil, startedDateKey: startedKey };
+        return { ...focusFields, status: 'running', mode, accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: false, doneArmedUntil: patch.doneArmedUntil !== undefined ? Math.max(0, patch.doneArmedUntil) : base.doneArmedUntil, startedDateKey: resolveStartedKey() };
       case 'paused':
-        return { ...focusFields, status: 'paused', mode, accumulatedMs: accMs, segmentStartedAt: 0, overtimeChimed: otChimed, doneArmedUntil: 0, startedDateKey: startedKey };
+        return { ...focusFields, status: 'paused', mode, accumulatedMs: accMs, segmentStartedAt: 0, overtimeChimed: otChimed, doneArmedUntil: 0, startedDateKey: resolveStartedKey() };
       case 'overtime':
-        return { ...focusFields, status: 'overtime', mode, accumulatedMs: accMs, segmentStartedAt: segStart, overtimeChimed: otChimed, doneArmedUntil: 0, startedDateKey: startedKey };
+        return { ...focusFields, status: 'overtime', mode, accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: otChimed, doneArmedUntil: 0, startedDateKey: resolveStartedKey() };
       default:
         return assertNever(status, 'TimerStatus');
     }
@@ -210,11 +210,11 @@ function buildTimerState(base: TimerState, patch: TimerStatePatch): TimerState {
     case 'idle':
       return { ...restFields, status: 'idle', accumulatedMs: 0, segmentStartedAt: 0, overtimeChimed: false, startedDateKey: null };
     case 'running':
-      return { ...restFields, status: 'running', accumulatedMs: accMs, segmentStartedAt: segStart, overtimeChimed: false, startedDateKey: startedKey };
+      return { ...restFields, status: 'running', accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: false, startedDateKey: resolveStartedKey() };
     case 'paused':
-      return { ...restFields, status: 'paused', accumulatedMs: accMs, segmentStartedAt: 0, overtimeChimed: otChimed, startedDateKey: startedKey };
+      return { ...restFields, status: 'paused', accumulatedMs: accMs, segmentStartedAt: 0, overtimeChimed: otChimed, startedDateKey: resolveStartedKey() };
     case 'overtime':
-      return { ...restFields, status: 'overtime', accumulatedMs: accMs, segmentStartedAt: segStart, overtimeChimed: otChimed, startedDateKey: startedKey };
+      return { ...restFields, status: 'overtime', accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: otChimed, startedDateKey: resolveStartedKey() };
     default:
       return assertNever(status, 'TimerStatus');
   }
@@ -796,8 +796,6 @@ export function logRestBlock(
     : Math.max(0, endAt - cleanMins * 60000);
   const plannedMin = clampInt(opts?.plannedMinutes, 1, 240, state.config.restMin);
   const intent = String(opts?.intent || 'Screen-free rest').trim().slice(0, 100);
-  const preBlocks = state.days[key]?.blocks;
-  if (Array.isArray(preBlocks) && preBlocks.length >= MAX_BLOCKS_PER_DAY) return 0;
   const res = storage.mutateDayWith(key, (day) => {
     if (day.blocks.length >= MAX_BLOCKS_PER_DAY) return false;
     day.blocks.push({
@@ -824,8 +822,9 @@ const TIMER_TRANSITIONS: Record<TimerAction, (payload: TimerDispatchPayload, vc:
   },
 
   START(payload, vc) {
+    if (timerState.status === 'running' || timerState.status === 'overtime') return false;
+    const idleStartDateKey = timerState.status === 'idle' ? getActiveDateKey() : null;
     const cur = timerState;
-    if (cur.status === 'running' || cur.status === 'overtime') return false;
     disarmFocusDone();
     if (state.device.chime) ensureAudioCtx();
     let autoClaimedBead = false;
@@ -841,7 +840,7 @@ const TIMER_TRANSITIONS: Record<TimerAction, (payload: TimerDispatchPayload, vc:
       const mode: TimerMode = cur.status === 'idle' ? 'standard' : cur.mode;
 
       if (cur.status === 'idle') {
-        startedDateKey = getActiveDateKey();
+        startedDateKey = idleStartDateKey ?? getActiveDateKey();
         if (!activeBlockId && !state.local.intentText.trim()) {
           const autoBead = findAutoStartBead(state, startedDateKey, now);
           if (autoBead) {
@@ -881,7 +880,7 @@ const TIMER_TRANSITIONS: Record<TimerAction, (payload: TimerDispatchPayload, vc:
       const targetSec = cur.status === 'idle' ? state.config.restMin * 60 : cur.targetSec;
       const accumulatedMs: number = cur.status === 'idle' ? 0 : cur.accumulatedMs;
       const overtimeChimed: boolean = cur.status === 'idle' ? false : cur.overtimeChimed;
-      const startedDateKey: IsoDateKey = cur.status === 'idle' ? getActiveDateKey() : cur.startedDateKey;
+      const startedDateKey: IsoDateKey = cur.status === 'idle' ? (idleStartDateKey ?? getActiveDateKey()) : cur.startedDateKey;
       const alreadyOvertime = accumulatedMs >= targetSec * 1000;
       const nextMsg = payload.statusMsg || (alreadyOvertime
         ? vc.timerOvertimeRest
@@ -1094,12 +1093,12 @@ const TIMER_TRANSITIONS: Record<TimerAction, (payload: TimerDispatchPayload, vc:
         disarmFocusDone();
         const fresh = timerState;
         if (fresh.status === 'running') {
-          playChime(fresh.phase === 'focus' ? 'focus-done' : 'rest-done');
           patchTimerState({
             status: 'overtime', overtimeChimed: true, doneArmedUntil: 0,
             statusMsg: fresh.phase === 'focus' ? vc.timerOvertimeFocus : vc.timerOvertimeRest
           });
           writeLiveTimer();
+          playChime(fresh.phase === 'focus' ? 'focus-done' : 'rest-done');
           const hooks = requireTimerHooks();
           hooks.syncFocusIfActive(() => { hooks.renderStageChrome(); });
         }
@@ -1278,12 +1277,23 @@ export async function restoreLiveTimerIfUnowned(): Promise<boolean> {
   return restoreLiveTimer();
 }
 
+export function detachTimerForProfileSwitch(): void {
+  if (isTimerRunning()) writeLiveTimer();
+  stopActiveClock(true);
+  patchTimerState({
+    phase: 'focus', status: 'idle', targetSec: state.config.focusMin * 60,
+    selectedRestIdx: 0, lastLoggedDayKey: null, activeBlockId: null, overrideFocusMin: null,
+    statusMsg: getVoiceCopy(state.config.voice).timerInit
+  });
+}
+
 export async function syncOrRestoreTimerAfterHydrate(): Promise<void> {
   if (isTimerRunning() || !isTimerIdle() || isRecoveryMode()) return;
   syncIdleTimerFromState(false);
   try {
     if (!(await restoreLiveTimerIfUnowned())) syncTimerClock();
   } catch (_err) {
+    stopActiveClock(false);
     syncTimerClock();
   }
 }

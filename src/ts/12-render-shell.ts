@@ -143,6 +143,8 @@ export function runViewTransition(
     if (vtType && rootEl.dataset['vt'] === vtType) delete rootEl.dataset['vt'];
     if (typeof onSettled === 'function') onSettled();
   };
+  Promise.resolve(vt?.ready).catch(() => {});
+  Promise.resolve(vt?.updateCallbackDone).catch(() => {});
   Promise.resolve(vt?.finished).then(cleanup, cleanup);
   return true;
 }

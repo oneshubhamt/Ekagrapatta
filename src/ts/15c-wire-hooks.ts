@@ -58,6 +58,7 @@ import {
   syncFocusIfActive
 } from './12-render-shell';
 import {
+  clearPendingDayHeadline,
   closeModal,
   ensureWritable,
   flushPendingRemoteSync,
@@ -192,6 +193,7 @@ export function wireAppHooks(): void {
         focusUi.daylineSelectedId = null;
         focusUi.igniteFloorIdx = null;
         planUi.selectedBlockId = null;
+        clearPendingDayHeadline();
         reconcileUiSelectionsAfterSync();
         resetFocusHeadlineDirty();
         resetPlanHeadlineDirty();

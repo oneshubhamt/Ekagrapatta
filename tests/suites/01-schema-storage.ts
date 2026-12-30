@@ -49,8 +49,8 @@ interface MockIdbEnv {
  * Ekagra Patta — Behavioral Suite: Schema v6, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl }: SuiteContext): void {
-  test("1. Version lock: APP_VERSION='a155', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a155');
+  test("1. Version lock: APP_VERSION='a156', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a156');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 6);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -2144,20 +2144,42 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.ok(lsStore.has('ekagrapatta.v6.work.live'));
       assert.equal(lsStore.has('ekagrapatta.v6.live'), false);
 
-      assert.equal(await EP.profileContainer.switchProfile(''), true);
+      // Invalid punctuation-only profile IDs must never alias Default ('')
+      assert.equal(EP.profileContainer.renameProfile('!!!', 'Hacked'), false);
+      assert.equal(await EP.profileContainer.switchProfile('!!!'), false);
+      assert.equal(EP.profileContainer.getActiveProfileId(), 'work');
+
+      // Focused headline input is blurred before switchProfile() so outgoing text never leaks on later blur (R-6)
+      const headInp55 = getMockEl('input-day-headline');
+      headInp55.focused = true;
+      ctx.document.activeElement = headInp55;
+      const oldBlur55 = headInp55.blur;
+      headInp55.blur = () => { oldBlur55.call(headInp55); ctx.document.activeElement = null; };
+      try {
+        assert.equal(await EP.profileContainer.switchProfile(''), true);
+      } finally {
+        headInp55.blur = oldBlur55;
+        ctx.document.activeElement = null;
+      }
+      assert.equal(headInp55.focused, false);
       assert.equal(EP.profileContainer.getActiveProfileId(), '');
       assert.equal(EP.getTimer().status, 'idle');
+      // Outgoing Work live timer key is preserved across profile switches (R-5)
+      assert.equal(lsStore.has('ekagrapatta.v6.work.live'), true);
       assert.equal(must(EP.getState().days[todayKey]).headline, 'Default profile headline');
       assert.equal((await EP.noteRepo.load('scratch'))?.body, 'Default profile scratch');
       assert.equal(EP.computeInsights(EP.getState(), '30d', todayKey, 30).recentHeadlines[0]?.headline, 'Default profile headline');
 
-      // 4) Switch back to Work to verify durable persistence, then return to Default and delete Work entry
+      // 4) Switch back to Work to verify durable persistence + running timer restoration, then return to Default and delete Work entry
       assert.equal(await EP.profileContainer.switchProfile('work'), true);
+      assert.equal(EP.getTimer().status, 'running');
       assert.equal(must(EP.getState().days[todayKey]).headline, 'Work profile headline');
       assert.equal((await EP.noteRepo.load('scratch'))?.body, 'Work profile scratch');
+      // Concurrent in-flight syncFromRemote() aborted by rebindScope() must not bleed across profiles (B-1)
+      const staleSync = EP.storage.syncFromRemote({ kind: 'state', changed: { replaceAll: true } });
       assert.equal(await EP.profileContainer.switchProfile(''), true);
-      // Re-seed stale live key on Work profile to confirm deleteProfile() cleans up orphaned liveKey & IDB
-      lsStore.set('ekagrapatta.v6.work.live', JSON.stringify({ v: 6 }));
+      assert.equal(await staleSync, false);
+      assert.equal(must(EP.getState().days[todayKey]).headline, 'Default profile headline');
       assert.equal(EP.profileContainer.deleteProfile('work'), true);
       assert.equal(lsStore.has('ekagrapatta.v6.work.live'), false);
       assert.ok(deletedDbs.includes('ekagrapatta_db_work'));

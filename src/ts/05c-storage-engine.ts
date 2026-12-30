@@ -7,7 +7,9 @@ import {
   SCHEMA_VERSION,
   STARTER_GOALS
 } from './01-constants';
-import { clampInt, dateKeyOffset, isValidIsoDate, localDateKey, parseEntityId, typedKeys, typedValues } from './02a-utils-pure';
+import { clampInt, dateKeyOffset, isValidIsoDate, localDateKey, parseEntityId, typedKeys, typedValues,
+  makeId
+} from './02a-utils-pure';
 import {
   cloneCalendarEvent,
   cloneFrictionRules,
@@ -433,8 +435,10 @@ function applyRemoteFullReload(
 }
 
 function createStorageEngine(initialScope: StorageScope = storageScope): StorageEngine {
+  let scopeEpoch = 0;
+  const engineTabId = makeId('tab');
   let activeScope: StorageScope = initialScope;
-  let transport: IdbTransport = createIdbTransport(activeScope);
+  let transport: IdbTransport = createIdbTransport(activeScope, engineTabId);
   let remoteSyncCb: ((hint: SyncHint) => void) | null = null;
   let remoteTimerCb: ((msg: TimerStartedMessage) => void) | null = null;
   let timerActiveProviderCb: (() => boolean) | null = null;
@@ -500,9 +504,10 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
   const emptyRecord = (): Record<string, unknown> => ({});
   const runWithConn = <T>(
     fn: (conn: IDBDatabase) => Promise<T>,
-    initialDb: IDBDatabase | null = null
+    initialDb: IDBDatabase | null = null,
+    tr: IdbTransport = transport
   ): Promise<{ conn: IDBDatabase; value: T }> =>
-    transport.runWithDbRetry(async (conn) => ({ conn, value: await fn(conn) }), initialDb);
+    tr.runWithDbRetry(async (conn) => ({ conn, value: await fn(conn) }), initialDb);
 
   let lastStatus: StorageStatus = { label: 'Storage: Connecting IndexedDB…', warn: false };
   let lastReadOnlyNotifyAt = 0;
@@ -603,11 +608,15 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     if (!hasDirtyBag(pending)) return true;
     if (inFlightBusy) return false;
 
+    const epoch = scopeEpoch;
+    const opTransport = transport;
     inFlightBusy = true;
     let activeDb: IDBDatabase | null = null;
     try {
-      activeDb = await transport.ensureDb();
+      activeDb = await opTransport.ensureDb();
+      if (epoch !== scopeEpoch) return false;
     } catch (_err) {
+      if (epoch !== scopeEpoch) return false;
       inFlightBusy = false;
       setStatus('Storage: IndexedDB Reopen Queued', true);
       return false;
@@ -633,10 +642,11 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
 
     setStatus('Storage: IndexedDB · Syncing…', false);
     try {
-      const committedNotesTs = await transport.runWithDbRetry(
-        (conn) => transport.commitIdb(conn, batch),
+      const committedNotesTs = await opTransport.runWithDbRetry(
+        (conn) => opTransport.commitIdb(conn, batch),
         activeDb
       );
+      if (epoch !== scopeEpoch) return false;
       const committedReplaceAll = inFlight.replaceAll;
       clearDirtyBag(inFlight);
       inFlightBusy = false;
@@ -653,7 +663,8 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
       emitWriteIdle();
       return true;
     } catch (err) {
-      transport.resetDbIfClosed(activeDb, err);
+      opTransport.resetDbIfClosed(activeDb, err);
+      if (epoch !== scopeEpoch) return false;
       const failedReplaceAll = inFlight.replaceAll;
       notesInt.failInFlightReplaceNotes(failedReplaceAll);
       pending.config = pending.config || inFlight.config || failedReplaceAll;
@@ -680,17 +691,21 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     if (!localPending) return true;
     if (localInFlightBusy) return false;
 
+    const epoch = scopeEpoch;
+    const opTransport = transport;
     localInFlightBusy = true;
     localPending = false;
     const localRec = extractMetaLocal(getMutableState());
     try {
-      await transport.runWithDbRetry((conn) => transport.commitLocalIdb(conn, localRec));
+      await opTransport.runWithDbRetry((conn) => opTransport.commitLocalIdb(conn, localRec));
+      if (epoch !== scopeEpoch) return false;
       localInFlightBusy = false;
-      transport.broadcastCommit('local', { local: true }, lastBroadcastSeq, lastBroadcastSeq);
+      opTransport.broadcastCommit('local', { local: true }, lastBroadcastSeq, lastBroadcastSeq);
       if (localPending) return flushLocalNowUnlocked();
       emitWriteIdle();
       return true;
     } catch (_err) {
+      if (epoch !== scopeEpoch) return false;
       localPending = true;
       localInFlightBusy = false;
       return false;
@@ -777,6 +792,7 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     }
 
     const draft = getMutableState();
+    const hadPrevDay = Boolean(dayKey && Object.prototype.hasOwnProperty.call(draft.days, dayKey));
     const rollbackDraft = createSliceRollback(draft, spec, dayKey);
 
     let value: R;
@@ -812,7 +828,7 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
       const rec = getMutableState().days[dayKey];
       if (!rec || isDayRecordPristine(rec)) {
         delete getMutableState().days[dayKey];
-        prunedDays.push(dayKey);
+        if (hadPrevDay) prunedDays.push(dayKey);
       } else {
         rec.updatedAt = getMutableState().clock.updatedAt;
         keptDays.push(dayKey);
@@ -1107,14 +1123,21 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     emitNotice('Newer database version detected — opened read-only to protect your data.');
   }
 
-  async function enterReadOnlyFromCoreSnapshot(opened: IDBDatabase | null, snap: IdbCoreSnapshot): Promise<void> {
+  async function enterReadOnlyFromCoreSnapshot(
+    opened: IDBDatabase | null,
+    snap: IdbCoreSnapshot,
+    epoch: number,
+    opTransport: IdbTransport
+  ): Promise<void> {
     if (opened && snap.windowedDays && snap.daysCutoff) {
-      const olderDays = await transport.readOlderDaysIdb(opened, snap.daysCutoff).catch(emptyRecord);
+      const olderDays = await opTransport.readOlderDaysIdb(opened, snap.daysCutoff).catch(emptyRecord);
+      if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return; }
       snap.days = { ...olderDays, ...snap.days };
     }
     const roNotes = opened
-      ? await transport.readNotesIdb(opened).catch(emptyRecord)
+      ? await opTransport.readNotesIdb(opened).catch(emptyRecord)
       : {};
+    if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return; }
     enterReadOnlyFromSnapshot(opened, snap, roNotes);
   }
 
@@ -1169,20 +1192,22 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     }
     const cutoff = daysWindowCutoff;
     const startEpoch = daysHydrateEpoch;
+    const startScopeEpoch = scopeEpoch;
+    const opTransport = transport;
     let olderRaw: Record<string, unknown> | null;
     try {
-      olderRaw = await transport.withStorageLock(async () => {
-        if (startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) return null;
-        return transport.runWithDbRetry((conn) => transport.readOlderDaysIdb(conn, cutoff));
+      olderRaw = await opTransport.withStorageLock(async () => {
+        if (startScopeEpoch !== scopeEpoch || startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) return null;
+        return opTransport.runWithDbRetry((conn) => opTransport.readOlderDaysIdb(conn, cutoff));
       });
     } catch (_err) {
       return false;
     }
-    if (olderRaw === null || startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) {
+    if (olderRaw === null || startScopeEpoch !== scopeEpoch || startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff) {
       return Boolean(allDaysHydrated);
     }
 
-    const isStale = (): boolean => startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff;
+    const isStale = (): boolean => startScopeEpoch !== scopeEpoch || startEpoch !== daysHydrateEpoch || allDaysHydrated || daysWindowCutoff !== cutoff;
     const sanitized = await hydrateOlderDaysLoop(olderRaw, cutoff, isStale, () => olderDaysUrgent, yieldBackgroundSlice);
     if (!sanitized) return Boolean(allDaysHydrated);
     let addedCount = 0;
@@ -1238,14 +1263,16 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     }
   }
 
-  async function hydrateUnlocked(): Promise<void> {
+  async function hydrateUnlocked(epoch: number, opTransport: IdbTransport): Promise<void> {
+    if (epoch !== scopeEpoch) return;
     const localDev = readDevicePrefs();
     try {
       const bootCutoff = dateKeyOffset(localDateKey(), -(DAYS_BOOT_WINDOW_DAYS + 1));
-      const { conn: opened, value: snap } = await runWithConn((c) => transport.readIdbCore(c, bootCutoff));
+      const { conn: opened, value: snap } = await runWithConn((c) => opTransport.readIdbCore(c, bootCutoff), null, opTransport);
+      if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return; }
 
       if (snap.clock && typeof snap.clock['version'] === 'number' && snap.clock['version'] > SCHEMA_VERSION) {
-        await enterReadOnlyFromCoreSnapshot(opened, snap);
+        await enterReadOnlyFromCoreSnapshot(opened, snap, epoch, opTransport);
         return;
       }
 
@@ -1277,12 +1304,14 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
         lastBroadcastSeq = getMutableState().clock.seq;
       }
 
+      if (epoch !== scopeEpoch) return;
       if (committed) setStatus(idleIdbStatus(), false);
-      transport.ensureSyncChannel();
+      opTransport.ensureSyncChannel();
       void requestPersistence();
       scheduleDeferredHydration();
     } catch (_err) {
-      transport.closeDbSafe();
+      opTransport.closeDbSafe();
+      if (epoch !== scopeEpoch) return;
       if (localDev) getMutableState().device = sanitizeDevicePrefs(localDev, getMutableState().device);
       clearDirtyBag(pending);
       notesInt.markUnavailable();
@@ -1298,7 +1327,11 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
       }
     }
   }
-  const hydrate = (): Promise<void> => transport.withStorageLock(hydrateUnlocked);
+  const hydrate = (): Promise<void> => {
+    const epoch = scopeEpoch;
+    const opTransport = transport;
+    return opTransport.withStorageLock(() => hydrateUnlocked(epoch, opTransport));
+  };
 
   async function requestPersistence(force = false): Promise<boolean> {
     const sm = typeof navigator !== 'undefined' ? navigator.storage : null;
@@ -1333,10 +1366,14 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     replaced: WorkspaceReplacedPayload | null;
   }
 
-  async function syncFromRemoteUnlocked(hint: SyncHint | null = null): Promise<RemoteSyncOutcome> {
+  async function syncFromRemoteUnlocked(
+    hint: SyncHint | null,
+    epoch: number,
+    opTransport: IdbTransport
+  ): Promise<RemoteSyncOutcome> {
     const unchanged: RemoteSyncOutcome = { updated: false, replaced: null };
     const changed: RemoteSyncOutcome = { updated: true, replaced: null };
-    if (!hydrated || mode === 'readonly') return unchanged;
+    if (epoch !== scopeEpoch || !hydrated || mode === 'readonly') return unchanged;
     if (hint?.kind === 'device') {
       const dev = readDevicePrefs();
       if (!dev) return unchanged;
@@ -1347,8 +1384,8 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     if (hint?.kind === 'local') {
       if (mode !== 'idb' || isRemoteSyncBlocked(hint)) return unchanged;
       try {
-        const rawLocal = await transport.runWithDbRetry((conn) => transport.readLocalMetaIdb(conn));
-        if (!rawLocal) return unchanged;
+        const rawLocal = await opTransport.runWithDbRetry((conn) => opTransport.readLocalMetaIdb(conn));
+        if (epoch !== scopeEpoch || !rawLocal) return unchanged;
         const prevJson = JSON.stringify(extractMetaLocal(getMutableState()));
         const defPos = getActiveDomain(getMutableState())?.defaultPosture || 'seated';
         getMutableState().local = sanitizeLocalMeta(rawLocal, getMutableState().config.restActivities, defPos);
@@ -1373,21 +1410,24 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
       );
 
       if (canUseTargeted && hint && ch) {
-        const patchRes = await runWithConn((c) => transport.readIdbKeys(c, ch, notesApi.isIndexHydrated()));
+        const patchRes = await runWithConn((c) => opTransport.readIdbKeys(c, ch, notesApi.isIndexHydrated()), null, opTransport);
         opened = patchRes.conn;
+        if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return unchanged; }
         const patch = patchRes.value;
         if (!patch.clock) return unchanged;
         if (typeof patch.clock['version'] === 'number' && patch.clock['version'] > SCHEMA_VERSION) {
-          const fullRes = await runWithConn((c) => transport.readIdbCore(c), opened);
+          const fullRes = await runWithConn((c) => opTransport.readIdbCore(c), opened, opTransport);
           opened = fullRes.conn;
+          if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return unchanged; }
           let roNotes: Record<string, unknown> = {};
           try {
-            const notesRes = await runWithConn((c) => transport.readNotesIdb(c), opened);
+            const notesRes = await runWithConn((c) => opTransport.readNotesIdb(c), opened, opTransport);
             opened = notesRes.conn;
             roNotes = notesRes.value;
           } catch (_err) {
             roNotes = emptyRecord();
           }
+          if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return unchanged; }
           enterReadOnlyFromSnapshot(opened, fullRes.value, roNotes);
           return changed;
         }
@@ -1426,16 +1466,18 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
 
       const isReplaceAllHint = Boolean(hint?.changed?.replaceAll);
       const forceFullDays = Boolean(allDaysHydrated || isReplaceAllHint || olderDaysPromise);
-      const snapRes = await runWithConn((c) => transport.readIdbCore(c, forceFullDays ? null : daysWindowCutoff), opened);
+      const snapRes = await runWithConn((c) => opTransport.readIdbCore(c, forceFullDays ? null : daysWindowCutoff), opened, opTransport);
       opened = snapRes.conn;
+      if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return unchanged; }
       const snap = snapRes.value;
       if (!snap.clock) return unchanged;
       if (typeof snap.clock['version'] === 'number' && snap.clock['version'] > SCHEMA_VERSION) {
-        await enterReadOnlyFromCoreSnapshot(opened, snap);
-        return changed;
+        await enterReadOnlyFromCoreSnapshot(opened, snap, epoch, opTransport);
+        return epoch === scopeEpoch ? changed : unchanged;
       }
       if (snap.clock['version'] !== SCHEMA_VERSION) return unchanged;
       const notesChanged = await notesInt.reconcileRemoteFullNotes(opened);
+      if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return unchanged; }
       const reloaded = applyRemoteFullReload(getMutableState(), snap, isReplaceAllHint, notesChanged);
       if (!reloaded) return unchanged;
       const nextAllDays = forceFullDays || !snap.windowedDays;
@@ -1457,12 +1499,16 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     }
   }
   const syncFromRemote = async (hint: SyncHint | null = null): Promise<boolean> => {
-    const outcome = await transport.withStorageLock(() => syncFromRemoteUnlocked(hint));
+    const epoch = scopeEpoch;
+    const opTransport = transport;
+    const outcome = await opTransport.withStorageLock(() => syncFromRemoteUnlocked(hint, epoch, opTransport));
+    if (epoch !== scopeEpoch) return false;
     if (outcome.updated && outcome.replaced) emitWorkspaceReplaced(outcome.replaced);
     return outcome.updated;
   };
 
   function dispose(): void {
+    scopeEpoch += 1;
     if (debounceId !== null) { clearTimeout(debounceId); debounceId = null; }
     if (localDebounceId !== null) { clearTimeout(localDebounceId); localDebounceId = null; }
     notesInt.clearDebounceTimer();
@@ -1472,8 +1518,16 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
 
   async function rebindScope(nextScope: StorageScope): Promise<boolean> {
     if (hydrated && mode === 'idb') {
-      try { await flushPending(); } catch (_err) { /* best-effort flush before profile switch */ }
+      const hadPendingWrites = hasUncommitted() || localPending || localInFlightBusy || notesInt.hasUncommitted();
+      let flushed = true;
+      try {
+        flushed = await flushPending();
+      } catch (_err) {
+        flushed = false;
+      }
+      if (hadPendingWrites && !flushed) return false;
     }
+    const preservedDevice = readDevicePrefs() || extractDevicePrefs(getMutableState());
     dispose();
     clearDirtyBag(pending);
     clearDirtyBag(inFlight);
@@ -1489,10 +1543,10 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     hydrated = false;
 
     activeScope = nextScope;
-    transport = createIdbTransport(activeScope);
+    transport = createIdbTransport(activeScope, engineTabId);
     attachTransportListeners(transport);
     notesInt.resetForScopeSwitch();
-    setState(createDefaultState(readDevicePrefs()));
+    setState(createDefaultState(preservedDevice));
     bumpAllRevs(true);
 
     await hydrate();
@@ -1522,49 +1576,57 @@ function createStorageEngine(initialScope: StorageScope = storageScope): Storage
     getDaysWindowCutoff: () => daysWindowCutoff,
     setStatusListener: (fn) => {
       const prev = onStatusChange;
-      onStatusChange = typeof fn === 'function' ? fn : null;
-      return () => { onStatusChange = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onStatusChange = next;
+      return () => { if (onStatusChange === next) onStatusChange = prev; };
     },
     setNoticeListener: (fn) => {
       const prev = onNotice;
-      onNotice = typeof fn === 'function' ? fn : null;
-      return () => { onNotice = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onNotice = next;
+      return () => { if (onNotice === next) onNotice = prev; };
     },
     setWorkspaceReplacedListener: (fn) => {
       const prev = onWorkspaceReplaced;
-      onWorkspaceReplaced = typeof fn === 'function' ? fn : null;
-      return () => { onWorkspaceReplaced = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onWorkspaceReplaced = next;
+      return () => { if (onWorkspaceReplaced === next) onWorkspaceReplaced = prev; };
     },
     setDaysHydratedListener: (fn) => {
       const prev = onAllDaysHydrated;
-      onAllDaysHydrated = typeof fn === 'function' ? fn : null;
-      return () => { onAllDaysHydrated = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onAllDaysHydrated = next;
+      return () => { if (onAllDaysHydrated === next) onAllDaysHydrated = prev; };
     },
     onStateCommit: (keyOrFn, maybeFn) => registerSlotListener(stateCommitListeners, keyOrFn, maybeFn),
     onWriteIdle: (keyOrFn, maybeFn) => registerSlotListener(writeIdleListeners, keyOrFn, maybeFn),
     setRemoteSyncListener: (fn) => {
       const prev = remoteSyncCb;
-      remoteSyncCb = typeof fn === 'function' ? fn : null;
+      const next = typeof fn === 'function' ? fn : null;
+      remoteSyncCb = next;
       transport.setRemoteSyncListener(remoteSyncCb);
-      return () => { remoteSyncCb = prev; transport.setRemoteSyncListener(prev); };
+      return () => { if (remoteSyncCb === next) { remoteSyncCb = prev; transport.setRemoteSyncListener(prev); } };
     },
     setRemoteTimerListener: (fn) => {
       const prev = remoteTimerCb;
-      remoteTimerCb = typeof fn === 'function' ? fn : null;
+      const next = typeof fn === 'function' ? fn : null;
+      remoteTimerCb = next;
       transport.setRemoteTimerListener(remoteTimerCb);
-      return () => { remoteTimerCb = prev; transport.setRemoteTimerListener(prev); };
+      return () => { if (remoteTimerCb === next) { remoteTimerCb = prev; transport.setRemoteTimerListener(prev); } };
     },
     setReadOnlyListener: (fn) => {
       const prev = onReadOnlyBlocked;
-      onReadOnlyBlocked = typeof fn === 'function' ? fn : null;
+      const next = typeof fn === 'function' ? fn : null;
+      onReadOnlyBlocked = next;
       lastReadOnlyNotifyAt = 0;
-      return () => { onReadOnlyBlocked = prev; lastReadOnlyNotifyAt = 0; };
+      return () => { if (onReadOnlyBlocked === next) { onReadOnlyBlocked = prev; lastReadOnlyNotifyAt = 0; } };
     },
     setTimerActiveProvider: (fn) => {
       const prev = timerActiveProviderCb;
-      timerActiveProviderCb = typeof fn === 'function' ? fn : null;
+      const next = typeof fn === 'function' ? fn : null;
+      timerActiveProviderCb = next;
       transport.setTimerActiveProvider(timerActiveProviderCb);
-      return () => { timerActiveProviderCb = prev; transport.setTimerActiveProvider(prev); };
+      return () => { if (timerActiveProviderCb === next) { timerActiveProviderCb = prev; transport.setTimerActiveProvider(prev); } };
     }
   };
   return api;

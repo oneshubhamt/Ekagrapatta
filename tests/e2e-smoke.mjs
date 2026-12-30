@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va155 — Standalone Real-Browser Playwright Smoke Test
+ * Ekagra Patta va156 — Standalone Real-Browser Playwright Smoke Test
  * ------------------------------------------------------------------
  * Run on demand after `python3 build.py` with Playwright available:
  *   node tests/e2e-smoke.mjs

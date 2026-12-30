@@ -185,7 +185,7 @@ export function togglePlanRhythmPicker(force: boolean | null = null): boolean {
 }
 
 export function togglePlanEvtMore(force: boolean | null = null): boolean {
-  planUi.evtDraftGoalId = null;
+  if (shellUi.activeView === 'plan') planUi.evtDraftGoalId = null;
   planUi.evtMoreOpen = typeof force === 'boolean' ? force : !planUi.evtMoreOpen;
   if (shellUi.activeView === 'plan' && planUi.eventFormOpen) renderPlanEditors(getPlanSelectedKey());
   else if (shellUi.activeView !== 'plan') invalidateViews(['plan']);
@@ -437,6 +437,7 @@ export function openPlanForDate(dateKey: IsoDateKey | null | undefined, mode: 'd
 
 export function shiftPlanPeriod(delta: number): boolean {
   const todayKey = getActiveDateKey();
+  flushPendingDayHeadline(true);
   const dir = delta < 0 ? -1 : 1;
   const cur = getPlanCursorKey();
   const hadEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
@@ -460,6 +461,7 @@ export function shiftPlanPeriod(delta: number): boolean {
 
 export function jumpPlanToday(): boolean {
   const today = getActiveDateKey();
+  flushPendingDayHeadline(true);
   const prevCursor = getPlanCursorKey();
   const hadEditor = planUi.eventFormOpen || planUi.sketchFormOpen;
   const periodChanged = planUi.mode === 'week'
@@ -541,7 +543,7 @@ export function openCalendarEventEditor(evtId: EventId | null = null, dateKey: I
 export function setPlanEventTimeMode(nextMode: CalendarTimeMode): boolean {
   const clean: CalendarTimeMode = isOneOf(CALENDAR_TIME_MODES, nextMode) ? nextMode : 'interval';
   if (planUi.evtDraftTimeMode === clean) return false;
-  planUi.evtDraftGoalId = null;
+  if (shellUi.activeView === 'plan') planUi.evtDraftGoalId = null;
   planUi.evtDraftTimeMode = clean;
   if (clean === 'point') {
     const st = byInput('plan-evt-start-date').value;

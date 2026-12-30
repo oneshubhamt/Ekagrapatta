@@ -304,6 +304,7 @@ function resetEphemeralUiForMidnight(preserveActiveDiary = true): void {
   clearSessionDeleteArm();
   focusUi.ratingSessionKey = null;
   focusUi.daylineSelectedId = null;
+  focusUi.igniteFloorIdx = null;
   resetFocusDaylineComposer();
   planUi.cursorDateKey = null;
   planUi.selectedDateKey = null;

@@ -7,8 +7,8 @@ import {
   isValidIsoDate, isValidRating, parseClockToMin, parseIsoDate, slugifyName, typedEntries
 } from './02a-utils-pure';
 import { byId, byIdOrNull, byIdOrNullAs, byInput, byTextArea, downloadFile, getVisibleFocusables } from './02b-dom';
-import { getFrictionRules, getRestActivities, sanitizeDayCutoff } from './03-schema';
-import { activeDateKey, findDomainById, findGoalById, state } from './03a-store';
+import { getFrictionRules, getRailModules, getRestActivities, isGoalTerminal, sanitizeDayCutoff } from './03-schema';
+import { activeDateKey, findGoalById, state } from './03a-store';
 import {
   domainNoteKey, findDomainContext, getActiveDomain, getActiveDomains, getActiveGoal,
   getDayReadOnly, getInscribedFocusBlocks, goalNoteKey, resolveDayRhythm
@@ -16,7 +16,7 @@ import {
 import { computeInsights } from './04-analytics';
 import { noteRepo, storage } from './05c-storage-engine';
 import {
-  armSessionDelete, checkMidnightRollover, clearSessionDeleteArm, dataUi, emitBlockLifecycle, focusUi, getActiveDateKey, gm, insightsUi, mlUi, notesUi, planUi, resetGmSubpanels, resetSettingsSubpanels, shellUi, showToast, syncAppNav
+  armSessionDelete, checkMidnightRollover, clearSessionDeleteArm, dataUi, emitBlockLifecycle, focusUi, getActiveDateKey, gm, insightsUi, mlUi, notesUi, planUi, resetFocusDaylineComposer, resetGmSubpanels, resetPlanEventFormState, resetPlanSketchFormState, resetSettingsSubpanels, settingsUi, shellUi, showToast, syncAppNav
 } from './06-runtime';
 import { playChime } from './06b-platform-cues';
 import {
@@ -549,21 +549,76 @@ export async function maybeApplyRemoteSync(hint: SyncHint | null = null): Promis
 }
 
 export function reconcileUiSelectionsAfterSync(): void {
-  if (focusUi.daylineSelectedId && !(state.days[activeDateKey]?.blocks?.some((b) => b.id === focusUi.daylineSelectedId))) {
+  const todayBlocks = state.days[activeDateKey]?.blocks || [];
+  if (focusUi.daylineSelectedId && !todayBlocks.some((b) => b.id === focusUi.daylineSelectedId)) {
     focusUi.daylineSelectedId = null;
   }
+  if (focusUi.daylineEditId && !todayBlocks.some((b) => b.id === focusUi.daylineEditId && (b.state === 'anchored' || b.state === 'bead'))) {
+    resetFocusDaylineComposer();
+  }
   const planKey = planUi.selectedDateKey || activeDateKey;
-  if (planUi.selectedBlockId && !(state.days[planKey]?.blocks?.some((b) => b.id === planUi.selectedBlockId))) {
+  const planBlocks = state.days[planKey]?.blocks || [];
+  if (planUi.selectedBlockId && !planBlocks.some((b) => b.id === planUi.selectedBlockId)) {
     planUi.selectedBlockId = null;
   }
-  if (focusUi.restListOpen && getRestActivities(state).length <= 1) {
-    focusUi.restListOpen = false;
+  if (planUi.editingBlockId && !planBlocks.some((b) => b.id === planUi.editingBlockId && (b.state === 'anchored' || b.state === 'bead'))) {
+    resetPlanSketchFormState();
+  }
+  if (planUi.editingEventId && !state.calendar[planUi.editingEventId]) {
+    resetPlanEventFormState();
+  }
+  if (planUi.evtDraftGoalId && !findGoalById(planUi.evtDraftGoalId)) {
+    planUi.evtDraftGoalId = null;
+  }
+  if (focusUi.confirmDeleteSessionKey) clearSessionDeleteArm();
+  if (focusUi.ratingSessionKey) focusUi.ratingSessionKey = null;
+  const rituals = getRestActivities(state);
+  if (focusUi.restListOpen && rituals.length <= 1) focusUi.restListOpen = false;
+  if (settingsUi.editingRestId && !rituals.some((r) => r.id === settingsUi.editingRestId)) {
+    settingsUi.editingRestId = null;
+  }
+  const cues = getFrictionRules(state);
+  if (settingsUi.editingRuleId && !cues.some((r) => r.id === settingsUi.editingRuleId)) {
+    settingsUi.editingRuleId = null;
+  }
+  if (!getRailModules(state).cues) {
+    settingsUi.cuesOpen = false;
+    settingsUi.editingRuleId = null;
+  }
+  if (settingsUi.editingSeasonId && !(state.config.seasons || []).some((sn) => sn.id === settingsUi.editingSeasonId)) {
+    settingsUi.editingSeasonId = null;
+    settingsUi.seasonFormOpen = false;
   }
   if (notesUi.pinnedDomainId && !findDomainContext(notesUi.pinnedDomainId)) {
     notesUi.pinnedDomainId = null;
   }
-  if (gm.selectedGoalId && !findGoalById(gm.selectedGoalId)) {
-    gm.selectedGoalId = getActiveGoal().id;
+  if (gm.selectedGoalId) {
+    const selGoal = findGoalById(gm.selectedGoalId);
+    if (!selGoal) {
+      gm.selectedGoalId = getActiveGoal().id;
+      gm.renamingDomainId = null;
+      gm.confirmDeleteId = null;
+      resetGmSubpanels();
+    } else if (gm.renamingDomainId && !selGoal.domains.some((d) => d.id === gm.renamingDomainId)) {
+      gm.renamingDomainId = null;
+    }
+  }
+  if (mlUi.goalId) {
+    const mlGoal = findGoalById(mlUi.goalId);
+    if (!mlGoal || isGoalTerminal(mlGoal)) {
+      const fallbackGoal = getActiveGoal();
+      const fallbackDom = getActiveDomains(fallbackGoal)[0] || getActiveDomain();
+      mlUi.goalId = fallbackGoal.id;
+      mlUi.domainId = fallbackDom.id;
+      mlUi.posture = fallbackDom.defaultPosture;
+    } else {
+      const openDoms = getActiveDomains(mlGoal);
+      if (!mlUi.domainId || !openDoms.some((d) => d.id === mlUi.domainId)) {
+        const fallbackDom = openDoms[0] || getActiveDomain();
+        mlUi.domainId = fallbackDom.id;
+        mlUi.posture = fallbackDom.defaultPosture;
+      }
+    }
   }
 }
 
@@ -742,6 +797,7 @@ export function setFocusMode(next: boolean): void {
   if (!needsFocusView && on === shellUi.focusMode) return;
   shellUi.focusMode = on;
   if (needsFocusView) {
+    flushPendingDayHeadline(true);
     shellUi.activeView = 'focus';
     runViewTransition(() => {
       syncWorkspaceDom('focus');
@@ -842,8 +898,10 @@ export function saveManualLog(): void {
     }
     ts = targetKey === todayKey ? Math.min(nowMs, dt.getTime()) : dt.getTime();
   }
-  const goal = (mlUi.goalId && findGoalById(mlUi.goalId)) || getActiveGoal();
-  const dom = (mlUi.domainId && findDomainById(goal.id, mlUi.domainId)) || getActiveDomains(goal)[0] || getActiveDomain();
+  const rawMlGoal = mlUi.goalId ? findGoalById(mlUi.goalId) : null;
+  const goal = (rawMlGoal && !isGoalTerminal(rawMlGoal)) ? rawMlGoal : getActiveGoal();
+  const openMlDoms = getActiveDomains(goal);
+  const dom = (mlUi.domainId && openMlDoms.find((d) => d.id === mlUi.domainId)) || openMlDoms[0] || getActiveDomain();
   const logged = logFocusBlock(targetKey, mins, false, {
     goalId: goal.id, domainId: dom.id, intent, posture: mlUi.posture,
     ts, isManual: true, rating: mlUi.rating

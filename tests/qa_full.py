@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va155 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va156 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 --------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -320,9 +320,9 @@ def check_node_behavioral(cache: SourceCache, suite_files: list[Path]) -> tuple[
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va155" not in mjs_text
+        or "va156" not in mjs_text
     ):
-        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va155) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va156) target")
 
     if not UNIT_PURE_TS.is_file():
         errors.append("Missing pure-module unit test runner: tests/unit-pure.ts")

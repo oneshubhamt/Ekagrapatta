@@ -97,6 +97,13 @@ export function normalizeProfileId(raw: unknown): string {
   return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
 }
 
+function resolveExplicitProfileId(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  if (raw === '') return '';
+  const clean = normalizeProfileId(raw);
+  return clean || null;
+}
+
 export function createStorageScope(profileId = ''): StorageScope {
   const clean = normalizeProfileId(profileId);
   return Object.freeze({
@@ -192,12 +199,13 @@ export function registerProfileEntry(
     lastActiveAt: now
   };
   reg.profiles.push(entry);
-  writeProfileRegistry(reg);
+  if (!writeProfileRegistry(reg)) return null;
   return entry;
 }
 
 export function renameProfileEntry(profileId: string, label: string): boolean {
-  const cleanId = normalizeProfileId(profileId);
+  const cleanId = resolveExplicitProfileId(profileId);
+  if (cleanId === null) return false;
   const cleanLabel = String(label || '').trim().slice(0, 40);
   if (!cleanLabel) return false;
   const reg = readProfileRegistry();
@@ -205,31 +213,33 @@ export function renameProfileEntry(profileId: string, label: string): boolean {
   if (!target) return false;
   if (target.label === cleanLabel) return true;
   target.label = cleanLabel;
-  writeProfileRegistry(reg);
-  return true;
+  return writeProfileRegistry(reg);
 }
 
 export function removeProfileEntry(profileId: string): boolean {
-  const cleanId = normalizeProfileId(profileId);
+  const cleanId = resolveExplicitProfileId(profileId);
   if (!cleanId) return false;
   const reg = readProfileRegistry();
   if (reg.activeProfileId === cleanId) return false;
   const idx = reg.profiles.findIndex((p) => p.id === cleanId);
   if (idx < 0) return false;
   reg.profiles.splice(idx, 1);
-  writeProfileRegistry(reg);
+  if (!writeProfileRegistry(reg)) return false;
   const removedScope = createStorageScope(cleanId);
   lsDel(removedScope.liveKey);
   try {
-    const idb = typeof globalThis !== 'undefined' ? globalThis.indexedDB : null;
+    const idb = (typeof globalThis !== 'undefined' && globalThis.indexedDB)
+      ? globalThis.indexedDB
+      : (typeof window !== 'undefined' ? window.indexedDB : null);
     if (idb && typeof idb.deleteDatabase === 'function') idb.deleteDatabase(removedScope.dbName);
   } catch (_err) { /* best-effort orphan IDB cleanup */ }
   return true;
 }
 
 export function setActiveProfileId(profileId: string): ProfileRegistry {
-  const cleanId = normalizeProfileId(profileId);
+  const cleanId = resolveExplicitProfileId(profileId);
   const reg = readProfileRegistry();
+  if (cleanId === null) return reg;
   const target = reg.profiles.find((p) => p.id === cleanId);
   if (target) {
     reg.activeProfileId = cleanId;
@@ -480,7 +490,7 @@ function idbGetAllKeys(store: IDBObjectStore): IDBRequest<unknown[]> {
   return store.getAllKeys() as IDBRequest<unknown[]>;
 }
 
-function createSyncChannelBridge(scope: StorageScope): {
+function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
   getTabId: () => string;
   ensureSyncChannel: () => BroadcastChannel | null;
   broadcastCommit: (kind: SyncCommitKind, changed: SyncChangedSummary, prevSeq: number, commitSeq: number) => void;
@@ -491,7 +501,7 @@ function createSyncChannelBridge(scope: StorageScope): {
   setTimerActiveProvider: (fn: (() => boolean) | null) => Unsubscribe;
   dispose: () => void;
 } {
-  const tabId = makeId('tab');
+  let disposed = false;
   let syncChannel: BroadcastChannel | null = null;
   const pendingTimerProbes = new Map<string, (alive: boolean) => void>();
   let onRemoteSync: ((hint: SyncHint) => void) | null = null;
@@ -499,7 +509,7 @@ function createSyncChannelBridge(scope: StorageScope): {
   let isLocalTimerRunning: () => boolean = () => false;
 
   function ensureSyncChannel(): BroadcastChannel | null {
-    if (syncChannel || typeof BroadcastChannel !== 'function') return syncChannel;
+    if (disposed || syncChannel || typeof BroadcastChannel !== 'function') return disposed ? null : syncChannel;
     try {
       const ch = new BroadcastChannel(scope.syncChannelName);
       syncChannel = ch;
@@ -572,23 +582,27 @@ function createSyncChannelBridge(scope: StorageScope): {
     probeRemoteActiveTimer,
     setRemoteSyncListener: (fn) => {
       const prev = onRemoteSync;
-      onRemoteSync = typeof fn === 'function' ? fn : null;
-      ensureSyncChannel();
-      return () => { onRemoteSync = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onRemoteSync = next;
+      if (!disposed) ensureSyncChannel();
+      return () => { if (!disposed && onRemoteSync === next) onRemoteSync = prev; };
     },
     setRemoteTimerListener: (fn) => {
       const prev = onRemoteTimerStart;
-      onRemoteTimerStart = typeof fn === 'function' ? fn : null;
-      ensureSyncChannel();
-      return () => { onRemoteTimerStart = prev; };
+      const next = typeof fn === 'function' ? fn : null;
+      onRemoteTimerStart = next;
+      if (!disposed) ensureSyncChannel();
+      return () => { if (!disposed && onRemoteTimerStart === next) onRemoteTimerStart = prev; };
     },
     setTimerActiveProvider: (fn) => {
       const prev = isLocalTimerRunning;
-      isLocalTimerRunning = typeof fn === 'function' ? fn : () => false;
-      ensureSyncChannel();
-      return () => { isLocalTimerRunning = prev; };
+      const next = typeof fn === 'function' ? fn : () => false;
+      isLocalTimerRunning = next;
+      if (!disposed) ensureSyncChannel();
+      return () => { if (!disposed && isLocalTimerRunning === next) isLocalTimerRunning = prev; };
     },
     dispose: () => {
+      disposed = true;
       for (const finish of Array.from(pendingTimerProbes.values())) finish(false);
       pendingTimerProbes.clear();
       if (syncChannel) {
@@ -632,7 +646,9 @@ function createIdbConnectionManager(scope: StorageScope): {
   resetDbIfClosed: (conn: IDBDatabase | null, err: unknown) => boolean;
   runWithDbRetry: <T>(fn: (conn: IDBDatabase) => Promise<T>, initialDb?: IDBDatabase | null) => Promise<T>;
   ensureDb: () => Promise<IDBDatabase>;
+  dispose: () => void;
 } {
+  let disposed = false;
   let db: IDBDatabase | null = null;
   let openingDbPromise: Promise<IDBDatabase> | null = null;
 
@@ -655,6 +671,7 @@ function createIdbConnectionManager(scope: StorageScope): {
   }
 
   function openDb(): Promise<IDBDatabase> {
+    if (disposed) return Promise.reject(new Error('IDB transport disposed'));
     return new Promise<IDBDatabase>((resolve, reject) => {
       const idb = typeof globalThis !== 'undefined'
         ? globalThis.indexedDB
@@ -672,6 +689,11 @@ function createIdbConnectionManager(scope: StorageScope): {
       };
       req.onsuccess = () => {
         const d = req.result;
+        if (disposed) {
+          closeDbSafe(d);
+          reject(new Error('IDB transport disposed'));
+          return;
+        }
         d.onversionchange = () => { closeDbSafe(d); };
         d.onclose = () => { if (db === d) db = null; };
         resolve(d);
@@ -682,9 +704,14 @@ function createIdbConnectionManager(scope: StorageScope): {
   }
 
   async function ensureDb(): Promise<IDBDatabase> {
+    if (disposed) throw new Error('IDB transport disposed');
     if (db) return db;
     if (!openingDbPromise) {
       openingDbPromise = openDb().then((d) => {
+        if (disposed) {
+          closeDbSafe(d);
+          throw new Error('IDB transport disposed');
+        }
         db = d;
         return d;
       }).finally(() => {
@@ -695,12 +722,15 @@ function createIdbConnectionManager(scope: StorageScope): {
   }
 
   async function runWithDbRetry<T>(fn: (conn: IDBDatabase) => Promise<T>, initialDb: IDBDatabase | null = null): Promise<T> {
+    if (disposed) throw new Error('IDB transport disposed');
     const conn = initialDb || await ensureDb();
+    if (disposed) throw new Error('IDB transport disposed');
     try {
       return await fn(conn);
     } catch (err) {
-      if (!resetDbIfClosed(conn, err)) throw err;
+      if (disposed || !resetDbIfClosed(conn, err)) throw err;
       const fresh = await ensureDb();
+      if (disposed) throw new Error('IDB transport disposed');
       try {
         return await fn(fresh);
       } catch (retryErr) {
@@ -710,7 +740,12 @@ function createIdbConnectionManager(scope: StorageScope): {
     }
   }
 
-  return { closeDbSafe, resetDbIfClosed, runWithDbRetry, ensureDb };
+  function dispose(): void {
+    disposed = true;
+    closeDbSafe();
+  }
+
+  return { closeDbSafe, resetDbIfClosed, runWithDbRetry, ensureDb, dispose };
 }
 
 function makeDaysKeyRange(kind: 'lower' | 'upper', bound: IsoDateKey | null, open = false): IDBKeyRange | null {
@@ -1008,10 +1043,10 @@ function commitLocalIdb(d: IDBDatabase, localRec: PersistedMetaLocal): Promise<v
   });
 }
 
-export function createIdbTransport(scope: StorageScope = storageScope): IdbTransport {
-  const syncBridge = createSyncChannelBridge(scope);
+export function createIdbTransport(scope: StorageScope = storageScope, tabId = makeId('tab')): IdbTransport {
+  const syncBridge = createSyncChannelBridge(scope, tabId);
   const withStorageLock = createStorageLockRunner(scope);
-  const dbConn = createIdbConnectionManager(scope);
+  const { dispose: disposeDbConn, ...dbConn } = createIdbConnectionManager(scope);
 
   return {
     scope,
@@ -1032,7 +1067,7 @@ export function createIdbTransport(scope: StorageScope = storageScope): IdbTrans
     commitLocalIdb,
     dispose: () => {
       syncBridge.dispose();
-      dbConn.closeDbSafe();
+      disposeDbConn();
     }
   };
 }

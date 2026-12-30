@@ -6,6 +6,7 @@ import { clampInt, isOneOf, isValidIsoDate, isValidRating, parseEntityId } from 
 import {
   byId,
   byInput,
+  bySelect,
   byTextArea,
   closestEl,
   closestFromEvent,
@@ -20,9 +21,9 @@ import {
   onSelectChange,
   onTextAreaInput
 } from './02b-dom';
-import { getFrictionRules, getRestActivities, parseNoteKey } from './03-schema';
+import { getFrictionRules, getRestActivities, isGoalTerminal, parseNoteKey } from './03-schema';
 import { activeDateKey, findDomainById, findGoalById, state } from './03a-store';
-import { getActiveDomains } from './03c-selectors';
+import { getActiveDomains, getActiveGoal } from './03c-selectors';
 import { storage } from './05c-storage-engine';
 import {
   checkMidnightRollover, clearSessionDeleteArm, dataUi, focusUi, getActiveDateKey, gm,
@@ -430,7 +431,7 @@ export function resetFocusHeadlineDirty(): void {
   focusHeadlineDateKey = null;
 }
 function syncFocusHeadlineCommitted(): void {
-  if (!focusHeadlineDirty || hasPendingDayHeadline()) return;
+  if (!focusHeadlineDirty || (focusHeadlineDateKey ? hasPendingDayHeadline(focusHeadlineDateKey) : hasPendingDayHeadline())) return;
   focusHeadlineDirty = false;
   const inp = byInput('input-day-headline');
   const st = byId('day-headline-status');
@@ -514,9 +515,13 @@ function wireGuardrailsAndLogEvents(): void {
   onClick('ml-domain-chips', (ev) => {
     const chip = closestFromEvent(ev, '[data-ml-domain-id]');
     const domId = dataId<DomainId>(chip, 'mlDomainId');
-    if (!domId || !mlUi.goalId) return;
-    const dom = findDomainById(mlUi.goalId, domId);
-    if (!dom) return;
+    if (!domId) return;
+    const rawGoalId = mlUi.goalId || parseEntityId<GoalId>(bySelect('ml-goal-select').value);
+    const rawGoal = rawGoalId ? findGoalById(rawGoalId) : null;
+    const g = (rawGoal && !isGoalTerminal(rawGoal)) ? rawGoal : getActiveGoal();
+    const dom = findDomainById(g.id, domId);
+    if (!dom || dom.archived) return;
+    mlUi.goalId = g.id;
     mlUi.domainId = dom.id;
     mlUi.posture = dom.defaultPosture;
     renderManualLogModal();
@@ -580,7 +585,11 @@ function wireGuardrailsAndLogEvents(): void {
     const key = focusHeadlineDateKey || getActiveDateKey();
     const val = dayHeadInp.value.trim().slice(0, 300);
     const prev = state.days[key]?.headline || '';
-    if (prev === val && !focusHeadlineDirty) return;
+    if (prev === val && (!focusHeadlineDirty || !hasPendingDayHeadline(key))) {
+      focusHeadlineDirty = false;
+      byId('day-headline-status').textContent = prev ? 'Saved' : '';
+      return;
+    }
     if (prev === val && !immediate) {
       clearPendingDayHeadline(key);
       focusHeadlineDirty = false;

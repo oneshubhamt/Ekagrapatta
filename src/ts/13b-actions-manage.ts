@@ -34,7 +34,7 @@ import {
   checkMidnightRollover, dataUi, getActiveDateKey, getSeasonDraftProfile, planUi,
   resetEphemeralUiForBackup, settingsUi, showToast, syncAppNav
 } from './06-runtime';
-import { clearLiveTimer, getTimer, resetTimer, resolveRestSelectionIdx, setTimerSelectedRestIdx, syncActiveFocusContext, syncOrRestoreTimerAfterHydrate } from './07-timer';
+import { clearLiveTimer, detachTimerForProfileSwitch, getTimer, resetTimer, resolveRestSelectionIdx, setTimerSelectedRestIdx, syncActiveFocusContext, syncOrRestoreTimerAfterHydrate } from './07-timer';
 import { resetDaylinePulseCache } from './08a-dayline';
 import { renderGuardrails, renderRestView, renderStageChrome, resetFocusRenderCache } from './08b-render-focus';
 import { renderDataModal, renderSettingsModal } from './09b-render-modals';
@@ -672,6 +672,7 @@ export function deleteRestActivity(id: RestActivityId): boolean {
   const curList = getRestActivities(state);
   if (curList.length <= 1) return false;
   const activeId = curList[clampInt(getTimer().selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
+  if (settingsUi.editingRestId === id) settingsUi.editingRestId = null;
   const next = sanitizeRestActivities(cloneRestActivities(curList).filter((r) => r.id !== id));
   return commitRestActivitiesUpdate(next, activeId === id ? null : activeId, 'Removed rest ritual.');
 }
@@ -739,6 +740,7 @@ export function deleteFrictionRule(id: RuleId): boolean {
   if (!ensureWritable()) return false;
   const cur = getFrictionRules(state);
   if (cur.length <= 1) return false;
+  if (settingsUi.editingRuleId === id) settingsUi.editingRuleId = null;
   const next = cloneFrictionRules(cur).filter((r) => r.id !== id);
   return commitFrictionRulesUpdate(sanitizeFrictionRules(next), next, 'Removed checklist item.');
 }
@@ -991,22 +993,26 @@ function resetAllRuntimeCachesForProfileSwitch(): void {
 
 async function switchProfile(profileId: string): Promise<boolean> {
   if (profileSwitchInFlight) return false;
-  const targetId = normalizeProfileId(profileId);
+  if (typeof profileId !== 'string') return false;
+  const targetId = profileId === '' ? '' : normalizeProfileId(profileId);
+  if (profileId !== '' && !targetId) return false;
   const reg = readProfileRegistry();
   if (!reg.profiles.some((p) => p.id === targetId)) return false;
   if (targetId === storage.getScope().profileId && storage.getMode() !== 'init') return true;
 
   profileSwitchInFlight = true;
   try {
-    flushPendingDayHeadline();
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && typeof activeEl.blur === 'function') activeEl.blur();
+    flushPendingDayHeadline(true);
     clearPendingRemoteSync();
     MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: false, skipNavSync: true, skipFocusRestore: true }));
     clearLastFocusedModalTrigger();
-    resetTimer({ resetPhase: true, statusMsg: getVoiceCopy(state.config.voice).timerInit });
+    detachTimerForProfileSwitch();
     resetAllRuntimeCachesForProfileSwitch();
-    setActiveProfileId(targetId);
     const nextScope = targetId ? createStorageScope(targetId) : storageScope;
     const ok = await storage.rebindScope(nextScope);
+    if (ok) setActiveProfileId(targetId);
     checkMidnightRollover();
     await syncOrRestoreTimerAfterHydrate();
     renderAll();

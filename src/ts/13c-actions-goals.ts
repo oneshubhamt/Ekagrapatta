@@ -15,7 +15,7 @@ import {
   getActiveGoal, goalNoteKey
 } from './03c-selectors';
 import { noteRepo, storage } from './05c-storage-engine';
-import { focusUi, getActiveDateKey, gm, notesUi, resetGmSubpanels, shellUi, showToast, syncAppNav } from './06-runtime';
+import { focusUi, getActiveDateKey, gm, notesUi, planUi, resetGmSubpanels, shellUi, showToast, syncAppNav } from './06-runtime';
 import {
   clearStagedPlannedBlock, detachActiveBlockIfGoalMismatch, isTimerRunning,
   syncActiveFocusContext, writeLiveTimer
@@ -28,7 +28,7 @@ import {
 import { renderGoalManager } from './09a-render-goal-manager';
 import { renderNotesDrawer } from './10-render-notes';
 import { invalidateViews, setWorkspaceView, syncFocusIfActive } from './12-render-shell';
-import { ensureWritable, openModal, openNotesDrawer } from './13a-actions-focus';
+import { ensureWritable, flushPendingDayHeadline, openModal, openNotesDrawer } from './13a-actions-focus';
 import type {
   AccentToken,
   CycleId,
@@ -173,6 +173,7 @@ export function resumeGoalFromPlan(goalId: GoalId): boolean {
   const g = findGoalById(goalId);
   if (!g || isGoalTerminal(g)) return false;
   if (!activateGoal(g.id, true)) return false;
+  flushPendingDayHeadline(true);
   setWorkspaceView('focus');
   showToast(`Resumed "${g.name}".`);
   return true;
@@ -248,7 +249,8 @@ export function saveDomainRename(domainId: DomainId): void {
     return;
   }
   const goalId = g.id;
-  if (g.domains.some((d) => d.id === domainId)) {
+  const curDom = g.domains.find((d) => d.id === domainId);
+  if (curDom && curDom.name !== nextName) {
     storage.mutateGoal(goalId, (tgtGoal) => {
       const tgt = tgtGoal.domains.find((d) => d.id === domainId);
       if (tgt) { tgt.name = nextName; tgtGoal.updatedAt = Date.now(); }
@@ -369,6 +371,10 @@ export function saveSelectedGoalDetails(): boolean {
   const rawTarget: IsoDateKey | null = isValidIsoDate(rawDate) ? rawDate : null;
   const targetDate: IsoDateKey | null = (startDate && rawTarget && rawTarget < startDate) ? startDate : rawTarget;
   const tentative = byInput('gm-edit-tentative').value.trim().slice(0, 40);
+  if (g.name === name && g.startDate === startDate && g.targetDate === targetDate && g.tentative === tentative) {
+    showToast('Saved details.');
+    return true;
+  }
   if (!storage.mutateGoal(goalId, (tgt) => {
     tgt.name = name;
     tgt.startDate = startDate;
@@ -981,6 +987,7 @@ export function deleteSelectedGoal(): boolean {
   if (notesUi.pinnedDomainId && g.domains.some((d) => d.id === notesUi.pinnedDomainId)) {
     notesUi.pinnedDomainId = null;
   }
+  if (planUi.evtDraftGoalId === goalId) planUi.evtDraftGoalId = null;
   gm.selectedGoalId = getActiveGoal().id;
   renderGoalManager(true);
   syncFocusIfActive(renderGoalStrip);
@@ -1050,7 +1057,7 @@ export function archiveDomain(goalId: GoalId, domId: DomainId): boolean {
 export function restoreDomain(goalId: GoalId, domId: DomainId): boolean {
   if (!ensureWritable()) return false;
   const dom = findDomainById(goalId, domId);
-  if (!dom) return false;
+  if (!dom || !dom.archived) return false;
   const domName = dom.name;
   if (!storage.mutateGoal(goalId, (tgtGoal) => {
     const tgtDom = tgtGoal.domains.find((d) => d.id === domId);

@@ -981,6 +981,30 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.getTimer().selectedRestIdx, 2);
     assert.equal(JSON.parse(must(lsStore.get(EP.storageScope.liveKey))).restTitle, chosenRestTitle);
 
+    // R-3 & R-4: Midnight rollover during idle START or idle selectRestActivity clears yesterday's staged block cleanly
+    const yestTimerKey = EP.dateKeyOffset(today109, -1);
+    EP.resetTimer({ resetPhase: true });
+    EP.setActiveDateKey(yestTimerKey);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_yest_r3'), 45), true);
+    assert.equal(EP.getTimer().activeBlockId, blkId('blk_yest_r3'));
+    assert.equal(EP.getTimer().overrideFocusMin, 45);
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.getActiveDateKey(), today109);
+    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
+    assert.equal(EP.getTimer().targetSec, EP.getState().config.focusMin * 60);
+
+    EP.resetTimer({ resetPhase: true });
+    EP.setActiveDateKey(yestTimerKey);
+    assert.equal(EP.stageTimerForBlock(blkId('blk_yest_r4'), 50), true);
+    EP.selectRestActivity(2);
+    // Idle buildTimerState() must NOT eagerly trigger midnight rollover side-effects
+    assert.equal(EP.getTimer().selectedRestIdx, 2);
+    assert.equal(EP.getTimer().activeBlockId, blkId('blk_yest_r4'));
+    EP.checkMidnightRollover(false);
+    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.getTimer().overrideFocusMin, null);
+
     EP.resetTimer({ resetPhase: true });
     EP.setState(EP.createDefaultState());
     EP.renderAll();

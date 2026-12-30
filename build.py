@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va155 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va156 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Stitches src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
@@ -120,6 +120,8 @@ def minify_css(css_text: str) -> str:
         if ch == "/" and i + 1 < n and css_text[i + 1] == "*":
             end = css_text.find("*/", i + 2)
             i = n if end == -1 else end + 2
+            if out and last_ch() not in "{};,>~(:+":
+                pending_space = True
             continue
         if ch in ("'", '"'):
             emit_space_if_needed(ch)
@@ -149,6 +151,9 @@ def minify_css(css_text: str) -> str:
             i += 1
             continue
         if ch == "}":
+            if pending_space and block_stack and block_stack[-1] == "decl" and last_ch() == ":":
+                if re.search(r"(?:^|[{;])--[a-zA-Z0-9_-]+:$", "".join(out[-48:])):
+                    out.append(" ")
             pending_space = False
             if out and out[-1] == ";":
                 out.pop()
@@ -158,6 +163,9 @@ def minify_css(css_text: str) -> str:
             i += 1
             continue
         if ch == ";":
+            if pending_space and block_stack and block_stack[-1] == "decl" and last_ch() == ":":
+                if re.search(r"(?:^|[{;])--[a-zA-Z0-9_-]+:$", "".join(out[-48:])):
+                    out.append(" ")
             pending_space = False
             at_prelude = False
             if not (out and out[-1] == ";"):
@@ -1175,7 +1183,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va155 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va156 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/index.html for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
@@ -1206,6 +1214,26 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(f"Minified HTML: {e}" for e in min_parser.errors)
             if min_parser.stack:
                 errors.append(f"Minified HTML unclosed tags: {min_parser.stack}")
+            min_urls = sorted(u for u in set(re.findall(r"""https?://[^\s'"<>\)]+""", pwa_html)) if u not in ALLOWED_URLS)
+            if min_urls:
+                errors.append(f"Minified HTML external URLs found: {min_urls}")
+            min_scripts = re.findall(r"<script>(.*?)</script>", pwa_html, re.S)
+            min_app_js = min_scripts[-1] if len(min_scripts) == 2 else ""
+            if "__EKAGRA__" in min_app_js:
+                errors.append("Minified HTML contains forbidden __EKAGRA__ hook")
+            for pat, label in (
+                (r"\.innerHTML\b", "innerHTML"),
+                (r"\.outerHTML\b", "outerHTML"),
+                (r"insertAdjacentHTML\b", "insertAdjacentHTML"),
+                (r"\beval\s*\(", "eval()"),
+                (r"\bnew\s+Function\b", "new Function()"),
+                (r"document\.write\s*\(", "document.write()"),
+            ):
+                if re.search(pat, min_app_js):
+                    errors.append(f"Minified HTML forbidden JS pattern found: {label}")
+            min_ls_writes = re.findall(r"localStorage\s*(?:\.\s*setItem\s*\(|\[['\"]setItem['\"]\])", "\n".join(min_scripts))
+            if len(min_ls_writes) != 1:
+                errors.append(f"Minified HTML expected 1 localStorage.setItem, found {len(min_ls_writes)}")
         print(f"TypeScript QA: {tsc_status}")
         ship_raw = len(pwa_html.encode("utf-8"))
         ship_gz = len(gzip.compress(pwa_html.encode("utf-8"), 9))

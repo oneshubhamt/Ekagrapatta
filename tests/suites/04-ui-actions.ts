@@ -1716,6 +1716,22 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.getState().calendar[atomEvtId], undefined);
     assert.equal(EP.getState().clock.seq, seqBeforeThrow);
 
+    // R-2: Stale mlUi.goalId pointing to a completed/archived goal falls back cleanly in saveManualLog() and chip click
+    const mlGoalStale = at(EP.getState().goals, 1);
+    EP.openManualLogModal(atomDayKey);
+    EP.mlUi.goalId = mlGoalStale.id;
+    EP.mlUi.domainId = at(mlGoalStale.domains, 0).id;
+    EP.storage.mutateGoal(mlGoalStale.id, (g) => { g.status = 'completed'; g.closedAt = Date.now(); }, { immediate: true });
+    EP.renderManualLogModal();
+    const activeFallbackGoalId = must(EP.getState().workspace.activeGoalContextId);
+    assert.equal(getMockEl('ml-goal-select').value, activeFallbackGoalId);
+    getMockEl('ml-minutes').value = '25';
+    getMockEl('ml-time').value = '12:00';
+    EP.saveManualLog();
+    const mlBlocks = EP.getState().days[atomDayKey]?.blocks || [];
+    const lastMlBlk = mlBlocks[mlBlocks.length - 1];
+    assert.ok(lastMlBlk && lastMlBlk.kind === 'focus' && lastMlBlk.goalId === activeFallbackGoalId);
+
     EP.applyThemeSurface('light', false, 100);
     lsStore.delete('ekagrapatta.v6.device');
     EP.setState(EP.createDefaultState());

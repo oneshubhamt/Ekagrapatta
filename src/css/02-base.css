@@ -112,7 +112,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .floor-stepper button + button, .cluster-btn + .cluster-btn, .text-scale-stepper button + button, .plan-nav-btn + .plan-nav-btn { border-left: 1px solid var(--line); }
 .settings-acc + .settings-acc, .settings-list-row + .settings-list-row, .plan-week-row + .plan-week-row { border-top: 1px solid var(--line); }
 .floor-stepper button:focus-visible, .cluster-btn:focus-visible, .text-scale-stepper button:focus-visible { outline-offset: -2px; }
-.swatch-tide, .dl-swatch-tide { width: 10px; height: 4px; border-radius: 999px; background: var(--tide-high); }
+.swatch.swatch-tide, .dl-swatch.dl-swatch-tide { width: 10px; height: 4px; border-radius: 999px; background: var(--tide-high); }
 .floor-bar-track, .dl-track-bg { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
 .floor-bar-fill, .pa-actual-bar, .hz-row-btn:hover .hz-row-lbl, .hz-row-btn:focus-visible .hz-row-lbl { fill: var(--sage-ink); }
 .focus-hero.is-recovery .intent-pin::before, .progress-fill.is-recovery, .rest-hero.is-overtime .progress-fill, .storage-pill.is-warn .dot { background: var(--terra); }
