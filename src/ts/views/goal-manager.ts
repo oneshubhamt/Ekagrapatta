@@ -13,6 +13,7 @@ import {
   getLogicalDateKey
 } from '../core/utils';
 import {
+  btnEl,
   byButton,
   byId,
   byInput,
@@ -48,6 +49,7 @@ import type {
   CompletedArchivePlate,
   DeepReadonly,
   GoalCompletionStats,
+  IsoDateKey,
   PattaSnapshot,
   ReadonlyGoalRecord
 } from '../types/index';
@@ -116,6 +118,20 @@ export function buildCompletionPlate(
   );
 }
 
+function formatGmDateSpan(
+  startDate: IsoDateKey | null,
+  endDate: IsoDateKey | null,
+  startPrefix: string,
+  endPrefix: string,
+  emptyLabel: string,
+  fmt: (d: IsoDateKey) => string = (d) => d
+): string {
+  if (startDate && endDate) return `${fmt(startDate)} → ${fmt(endDate)}`;
+  if (startDate) return `${startPrefix} ${fmt(startDate)}`;
+  if (endDate) return `${endPrefix} ${fmt(endDate)}`;
+  return emptyLabel;
+}
+
 function renderGoalPhasesSection(goal: ReadonlyGoalRecord, readOnly: boolean): void {
   const sec = byId('gm-phases-section');
   const isGoal = goal.kind === 'goal';
@@ -140,9 +156,7 @@ function renderGoalPhasesSection(goal: ReadonlyGoalRecord, readOnly: boolean): v
   if (!strip.hidden) {
     const pills = phases.map((p, i) => {
       const isCur = curInfo && curInfo.phase.id === p.id;
-      const dateSpan = p.startDate && p.endDate
-        ? `${formatDateNice(p.startDate, false)} → ${formatDateNice(p.endDate, false)}`
-        : (p.startDate ? `From ${formatDateNice(p.startDate, false)}` : (p.endDate ? `Until ${formatDateNice(p.endDate, false)}` : 'Undated'));
+      const dateSpan = formatGmDateSpan(p.startDate, p.endDate, 'From', 'Until', 'Undated', (d) => formatDateNice(d, false));
       return el('div', {
         className: 'gm-phase-pill' + (isCur ? ' is-current' : ''),
         title: `${i + 1}. ${p.name} (${dateSpan})`
@@ -167,9 +181,7 @@ function renderGoalPhasesSection(goal: ReadonlyGoalRecord, readOnly: boolean): v
   } else {
     listEl.replaceChildren(...phases.map((p, idx) => {
       const isCur = curInfo && curInfo.phase.id === p.id;
-      const dateSpan = p.startDate && p.endDate
-        ? `${p.startDate} → ${p.endDate}`
-        : (p.startDate ? `Starts ${p.startDate}` : (p.endDate ? `Ends ${p.endDate}` : 'Dates optional'));
+      const dateSpan = formatGmDateSpan(p.startDate, p.endDate, 'Starts', 'Ends', 'Dates optional');
       return el('div', { className: 'gm-phase-row between align-start' + (isCur ? ' is-current' : '') },
         el('div', { className: 'min-w-0 flex-1' },
           el('div', { className: 'row-wrap gap-xs' },
@@ -180,8 +192,8 @@ function renderGoalPhasesSection(goal: ReadonlyGoalRecord, readOnly: boolean): v
           p.focusNote && el('p', { className: 'gm-phase-note' }, p.focusNote)
         ),
         el('div', { className: 'row gap-xs' },
-          el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmEditPhase: p.id } }, 'Edit'),
-          el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmDeletePhase: p.id }, 'aria-label': `Remove phase ${p.name}` }, 'Remove')
+          btnEl('btn-ghost btn-xs', 'Edit', { disabled: locked, dataset: { gmEditPhase: p.id } }),
+          btnEl('btn-ghost btn-xs', 'Remove', { disabled: locked, dataset: { gmDeletePhase: p.id }, 'aria-label': `Remove phase ${p.name}` })
         )
       );
     }));
@@ -226,9 +238,7 @@ function renderGoalCyclesSection(track: ReadonlyGoalRecord, readOnly: boolean): 
   } else {
     listEl.replaceChildren(...cycles.map((cy) => {
       const isClosed = cy.status === 'closed';
-      const dateSpan = cy.startDate && cy.endDate
-        ? `${cy.startDate} → ${cy.endDate}`
-        : (cy.startDate ? `From ${cy.startDate}` : (cy.endDate ? `Until ${cy.endDate}` : 'Open dates'));
+      const dateSpan = formatGmDateSpan(cy.startDate, cy.endDate, 'From', 'Until', 'Open dates');
       const stats = !isClosed ? computeCycleStats(state, track, cy, activeDateKey) : null;
       return el('div', { className: 'gm-cycle-row col' + (isClosed ? ' is-closed' : ' is-active') },
         el('div', { className: 'between align-start gap-xs' },
@@ -243,9 +253,9 @@ function renderGoalCyclesSection(track: ReadonlyGoalRecord, readOnly: boolean): 
               : `This week ${stats.weekDays}/${cy.weeklyTargetDays}d · ${stats.weekBlocks}/${cy.weeklyTargetBlocks} blk · Total ${formatDurationCompact(stats.totalMinutes)}`)
           ),
           el('div', { className: 'row gap-xs' },
-            !isClosed && el('button', { type: 'button', className: 'btn-sage-soft btn-xs', disabled: locked, dataset: { gmCloseCycle: cy.id } }, 'Close'),
-            !isClosed && el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmEditCycle: cy.id } }, 'Edit'),
-            el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: locked, dataset: { gmDeleteCycle: cy.id }, 'aria-label': `Remove cycle ${cy.name}` }, 'Remove')
+            !isClosed && btnEl('btn-sage-soft btn-xs', 'Close', { disabled: locked, dataset: { gmCloseCycle: cy.id } }),
+            !isClosed && btnEl('btn-ghost btn-xs', 'Edit', { disabled: locked, dataset: { gmEditCycle: cy.id } }),
+            btnEl('btn-ghost btn-xs', 'Remove', { disabled: locked, dataset: { gmDeleteCycle: cy.id }, 'aria-label': `Remove cycle ${cy.name}` })
           )
         ),
         isClosed && cy.pattaSnapshot && el('div', { className: 'gm-plate' }, buildCompletionPlate(track, null, { snapOverride: cy.pattaSnapshot, closedAt: cy.closedAt, title: `${cy.name} Snapshot` }))
@@ -417,7 +427,7 @@ function renderGoalDetailsAndActions(
   const delBtn = byButton('btn-gm-delete');
   delBtn.hidden = !isArc || state.goals.length <= 1;
   delBtn.disabled = readOnly || hasHistory || historyLoading;
-  delBtn.textContent = gm.confirmDeleteId === g.id ? 'Confirm Delete' : 'Delete';
+  delBtn.textContent = historyLoading ? 'Loading history…' : (gm.confirmDeleteId === g.id ? 'Confirm Delete' : 'Delete');
   delBtn.title = historyLoading
     ? 'Loading full history to check logged sessions…'
     : (hasHistory
@@ -521,27 +531,23 @@ function renderGoalDomainsSection(g: ReadonlyGoalRecord, stats: GoalCompletionSt
           })
         : el('span', { className: 'gm-domain-name flex-1', title: d.name }, d.name),
       el('div', { className: 'row gap-xs' },
-        !isRenaming && showPosture && el('button', {
-          type: 'button',
-          className: 'btn-xs' + (d.defaultPosture === 'standing' ? ' btn-sage-soft' : ''),
+        !isRenaming && showPosture && btnEl('btn-xs' + (d.defaultPosture === 'standing' ? ' btn-sage-soft' : ''), d.defaultPosture === 'standing' ? 'Standing' : 'Seated', {
           disabled: readOnly,
           dataset: { gmTogglePosture: d.id },
           title: 'Toggle default Seated / Standing posture'
-        }, d.defaultPosture === 'standing' ? 'Standing' : 'Seated'),
+        }),
         isRenaming
-          ? el('button', { type: 'button', className: 'btn-sage btn-xs', dataset: { gmSaveRename: d.id } }, 'Save')
-          : el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { gmStartRename: d.id } }, 'Rename'),
+          ? btnEl('btn-sage btn-xs', 'Save', { dataset: { gmSaveRename: d.id } })
+          : btnEl('btn-ghost btn-xs', 'Rename', { disabled: readOnly, dataset: { gmStartRename: d.id } }),
         isRenaming
-          ? el('button', { type: 'button', className: 'btn-ghost btn-xs', dataset: { gmCancelRename: d.id } }, 'Cancel')
-          : el('button', {
-              type: 'button',
-              className: 'btn-ghost btn-xs',
+          ? btnEl('btn-ghost btn-xs', 'Cancel', { dataset: { gmCancelRename: d.id } })
+          : btnEl('btn-ghost btn-xs', 'Archive', {
               disabled: readOnly || activeDomains.length <= 1,
               dataset: { gmArchiveDomain: d.id },
               title: activeDomains.length <= 1
                 ? 'Each Goal/Track needs at least 1 active Domain'
                 : (domUsed ? 'Soft-archive Focus Domain (logged sessions remain intact)' : 'Archive Focus Domain')
-            }, 'Archive')
+            })
       )
     );
   }));
@@ -554,7 +560,7 @@ function renderGoalDomainsSection(g: ReadonlyGoalRecord, stats: GoalCompletionSt
       ...archivedDomains.map((d) =>
         el('div', { className: 'gm-domain-row between' },
           el('span', { className: 'gm-domain-name muted flex-1' }, d.name),
-          el('button', { type: 'button', className: 'btn-xs', disabled: readOnly, dataset: { gmRestoreDomain: d.id } }, 'Restore')
+          btnEl('btn-xs', 'Restore', { disabled: readOnly, dataset: { gmRestoreDomain: d.id } })
         )
       )
     );

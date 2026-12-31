@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va173 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
+ * Ekagra Patta va176 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
  * -------------------------------------------------------------------------------------------------
  * Uses the TypeScript 7.1 modular Compiler API (`typescript/sync`, `typescript/ast`,
  * `typescript/ast/is`) to enforce structural, encapsulation, security, and type-boundary
@@ -49,6 +49,7 @@ import {
   isInterfaceDeclaration,
   isLiteralTypeNode,
   isMethodDeclaration,
+  isNamedExports,
   isNamedImports,
   isNewExpression,
   isNoSubstitutionTemplateLiteral,
@@ -480,6 +481,11 @@ try {
           }
         }
         const exp = hasExport(stmt);
+        if (isExportDeclaration(stmt) && !stmt.moduleSpecifier && !stmt.isTypeOnly && stmt.exportClause && isNamedExports(stmt.exportClause)) {
+          for (const el of stmt.exportClause.elements) {
+            if (!el.isTypeOnly) getSet(exportedVals, id).add(el.name.text);
+          }
+        }
         if (isFunctionDeclaration(stmt) && stmt.name) {
           if (exp) {
             getSet(exportedVals, id).add(stmt.name.text);
@@ -546,8 +552,11 @@ try {
             if (obj === 'document' && (DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine')) {
               fail(`${rel}:${ln}: 'document.${prop}' forbidden in ${id}`);
             }
-            if (obj === 'window' && (id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine')) {
+            if (obj === 'window' && (id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine' || (DOM_FREE_CORE_STORAGE.has(id) && !(id === 'storage/idb' && prop === 'indexedDB') && !(id === 'storage/scope' && prop === 'indexedDB')))) {
               fail(`${rel}:${ln}: 'window.${prop}' forbidden in ${id}`);
+            }
+            if (obj === 'globalThis' && DOM_FREE_CORE_STORAGE.has(id) && prop !== 'indexedDB' && prop !== 'crypto') {
+              fail(`${rel}:${ln}: 'globalThis.${prop}' forbidden in ${id}`);
             }
           }
           const ch = chainOf(n);
@@ -621,16 +630,25 @@ try {
             if (joined === 'Object.assign') {
               if (id === 'core/store' || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine') fail(`${rel}:${ln}: Object.assign() forbidden in ${id}`);
               if (n.arguments.some((a) => isAsExpression(a))) fail(`${rel}:${ln}: Object.assign(... as ...) cast forbidden`);
+              if (arg0 && id !== 'core/store' && id !== 'storage/engine') {
+                const arg0Text = nodeText(arg0, sf).trim();
+                if (arg0Text === 'state' || arg0Text.startsWith('state.')) {
+                  fail(`${rel}:${ln}: Object.assign() mutating '${arg0Text}' outside core/store & storage/engine`);
+                }
+              }
             }
             if (CENTRAL_HOOK_MEMBERS.has(joined) && id !== 'events/wire-hooks') fail(`${rel}:${ln}: '${joined}()' must be wired in events/wire-hooks.ts`);
+            if (rootName === 'state' && ch.length >= 3 && MUTATING_METHODS.has(last) && id !== 'core/store' && id !== 'storage/engine') {
+              fail(`${rel}:${ln}: mutating state collection '${joined}()' outside core/store & storage/engine`);
+            }
             if (rootName && UI_STORES.has(rootName) && ch.length >= 3 && MUTATING_METHODS.has(last) && id !== 'runtime/state') {
               fail(`${rel}:${ln}: mutating UI-store '${joined}()' outside runtime/state.ts`);
             }
-            if (layer === 'views' && (joined.startsWith('storage.mutate') || joined === 'storage.replaceAll' || joined === 'noteRepo.save')) {
+            if (layer === 'views' && (joined.startsWith('storage.mutate') || joined === 'storage.replaceAll' || joined === 'noteRepo.save' || joined === 'noteRepo.deleteMany' || joined.startsWith('storage.notes.save') || joined.startsWith('storage.notes.delete'))) {
               fail(`${rel}:${ln}: persistence call '${joined}()' forbidden in views/`);
             }
             if ((id === 'events/core' || id === 'events/temporal')
-              && (joined.startsWith('storage.mutate') || joined === 'storage.replaceAll' || joined === 'noteRepo.save' || joined === 'storage.saveNote')) {
+              && (joined.startsWith('storage.mutate') || joined === 'storage.replaceAll' || joined === 'noteRepo.save' || joined === 'noteRepo.deleteMany' || joined === 'storage.saveNote' || joined.startsWith('storage.notes.save') || joined.startsWith('storage.notes.delete'))) {
               fail(`${rel}:${ln}: persistence call '${joined}()' forbidden in ${id}`);
             }
           }
@@ -828,6 +846,12 @@ try {
       const ck = pickKeys('calm');
       const dk = pickKeys('direct');
       if (ck.length === 0 || JSON.stringify(ck) !== JSON.stringify(dk)) fail('core/constants.ts:VOICE_COPY calm/direct key mismatch');
+      const nonConstSrc = runtimeFiles
+        .filter((f) => modRelId(f) !== 'core/constants')
+        .map((f) => parsed.get(f)?.text ?? '')
+        .join('\n');
+      const unusedVoiceKeys = ck.filter((k) => !new RegExp(`\\b${k}\\b`).test(nonConstSrc));
+      if (unusedVoiceKeys.length > 0) fail(`core/constants.ts:VOICE_COPY unused keys: ${unusedVoiceKeys.join(', ')}`);
     } else {
       fail('core/constants.ts missing VOICE_COPY object literal');
     }
@@ -878,6 +902,23 @@ try {
     }
     if (typeFiles.length !== 12) {
       fail(`Expected 12 type TS modules under src/ts/types/, found ${typeFiles.length}`);
+    }
+    // Restored K17 structural & resilience invariants
+    const idbTxt = parsed.get(path.join(TS_DIR, 'storage', 'idb.ts'))?.text ?? '';
+    if (!idbTxt.includes('openCursor') || !idbTxt.includes('IDBKeyRange')) {
+      fail('storage/idb.ts missing expected openCursor / IDBKeyRange streaming primitives');
+    }
+    const timerEngTxt = parsed.get(path.join(TS_DIR, 'timer', 'engine.ts'))?.text ?? '';
+    if (!timerEngTxt.includes('TIMER_TRANSITIONS') || !timerEngTxt.includes('emitBlockLifecycle(')) {
+      fail('timer/engine.ts missing expected TIMER_TRANSITIONS / emitBlockLifecycle primitives');
+    }
+    const evCoreTxt = parsed.get(path.join(TS_DIR, 'events', 'core.ts'))?.text ?? '';
+    if (!evCoreTxt.includes('isCalendarGuardStale(') || !evCoreTxt.includes('pageshow') || !evCoreTxt.includes('visibilitychange')) {
+      fail('events/core.ts missing expected iPadOS/mobile wake-resilience hooks');
+    }
+    for (const relView of ['views/dayline.ts', 'views/plan-views.ts', 'views/plan-sheet.ts']) {
+      const vTxt = parsed.get(path.join(TS_DIR, relView))?.text ?? '';
+      if (/\bstyle\s*=/.test(vTxt)) fail(`${relView}: inline 'style=' attribute forbidden in temporal TS`);
     }
   } finally {
     snapshot.dispose();

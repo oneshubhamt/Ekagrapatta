@@ -280,6 +280,10 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
       if (!notesInt.hasUncommitted() && !notesInt.isWriteFailed()) ctx.setStatus(ctx.getIdleStatus(), false);
       ctx.emitStateCommitted();
       ctx.emitWriteIdle();
+      if (committedReplaceAll && notesInt.hasUncommitted()) {
+        const notesApi = ctx.getNotesApi();
+        void (notesApi.isIndexHydrated() ? notesApi.flush() : notesApi.ensureIndex());
+      }
       return true;
     } catch (err) {
       opTransport.resetDbIfClosed(activeDb, err);

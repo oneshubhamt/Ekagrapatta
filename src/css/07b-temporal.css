@@ -113,13 +113,13 @@
 .dl-blk-passed { opacity: 0.55; }
 .dl-blk-passed .dl-blk-body { stroke-dasharray: 2 3; }
 .dl-blk-spillover .dl-blk-body { fill: var(--acc-soft); stroke: var(--acc-line); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.75; }
-.dl-svg .dl-blk:focus-visible .dl-blk-body, .dl-svg .dl-blk.is-selected .dl-blk-body { stroke: var(--focus-ring); stroke-width: 2; }
-
 .dl-point-marker { pointer-events: auto; outline: none; }
 .dl-point-marker[role="button"] { cursor: pointer; }
 .dl-point-hit { fill: transparent; }
 .dl-point-pin { stroke: var(--acc-ink); stroke-width: 1.25; stroke-dasharray: 2 2; stroke-opacity: 0.82; pointer-events: none; }
 .dl-point-diamond { fill: var(--surface); stroke: var(--acc-ink); stroke-width: 1.5; transition: stroke-width var(--dur-fast) var(--ease-craft), stroke var(--dur-fast) var(--ease-craft); }
+.dl-svg .dl-blk:focus-visible .dl-blk-body,
+.dl-svg .dl-blk.is-selected .dl-blk-body,
 .dl-point-marker[role="button"]:hover .dl-point-diamond,
 .dl-point-marker[role="button"]:focus-visible .dl-point-diamond { stroke: var(--focus-ring); stroke-width: 2; }
 .dl-point-lbl {
@@ -642,7 +642,6 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
 .hz-svg { display: block; width: 100%; min-width: 600px; height: auto; user-select: none; -webkit-user-select: none; }
 .hz-bg { fill: var(--stage); stroke: var(--line); stroke-width: 1; }
 .hz-month-hit { fill: transparent; cursor: pointer; transition: fill var(--dur-fast) var(--ease-craft); }
-.hz-month-hit:hover { fill: var(--hover-tint); }
 .hz-active-band {
   fill: var(--sage-soft); fill-opacity: 0.78; stroke: var(--sage-ink); stroke-width: 1; pointer-events: none;
   transition: x var(--dur-med) var(--ease-craft), width var(--dur-med) var(--ease-craft);
@@ -656,7 +655,7 @@ html.fx-veil body.is-session-veiled #today-dayline-card .dl-blk-live { opacity: 
 .hz-month-lbl.is-current { fill: var(--ink); }
 .hz-month-lbl.is-active, .hz-month-lbl:hover, .hz-month-lbl:focus-visible { fill: var(--sage-ink); outline: none; }
 .hz-row-hit { fill: transparent; transition: fill var(--dur-fast) var(--ease-craft); }
-.hz-row-btn:hover .hz-row-hit, .hz-row-btn:focus-visible .hz-row-hit { fill: var(--hover-tint); }
+.hz-month-hit:hover, .hz-row-btn:hover .hz-row-hit, .hz-row-btn:focus-visible .hz-row-hit { fill: var(--hover-tint); }
 .hz-row-lbl { fill: var(--ink); font-family: var(--sans); font-size: 0.75rem; font-weight: 600; pointer-events: none; }
 .hz-row-sub { fill: var(--muted); font-family: var(--mono); font-size: 0.625rem; pointer-events: none; }
 .hz-season-bar { fill: var(--sage-soft); stroke: var(--sage-line); stroke-width: 1; }

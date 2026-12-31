@@ -1,8 +1,8 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva173`, `SCHEMA_VERSION = 6`) is a local-first, zero-runtime-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules organized by architectural layer (`src/ts/core/`, `storage/`, `runtime/`, `timer/`, `views/`, `actions/`, `platform/`, `events/`, `types/`, bundled via `esbuild` as a standalone IIFE) compile via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva176`, `SCHEMA_VERSION = 6`) is a local-first, zero-runtime-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules organized by architectural layer (`src/ts/core/`, `storage/`, `runtime/`, `timer/`, `views/`, `actions/`, `platform/`, `events/`, `types/`, bundled via `esbuild` as a standalone IIFE) compile via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
-> **Offline & zero-dependency guarantee:** `dist/pwa/` contains zero external runtime URLs or third-party libraries. All data stays locally in IndexedDB (`ekagrapatta_db`, v6) with Persistent Storage, Web Locks, `BroadcastChannel` multi-tab sync, and a strict 3-key `localStorage` boundary for active timer reload recovery and pre-paint device preferences (see [Data & Storage](docs/DATA_AND_STORAGE.md)).
+> **Offline & zero-dependency guarantee:** `dist/pwa/` contains zero external runtime URLs or third-party libraries. All data stays locally in IndexedDB (`ekagrapatta_db`, v6) with Persistent Storage, Web Locks, `BroadcastChannel` multi-tab sync, and a strict 3-key `localStorage` boundary for running/overtime/paused timer reload recovery, pre-paint device preferences, and multi-profile routing (see [Data & Storage](docs/DATA_AND_STORAGE.md)).
 
 ## Overview
 
@@ -12,7 +12,7 @@
 - **Insights:** Multi-track period synthesis, KPI micro-charts, 30/90-day consistency heatmap, recent reflections, 14-day usual range, hourly & weekday Focus Rhythm, Planned-vs-Actual calibration, Focus Quality, Habit Correlations, and Domain Staleness Radar.
 - **Goal & Track lifecycle:** 5-state lifecycle (`Planned`, `Active`, `Paused` with Warm Pause breadcrumbs, `Completed`, `Retired`), 1 North Star + up to 2 Companion Tracks, curated hairline accents, Phases, Cycles, Domains, and an immutable Completed Archive gallery.
 - **Notes & Daily Diary (`N`):** Slide-over Scratchpad, per-Domain notes, and date-keyed Daily Diary with abortable newest-first cursor search and single/all Markdown (`.md`) export.
-- **Settings, Data Vault & Accessibility:** Calm vs. Direct voice, Floor & Rhythm, Dayline Hours & Night-Owl cutoff, Day / Night / 100% Grayscale themes, `Aa` Text Size (`90%`–`120%`), Web Audio chime (with WebKit `'interrupted'` recovery), Screen Wake Lock, and a **Data** vault for storage health, strict v6 JSON backups, and formula-safe CSV exports.
+- **Settings, Data Vault & Accessibility:** Calm vs. Direct voice, Floor & Rhythm, Dayline Hours & Night-Owl cutoff, Day / Night / 100% Grayscale themes, `Aa` Text Size (`90%`–`120%`), Web Audio chime (with WebKit `'interrupted'` recovery), Screen Wake Lock, and a **Data** vault for storage health, strict v6 JSON backups, formula-safe CSV exports, and privacy-redacted local diagnostics.
 
 ## Build, Verify & Deploy
 
@@ -23,8 +23,8 @@ npm ci                                            # One-time deterministic setup
 npm run typecheck                                 # Strict tsc --noEmit (tsconfig.json + tsconfig.tests.json)
 npm run audit                                     # Compiler-API TypeScript AST audit (tests/ast-audit.ts)
 python3 build.py --check                          # Build dist/pwa/ + tsc + static/PWA QA + qa_full.py + AST + all tests
-python3 build.py --minify                         # Production minified dist/pwa/ with hashed app.<hash>.css/js (`npm run build:prod`)
-npm test                                          # Build dist/pwa/ + ast-audit.ts + unit-pure.ts (14) + behavioral.ts (86)
+python3 build.py --minify                         # Production minified dist/pwa/ with hashed app.<hash>.css/js (npm run build:prod)
+npm test                                          # Build dist/pwa/ + ast-audit.ts + unit-pure.ts (14) + behavioral.ts (88)
 npm run check:release                             # Pre-release gate: --minify --check --e2e (Playwright + computed CSS)
 node tests/e2e-smoke.mjs                          # Standalone Playwright real-browser smoke against dist/pwa/
 python3 build.py --pwa-dir path/to/pwa            # Optional build-only to a custom PWA output directory

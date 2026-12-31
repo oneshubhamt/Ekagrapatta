@@ -87,14 +87,14 @@ import {
 } from './dayline';
 import type {
   DeepReadonly,
-  DomId,
+  DomHtmlId,
   DurationPreset,
   ReadonlyGoalRecord,
   RestActivity,
   TimerPhase
 } from '../types/index';
 
-function syncLivePill(id: DomId, show: boolean, label: string): void {
+function syncLivePill(id: DomHtmlId, show: boolean, label: string): void {
   const pill = byIdOrNull(id);
   if (!pill) return;
   if (pill.hidden !== !show) pill.hidden = !show;
@@ -179,7 +179,7 @@ export function syncFocusDoneButton(force = false): void {
   btn.title = title;
 }
 
-function syncHorizonTicks(elId: DomId, mins: number): void {
+function syncHorizonTicks(elId: DomHtmlId, mins: number): void {
   const host = byId(elId);
   const cleanMins = Math.max(1, Math.round(Number(mins) || 5));
   const sig = String(cleanMins);
@@ -716,7 +716,10 @@ export function renderFloorAndStats(): void {
   st.classList.toggle('fw-600', met);
 
   const rawIgniteIdx = focusUi.igniteFloorIdx;
-  const latestBlkId = getInscribedFocusBlocks(day)[0]?.id || '';
+  const dayInscribed = getInscribedFocusBlocks(day);
+  const latestBlkId = unit === 'minutes'
+    ? (dayInscribed[0]?.id || '')
+    : (dayInscribed.find((b) => b.source !== 'partial')?.id || '');
   const igniteKey = rawIgniteIdx !== null ? `${activeDateKey}:${sum.blocks}:${latestBlkId}:${rawIgniteIdx}` : '';
   const igniteIdx = (igniteKey && igniteKey !== lastIgnitedFloorKey) ? rawIgniteIdx : null;
   lastIgnitedFloorKey = igniteKey;

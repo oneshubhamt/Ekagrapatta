@@ -81,6 +81,7 @@ import type {
   MutateResult,
   MutateWorkspaceOptions,
   NoteRepo,
+  ReplaceAllOptions,
   ReadonlyWorkspaceState,
   ScopedDraft,
   SliceChangeListener,
@@ -307,8 +308,10 @@ export function createStorageEngine(
       throw err;
     }
     revs.device += 1;
-    writeDevicePrefs(extractDevicePrefs(draft));
-    transport.broadcastCommit('device', { device: true }, lastBroadcastSeq, lastBroadcastSeq);
+    if (!opts.fromStorageEvent) {
+      writeDevicePrefs(extractDevicePrefs(draft));
+      transport.broadcastCommit('device', { device: true }, lastBroadcastSeq, lastBroadcastSeq);
+    }
     if (opts.affectsViews === false) emitSliceChange(['device'], 'mutate', { affectsViews: false });
     else emitSliceChange(['device'], 'mutate');
     return { mutated: true, value };
@@ -548,6 +551,7 @@ export function createStorageEngine(
   ): boolean {
     if (!evtId) return false;
     if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+    if (isInitMode()) return false;
     const cur = readMutableState().calendar[evtId];
     const next = fn(cur ? cloneCalendarEvent(cur) : null, readMutableState());
     if (next === undefined) return false;
@@ -578,7 +582,7 @@ export function createStorageEngine(
     return mutateCalendarWith(fn, opts).mutated;
   }
 
-  async function replaceAll(nextState: WorkspaceState = readMutableState(), nextNotes: unknown = undefined): Promise<boolean> {
+  async function replaceAll(nextState: WorkspaceState = readMutableState(), nextNotes: unknown = undefined, opts?: ReplaceAllOptions): Promise<boolean> {
     if (isReadOnlyMode()) { notifyReadOnly(); return false; }
     if (isInitMode()) return false;
     const applySwap = (diskNotesUpdatedAt = 0): void => {
@@ -604,30 +608,35 @@ export function createStorageEngine(
       }
       if (mode === 'idb') flushCtrl.markReplaceAllDirty();
     };
+    const sliceMeta = opts?.skipReactiveRender ? { skipReactiveRender: true } : undefined;
     if (mode !== 'idb') {
       applySwap(0);
       emitStateCommitted();
-      emitSliceChange(ALL_SYNC_REVS, 'replaceAll');
+      emitSliceChange(ALL_SYNC_REVS, 'replaceAll', sliceMeta);
       emitWorkspaceReplaced({ source: 'replaceAll', committed: true, hasNotes: nextNotes !== undefined });
       return true;
     }
+    const startEpoch = scopeEpoch;
+    const opTransport = transport;
     let swapped = false;
-    const committed = await transport.withStorageLock(async () => {
+    const committed = await opTransport.withStorageLock(async () => {
+      if (startEpoch !== scopeEpoch || opTransport !== transport) return false;
       if (isReadOnlyMode()) { notifyReadOnly(); return false; }
       if (isInitMode()) return false;
       let diskNotesUpdatedAt = 0;
       if (hydrated) {
         try {
-          const diskClock = await transport.runWithDbRetry((conn) => transport.readClockMetaIdb(conn));
+          const diskClock = await opTransport.runWithDbRetry((conn) => opTransport.readClockMetaIdb(conn));
           diskNotesUpdatedAt = clampInt(diskClock?.['notesUpdatedAt'], 0, Number.MAX_SAFE_INTEGER, 0);
         } catch (_err) { /* ignore — flushNowUnlocked handles DB reopen */ }
       }
+      if (startEpoch !== scopeEpoch || opTransport !== transport) return false;
       applySwap(diskNotesUpdatedAt);
       swapped = true;
       return hydrated ? flushCtrl.flushNowUnlocked() : true;
     });
-    if (swapped) {
-      emitSliceChange(ALL_SYNC_REVS, 'replaceAll');
+    if (swapped && startEpoch === scopeEpoch && opTransport === transport) {
+      emitSliceChange(ALL_SYNC_REVS, 'replaceAll', sliceMeta);
       emitWorkspaceReplaced({ source: 'replaceAll', committed: Boolean(committed), hasNotes: nextNotes !== undefined });
     }
     return committed;
@@ -654,7 +663,8 @@ export function createStorageEngine(
       notesApi.reset(null, false);
 
       const hasStore = Boolean(snap.clock && snap.clock['version'] === SCHEMA_VERSION);
-      const effectiveDev = localDev || extractDevicePrefs(readMutableState());
+      const baseDev = extractDevicePrefs(readMutableState());
+      const effectiveDev = localDev ? sanitizeDevicePrefs(localDev, baseDev) : baseDev;
       writeState(hasStore
         ? sanitizeState(assembleSnapshotRaw(snap, effectiveDev))
         : sanitizeState({ ...createDefaultState(), device: effectiveDev }));
@@ -748,7 +758,12 @@ export function createStorageEngine(
         if (!flushed || stillDirty) return false;
       }
       if (typeof opts?.onBeforeSwap === 'function') opts.onBeforeSwap();
-      const preservedDevice = readDevicePrefs() || extractDevicePrefs(readMutableState());
+      if (hydrated && mode === 'idb' && (flushCtrl.hasUncommitted() || flushCtrl.isLocalBusyOrPending() || notesInt.hasUncommitted())) {
+        try { await flushCtrl.flushPending(); } catch (err) { recordDiagnostic('storage', 'rebind-post-hook-flush-failed', err); }
+      }
+      const curDev = extractDevicePrefs(readMutableState());
+      const storedDev = readDevicePrefs();
+      const preservedDevice = storedDev ? sanitizeDevicePrefs(storedDev, curDev) : curDev;
       dispose();
       flushCtrl.resetForScopeSwitch();
       unavailableNotified = false;

@@ -18,6 +18,7 @@ import {
   closestEl,
   closestFromEvent,
   closestFromEventAs,
+  createScopedListener,
   dataDateKey,
   dataId,
   eventEl,
@@ -32,6 +33,7 @@ import {
 import { getFrictionRules, getRestActivities, isGoalTerminal, parseNoteKey } from '../core/schema';
 import { activeDateKey, findDomainById, findGoalById, state } from '../core/store';
 import { getActiveDomains, getActiveGoal } from '../core/selectors';
+import { storageScope } from '../storage/scope';
 import { storage } from '../storage/engine';
 import {
   checkMidnightRollover,
@@ -138,6 +140,7 @@ import {
   exportCsv,
   importBackup,
   openDataModal,
+  syncDevicePrefsFromStorage,
   toggleDataPasteDrawer,
   triggerBackupImportFile
 } from '../actions/data';
@@ -156,7 +159,7 @@ import { closeDaylineComposer } from '../actions/dayline';
 import { closeCalendarEventEditor, closePlanSketchEditor, openPlanForDate, togglePlanRhythmPicker, togglePlanTools } from '../actions/plan';
 import type {
   CycleId,
-  DomId,
+  DomHtmlId,
   DomInputId,
   DomSelectId,
   DomTextAreaId,
@@ -174,6 +177,14 @@ import type {
 let activeEventSignal: AbortSignal | undefined;
 const modalEventAborts = new Map<ModalId, AbortController>();
 let unsubFocusHeadlineCommit: Unsubscribe | null = null;
+let staleWakeTimerId: ReturnType<typeof setTimeout> | null = null;
+
+export function clearStaleWakeTimer(): void {
+  if (staleWakeTimerId !== null) {
+    clearTimeout(staleWakeTimerId);
+    staleWakeTimerId = null;
+  }
+}
 
 function withEventSignal(signal: AbortSignal | undefined, fn: () => void): void {
   const prev = activeEventSignal;
@@ -185,10 +196,9 @@ function withEventSignal(signal: AbortSignal | undefined, fn: () => void): void 
   }
 }
 
-const listenOpts = (extra?: AddEventListenerOptions): AddEventListenerOptions | undefined =>
-  activeEventSignal ? { ...extra, signal: activeEventSignal } : extra;
+const listen = createScopedListener(() => activeEventSignal);
 
-const onClick = (id: DomId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, activeEventSignal);
+const onClick = (id: DomHtmlId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, activeEventSignal);
 const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnInput(id, fn, activeEventSignal);
 const onTextAreaInput = (id: DomTextAreaId, fn: (node: HTMLTextAreaElement, ev: Event) => void): void => domOnTextAreaInput(id, fn, activeEventSignal);
 const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, activeEventSignal);
@@ -238,13 +248,13 @@ export function clearRemoteSyncBlurTimer(): void {
 
 function wireSyncAndNotesEvents(): void {
   // Deferred remote-sync flush on focusout + Notes Drawer DOM events (engine/repo listeners live in events/wire-hooks.ts)
-  document.addEventListener('focusout', () => {
+  listen(document, 'focusout', () => {
     if (!hasPendingRemoteSync() || remoteSyncBlurTimerId !== null) return;
     remoteSyncBlurTimerId = setTimeout(() => {
       remoteSyncBlurTimerId = null;
       flushPendingRemoteSync();
     }, 0);
-  }, listenOpts());
+  });
   onClick('btn-open-notes', () => {
     if (byId('notes-drawer').hidden) openNotesDrawer();
     else closeModal('notes-drawer');
@@ -273,13 +283,13 @@ function wireNotesDrawerEvents(): void {
     setNotesDrawerState({ searchQuery: inp.value });
     renderNotesSearch(false);
   });
-  byId('notes-search-results').addEventListener('click', (ev) => {
+  listen(byId('notes-search-results'), 'click', (ev) => {
     const hit = closestFromEvent(ev, '[data-note-hit-key]');
     if (!hit) return;
     const key = parseNoteKey(getData(hit, 'noteHitKey'));
     if (!key) return;
     openNotesSearchHit(key, dataId<DomainId>(hit, 'noteHitDomain'), getData(hit, 'noteHitDate') || '');
-  }, listenOpts());
+  });
   onClick('btn-notes-stamp', insertScratchStamp);
   onClick('btn-notes-move', moveScratchToActiveDomain);
   onClick('btn-notes-export-md', exportCurrentNoteMd);
@@ -325,26 +335,26 @@ function wireGoalManagerEvents(): void {
   onClick('gm-new-kind-track', () => setNewGoalKindInManager('track'));
   onClick('btn-gm-create-cancel', cancelNewGoalInManager);
   onClick('btn-gm-create-save', createGoalFromModal);
-  byId('gm-create-panel').addEventListener('keydown', (ev) => {
+  listen(byId('gm-create-panel'), 'keydown', (ev) => {
     if (ev.key === 'Enter' && eventEl(ev)?.tagName === 'INPUT') {
       ev.preventDefault();
       createGoalFromModal();
     }
-  }, listenOpts());
+  });
 
   onClick('gm-edit-kind-goal', () => setSelectedGoalKind('goal'));
   onClick('gm-edit-kind-track', () => setSelectedGoalKind('track'));
   onClick('btn-gm-save', saveSelectedGoalDetails);
   (['gm-edit-name', 'gm-edit-tentative'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveSelectedGoalDetails(); }
-    }, listenOpts());
+    });
   });
-  byId('gm-edit-start-date').addEventListener('change', () => {
+  listen(byId('gm-edit-start-date'), 'change', () => {
     const st = byInput('gm-edit-start-date').value;
     const en = byInput('gm-edit-date');
     if (st && en.value && en.value < st) en.value = st;
-  }, listenOpts());
+  });
   onClick('btn-gm-activate', () => {
     if (!ensureWritable()) return;
     const g = getSelectedGoal();
@@ -354,9 +364,9 @@ function wireGoalManagerEvents(): void {
   onClick('btn-gm-pause', toggleGoalPausePanel);
   onClick('btn-gm-pause-cancel', () => { setGoalManagerState({ pauseOpen: false }); renderGoalManager(false); });
   onClick('btn-gm-pause-confirm', () => pauseSelectedGoal());
-  byId('gm-pause-note').addEventListener('keydown', (ev) => {
+  listen(byId('gm-pause-note'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); pauseSelectedGoal(); }
-  }, listenOpts());
+  });
   onClick('btn-gm-plan', setSelectedGoalPlanned);
   onClick('btn-gm-complete', toggleGoalCompletePanel);
   onClick('btn-gm-complete-cancel', () => { setGoalManagerState({ completeOpen: false }); renderGoalManager(false); });
@@ -372,15 +382,15 @@ function wireGoalManagerEvents(): void {
   onClick('btn-gm-phase-cancel', closeGoalPhaseEditor);
   onClick('btn-gm-phase-save', saveGoalPhase);
   (['gm-phase-name', 'gm-phase-note'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveGoalPhase(); }
-    }, listenOpts());
+    });
   });
-  byId('gm-phase-start').addEventListener('change', () => {
+  listen(byId('gm-phase-start'), 'change', () => {
     const st = byInput('gm-phase-start').value;
     const en = byInput('gm-phase-end');
     if (st && en.value && en.value < st) en.value = st;
-  }, listenOpts());
+  });
   onClick('gm-phases-list', (ev) => {
     const editBtn = closestFromEvent(ev, '[data-gm-edit-phase]');
     const editPhaseId = dataId<PhaseId>(editBtn, 'gmEditPhase');
@@ -397,15 +407,15 @@ function wireGoalManagerEvents(): void {
   onClick('btn-gm-cycle-cancel', closeTrackCycleEditor);
   onClick('btn-gm-cycle-save', saveTrackCycle);
   (['gm-cycle-name', 'gm-cycle-target-days', 'gm-cycle-target-blocks'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveTrackCycle(); }
-    }, listenOpts());
+    });
   });
-  byId('gm-cycle-start').addEventListener('change', () => {
+  listen(byId('gm-cycle-start'), 'change', () => {
     const st = byInput('gm-cycle-start').value;
     const en = byInput('gm-cycle-end');
     if (st && en.value && en.value < st) en.value = st;
-  }, listenOpts());
+  });
   onClick('btn-gm-cycle-close-cancel', () => { setGoalManagerState({ closingCycleId: null }); renderGoalManager(false); });
   onClick('btn-gm-cycle-close-confirm', () => { if (gm.closingCycleId) closeTrackCycle(gm.closingCycleId); });
   onClick('gm-cycles-list', (ev) => {
@@ -424,9 +434,9 @@ function wireGoalManagerEvents(): void {
     byId('btn-gm-add-posture').textContent = gm.addDomainPosture === 'standing' ? 'Standing' : 'Seated';
   });
   onClick('btn-gm-add-domain', addDomainToSelectedGoal);
-  byId('gm-add-domain-input').addEventListener('keydown', (ev) => {
+  listen(byId('gm-add-domain-input'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addDomainToSelectedGoal(); }
-  }, listenOpts());
+  });
 
   onClick('gm-domain-list', (ev) => {
     const target = eventEl(ev);
@@ -444,7 +454,7 @@ function wireGoalManagerEvents(): void {
     if (arcDomId) archiveDomain(g.id, arcDomId);
   });
 
-  byId('gm-domain-list').addEventListener('keydown', (ev) => {
+  listen(byId('gm-domain-list'), 'keydown', (ev) => {
     const inp = closestFromEvent(ev, '[data-gm-rename-input]');
     const domId = dataId<DomainId>(inp, 'gmRenameInput');
     if (!domId) return;
@@ -453,7 +463,7 @@ function wireGoalManagerEvents(): void {
       ev.stopPropagation();
       cancelDomainRename(domId);
     }
-  }, listenOpts());
+  });
 
   onClick('gm-archived-domains', (ev) => {
     const resBtn = closestFromEvent(ev, '[data-gm-restore-domain]');
@@ -468,11 +478,11 @@ function bindDurationInput(id: DomInputId, isFocus: boolean): void {
   const apply = (val: number): boolean => isFocus
     ? setDurations(val, state.config.restMin)
     : setDurations(state.config.focusMin, val, { preserveStaged: true });
-  inp.addEventListener('change', () => {
+  listen(inp, 'change', () => {
     const raw = inp.value.trim();
     apply(raw === '' ? NaN : Number(raw));
-  }, listenOpts());
-  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); }, listenOpts());
+  });
+  listen(inp, 'keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); });
 }
 
 function wireStageAndTimerEvents(): void {
@@ -486,11 +496,11 @@ function wireStageAndTimerEvents(): void {
   onClick('btn-focus-mode', () => setFocusMode(!shellUi.focusMode));
   for (const id of ['focus-hero-canvas', 'rest-clock-bar'] as const) {
     const node = byId(id);
-    node.addEventListener('animationend', (ev) => {
+    listen(node, 'animationend', (ev) => {
       if (ev.target === node && ev.animationName === 'stage-morph-hero') {
         node.classList.remove('is-morphing');
       }
-    }, listenOpts());
+    });
   }
 
   // Focus & Rest timer controls
@@ -548,9 +558,9 @@ function wireStageAndTimerEvents(): void {
   });
 
   const intentInp = byInput('input-intent');
-  intentInp.addEventListener('input', () => setIntentText(intentInp.value, false), listenOpts());
-  intentInp.addEventListener('blur', () => flushActiveFocusContext(), listenOpts());
-  intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') intentInp.blur(); }, listenOpts());
+  listen(intentInp, 'input', () => setIntentText(intentInp.value, false));
+  listen(intentInp, 'blur', () => flushActiveFocusContext());
+  listen(intentInp, 'keydown', (ev) => { if (ev.key === 'Enter') intentInp.blur(); });
 
   onClick('btn-posture-pill', () => setPosture(state.local.posture === 'seated' ? 'standing' : 'seated'));
 }
@@ -600,11 +610,11 @@ function wireGuardrailsAndLogEvents(): void {
   onClick('btn-floor-dec', () => adjustFloor(-1));
   onClick('btn-floor-inc', () => adjustFloor(1));
 
-  byId('friction-list').addEventListener('change', (ev) => {
+  listen(byId('friction-list'), 'change', (ev) => {
     const cb = closestFromEventAs(ev, '[data-friction-id]', HTMLInputElement);
     const ruleId = dataId<RuleId>(cb, 'frictionId');
     if (cb && ruleId) toggleFrictionRule(ruleId, cb.checked);
-  }, listenOpts());
+  });
 
   onClick('btn-friction-toggle', () => {
     toggleFocusDrawer('frictionExpanded');
@@ -683,9 +693,9 @@ function wireGuardrailsAndLogEvents(): void {
       byId('day-headline-status').textContent = prev ? 'Saved' : '';
     }
   };
-  dayHeadInp.addEventListener('focus', () => { focusHeadlineDateKey = getActiveDateKey(); }, listenOpts());
-  dayHeadInp.addEventListener('input', () => saveDayHeadline(false), listenOpts());
-  dayHeadInp.addEventListener('blur', () => {
+  listen(dayHeadInp, 'focus', () => { focusHeadlineDateKey = getActiveDateKey(); });
+  listen(dayHeadInp, 'input', () => saveDayHeadline(false));
+  listen(dayHeadInp, 'blur', () => {
     const prevKey = focusHeadlineDateKey;
     saveDayHeadline(true);
     focusHeadlineDateKey = null;
@@ -695,10 +705,10 @@ function wireGuardrailsAndLogEvents(): void {
       dayHeadInp.value = todayHeadline;
       byId('day-headline-status').textContent = todayHeadline ? 'Saved' : '';
     }
-  }, listenOpts());
-  dayHeadInp.addEventListener('keydown', (ev) => {
+  });
+  listen(dayHeadInp, 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveDayHeadline(true); dayHeadInp.blur(); }
-  }, listenOpts());
+  });
 
 }
 
@@ -760,15 +770,15 @@ function wireManualLogEvents(): void {
     }
   });
   onClick('btn-ml-save', saveManualLog);
-  byId('ml-minutes').addEventListener('keydown', (ev) => {
+  listen(byId('ml-minutes'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
-  }, listenOpts());
-  byId('ml-intent').addEventListener('keydown', (ev) => {
+  });
+  listen(byId('ml-intent'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
-  }, listenOpts());
-  byId('ml-time').addEventListener('keydown', (ev) => {
+  });
+  listen(byId('ml-time'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
-  }, listenOpts());
+  });
 }
 
 function wireSettingsModalEvents(): void {
@@ -827,15 +837,15 @@ function wireSettingsModalEvents(): void {
     const delSeaId = dataId<SeasonId>(delBtn, 'seasonDel');
     if (delSeaId) deleteRhythmSeason(delSeaId);
   });
-  byId('season-start-input').addEventListener('change', () => {
+  listen(byId('season-start-input'), 'change', () => {
     const st = byInput('season-start-input').value;
     const en = byInput('season-end-input');
     if (st && (!en.value || en.value < st)) en.value = st;
-  }, listenOpts());
+  });
   (['season-name-input', 'season-note-input'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveRhythmSeason(); }
-    }, listenOpts());
+    });
   });
 
   onClick('settings-day-presets', (ev) => {
@@ -849,24 +859,24 @@ function wireSettingsModalEvents(): void {
   onClick('btn-text-scale-dec', () => stepTextScale(-1));
   onClick('btn-text-scale-reset', () => setTextScale(100));
   onClick('btn-text-scale-inc', () => stepTextScale(1));
-  byId('settings-craft-list').addEventListener('change', (ev) => {
+  listen(byId('settings-craft-list'), 'change', (ev) => {
     const inp = closestFromEventAs(ev, '[data-craft-key]', HTMLInputElement);
     const craftKey = getData(inp, 'craftKey');
     if (inp && isOneOf(DESIGN_CRAFT_KEYS, craftKey)) setDesignCraft(craftKey, inp.checked);
-  }, listenOpts());
+  });
   onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
   onClick('btn-toggle-settings-cues', () => toggleSettingsAccordion('cues'));
   onClick('btn-rituals-reset-default', resetRestActivitiesToDefault);
   onClick('btn-rituals-add', addRestRitualFromSettings);
   for (const id of ['settings-ritual-add-title', 'settings-ritual-add-desc'] as const) {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
         addRestRitualFromSettings();
       }
-    }, listenOpts());
+    });
   }
-  byId('settings-rituals-list').addEventListener('click', (ev) => {
+  listen(byId('settings-rituals-list'), 'click', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const editRitId = dataId<RestActivityId>(closestEl(target, '[data-ritual-edit]'), 'ritualEdit');
@@ -892,8 +902,8 @@ function wireSettingsModalEvents(): void {
     }
     const delRitId = dataId<RestActivityId>(closestEl(target, '[data-ritual-del]'), 'ritualDel');
     if (delRitId) deleteSettingsRowAndFocus(delRitId, () => getRestActivities(state), deleteRestActivity, 'settings-rituals-list', 'data-ritual-edit', 'settings-ritual-add-title');
-  }, listenOpts());
-  byId('settings-rituals-list').addEventListener('keydown', (ev) => {
+  });
+  listen(byId('settings-rituals-list'), 'keydown', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const tInp = closestEl(target, '[data-ritual-title-input]');
@@ -906,16 +916,16 @@ function wireSettingsModalEvents(): void {
       ev.stopPropagation();
       cancelSettingsRowEdit('editingRestId', id, 'settings-rituals-list', 'data-ritual-edit');
     }
-  }, listenOpts());
+  });
 
   onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
   onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
   onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
   onClick('btn-cues-add', addCueItemFromSettings);
-  byId('settings-cue-add-input').addEventListener('keydown', (ev) => {
+  listen(byId('settings-cue-add-input'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addCueItemFromSettings(); }
-  }, listenOpts());
-  byId('settings-cues-list').addEventListener('click', (ev) => {
+  });
+  listen(byId('settings-cues-list'), 'click', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const editCueId = dataId<RuleId>(closestEl(target, '[data-cue-edit]'), 'cueEdit');
@@ -941,8 +951,8 @@ function wireSettingsModalEvents(): void {
     }
     const delCueId = dataId<RuleId>(closestEl(target, '[data-cue-del]'), 'cueDel');
     if (delCueId) deleteSettingsRowAndFocus(delCueId, () => getFrictionRules(state), deleteFrictionRule, 'settings-cues-list', 'data-cue-edit', 'settings-cue-add-input');
-  }, listenOpts());
-  byId('settings-cues-list').addEventListener('keydown', (ev) => {
+  });
+  listen(byId('settings-cues-list'), 'keydown', (ev) => {
     const inp = closestFromEvent(ev, '[data-cue-input]');
     const cueId = dataId<RuleId>(inp, 'cueInput');
     if (!cueId) return;
@@ -951,7 +961,7 @@ function wireSettingsModalEvents(): void {
       ev.stopPropagation();
       cancelSettingsRowEdit('editingRuleId', cueId, 'settings-cues-list', 'data-cue-edit');
     }
-  }, listenOpts());
+  });
 
 }
 
@@ -960,7 +970,7 @@ function wireRecoveryModalEvents(): void {
   onClick('btn-launch-10m', () => launchRecoverySprint(10, byInput('input-recovery-intent').value));
   onClick('btn-launch-15m', () => launchRecoverySprint(15, byInput('input-recovery-intent').value));
   const recIntentInp = byInput('input-recovery-intent');
-  recIntentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') recIntentInp.blur(); }, listenOpts());
+  listen(recIntentInp, 'keydown', (ev) => { if (ev.key === 'Enter') recIntentInp.blur(); });
 }
 
 function wireDataModalEvents(): void {
@@ -979,7 +989,7 @@ function wireDataModalEvents(): void {
 
 function wireGlobalLifecycleEvents(): void {
   // Global keyboard handler: WAI-ARIA tablists, Modal Tab Focus Trap, Esc & shortcuts
-  document.addEventListener('keydown', (ev) => {
+  listen(document, 'keydown', (ev) => {
     const tab = closestFromEventAs(ev, '[role="tab"]', HTMLElement);
     const list = tab ? closestEl(tab, '[role="tablist"]') : null;
     if (tab && list) {
@@ -1109,16 +1119,9 @@ function wireGlobalLifecycleEvents(): void {
       ev.preventDefault();
       resetTimer();
     }
-  }, listenOpts());
+  });
 
   let lastResumeAt = 0;
-  let staleWakeTimerId: ReturnType<typeof setTimeout> | null = null;
-  const clearStaleWakeTimer = (): void => {
-    if (staleWakeTimerId !== null) {
-      clearTimeout(staleWakeTimerId);
-      staleWakeTimerId = null;
-    }
-  };
   const warmRunningChimeAudio = (): void => {
     if (!document.hidden && isTimerRunning() && state.device.chime) ensureAudioCtx();
   };
@@ -1141,23 +1144,26 @@ function wireGlobalLifecycleEvents(): void {
     else flushPendingRemoteSync();
   };
 
-  document.addEventListener('visibilitychange', () => {
+  listen(document, 'visibilitychange', () => {
     if (document.hidden) {
       clearStaleWakeTimer();
       stopCalendarGuard();
       releaseWakeLock();
       flushPendingDayHeadline(true);
-      if (isTimerRunning()) writeLiveTimer();
+      if (!isTimerIdle()) writeLiveTimer();
       storage.flushPending();
     } else {
       handleAppResume();
     }
-  }, listenOpts());
+  });
 
-  window.addEventListener('pageshow', handleAppResume, listenOpts());
-  window.addEventListener('focus', handleAppResume, listenOpts());
-  window.addEventListener('online', handleAppResume, listenOpts());
-  document.addEventListener('resume', handleAppResume, listenOpts());
+  listen(window, 'pageshow', handleAppResume);
+  listen(window, 'focus', handleAppResume);
+  listen(window, 'online', handleAppResume);
+  listen(document, 'resume', handleAppResume);
+  listen(window, 'storage', (ev) => {
+    if (ev.key === storageScope.devicePrefsKey) syncDevicePrefsFromStorage();
+  });
 
   const maybeWakeStaleGuard = (): void => {
     if (document.hidden) return;
@@ -1175,20 +1181,20 @@ function wireGlobalLifecycleEvents(): void {
     warmRunningChimeAudio();
     scheduleStaleGuardWake();
   };
-  document.addEventListener('click', maybeWakeStaleGuard, listenOpts({ passive: true }));
-  document.addEventListener('keydown', maybeWakeStaleGuard, listenOpts({ passive: true }));
-  document.addEventListener('pointerup', onPointerUpWake, listenOpts({ passive: true }));
-  document.addEventListener('pointercancel', scheduleStaleGuardWake, listenOpts({ passive: true }));
-  document.addEventListener('scroll', scheduleStaleGuardWake, listenOpts({ capture: true, passive: true }));
+  listen(document, 'click', maybeWakeStaleGuard, { passive: true });
+  listen(document, 'keydown', maybeWakeStaleGuard, { passive: true });
+  listen(document, 'pointerup', onPointerUpWake, { passive: true });
+  listen(document, 'pointercancel', scheduleStaleGuardWake, { passive: true });
+  listen(document, 'scroll', scheduleStaleGuardWake, { capture: true, passive: true });
 
-  window.addEventListener('pagehide', () => {
+  listen(window, 'pagehide', () => {
     clearStaleWakeTimer();
     stopCalendarGuard();
     releaseWakeLock();
     flushPendingDayHeadline(true);
-    if (isTimerRunning()) writeLiveTimer();
+    if (!isTimerIdle()) writeLiveTimer();
     storage.flushPending();
-  }, listenOpts());
+  });
 }
 
 export function wireModalEventsOnce(id: ModalId): void {

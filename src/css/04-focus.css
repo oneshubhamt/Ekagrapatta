@@ -132,7 +132,7 @@
 .rest-row.is-active { background: var(--sage-soft); color: var(--sage-ink); font-weight: 600; border-radius: var(--r-md); }
 .rest-row.is-active + .rest-row { border-top-color: transparent; }
 .rest-row-num { font-size: 0.6875rem; color: var(--muted); flex-shrink: 0; }
-.rest-row-title { min-width: 0; flex: 1; }
+.rest-row-title, .log-left { min-width: 0; flex: 1; }
 
 /* Daily Floor Dock */
 .floor-dock { padding: 13px 20px 15px; background: var(--stage); border-top: 1px solid var(--line); gap: 9px; }
@@ -199,7 +199,6 @@
 .log-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 22px 16px; border-radius: var(--r-lg); background: var(--stage); border: 1px dashed var(--line); text-align: center; font-size: 0.75rem; color: var(--muted); }
 .log-empty-sub { margin: 4px 0 0; font-size: 0.6875rem; }
 .log-row { padding: 9px 12px; border-radius: 10px; background: var(--stage); border: 1px solid var(--line); }
-.log-left { min-width: 0; flex: 1; }
 .log-meta { margin-top: 3px; font-size: 0.6875rem; color: var(--muted); gap: 6px; }
 .log-mins { font: 600 0.75rem var(--mono); padding: 3px 8px; border-radius: 7px; background: var(--surface); border: 1px solid var(--line); white-space: nowrap; }
 .btn-log-del { border: 1px solid transparent; background: transparent; padding: 2px 6px; border-radius: 6px; font-size: 0.875rem; line-height: 1; color: var(--muted); }

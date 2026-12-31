@@ -8,13 +8,15 @@ type ChimeKind = 'focus-done' | 'rest-done';
 
 let wakeLock: WakeLockSentinel | null = null;
 let wakeLockPending = false;
+let cuesEpoch = 0;
 
 export async function acquireWakeLock(isActiveFn: () => boolean = () => true): Promise<void> {
   if (!isActiveFn() || document.hidden || wakeLock || wakeLockPending || !navigator.wakeLock?.request) return;
+  const startEpoch = cuesEpoch;
   wakeLockPending = true;
   try {
     const sentinel = await navigator.wakeLock.request('screen');
-    if (!isActiveFn() || document.hidden || wakeLock) {
+    if (startEpoch !== cuesEpoch || !isActiveFn() || document.hidden || wakeLock) {
       sentinel.release().catch(() => {});
       return;
     }
@@ -95,6 +97,7 @@ export function playChime(kind: ChimeKind): void {
 }
 
 export function disposeCues(): void {
+  cuesEpoch += 1;
   releaseWakeLock();
   if (audioCtx) {
     const ref = audioCtx;

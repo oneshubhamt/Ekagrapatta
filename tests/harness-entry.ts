@@ -1,5 +1,5 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva173)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva176)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
  * tests/behavioral.ts. Imports all 38 pre-bootstrap runtime modules (core..events;
@@ -235,9 +235,11 @@ import {
 import {
   bindAppRuntime,
   createAppRuntime,
+  createIsolatedAppRuntime,
   getAppRuntime
 } from '../src/ts/runtime/container';
 import { playChime } from '../src/ts/runtime/cues';
+import { createIsolatedTimerAdapter } from '../src/ts/timer/fsm';
 import {
   dispatchTimer,
   evaluateFocusFinish,
@@ -527,7 +529,8 @@ export interface EkagraCoreBridgeContract {
   readonly SW_TRUSTED_POLICY_NAME: string;
   readonly storageScope: StorageScope;
   readonly runtime: AppRuntime;
-  readonly createAppRuntime: typeof createAppRuntime;
+  readonly createIsolatedAppRuntime: typeof createIsolatedAppRuntime;
+  readonly createIsolatedTimerAdapter: typeof createIsolatedTimerAdapter;
   readonly WORKSPACE_VIEWS: WorkspaceViewsRegistry;
   createDefaultState(): WorkspaceState;
   createEmptyDay(): DayRecord;
@@ -758,7 +761,8 @@ export const ekagraTestBridge = {
   detectHorizonDeadlineOverlaps,
   storageScope,
   runtime,
-  createAppRuntime,
+  createIsolatedAppRuntime,
+  createIsolatedTimerAdapter,
   extractMetaClock,
   extractMetaConfig,
   extractMetaWorkspace,

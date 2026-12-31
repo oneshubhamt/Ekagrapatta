@@ -450,12 +450,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.runtime.store.getMutableState().device.chime = false;
     EP.renderHeaderControls();
     assert.equal(getMockEl('btn-theme').classList.contains('is-on'), true);
-    assert.equal(getMockEl('icon-theme-day').hidden, true);
-    assert.equal(getMockEl('icon-theme-night').hidden, false);
+    // K13: SVG header icons toggle real hidden HTML attribute (SVGElement has no .hidden setter in browsers)
+    assert.equal(getMockEl('icon-theme-day').hasAttribute('hidden'), true);
+    assert.equal(getMockEl('icon-theme-night').hasAttribute('hidden'), false);
     assert.equal(getMockEl('btn-grayscale').classList.contains('is-on'), true);
     assert.equal(getMockEl('btn-sound').classList.contains('is-on'), false);
-    assert.equal(getMockEl('icon-sound-on').hidden, true);
-    assert.equal(getMockEl('icon-sound-off').hidden, false);
+    assert.equal(getMockEl('icon-sound-on').hasAttribute('hidden'), true);
+    assert.equal(getMockEl('icon-sound-off').hasAttribute('hidden'), false);
     EP.runtime.store.getMutableState().device.theme = 'light';
     EP.runtime.store.getMutableState().device.grayscale = false;
     EP.runtime.store.getMutableState().device.chime = true;
@@ -744,6 +745,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.renderFloorAndStats();
     assert.equal(EP.runtime.ui.focusUi.igniteFloorIdx, 0); // Pure renderer does not mutate focusUi
     assert.equal(at(getMockEl('floor-blocks').children, 0).classList.contains('is-igniting'), true);
+    EP.renderFloorAndStats();
+    assert.equal(at(getMockEl('floor-blocks').children, 0).classList.contains('is-igniting'), false);
+    // R2: Logging a subsequent partial block in 'blocks' mode must NOT replay ignition on old full block #0
+    EP.logFocusBlock(todayKey, 8, false, { isPartial: true, plannedMinutes: 25, ts: Date.now() + 1000 });
     EP.renderFloorAndStats();
     assert.equal(at(getMockEl('floor-blocks').children, 0).classList.contains('is-igniting'), false);
 
@@ -1856,6 +1861,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.runtime.ui.shellUi.focusMode, true);
     EP.runtime.ui.setShellState({ activeView: 'plan' });
     assert.equal(EP.runtime.ui.shellUi.focusMode, false);
+
+    // K21: Changing Insights range or domainScope clears stale pinnedBaseKey / pinnedRhythmKey / selectedHeatKey
+    EP.runtime.ui.setInsightsFilters({ range: '90d', pinnedBaseKey: todayKey, pinnedRhythmKey: '9', selectedHeatKey: todayKey });
+    EP.runtime.ui.setInsightsFilters({ range: '7d' });
+    assert.equal(EP.runtime.ui.insightsUi.pinnedBaseKey, null);
+    assert.equal(EP.runtime.ui.insightsUi.pinnedRhythmKey, null);
+    EP.runtime.ui.setInsightsFilters({ pinnedBaseKey: todayKey, selectedHeatKey: todayKey });
+    EP.runtime.ui.setInsightsFilters({ domainScope: 'active' });
+    assert.equal(EP.runtime.ui.insightsUi.pinnedBaseKey, null);
+    assert.equal(EP.runtime.ui.insightsUi.selectedHeatKey, null);
     EP.runtime.ui.setShellState({ focusMode: true });
     assert.equal(EP.runtime.ui.shellUi.focusMode, false);
     EP.runtime.ui.setShellState({ activeView: 'focus' });

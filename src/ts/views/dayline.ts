@@ -18,6 +18,7 @@ import {
   toLogicalDayMin
 } from '../core/utils';
 import {
+  btnEl,
   buildRatingPills,
   byButton,
   byId,
@@ -78,6 +79,8 @@ import type {
   DaylineWindow,
   DeepReadonly,
   DomButtonId,
+  DomChild,
+  DomHtmlId,
   DomId,
   DomInputId,
   DomSelectId,
@@ -113,8 +116,8 @@ interface RenderDaylineSvgOptions {
 interface BlockComposerFieldIds {
   pinnedBtnId: DomButtonId;
   beadBtnId: DomButtonId;
-  startFieldId: DomId;
-  bucketFieldId: DomId;
+  startFieldId: DomHtmlId;
+  bucketFieldId: DomHtmlId;
   bucketSelId: DomSelectId;
   startInputId: DomInputId;
   durInputId: DomInputId;
@@ -867,10 +870,29 @@ function buildDaylinePassedStrip(
       ` · earlier planned${extra}`
     ),
     el('div', { className: 'row gap-xs' },
-      el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlShiftId: first.id }, title: 'Move this planned sketch to the next 5-minute mark' }, 'Shift forward'),
-      el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelPlanId: first.id }, title: 'Remove this unstarted sketch' }, 'Remove')
+      btnEl('btn-sage-soft dl-action-btn', 'Shift forward', { disabled: readOnly, dataset: { dlShiftId: first.id }, title: 'Move this planned sketch to the next 5-minute mark' }),
+      btnEl('btn-ghost dl-action-btn', 'Remove', { disabled: readOnly, dataset: { dlDelPlanId: first.id }, title: 'Remove this unstarted sketch' })
     )
   ];
+}
+
+function buildDaylineSelectionCard(
+  accent: AccentToken,
+  title: string,
+  meta: string,
+  closeAriaLabel: string,
+  body: DomChild
+): HTMLDivElement {
+  return el('div', { dataset: { accent }, className: 'col gap-xs' },
+    el('div', { className: 'dl-action-head' },
+      el('div', { className: 'min-w-0 flex-1' },
+        el('p', { className: 'dl-action-title', title }, title),
+        el('span', { className: 'dl-action-meta mono' }, meta)
+      ),
+      btnEl('btn-link', 'Done', { dataset: { dlSelClose: '1' }, 'aria-label': closeAriaLabel })
+    ),
+    body
+  );
 }
 
 function buildDaylineSelectionBar(
@@ -890,40 +912,33 @@ function buildDaylineSelectionBar(
     const headline = blk.intent || labels.domainName;
     const rowKey = `${dateKey}:${blk.id}`;
     const armed = focusUi.confirmDeleteSessionKey === rowKey;
-    return el('div', { dataset: { accent: labels.accentToken }, className: 'col gap-xs' },
-      el('div', { className: 'dl-action-head' },
-        el('div', { className: 'min-w-0 flex-1' },
-          el('p', { className: 'dl-action-title', title: headline }, headline),
-          el('span', { className: 'dl-action-meta mono' }, `${formatTimeFromTs(blk.startAt || blk.endAt)} · ${blk.actualMin}m · ${labels.goalName} · ${labels.domainName}${isValidRating(blk.rating) ? ` · ${blk.rating}/5` : ''}`)
-        ),
-        el('button', { type: 'button', className: 'btn-link', dataset: { dlSelClose: '1' }, 'aria-label': 'Close block details' }, 'Done')
-      ),
+    return buildDaylineSelectionCard(
+      labels.accentToken,
+      headline,
+      `${formatTimeFromTs(blk.startAt || blk.endAt)} · ${blk.actualMin}m · ${labels.goalName} · ${labels.domainName}${isValidRating(blk.rating) ? ` · ${blk.rating}/5` : ''}`,
+      'Close block details',
       el('div', { className: 'between-wrap gap-xs' },
         el('div', { className: 'rating-pills row gap-xs', role: 'group', 'aria-label': `Rate ${headline} session 1 to 5` },
           ...buildRatingPills(blk.rating, 'pickSessionRating', { sessionIdx: String(inscribedIdx) }, readOnly)
         ),
-        el('button', {
-          type: 'button', className: armed ? 'btn-terra-soft dl-action-btn' : 'btn-ghost dl-action-btn',
+        btnEl(armed ? 'btn-terra-soft dl-action-btn' : 'btn-ghost dl-action-btn', armed ? 'Remove?' : 'Remove', {
           disabled: readOnly,
           dataset: { delSessionIdx: String(inscribedIdx), delSessionKey: rowKey },
           'aria-label': armed ? `Confirm remove ${blk.actualMin}m ${headline} session` : `Remove ${blk.actualMin}m ${headline} session`
-        }, armed ? 'Remove?' : 'Remove')
+        })
       )
     );
   }
   const restBlk = (proj.restBlocks || []).find((b) => b.id === selId);
   if (restBlk) {
     const restTitle = restBlk.intent || 'Screen-free rest';
-    return el('div', { dataset: { accent: 'sage' }, className: 'col gap-xs' },
-      el('div', { className: 'dl-action-head' },
-        el('div', { className: 'min-w-0 flex-1' },
-          el('p', { className: 'dl-action-title', title: restTitle }, restTitle),
-          el('span', { className: 'dl-action-meta mono' }, `Screen-free rest · ${formatTimeFromTs(restBlk.startAt || restBlk.endAt)} · ${restBlk.actualMin}m`)
-        ),
-        el('button', { type: 'button', className: 'btn-link', dataset: { dlSelClose: '1' }, 'aria-label': 'Close rest details' }, 'Done')
-      ),
+    return buildDaylineSelectionCard(
+      'sage',
+      restTitle,
+      `Screen-free rest · ${formatTimeFromTs(restBlk.startAt || restBlk.endAt)} · ${restBlk.actualMin}m`,
+      'Close rest details',
       el('div', { className: 'dl-action-btns' },
-        el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelRestId: restBlk.id } }, 'Remove Rest')
+        btnEl('btn-ghost dl-action-btn', 'Remove Rest', { disabled: readOnly, dataset: { dlDelRestId: restBlk.id } })
       )
     );
   }
@@ -936,22 +951,19 @@ function buildDaylineSelectionBar(
   const plannedMeta = planBlk.state === 'bead'
     ? `Unscheduled · ${getBucketLabel(planBlk.bucket)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}`
     : `Planned ${formatPlannedStartLabel(planBlk.plannedStartMin)} · ${planBlk.plannedMin}m · ${labels.goalName} · ${labels.domainName}${passed ? ' · earlier' : ''}`;
-  return el('div', { dataset: { accent: labels.accentToken }, className: 'col gap-xs' },
-    el('div', { className: 'dl-action-head' },
-      el('div', { className: 'min-w-0 flex-1' },
-        el('p', { className: 'dl-action-title', title: headline }, headline),
-        el('span', { className: 'dl-action-meta mono' }, plannedMeta)
-      ),
-      el('button', { type: 'button', className: 'btn-link', dataset: { dlSelClose: '1' }, 'aria-label': 'Close planned block details' }, 'Done')
-    ),
+  return buildDaylineSelectionCard(
+    labels.accentToken,
+    headline,
+    plannedMeta,
+    'Close planned block details',
     el('div', { className: 'dl-action-btns' },
-      el('button', { type: 'button', className: 'btn-sage dl-action-btn', disabled: readOnly, dataset: { dlLoadId: planBlk.id }, title: 'Load this planned block into the Focus stage' }, 'Load in Focus'),
-      isBead && el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlPinId: planBlk.id }, title: 'Pin this unscheduled item onto the timeline' }, 'Pin to time'),
-      passed && el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlShiftId: planBlk.id }, title: 'Move forward to the next 5-minute mark' }, 'Shift forward'),
-      !isBead && el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '-15' }, title: 'Shift 15 minutes earlier' }, '−15m'),
-      !isBead && el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '15' }, title: 'Shift 15 minutes later' }, '+15m'),
-      el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlEditPlanId: planBlk.id } }, 'Edit'),
-      el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelPlanId: planBlk.id } }, 'Remove')
+      btnEl('btn-sage dl-action-btn', 'Load in Focus', { disabled: readOnly, dataset: { dlLoadId: planBlk.id }, title: 'Load this planned block into the Focus stage' }),
+      isBead && btnEl('btn-sage-soft dl-action-btn', 'Pin to time', { disabled: readOnly, dataset: { dlPinId: planBlk.id }, title: 'Pin this unscheduled item onto the timeline' }),
+      passed && btnEl('btn-sage-soft dl-action-btn', 'Shift forward', { disabled: readOnly, dataset: { dlShiftId: planBlk.id }, title: 'Move forward to the next 5-minute mark' }),
+      !isBead && btnEl('btn-ghost dl-action-btn', '−15m', { disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '-15' }, title: 'Shift 15 minutes earlier' }),
+      !isBead && btnEl('btn-ghost dl-action-btn', '+15m', { disabled: readOnly, dataset: { dlNudgeId: planBlk.id, dlNudgeDelta: '15' }, title: 'Shift 15 minutes later' }),
+      btnEl('btn-ghost dl-action-btn', 'Edit', { disabled: readOnly, dataset: { dlEditPlanId: planBlk.id } }),
+      btnEl('btn-ghost dl-action-btn', 'Remove', { disabled: readOnly, dataset: { dlDelPlanId: planBlk.id } })
     )
   );
 }
@@ -1155,6 +1167,29 @@ export function renderDaylinePulse(force = false, opts: RenderDaylinePulseOption
   }
 }
 
+function buildPlannedListRow(
+  rowClass: string,
+  accent: AccentToken,
+  marker: DomChild,
+  headline: string,
+  metaNodes: readonly DomChild[],
+  isLive: boolean,
+  actionNodes: readonly DomChild[]
+): HTMLDivElement {
+  return el('div', { className: rowClass, dataset: { accent } },
+    el('div', { className: 'log-left min-w-0 flex-1' },
+      el('div', { className: 'row gap-xs' },
+        marker,
+        el('p', { className: 'log-task', title: headline }, headline)
+      ),
+      el('div', { className: 'log-meta row-wrap' }, ...metaNodes)
+    ),
+    isLive
+      ? el('span', { className: 'tag-pill tag-domain' }, 'Active in Focus')
+      : el('div', { className: 'row gap-xs' }, ...actionNodes)
+  );
+}
+
 export function buildListPlannedRows(
   plannedBlocks: readonly ReadonlyPlannedFocusBlock[],
   todayKey: IsoDateKey,
@@ -1169,29 +1204,18 @@ export function buildListPlannedRows(
     for (const blk of beads) {
       const labels = resolveBlockLabels(blk);
       const headline = blk.intent || labels.domainName;
-      const isLive = isBlockLiveActive(blk.id);
-      rows.push(el('div', {
-        className: 'dl-list-planned-row is-unscheduled between-wrap gap-xs',
-        dataset: { accent: labels.accentToken }
-      },
-        el('div', { className: 'log-left min-w-0 flex-1' },
-          el('div', { className: 'row gap-xs' },
-            el('span', { className: 'dl-bead-ring', 'aria-hidden': 'true' }, '○'),
-            el('p', { className: 'log-task', title: headline }, headline)
-          ),
-          el('div', { className: 'log-meta row-wrap' },
-            el('span', null, getBucketLabel(blk.bucket)),
-            el('span', { className: 'mono' }, `${blk.plannedMin}m`),
-            el('span', null, labels.goalName)
-          )
-        ),
-        isLive
-          ? el('span', { className: 'tag-pill tag-domain' }, 'Active in Focus')
-          : el('div', { className: 'row gap-xs' },
-              el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlLoadId: blk.id } }, 'Load'),
-              el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlPinId: blk.id } }, 'Pin'),
-              el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelPlanId: blk.id }, 'aria-label': `Remove unscheduled ${headline} item` }, 'Remove')
-            )
+      rows.push(buildPlannedListRow(
+        'dl-list-planned-row is-unscheduled between-wrap gap-xs',
+        labels.accentToken,
+        el('span', { className: 'dl-bead-ring', 'aria-hidden': 'true' }, '○'),
+        headline,
+        [el('span', null, getBucketLabel(blk.bucket)), el('span', { className: 'mono' }, `${blk.plannedMin}m`), el('span', null, labels.goalName)],
+        isBlockLiveActive(blk.id),
+        [
+          btnEl('btn-sage-soft dl-action-btn', 'Load', { disabled: readOnly, dataset: { dlLoadId: blk.id } }),
+          btnEl('btn-ghost dl-action-btn', 'Pin', { disabled: readOnly, dataset: { dlPinId: blk.id } }),
+          btnEl('btn-ghost dl-action-btn', 'Remove', { disabled: readOnly, dataset: { dlDelPlanId: blk.id }, 'aria-label': `Remove unscheduled ${headline} item` })
+        ]
       ));
     }
   }
@@ -1200,32 +1224,20 @@ export function buildListPlannedRows(
   for (const blk of sorted) {
     const labels = resolveBlockLabels(blk);
     const headline = blk.intent || labels.domainName;
-    const isLive = isBlockLiveActive(blk.id);
     const passed = isPlannedSketchPassed(blk, activeDateKey, todayKey, nowMin);
     const startLabel = formatPlannedStartLabel(blk.plannedStartMin);
-    rows.push(el('div', {
-      className: 'dl-list-planned-row between-wrap gap-xs' + (passed ? ' is-passed' : ''),
-      dataset: { accent: labels.accentToken }
-    },
-      el('div', { className: 'log-left min-w-0 flex-1' },
-        el('div', { className: 'row gap-xs' },
-          el('span', { className: 'dl-accent-dot', 'aria-hidden': 'true' }),
-          el('p', { className: 'log-task', title: headline }, headline)
-        ),
-        el('div', { className: 'log-meta row-wrap' },
-          startLabel && el('span', { className: 'mono' }, startLabel),
-          el('span', { className: 'mono' }, `${blk.plannedMin}m`),
-          el('span', null, labels.goalName),
-          passed && el('span', { className: 'muted' }, 'earlier')
-        )
-      ),
-      isLive
-        ? el('span', { className: 'tag-pill tag-domain' }, 'Active in Focus')
-        : el('div', { className: 'row gap-xs' },
-            el('button', { type: 'button', className: 'btn-sage-soft dl-action-btn', disabled: readOnly, dataset: { dlLoadId: blk.id } }, 'Load'),
-            passed && el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlShiftId: blk.id } }, 'Shift forward'),
-            el('button', { type: 'button', className: 'btn-ghost dl-action-btn', disabled: readOnly, dataset: { dlDelPlanId: blk.id }, 'aria-label': `Remove planned ${headline} sketch` }, 'Remove')
-          )
+    rows.push(buildPlannedListRow(
+      'dl-list-planned-row between-wrap gap-xs' + (passed ? ' is-passed' : ''),
+      labels.accentToken,
+      el('span', { className: 'dl-accent-dot', 'aria-hidden': 'true' }),
+      headline,
+      [startLabel && el('span', { className: 'mono' }, startLabel), el('span', { className: 'mono' }, `${blk.plannedMin}m`), el('span', null, labels.goalName), passed && el('span', { className: 'muted' }, 'earlier')],
+      isBlockLiveActive(blk.id),
+      [
+        btnEl('btn-sage-soft dl-action-btn', 'Load', { disabled: readOnly, dataset: { dlLoadId: blk.id } }),
+        passed && btnEl('btn-ghost dl-action-btn', 'Shift forward', { disabled: readOnly, dataset: { dlShiftId: blk.id } }),
+        btnEl('btn-ghost dl-action-btn', 'Remove', { disabled: readOnly, dataset: { dlDelPlanId: blk.id }, 'aria-label': `Remove planned ${headline} sketch` })
+      ]
     ));
   }
   return rows;

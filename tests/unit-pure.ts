@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va173 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va176 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
  * Imports DOM-free pure TS modules directly (core/*, storage/*, and runtime/container)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
@@ -316,7 +316,7 @@ unit('8. core/analytics: Insights baselines, streaks, correlations, staleness & 
 });
 
 unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a173');
+  assert.equal(constants.APP_VERSION, 'a176');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);
@@ -425,6 +425,17 @@ unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & Id
   assert.equal(diag.length, constants.DIAGNOSTIC_LOG_MAX);
   assert.equal(diag[0]?.code, 'evt-5');
   assert.ok(diag[diag.length - 1]?.detail.includes('err-34'));
+  // K3: formatDiagnosticDetail never throws on null-prototype / throwing toString / malformed Error and redacts email/JSON
+  const nullProto: unknown = Object.create(null);
+  storageDiag.recordDiagnostic('storage', 'k3-null-proto', nullProto);
+  storageDiag.recordDiagnostic('storage', 'k3-throw-str', { toString() { throw new Error('boom'); } });
+  storageDiag.recordDiagnostic('storage', 'k3-pii', new Error('Failed for alice@example.com payload {"secret":"value-123456"}'));
+  const k3List = storageDiag.getDiagnostics();
+  const piiEntry = k3List.find((d) => d.code === 'k3-pii');
+  assert.ok(piiEntry !== undefined);
+  assert.equal(piiEntry.detail.includes('alice@example.com'), false);
+  assert.equal(piiEntry.detail.includes('[email]'), true);
+  assert.equal(piiEntry.detail.includes('secret'), false);
   storageDiag.clearDiagnostics();
   assert.equal(storageDiag.getDiagnostics().length, 0);
 });
@@ -574,9 +585,9 @@ unit('13. runtime/container: concurrent isolated AppRuntime instances share zero
   const prodFocusBefore = coreStore.state.config.focusMin;
   const scopeA = storageScopeMod.createStorageScope('alpha');
   const scopeB = storageScopeMod.createStorageScope('beta');
-  assert.throws(() => runtimeContainer.createAppRuntime(scopeA, { isolated: true }), /IsolatedTimerFactory not wired/);
-  const rtA = runtimeContainer.createAppRuntime(scopeA, { isolated: true, isolatedTimerFactory: timerFsm.createIsolatedTimerAdapter });
-  const rtB = runtimeContainer.createAppRuntime(scopeB, { isolated: true, isolatedTimerFactory: timerFsm.createIsolatedTimerAdapter });
+  assert.throws(() => runtimeContainer.createIsolatedAppRuntime(scopeA), /IsolatedTimerFactory required/);
+  const rtA = runtimeContainer.createIsolatedAppRuntime(scopeA, { isolatedTimerFactory: timerFsm.createIsolatedTimerAdapter });
+  const rtB = runtimeContainer.createIsolatedAppRuntime(scopeB, { isolatedTimerFactory: timerFsm.createIsolatedTimerAdapter });
   try {
     assert.equal(rtA.isolated, true);
     assert.equal(rtB.isolated, true);
@@ -648,7 +659,7 @@ unit('13. runtime/container: concurrent isolated AppRuntime instances share zero
     rtA.timer.reset({ resetPhase: true });
     assert.equal(rtA.timer.getState().lastLoggedDayKey, null);
     assert.equal(rtA.timer.getState().selectedRestIdx, 0);
-    assert.throws(() => runtimeContainer.createAppRuntime(scopeA), /isolated: true/);
+    assert.throws(() => runtimeContainer.createAppRuntime(scopeA), /createIsolatedAppRuntime/);
 
     rtA.resetForProfileSwitch();
     assert.equal(resetsA, 1);
@@ -772,9 +783,14 @@ unit('14. timer/fsm: all 8 TimerState variants, recovery preservation, elapsed m
   assert.equal(timerFsm.getRestCueTextPure('calm', 1).includes('1 quiet minute'), true);
   assert.equal(timerFsm.getRestCueTextPure('direct', 5).includes('5 quiet minutes'), true);
 
-  // 4) Live snapshot parser rejects idle/paused/wrong-schema and accepts running/overtime
+  // 4) Live snapshot parser rejects idle/wrong-schema and accepts running/overtime/paused (K1)
   assert.equal(timerFsm.parseLiveTimerSnapshot({ v: 6, phase: 'focus', status: 'idle', targetSec: 1500, accumulatedMs: 0, segmentStartedAt: 1000 }, 6), null);
-  assert.equal(timerFsm.parseLiveTimerSnapshot({ v: 6, phase: 'focus', status: 'paused', targetSec: 1500, accumulatedMs: 500, segmentStartedAt: 1000 }, 6), null);
+  const pausedSnap = timerFsm.parseLiveTimerSnapshot({ v: 6, phase: 'focus', status: 'paused', targetSec: 1500, accumulatedMs: 500, segmentStartedAt: 0, pausedAt: 1700000000000 }, 6);
+  assert.ok(pausedSnap !== null);
+  assert.equal(pausedSnap.status, 'paused');
+  assert.equal(pausedSnap.accumulatedMs, 500);
+  assert.equal(pausedSnap.segmentStartedAt, 0);
+  assert.equal(pausedSnap.pausedAt, 1700000000000);
   assert.equal(timerFsm.parseLiveTimerSnapshot({ v: 5, phase: 'focus', status: 'running', targetSec: 1500, accumulatedMs: 0, segmentStartedAt: 1000 }, 6), null);
   const validSnap = timerFsm.parseLiveTimerSnapshot({
     v: 6, tabId: 'tab_1', phase: 'focus', mode: 'recovery', status: 'overtime',
@@ -783,6 +799,37 @@ unit('14. timer/fsm: all 8 TimerState variants, recovery preservation, elapsed m
   assert.ok(validSnap !== null);
   assert.equal(validSnap.mode, 'recovery');
   assert.equal(validSnap.status, 'overtime');
+  // MINOR #12: parseLiveTimerSnapshot clamps extreme targetSec to <= 240*60
+  const hugeSnap = timerFsm.parseLiveTimerSnapshot({
+    v: 6, tabId: 'tab_1', phase: 'focus', status: 'running',
+    targetSec: 999999, accumulatedMs: 0, segmentStartedAt: 1000
+  }, 6);
+  assert.equal(hugeSnap?.targetSec, 240 * 60);
+  // K14: createIsolatedTimerAdapter aligns reset() & detachForProfileSwitch() with bound timer semantics
+  const isoS = schema.createDefaultState();
+  isoS.config.voice = 'direct';
+  isoS.local.lastRestIdx = 2;
+  const isoTimer = timerFsm.createIsolatedTimerAdapter(() => isoS, () => dayIso);
+  assert.equal(isoTimer.getState().statusMsg, constants.getVoiceCopy('direct').timerInit);
+  isoTimer.patch({ phase: 'rest', status: 'running', segmentStartedAt: 1000, startedDateKey: dayIso, selectedRestIdx: 1 });
+  isoTimer.reset({ resetPhase: true });
+  assert.equal(isoTimer.getState().selectedRestIdx, 2);
+  assert.equal(isoTimer.getState().statusMsg, 'Timer reset.');
+  isoTimer.detachForProfileSwitch();
+  assert.equal(isoTimer.getState().statusMsg, constants.getVoiceCopy('direct').timerInit);
+  // MINOR #1: createSliceRollback with snapCalendar: true + calendarIds rolls back unlisted calendar mutations too
+  const rbState = schema.createDefaultState();
+  const c1 = utils.makeId('evt');
+  const c2 = utils.makeId('evt');
+  const e1 = schema.sanitizeCalendarEvent({ id: c1, title: 'One', startDate: dayIso, endDate: dayIso, timeMode: 'allDay' });
+  const e2 = schema.sanitizeCalendarEvent({ id: c2, title: 'Two', startDate: dayIso, endDate: dayIso, timeMode: 'allDay' });
+  assert.ok(e1 && e2);
+  rbState.calendar[c1] = e1;
+  rbState.calendar[c2] = e2;
+  const undoCal = storageRollback.createSliceRollback(rbState, { calendarIds: [c1], snapCalendar: true }, null);
+  delete rbState.calendar[c2];
+  undoCal();
+  assert.ok(rbState.calendar[c2] !== undefined);
   assert.equal(timerFsm.resolveTimerVoiceSyncPatch(fIdle, { ...s, config: { ...s.config, voice: 'direct' } })?.statusMsg, constants.getVoiceCopy('direct').timerInit);
 });
 

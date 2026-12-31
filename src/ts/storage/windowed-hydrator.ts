@@ -73,7 +73,7 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
       let settled = false;
       let idleHandle: number | null = null;
       let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
-      const useIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function';
+      const useIdle = typeof requestIdleCallback === 'function';
       const done = (): void => {
         if (settled) return;
         settled = true;
@@ -82,8 +82,8 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
       };
       const wake = (): void => {
         if (settled) return;
-        if (idleHandle !== null && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
-          window.cancelIdleCallback(idleHandle);
+        if (idleHandle !== null && typeof cancelIdleCallback === 'function') {
+          cancelIdleCallback(idleHandle);
           idleHandle = null;
         }
         if (timeoutHandle !== null) {
@@ -93,7 +93,7 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
         done();
       };
       wakeBackgroundSlice = wake;
-      if (useIdle) idleHandle = window.requestIdleCallback(done, { timeout: 500 });
+      if (useIdle) idleHandle = requestIdleCallback(done, { timeout: 500 });
       else timeoutHandle = setTimeout(done, 0);
     });
   }
@@ -171,8 +171,8 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
     const notesApi = ctx.getNotesApi();
     if (!notesApi.isIndexHydrated()) {
       const kickNotes = (): void => { if (!notesApi.isIndexHydrated()) void notesApi.ensureIndex(); };
-      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(kickNotes, { timeout: 600 });
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(kickNotes, { timeout: 600 });
       } else {
         setTimeout(kickNotes, 40);
       }

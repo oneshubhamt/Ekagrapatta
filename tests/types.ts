@@ -142,6 +142,7 @@ export interface MockElementLike {
   getAttribute(k: string): string | null;
   hasAttribute(k: string): boolean;
   removeAttribute(k: string): void;
+  toggleAttribute(k: string, force?: boolean): boolean;
   append(...items: Array<MockElementLike | string | number | false | null | undefined>): void;
   appendChild<T extends MockElementLike>(item: T): T;
   replaceChildren(...items: Array<MockElementLike | string | number | false | null | undefined>): void;

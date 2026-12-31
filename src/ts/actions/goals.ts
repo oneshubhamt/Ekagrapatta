@@ -37,7 +37,7 @@ import {
   syncAppNav
 } from '../runtime/state';
 import {
-  clearStagedPlannedBlock, detachActiveBlockIfGoalMismatch, isTimerRunning,
+  clearStagedPlannedBlock, detachActiveBlockIfGoalMismatch, isTimerIdle,
   syncActiveFocusContext, writeLiveTimer
 } from '../timer/engine';
 
@@ -1018,7 +1018,7 @@ export function toggleDomainPosture(goalId: GoalId, domId: DomainId): boolean {
     tgtGoal.updatedAt = Date.now();
     if (isActiveDom) draft.local.posture = nextPosture;
   }, { local: isActiveDom, goalId, immediate: true })) return false;
-  if (isTimerRunning() && isActiveDom) {
+  if (!isTimerIdle() && isActiveDom) {
     writeLiveTimer();
     if (shellUi.activeView === 'focus') renderDaylinePulse(true);
   }
@@ -1070,6 +1070,7 @@ export function restoreDomain(goalId: GoalId, domId: DomainId): boolean {
 }
 
 export function activateGoal(goalId: GoalId, scrollIntoView = false): boolean {
+  if (!ensureWritable()) return false;
   const target = findGoalById(goalId);
   if (!target || !confirmClearCompletedSnapshot(target)) return false;
   const openDomains = getActiveDomains(target);

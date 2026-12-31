@@ -68,6 +68,7 @@ import { playChime } from '../runtime/cues';
 
 import {
   clearStagedPlannedBlock,
+  isTimerIdle,
   isTimerRunning,
   logFocusBlock,
   syncActiveFocusContext,
@@ -684,14 +685,14 @@ export function reconcileUiSelectionsAfterSync(): void {
       if (gm.completeOpen && (selGoal.kind !== 'goal' || isGoalTerminal(selGoal))) {
         setGoalManagerState({ completeOpen: false });
       }
-      if (selGoal.kind !== 'goal') {
+      if (selGoal.kind !== 'goal' || isGoalTerminal(selGoal)) {
         if (gm.phaseFormOpen || gm.editingPhaseId !== null) {
           setGoalManagerState({ phaseFormOpen: false, editingPhaseId: null });
         }
       } else if (gm.editingPhaseId && !selGoal.phases.some((ph) => ph.id === gm.editingPhaseId)) {
         setGoalManagerState({ phaseFormOpen: false, editingPhaseId: null });
       }
-      if (selGoal.kind !== 'track') {
+      if (selGoal.kind !== 'track' || isGoalTerminal(selGoal)) {
         if (gm.cycleFormOpen || gm.editingCycleId !== null || gm.closingCycleId !== null) {
           setGoalManagerState({ cycleFormOpen: false, editingCycleId: null, closingCycleId: null });
         }
@@ -766,7 +767,7 @@ export function setIntentText(rawVal: string, immediate = true): boolean {
   const val = String(rawVal || '').slice(0, 100);
   if (!storage.mutateLocal((draft) => { draft.local.intentText = val; })) return false;
   syncActiveFocusContext(true, !immediate);
-  if (isTimerRunning()) invalidateViews(['plan']);
+  if (!isTimerIdle()) invalidateViews(['plan']);
   return true;
 }
 
@@ -1036,7 +1037,7 @@ export function selectDomain(domainId: DomainId): boolean {
 
 export function setPosture(next: Posture): boolean {
   if (!storage.mutateLocal((draft) => { draft.local.posture = next; })) return false;
-  if (isTimerRunning()) {
+  if (!isTimerIdle()) {
     writeLiveTimer();
     if (shellUi.activeView === 'focus') renderDaylinePulse(true);
     invalidateViews(['plan']);

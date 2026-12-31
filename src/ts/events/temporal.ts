@@ -20,6 +20,7 @@ import {
   closestElAs,
   closestFromEvent,
   closestFromEventAs,
+  createScopedListener,
   dataDateKey,
   dataId,
   delData,
@@ -84,12 +85,12 @@ import {
   shiftPlanPeriod, skipCalendarEventOccurrence, togglePlanEvtMore, togglePlanHorizon,
   togglePlanRhythmPicker, togglePlanTools
 } from '../actions/plan';
-import { handleSessionRatingOrDeleteClick, teardownCoreCommitListener, wireCoreEvents } from './core';
+import { clearStaleWakeTimer, handleSessionRatingOrDeleteClick, teardownCoreCommitListener, wireCoreEvents } from './core';
 import type {
   AnchoredFocusBlock,
   BlockId,
   DomElement,
-  DomId,
+  DomHtmlId,
   DomInputId,
   DomSelectId,
   DomainId,
@@ -103,17 +104,16 @@ import type {
 let domEventsAbort: AbortController | null = null;
 let unsubPlanHeadlineCommit: Unsubscribe | null = null;
 
-const listenOpts = (extra?: AddEventListenerOptions): AddEventListenerOptions | undefined =>
-  domEventsAbort ? { ...extra, signal: domEventsAbort.signal } : extra;
+const listen = createScopedListener(() => domEventsAbort?.signal);
 
-const onClick = (id: DomId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, domEventsAbort?.signal);
+const onClick = (id: DomHtmlId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, domEventsAbort?.signal);
 const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnInput(id, fn, domEventsAbort?.signal);
 const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, domEventsAbort?.signal);
 const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void): void => domOnSelectChange(id, fn, domEventsAbort?.signal);
 
 interface LinearChartOptions {
-  wrapId: DomId;
-  readoutId: DomId;
+  wrapId: DomHtmlId;
+  readoutId: DomHtmlId;
   selector: string;
   resolveHit: (target: Element) => { key: string; text: string } | null;
   resolveDefault: () => string;
@@ -207,18 +207,18 @@ function wireInsightsEvents(): void {
       const txt = resolveDefault();
       if (txt) byId(readoutId).textContent = txt;
     };
-    wrap.addEventListener('click', (ev) => {
+    listen(wrap, 'click', (ev) => {
       const bar = closestFromEvent(ev, selector);
       if (!bar) return;
       const bars = Array.from(wrap.querySelectorAll<DomElement>(selector));
       setRovingFocus(bars, bars.indexOf(bar), false);
       syncBar(ev, true);
-    }, listenOpts());
-    wrap.addEventListener('mouseover', (ev) => syncBar(ev, false), listenOpts());
-    wrap.addEventListener('focusin', (ev) => syncBar(ev, false), listenOpts());
-    wrap.addEventListener('mouseleave', restoreReadout, listenOpts());
-    wrap.addEventListener('focusout', restoreReadout, listenOpts());
-    wrap.addEventListener('keydown', (ev) => {
+    });
+    listen(wrap, 'mouseover', (ev) => syncBar(ev, false));
+    listen(wrap, 'focusin', (ev) => syncBar(ev, false));
+    listen(wrap, 'mouseleave', restoreReadout);
+    listen(wrap, 'focusout', restoreReadout);
+    listen(wrap, 'keydown', (ev) => {
       const item = closestFromEvent(ev, selector);
       if (!item) return;
       if (ev.key === 'Enter' || ev.key === ' ') {
@@ -238,7 +238,7 @@ function wireInsightsEvents(): void {
         ev.preventDefault();
         setRovingFocus(items, nextIdx, true);
       }
-    }, listenOpts());
+    });
   };
 
   const formatBaseReadout = (key: IsoDateKey | null | undefined): string | null => {
@@ -307,7 +307,7 @@ function wireInsightsEvents(): void {
     const cell = closestFromEvent(ev, '[data-heat-key]');
     if (cell) selectHeatCell(cell);
   });
-  byId('ins-heatmap-wrap').addEventListener('keydown', (ev) => {
+  listen(byId('ins-heatmap-wrap'), 'keydown', (ev) => {
     const cell = closestFromEvent(ev, '[data-heat-key]');
     if (!cell) return;
     if (ev.key === 'Enter' || ev.key === ' ') {
@@ -329,7 +329,7 @@ function wireInsightsEvents(): void {
       ev.preventDefault();
       setRovingFocus(cells, nextIdx, true);
     }
-  }, listenOpts());
+  });
   const previewHeatCell = (ev: Event): void => {
     const cell = closestFromEvent(ev, '[data-heat-key]');
     if (!cell) return;
@@ -339,10 +339,10 @@ function wireInsightsEvents(): void {
     const d = isValidIsoDate(rawHeatKey) ? insightsChartCache.heatmapMap.get(rawHeatKey) : null;
     if (d) byId('ins-heat-readout').textContent = formatHeatDaySummary(d);
   };
-  byId('ins-heatmap-wrap').addEventListener('mouseover', previewHeatCell, listenOpts());
-  byId('ins-heatmap-wrap').addEventListener('focusin', previewHeatCell, listenOpts());
-  byId('ins-heatmap-wrap').addEventListener('mouseleave', restoreHeatReadout, listenOpts());
-  byId('ins-heatmap-wrap').addEventListener('focusout', restoreHeatReadout, listenOpts());
+  listen(byId('ins-heatmap-wrap'), 'mouseover', previewHeatCell);
+  listen(byId('ins-heatmap-wrap'), 'focusin', previewHeatCell);
+  listen(byId('ins-heatmap-wrap'), 'mouseleave', restoreHeatReadout);
+  listen(byId('ins-heatmap-wrap'), 'focusout', restoreHeatReadout);
   onClick('ins-stale-list', (ev) => {
     const btn = closestFromEventAs(ev, '[data-ins-focus-domain]', HTMLButtonElement);
     const domId = dataId<DomainId>(btn, 'insFocusDomain');
@@ -412,7 +412,7 @@ function bindDaylineDrag({ hostEl, vertical = false, getDateKeyFn, onMoveFn, onR
     }
   };
 
-  hostEl.addEventListener('pointerdown', (ev) => {
+  listen(hostEl, 'pointerdown', (ev) => {
     const mode = storage.getMode();
     if (ev.button !== 0 || mode === 'readonly' || mode === 'init') return;
     if (dragState && dragState.moved) return;
@@ -446,9 +446,9 @@ function bindDaylineDrag({ hostEl, vertical = false, getDateKeyFn, onMoveFn, onR
       metrics: null, maxEndLimit: 1440, lastReadoutVal: null,
       moved: false, lastVal: resizeEl ? blk.plannedMin : origLogicalStart
     };
-  }, listenOpts());
+  });
 
-  hostEl.addEventListener('pointermove', (ev) => {
+  listen(hostEl, 'pointermove', (ev) => {
     if (!dragState || ev.pointerId !== dragState.pointerId) return;
     if (
       !hostEl.contains(dragState.svg)
@@ -508,11 +508,11 @@ function bindDaylineDrag({ hostEl, vertical = false, getDateKeyFn, onMoveFn, onR
         dragState.readoutEl.textContent = `Moving · ${formatLogicalClock(nextStart, nextStart >= 1440)}–${formatLogicalClock(endL, endL > 1440)} (${dragState.origDurMin}m)`;
       }
     }
-  }, listenOpts());
+  });
 
-  hostEl.addEventListener('pointerup', finishDrag, listenOpts());
-  hostEl.addEventListener('pointercancel', finishDrag, listenOpts());
-  hostEl.addEventListener('lostpointercapture', finishDrag, listenOpts());
+  listen(hostEl, 'pointerup', finishDrag);
+  listen(hostEl, 'pointercancel', finishDrag);
+  listen(hostEl, 'lostpointercapture', finishDrag);
 }
 
 function tryHandlePocketClick(target: Element | null, dateKey: IsoDateKey): boolean {
@@ -526,7 +526,7 @@ function tryHandlePocketClick(target: Element | null, dateKey: IsoDateKey): bool
 }
 
 function bindSvgKeyActivate(hostEl: HTMLElement, handler: (target: Element) => void): void {
-  hostEl.addEventListener('keydown', (ev) => {
+  listen(hostEl, 'keydown', (ev) => {
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
     const target = eventEl(ev);
     if (!target) return;
@@ -534,7 +534,7 @@ function bindSvgKeyActivate(hostEl: HTMLElement, handler: (target: Element) => v
     ev.preventDefault();
     ev.stopPropagation();
     handler(target);
-  }, listenOpts());
+  });
 }
 
 function wireDaylineEvents(): void {
@@ -554,9 +554,9 @@ function wireDaylineEvents(): void {
   onClick('btn-dl-composer-close', closeDaylineComposer);
   onClick('btn-dl-composer-save', saveDaylineSketch);
   (['dl-start-time', 'dl-duration-min', 'dl-intent-input'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveDaylineSketch(); }
-    }, listenOpts());
+    });
   });
 
   const handlePlanActions = (ev: Event): boolean => {
@@ -692,7 +692,7 @@ function wireDaylineEvents(): void {
   });
   bindSvgKeyActivate(ribbonHost, activateRibbonTarget);
 
-  byId('today-dayline-card').addEventListener('focusout', scheduleDeferredDaylinePulse, listenOpts());
+  listen(byId('today-dayline-card'), 'focusout', scheduleDeferredDaylinePulse);
 }
 
 let deferredDaylinePulseId: ReturnType<typeof setTimeout> | null = null;
@@ -751,9 +751,9 @@ function wirePlanToolsEvents(): void {
   onClick('btn-plan-horizon-season', openRhythmSeasonsInSettings);
   for (const id of ['plan-month-view', 'plan-week-view'] as const) {
     const node = byId(id);
-    node.addEventListener('animationend', (ev) => {
+    listen(node, 'animationend', (ev) => {
       if (ev.target === node) node.classList.remove('is-plan-expand', 'is-plan-collapse');
-    }, listenOpts());
+    });
   }
   onClick('btn-plan-prev', () => shiftPlanPeriod(-1));
   onClick('btn-plan-today', jumpPlanToday);
@@ -818,14 +818,14 @@ function wirePlanCanvasEvents(): void {
     const target = eventEl(ev);
     if (target) activateHorizonTarget(target);
   });
-  byId('plan-horizon-host').addEventListener('keydown', (ev) => {
+  listen(byId('plan-horizon-host'), 'keydown', (ev) => {
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
     const target = eventEl(ev);
     if (!target) return;
     if (!closestEl(target, '[data-hz-open-goal]') && !closestEl(target, '[data-hz-open-seasons]') && !closestEl(target, '[data-hz-open-month]') && !closestEl(target, '[data-hz-open-date]')) return;
     ev.preventDefault();
     activateHorizonTarget(target);
-  }, listenOpts());
+  });
 
   onClick('plan-studio-window', () => openSettingsModal('prefs', '#settings-day-start'));
   onClick('btn-plan-studio-earlier', () => expandPlanStudioWindow('earlier'));
@@ -852,7 +852,7 @@ function wirePlanCanvasEvents(): void {
       if (node.scrollLeft !== targetLeft) node.scrollLeft = targetLeft;
     });
   };
-  weekLedgerEl.addEventListener('scroll', (ev) => {
+  listen(weekLedgerEl, 'scroll', (ev) => {
     const scroller = eventEl(ev);
     if (!(scroller instanceof HTMLElement) || !scroller.classList.contains('dl-svg-scroll')) return;
     if (getData(weekLedgerEl, 'weekScrollReset') === '1') {
@@ -867,7 +867,7 @@ function wirePlanCanvasEvents(): void {
     } else {
       applyWeekScrollSync();
     }
-  }, listenOpts({ capture: true }));
+  }, { capture: true });
 
   bindPlanDrag(weekLedgerEl, false, (svg) => closestEl(svg, '.plan-week-row')?.querySelector<HTMLElement>('[data-plan-week-sub]') || null);
   const activateWeekTarget = (target: Element): boolean => {
@@ -1106,7 +1106,7 @@ function wirePlanSheetEvents(): void {
     dispatchPlanSheetAction(target);
   });
 
-  daySheet.addEventListener('keydown', (ev) => {
+  listen(daySheet, 'keydown', (ev) => {
     const target = eventEl(ev);
     if (!target || closestEl(target, '.plan-form')) return;
     if ((ev.key === 'Enter' || ev.key === ' ') && (closestEl(target, '[data-dl-point-id]') || closestEl(target, '[data-dl-slot-min]') || closestEl(target, '[data-dl-block-id]') || closestEl(target, '[data-dl-pocket-start]'))) {
@@ -1127,17 +1127,17 @@ function wirePlanSheetEvents(): void {
     const inp = closestElAs(target, '[data-plan-headline-date]', HTMLInputElement);
     if (!inp) return;
     ev.preventDefault(); syncPlanHeadlineDateAfterBlur(inp); inp.blur();
-  }, listenOpts());
+  });
 
   const sheetFoot = byId('plan-sheet-foot');
-  sheetFoot.addEventListener('input', (ev) => {
+  listen(sheetFoot, 'input', (ev) => {
     const inp = closestFromEventAs(ev, '[data-plan-headline-date]', HTMLInputElement);
     if (inp) savePlanSheetHeadline(inp, false);
-  }, listenOpts());
-  sheetFoot.addEventListener('focusout', (ev) => {
+  });
+  listen(sheetFoot, 'focusout', (ev) => {
     const inp = closestFromEventAs(ev, '[data-plan-headline-date]', HTMLInputElement);
     if (inp) syncPlanHeadlineDateAfterBlur(inp);
-  }, listenOpts());
+  });
 }
 
 function wirePlanEditorEvents(): void {
@@ -1156,9 +1156,9 @@ function wirePlanEditorEvents(): void {
   onClick('btn-plan-evt-mode-point', () => setPlanEventTimeMode('point'));
   onClick('btn-plan-evt-mode-allday', () => setPlanEventTimeMode('allDay'));
   onClick('btn-plan-evt-more', () => togglePlanEvtMore());
-  byId('plan-evt-repeat').addEventListener('change', () => { renderPlanEditors(getPlanSelectedKey()); }, listenOpts());
-  byId('plan-evt-goal').addEventListener('change', () => { setPlanUiState({ evtDraftGoalId: null }); syncPlanEventMeta(); }, listenOpts());
-  byId('plan-evt-end-date').addEventListener('change', syncPlanEventMeta, listenOpts());
+  listen(byId('plan-evt-repeat'), 'change', () => { renderPlanEditors(getPlanSelectedKey()); });
+  listen(byId('plan-evt-goal'), 'change', () => { setPlanUiState({ evtDraftGoalId: null }); syncPlanEventMeta(); });
+  listen(byId('plan-evt-end-date'), 'change', syncPlanEventMeta);
   onClick('plan-evt-rec-days', (ev) => {
     const btn = closestFromEventAs(ev, '[data-plan-rec-dow]', HTMLButtonElement);
     if (!btn || btn.disabled) return;
@@ -1170,27 +1170,27 @@ function wirePlanEditorEvents(): void {
     setPlanUiState({ evtRecWeekdays: Array.from(set).sort((a, b) => a - b) });
     renderPlanEditors(getPlanSelectedKey());
   });
-  byId('plan-evt-start-date').addEventListener('change', () => {
+  listen(byId('plan-evt-start-date'), 'change', () => {
     const st = byInput('plan-evt-start-date').value;
     const en = byInput('plan-evt-end-date');
     if (st && (planUi.evtDraftTimeMode === 'point' || !en.value || en.value < st)) en.value = st;
     syncPlanEventMeta();
-  }, listenOpts());
-  byId('plan-evt-start-time').addEventListener('change', () => {
+  });
+  listen(byId('plan-evt-start-time'), 'change', () => {
     if (planUi.evtDraftTimeMode !== 'interval' || byInput('plan-evt-start-date').value !== byInput('plan-evt-end-date').value) return;
     const sm = parseClockToMin(byInput('plan-evt-start-time').value);
     const em = parseClockToMin(byInput('plan-evt-end-time').value);
     if (sm !== null && (em === null || em <= sm)) byInput('plan-evt-end-time').value = formatMinAsClock(Math.min(1439, sm + 30));
-  }, listenOpts());
+  });
   onClick('btn-plan-evt-cancel', closeCalendarEventEditor);
   onClick('btn-plan-evt-save', saveCalendarEvent);
   (['plan-evt-title', 'plan-evt-start-time', 'plan-evt-end-time'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
         saveCalendarEvent();
       }
-    }, listenOpts());
+    });
   });
   onClick('btn-plan-sk-kind-pinned', () => setPlanSketchKind('anchored'));
   onClick('btn-plan-sk-kind-bead', () => setPlanSketchKind('bead'));
@@ -1200,12 +1200,12 @@ function wirePlanEditorEvents(): void {
   onClick('btn-plan-sk-cancel', closePlanSketchEditor);
   onClick('btn-plan-sk-save', savePlanSketch);
   (['plan-sk-start-time', 'plan-sk-duration', 'plan-sk-intent'] as const).forEach((id) => {
-    byId(id).addEventListener('keydown', (ev) => {
+    listen(byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
         savePlanSketch();
       }
-    }, listenOpts());
+    });
   });
 }
 
@@ -1216,7 +1216,7 @@ function wirePlanEvents(): void {
   wirePlanCanvasEvents();
   wirePlanSheetEvents();
   wirePlanEditorEvents();
-  byId('main-view-plan').addEventListener('focusout', scheduleDeferredDaylinePulse, listenOpts());
+  listen(byId('main-view-plan'), 'focusout', scheduleDeferredDaylinePulse);
 }
 
 let wiredFocusRoot: HTMLElement | null = null;
@@ -1230,6 +1230,7 @@ export function teardownDomEvents(): void {
     unsubPlanHeadlineCommit();
     unsubPlanHeadlineCommit = null;
   }
+  clearStaleWakeTimer();
   teardownCoreCommitListener();
   wiredFocusRoot = null;
 }

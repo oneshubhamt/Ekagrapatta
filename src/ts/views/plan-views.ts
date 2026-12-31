@@ -742,36 +742,75 @@ function appendHorizonCalendarGrid(
   }
 }
 
+function appendHorizonRowHeader(
+  svg: SVGSVGElement,
+  y: number,
+  lay: HorizonSvgLayout,
+  btnAttrs: Record<string, string>,
+  titleText: string,
+  labelText: string,
+  subText: string,
+  drawBottomLine: boolean
+): void {
+  const { labelW, width, rowH } = lay;
+  svg.append(svgEl('g', { class: 'hz-row-btn', role: 'button', tabindex: '0', ...btnAttrs },
+    svgEl('title', null, titleText),
+    svgEl('rect', { x: '2', y: (y + 3).toFixed(1), width: String(labelW - 8), height: String(rowH - 6), rx: '5', class: 'hz-row-hit' }),
+    svgEl('text', { x: '6', y: (y + 18).toFixed(1), class: 'hz-row-lbl' }, labelText),
+    svgEl('text', { x: '6', y: (y + 31).toFixed(1), class: 'hz-row-sub' }, subText)
+  ));
+  if (drawBottomLine) {
+    svg.append(svgEl('line', { x1: 0, y1: (y + rowH).toFixed(1), x2: width - 16, y2: (y + rowH).toFixed(1), class: 'hz-row-line' }));
+  }
+}
+
+function appendHorizonSpanMarker(
+  parent: SVGElement,
+  x: number,
+  y: number,
+  w: number,
+  h: string,
+  rx: string,
+  barClass: string,
+  lblClass: string,
+  lblPadX: number,
+  lblY: number,
+  labelText: string,
+  openDate: IsoDateKey,
+  tip: string
+): void {
+  parent.append(svgEl('g', { class: 'hz-marker', role: 'button', tabindex: '0', 'data-hz-open-date': openDate, 'aria-label': tip },
+    svgEl('title', null, tip),
+    svgEl('rect', { x: x.toFixed(1), y: y.toFixed(1), width: w.toFixed(1), height: h, rx, class: barClass }),
+    labelText && svgEl('text', { x: (x + lblPadX).toFixed(1), y: lblY.toFixed(1), class: lblClass }, labelText)
+  ));
+}
+
 function appendHorizonSeasonsRow(
   svg: SVGSVGElement,
   hz: HorizonSpanRange,
   visibleSeasons: readonly ReadonlyRhythmSeason[],
   lay: HorizonSvgLayout
 ): void {
-  const { labelW, width, headH, rowH, toX } = lay;
+  const { headH, toX } = lay;
   const sY = headH;
-  svg.append(svgEl('g', {
-    class: 'hz-row-btn', role: 'button', tabindex: '0',
-    'data-hz-open-seasons': '1', 'aria-label': 'Manage Rhythm Seasons in Settings'
-  },
-    svgEl('title', null, 'Manage Rhythm Seasons in Settings'),
-    svgEl('rect', { x: '2', y: (sY + 3).toFixed(1), width: String(labelW - 8), height: String(rowH - 6), rx: '5', class: 'hz-row-hit' }),
-    svgEl('text', { x: '6', y: (sY + 18).toFixed(1), class: 'hz-row-lbl' }, 'Rhythm Seasons'),
-    svgEl('text', { x: '6', y: (sY + 31).toFixed(1), class: 'hz-row-sub' }, `${visibleSeasons.length} scheduled`)
-  ));
-  svg.append(svgEl('line', { x1: 0, y1: (sY + rowH).toFixed(1), x2: width - 16, y2: (sY + rowH).toFixed(1), class: 'hz-row-line' }));
+  appendHorizonRowHeader(
+    svg, sY, lay,
+    { 'data-hz-open-seasons': '1', 'aria-label': 'Manage Rhythm Seasons in Settings' },
+    'Manage Rhythm Seasons in Settings',
+    'Rhythm Seasons',
+    `${visibleSeasons.length} scheduled`,
+    true
+  );
   for (const sn of visibleSeasons) {
-    const x1 = toX(sn.startDate < hz.startIso ? hz.startIso : sn.startDate);
+    const startIso = sn.startDate < hz.startIso ? hz.startIso : sn.startDate;
+    const x1 = toX(startIso);
     const x2 = toX(sn.endDate > hz.endIso ? dateKeyOffset(hz.endIso, 1) : dateKeyOffset(sn.endDate, 1));
     const sw = Math.max(10, x2 - x1);
     const u = sanitizeFloorUnit(sn.unit);
     const stdLbl = formatFloorValue(computeScheduledModeFloor(sn, u, 'standard'), u);
     const tip = `Season: ${sn.name} (${sn.startDate} → ${sn.endDate}) · Std ${stdLbl}`;
-    svg.append(svgEl('g', { class: 'hz-marker', role: 'button', tabindex: '0', 'data-hz-open-date': sn.startDate < hz.startIso ? hz.startIso : sn.startDate, 'aria-label': tip },
-      svgEl('title', null, tip),
-      svgEl('rect', { x: x1.toFixed(1), y: (sY + 8).toFixed(1), width: sw.toFixed(1), height: '24', rx: '4', class: 'hz-season-bar' }),
-      truncateSvgLabel(sn.name, sw - 10) && svgEl('text', { x: (x1 + 5).toFixed(1), y: (sY + 23).toFixed(1), class: 'hz-season-lbl' }, truncateSvgLabel(sn.name, sw - 10))
-    ));
+    appendHorizonSpanMarker(svg, x1, sY + 8, sw, '24', '4', 'hz-season-bar', 'hz-season-lbl', 5, sY + 23, truncateSvgLabel(sn.name, sw - 10), startIso, tip);
   }
 }
 
@@ -785,22 +824,18 @@ function appendHorizonGoalRow(
   todayKey: IsoDateKey,
   lay: HorizonSvgLayout
 ): void {
-  const { labelW, chartW, width, headH, rowH, toX } = lay;
+  const { labelW, chartW, headH, rowH, toX } = lay;
   const ry = headH + (idx + seasonRowOffset) * rowH;
   const acc = sanitizeAccentToken(g.accentToken, g.kind);
   const statusLbl = getGoalStatusMeta(g.status).label;
-  svg.append(svgEl('g', {
-    class: 'hz-row-btn', role: 'button', tabindex: '0',
-    'data-hz-open-goal': g.id, 'aria-label': `Manage ${g.name} in Goal Manager`
-  },
-    svgEl('title', null, `Open ${g.name} in Goal Manager`),
-    svgEl('rect', { x: '2', y: (ry + 3).toFixed(1), width: String(labelW - 8), height: String(rowH - 6), rx: '5', class: 'hz-row-hit' }),
-    svgEl('text', { x: '6', y: (ry + 18).toFixed(1), class: 'hz-row-lbl' }, truncateSvgLabel(g.name, labelW - 14)),
-    svgEl('text', { x: '6', y: (ry + 31).toFixed(1), class: 'hz-row-sub' }, `${statusLbl} · ${g.kind === 'track' ? 'Track' : 'Goal'}`)
-  ));
-  if (idx < totalGoals - 1) {
-    svg.append(svgEl('line', { x1: 0, y1: (ry + rowH).toFixed(1), x2: width - 16, y2: (ry + rowH).toFixed(1), class: 'hz-row-line' }));
-  }
+  appendHorizonRowHeader(
+    svg, ry, lay,
+    { 'data-hz-open-goal': g.id, 'aria-label': `Manage ${g.name} in Goal Manager` },
+    `Open ${g.name} in Goal Manager`,
+    truncateSvgLabel(g.name, labelW - 14),
+    `${statusLbl} · ${g.kind === 'track' ? 'Track' : 'Goal'}`,
+    idx < totalGoals - 1
+  );
 
   const rowG = svgEl('g', { 'data-accent': acc });
   const firstDatedPhase = g.kind === 'goal' ? (g.phases || []).find((p) => p && (p.startDate || p.endDate)) : null;
@@ -835,12 +870,7 @@ function appendHorizonGoalRow(
       const cx2 = toX(ce > hz.endIso ? dateKeyOffset(hz.endIso, 1) : dateKeyOffset(ce, 1));
       const cw = Math.max(6, cx2 - cx1);
       const cyTip = `Cycle: ${g.name} · ${cy.name} (${cs}${cy.endDate ? ` → ${cy.endDate}` : ' → open'}) · ${cy.weeklyTargetDays}d/wk`;
-      const cyLbl = truncateSvgLabel(cy.name, cw - 8);
-      rowG.append(svgEl('g', { class: 'hz-marker', role: 'button', tabindex: '0', 'data-hz-open-date': cs < hz.startIso ? hz.startIso : cs, 'aria-label': cyTip },
-        svgEl('title', null, cyTip),
-        svgEl('rect', { x: cx1.toFixed(1), y: (ry + 12).toFixed(1), width: cw.toFixed(1), height: '16', rx: '3', class: 'hz-phase-bar' + (cy.status === 'closed' ? ' is-closed' : '') }),
-        cyLbl && svgEl('text', { x: (cx1 + 4).toFixed(1), y: (ry + 23).toFixed(1), class: 'hz-phase-lbl' }, cyLbl)
-      ));
+      appendHorizonSpanMarker(rowG, cx1, ry + 12, cw, '16', '3', 'hz-phase-bar' + (cy.status === 'closed' ? ' is-closed' : ''), 'hz-phase-lbl', 4, ry + 23, truncateSvgLabel(cy.name, cw - 8), cs < hz.startIso ? hz.startIso : cs, cyTip);
     }
   }
 
@@ -853,12 +883,7 @@ function appendHorizonGoalRow(
       const px2 = toX(pe > hz.endIso ? dateKeyOffset(hz.endIso, 1) : dateKeyOffset(pe, 1));
       const pw = Math.max(6, px2 - px1);
       const phTip = `Phase: ${g.name} · ${ph.name} (${ps} → ${pe})`;
-      const phLbl = truncateSvgLabel(ph.name, pw - 8);
-      rowG.append(svgEl('g', { class: 'hz-marker', role: 'button', tabindex: '0', 'data-hz-open-date': ps < hz.startIso ? hz.startIso : ps, 'aria-label': phTip },
-        svgEl('title', null, phTip),
-        svgEl('rect', { x: px1.toFixed(1), y: (ry + 12).toFixed(1), width: pw.toFixed(1), height: '16', rx: '3', class: 'hz-phase-bar' }),
-        phLbl && svgEl('text', { x: (px1 + 4).toFixed(1), y: (ry + 23).toFixed(1), class: 'hz-phase-lbl' }, phLbl)
-      ));
+      appendHorizonSpanMarker(rowG, px1, ry + 12, pw, '16', '3', 'hz-phase-bar', 'hz-phase-lbl', 4, ry + 23, truncateSvgLabel(ph.name, pw - 8), ps < hz.startIso ? hz.startIso : ps, phTip);
     }
   }
 

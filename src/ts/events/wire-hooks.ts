@@ -26,7 +26,6 @@ import {
   registerTimerRuntime
 } from '../runtime/container';
 import { disposeCues } from '../runtime/cues';
-import { createIsolatedTimerAdapter } from '../timer/fsm';
 import {
   clearStagedPlannedBlock,
   detachTimerForProfileSwitch,
@@ -209,7 +208,7 @@ export function wireAppHooks(): void {
     isIdle: isTimerIdle,
     isOvertime: isTimerOvertime,
     isRecovery: isRecoveryMode
-  }, createIsolatedTimerAdapter);
+  });
 
   registerRuntimeResetHook('modals', resetMountedModals, 'dispose');
   registerRuntimeResetHook('reactive-scheduler', resetReactiveScheduler, 'both');
@@ -220,7 +219,7 @@ export function wireAppHooks(): void {
   registerRuntimeResetHook('plan-headline-dirty', resetPlanHeadlineDirty, 'both');
   registerRuntimeResetHook('remote-sync-blur-timer', clearRemoteSyncBlurTimer, 'both');
   registerRuntimeResetHook('temporal-ui-timers', clearTemporalUiTimers, 'both');
-  registerRuntimeResetHook('toast-timer', clearToastTimer, 'dispose');
+  registerRuntimeResetHook('toast-timer', () => clearToastTimer(true), 'dispose');
   registerRuntimeResetHook('cues', disposeCues, 'dispose');
   registerRuntimeResetHook('dom-events', teardownDomEvents, 'dispose');
   registerRuntimeResetHook('pwa-listeners', teardownPwaListeners, 'dispose');
@@ -246,16 +245,20 @@ export function wireAppHooks(): void {
   storage.setRemoteSyncListener((msg) => {
     void maybeApplyRemoteSync(msg || null);
   });
-  storage.setTimerActiveProvider(() => isTimerRunning());
+  storage.setTimerActiveProvider(() => !isTimerIdle());
   storage.setRemoteTimerListener((msg) => {
-    if (!isTimerRunning()) return;
     const phaseLabel = msg?.phase === 'rest' ? 'Rest' : 'Focus';
-    pauseTimer({ keepLiveTimer: true, statusMsg: `Paused here — ${phaseLabel} timer started in another tab.` });
-    showToast(`Timer paused here (${phaseLabel} running in another tab).`);
+    if (isTimerRunning()) {
+      pauseTimer({ keepLiveTimer: true, statusMsg: `Paused here — ${phaseLabel} timer started in another tab.` });
+      showToast(`Timer paused here (${phaseLabel} running in another tab).`);
+    } else if (!isTimerIdle()) {
+      resetTimer({ keepLiveTimer: true, statusMsg: `Cleared here — ${phaseLabel} timer started in another tab.` });
+      showToast(`Paused timer cleared here (${phaseLabel} started in another tab).`);
+    }
   });
   storage.onWriteIdle('remote-sync-retry', scheduleWriteIdleRemoteFlush);
   storage.onSliceChange('shell-views', (slices, source, meta) => {
-    if (source === 'mutate') {
+    if (source === 'mutate' || (source === 'replaceAll' && !meta?.skipReactiveRender)) {
       scheduleReactiveRender(slices, meta);
     } else if (source === 'hydrate-older' && meta?.affectsViews !== false) {
       markDependentViewsDirty(slices);

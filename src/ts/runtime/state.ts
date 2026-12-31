@@ -128,7 +128,7 @@ function scheduleInlineEditorRemoteFlush(): void {
   Promise.resolve().then(() => {
     if (!inlineEditorFlushQueued) return;
     inlineEditorFlushQueued = false;
-    requireRuntimeHooks().onInlineEditorClosed();
+    if (runtimeHooks) runtimeHooks.onInlineEditorClosed();
   });
 }
 
@@ -534,8 +534,14 @@ function createUiStoreSet(opts: {
     if (patch.range !== undefined) {
       _insightsUi.range = patch.range;
       if (patch.pinnedRhythmKey === undefined) _insightsUi.pinnedRhythmKey = null;
+      if (patch.pinnedBaseKey === undefined) _insightsUi.pinnedBaseKey = null;
     }
-    if (patch.domainScope !== undefined) _insightsUi.domainScope = patch.domainScope;
+    if (patch.domainScope !== undefined) {
+      _insightsUi.domainScope = patch.domainScope;
+      if (patch.pinnedRhythmKey === undefined) _insightsUi.pinnedRhythmKey = null;
+      if (patch.pinnedBaseKey === undefined) _insightsUi.pinnedBaseKey = null;
+      if (patch.selectedHeatKey === undefined) _insightsUi.selectedHeatKey = null;
+    }
     if (patch.heatSpan !== undefined) {
       _insightsUi.heatSpan = patch.heatSpan;
       if (patch.selectedHeatKey === undefined) _insightsUi.selectedHeatKey = null;

@@ -131,6 +131,11 @@ export function resetMountedModals(): void {
       if (child !== tpl && child.tagName !== 'TEMPLATE') child.remove();
     }
   }
+  const notesBtn = byIdOrNull('btn-open-notes');
+  if (notesBtn) {
+    notesBtn.setAttribute('aria-expanded', 'false');
+    notesBtn.classList.remove('is-on');
+  }
   document.body.classList.remove('modal-open');
   mountedModals.clear();
   wiredModals.clear();

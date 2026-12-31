@@ -55,6 +55,7 @@ export interface AppProfileContainer {
   createProfile(label: string, email?: string | null, preferredId?: string): ProfileEntry | null;
   renameProfile(profileId: string, label: string): boolean;
   deleteProfile(profileId: string): boolean;
+  deleteProfileSafe(profileId: string): Promise<boolean>;
   switchProfile(profileId: string): Promise<boolean>;
 }
 
@@ -315,11 +316,17 @@ export interface MutateLocalOptions {
 
 export interface MutateDeviceOptions {
   affectsViews?: boolean;
+  fromStorageEvent?: boolean;
+}
+
+export interface ReplaceAllOptions {
+  skipReactiveRender?: boolean;
 }
 
 export interface SliceChangeMeta {
   readonly affectsViews?: boolean;
   readonly skipActiveViewRender?: boolean;
+  readonly skipReactiveRender?: boolean;
 }
 
 export type Unsubscribe = () => void;
@@ -403,7 +410,7 @@ export interface StorageEngine {
   ): boolean;
   mutateCalendar(fn: (draft: ScopedDraft<'calendar'>) => void, opts?: MutateCalendarOptions): boolean;
   mutateCalendarWith<R>(fn: (draft: ScopedDraft<'calendar'>) => R, opts?: MutateCalendarOptions): MutateResult<R>;
-  replaceAll(nextState?: WorkspaceState, nextNotes?: unknown): Promise<boolean>;
+  replaceAll(nextState?: WorkspaceState, nextNotes?: unknown, opts?: ReplaceAllOptions): Promise<boolean>;
   flushPending(): Promise<boolean>;
   readonly notes: NoteRepo;
   requestPersistence(force?: boolean): Promise<boolean>;

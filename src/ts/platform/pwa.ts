@@ -20,7 +20,7 @@ import {
   shellUi,
   showToast
 } from '../runtime/state';
-import { isTimerRunning, writeLiveTimer } from '../timer/engine';
+import { isTimerIdle, writeLiveTimer } from '../timer/engine';
 import { getNotesDiaryDateKey, renderNotesDrawer } from '../views/notes';
 import { WORKSPACE_VIEW_IDS, invalidateViews, setWorkspaceView } from '../views/shell';
 import {
@@ -99,19 +99,19 @@ export function teardownPwaListeners(): void {
 }
 
 export function initPwa(): void {
-  const installBtn = byButton('btn-install-pwa');
-  const updateBtn = byButton('btn-pwa-update');
+  teardownPwaListeners();
   const hasManifest = Boolean(document.querySelector?.('link[rel="manifest"]'));
   if (!hasManifest) return;
 
-  teardownPwaListeners();
+  const installBtn = byButton('btn-install-pwa');
+  const updateBtn = byButton('btn-pwa-update');
   pwaEventsAbort = new AbortController();
   const { signal } = pwaEventsAbort;
 
   const pwin = window as PlatformWindow;
   if (pwin.launchQueue && typeof pwin.launchQueue.setConsumer === 'function') {
     pwin.launchQueue.setConsumer((launchParams) => {
-      if (!launchParams?.targetURL || typeof URL !== 'function') return;
+      if (signal.aborted || !launchParams?.targetURL || typeof URL !== 'function') return;
       try {
         const parsedUrl = new URL(launchParams.targetURL, window.location?.href || undefined);
         if ((!window.location?.origin || parsedUrl.origin === window.location.origin) && parsedUrl.search) {
@@ -175,7 +175,7 @@ export function initPwa(): void {
   const flushAndReload = async (): Promise<void> => {
     reloadOnControl = false;
     flushPendingDayHeadline(true);
-    if (isTimerRunning()) writeLiveTimer();
+    if (!isTimerIdle()) writeLiveTimer();
     try {
       await Promise.race([
         storage.flushPending(),

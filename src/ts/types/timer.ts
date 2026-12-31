@@ -203,11 +203,12 @@ export interface LiveTimerSnapshot {
   tabId: string;
   phase: TimerPhase;
   mode: TimerMode;
-  status: TimerStatus;
+  status: 'running' | 'overtime' | 'paused';
   targetSec: number;
   accumulatedMs: number;
   segmentStartedAt: number;
   endsAt: number;
+  pausedAt?: number;
   overtimeChimed: boolean;
   overrideFocusMin: number | null;
   startedDateKey: IsoDateKey | null;

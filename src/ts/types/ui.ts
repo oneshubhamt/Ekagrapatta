@@ -3,7 +3,7 @@
  * ========================================================================= */
 import type {
   DomButtonId,
-  DomId,
+  DomHtmlId,
 } from './dom-ids.generated';
 import type {
   BlockId,
@@ -188,7 +188,7 @@ export interface ModalMountHooks {
 /* --- Workspace Views Registry --- */
 
 interface WorkspaceViewConfig {
-  panelId: DomId;
+  panelId: DomHtmlId;
   tabId: DomButtonId;
   allowFocusMode: boolean;
   readonly revDeps: readonly StoreRevName[];
@@ -401,6 +401,44 @@ export interface ElProps {
   href?: string | null;
   download?: string | null;
   [ariaAttr: `aria-${string}`]: string | number | boolean | null | undefined;
+}
+
+export interface BtnProps {
+  dataset?: Partial<Record<DomDatasetKey, string | number | undefined>> | null;
+  id?: string | null;
+  title?: string | null;
+  hidden?: boolean;
+  tabIndex?: number;
+  role?: string | null;
+  disabled?: boolean;
+  [ariaAttr: `aria-${string}`]: string | number | boolean | null | undefined;
+}
+
+export interface ScopedListenFn {
+  <K extends keyof WindowEventMap>(
+    target: Window,
+    type: K,
+    fn: (ev: WindowEventMap[K]) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  <K extends keyof DocumentEventMap>(
+    target: Document,
+    type: K,
+    fn: (ev: DocumentEventMap[K]) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  <K extends keyof HTMLElementEventMap>(
+    target: HTMLElement,
+    type: K,
+    fn: (ev: HTMLElementEventMap[K]) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  (
+    target: EventTarget,
+    type: string,
+    fn: (ev: Event) => void,
+    extra?: AddEventListenerOptions
+  ): void;
 }
 
 /* --- Shared Dayline & Plan Geometry Contracts --- */

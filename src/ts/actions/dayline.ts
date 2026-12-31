@@ -58,7 +58,7 @@ import { ensureWritable, flushPendingDayHeadline, flushPendingRemoteSync } from 
 import { applyGoalActivationInState } from './goals';
 
 import type {
-  DomId,
+  DomHtmlId,
   AnchoredFocusBlock, BeadFocusBlock, BlockBucket, BlockId,
   GoalId, IsoDateKey, PlannedFocusBlock
 } from '../types/index';
@@ -72,8 +72,8 @@ interface UpsertPlannedBlockInput {
   durRaw: string | number;
   intentRaw: string;
   editId?: BlockId | null;
-  startFocusId?: DomId | null;
-  durFocusId?: DomId | null;
+  startFocusId?: DomHtmlId | null;
+  durFocusId?: DomHtmlId | null;
 }
 
 interface UpsertPlannedBlockResult {

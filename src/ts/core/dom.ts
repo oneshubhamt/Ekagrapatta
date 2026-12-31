@@ -4,20 +4,24 @@
 import { isValidIsoDate, parseEntityId } from './utils';
 import type {
   BrandedId,
+  BtnProps,
   DomButtonId,
   DomChild,
   DomDatasetKey,
   DomElement,
   DomElementMap,
+  DomHtmlId,
   DomId,
   DomInputId,
   DomSelectId,
   DomTextAreaId,
   ElProps,
-  IsoDateKey
+  IsoDateKey,
+  ScopedListenFn
 } from '../types/index';
 
 type EntityBrandedId = Exclude<BrandedId, IsoDateKey>;
+type BivariantEventHandler = { handle(ev: Event): void }['handle'];
 
 export function byIdOrNull<K extends DomId>(id: K): DomElementMap[K] | null {
   return document.getElementById(id) as DomElementMap[K] | null;
@@ -39,7 +43,7 @@ function byIdAs<T extends HTMLElement>(
   ctor: abstract new () => T,
   expectedTag: string
 ): T {
-  const node: HTMLElement = byId(id);
+  const node = byId(id);
   if (!(node instanceof ctor)) {
     throw new TypeError(`DOM element #${id} expected <${expectedTag}>, got <${node.tagName.toLowerCase()}>`);
   }
@@ -50,7 +54,7 @@ export const bySelect = (id: DomSelectId): HTMLSelectElement => byIdAs(id, HTMLS
 export const byTextArea = (id: DomTextAreaId): HTMLTextAreaElement => byIdAs(id, HTMLTextAreaElement, 'textarea');
 export const byButton = (id: DomButtonId): HTMLButtonElement => byIdAs(id, HTMLButtonElement, 'button');
 
-export const onClick = (id: DomId, fn: (ev: MouseEvent) => void, signal?: AbortSignal): void => {
+export const onClick = (id: DomHtmlId, fn: (ev: MouseEvent) => void, signal?: AbortSignal): void => {
   const node: HTMLElement = byId(id);
   node.addEventListener('click', fn, signal ? { signal } : undefined);
 };
@@ -70,6 +74,44 @@ export const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev
   const node = bySelect(id);
   node.addEventListener('change', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
+
+export function createScopedListener(getSignal: () => AbortSignal | undefined): ScopedListenFn {
+  function listen<K extends keyof WindowEventMap>(
+    target: Window,
+    type: K,
+    fn: (ev: WindowEventMap[K]) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  function listen<K extends keyof DocumentEventMap>(
+    target: Document,
+    type: K,
+    fn: (ev: DocumentEventMap[K]) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  function listen<K extends keyof HTMLElementEventMap>(
+    target: HTMLElement,
+    type: K,
+    fn: (ev: HTMLElementEventMap[K]) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  function listen(
+    target: EventTarget,
+    type: string,
+    fn: (ev: Event) => void,
+    extra?: AddEventListenerOptions
+  ): void;
+  function listen(
+    target: EventTarget,
+    type: string,
+    fn: BivariantEventHandler,
+    extra?: AddEventListenerOptions
+  ): void {
+    const signal = getSignal();
+    const opts = signal ? (extra ? { ...extra, signal } : { signal }) : extra;
+    target.addEventListener(type, fn, opts);
+  }
+  return listen;
+}
 
 function asDomElement(node: Element | null | undefined): DomElement | null {
   return (node instanceof HTMLElement || node instanceof SVGElement) ? node : null;
@@ -290,6 +332,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
     if (child !== null && child !== undefined && child !== false) node.append(child);
   }
   return node;
+}
+
+export function btnEl(
+  className: string,
+  label: DomChild,
+  props?: BtnProps
+): HTMLButtonElement {
+  return el('button', props ? { ...props, type: 'button', className } : { type: 'button', className }, label);
 }
 
 export function svgEl<K extends keyof SVGElementTagNameMap>(

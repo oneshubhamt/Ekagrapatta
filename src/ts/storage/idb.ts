@@ -365,6 +365,9 @@ function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
           const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
           const finish = probeId ? pendingTimerProbes.get(probeId) : null;
           if (finish) finish(true);
+        } else if (msg['type'] === 'profile-ping') {
+          const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
+          try { ch.postMessage({ type: 'profile-alive', tabId, probeId }); } catch (_err) { /* ignore */ }
         }
       };
     } catch (_err) { syncChannel = null; }
@@ -519,7 +522,7 @@ function createIdbConnectionManager(scope: StorageScope): {
         reject(err);
       };
       req.onupgradeneeded = () => {
-        if (disposed) {
+        if (disposed || settled) {
           try { req.transaction?.abort(); } catch (_err) { /* ignore abort failure */ }
           failOpen(new Error('IDB transport disposed'));
           return;

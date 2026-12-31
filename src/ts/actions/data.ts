@@ -23,6 +23,7 @@ import {
   cloneCalendarEvent,
   cloneGoals,
   getFrictionRules,
+  sanitizeDevicePrefs,
   sanitizeNotes,
   sanitizeState
 } from '../core/schema';
@@ -31,6 +32,7 @@ import { getDaySummary, getInscribedFocusBlocks, resolveDayRhythm } from '../cor
 import { isDayEngaged } from '../core/analytics';
 import {
   createStorageScope,
+  isProfileActiveInOtherTab,
   readProfileRegistry,
   registerProfileEntry,
   removeProfileEntry,
@@ -44,7 +46,8 @@ import {
   extractDevicePrefs,
   extractMetaConfig,
   extractMetaLocal,
-  extractMetaWorkspace
+  extractMetaWorkspace,
+  readDevicePrefs
 } from '../storage/idb';
 import { noteRepo, storage } from '../storage/engine';
 import {
@@ -94,7 +97,7 @@ export function toggleDataPasteDrawer(forceState: boolean | null = null): boolea
   if (next) ensureModalMounted('data-modal');
   setDataUiState({ pasteOpen: next });
   if (next) byTextArea('input-paste-backup').value = '';
-  renderDataModal();
+  if (next || !byId('data-modal').hidden) renderDataModal();
   if (next) byIdOrNull('input-paste-backup')?.focus();
   else if (!byId('data-modal').hidden) byIdOrNull('btn-paste-json')?.focus();
   return next;
@@ -314,7 +317,7 @@ export async function applyBackupJsonText(rawText: string): Promise<boolean> {
   clearPendingRemoteSync();
   clearPendingDayHeadline();
   MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: true, skipNavSync: true }));
-  const committed = await storage.replaceAll(nextState, nextNotes);
+  const committed = await storage.replaceAll(nextState, nextNotes, { skipReactiveRender: true });
   const storageMode = storage.getMode();
   if (storageMode === 'readonly') { syncAppNav('pop-if-match'); return false; }
   resetEphemeralUiForBackup();
@@ -368,16 +371,19 @@ async function switchProfile(profileId: string): Promise<boolean> {
       showToast('Could not save pending changes — stayed on current profile.');
       return false;
     }
+    let emittedWarning = false;
     if (ok) {
       setActiveProfileId(targetId);
       if (prevMode === 'unavailable') {
+        emittedWarning = true;
         showToast('Switched profile — previous session-only changes were not saved without IndexedDB.');
       }
     } else {
+      emittedWarning = true;
       showToast('Profile storage unavailable or read-only — active profile selection was not updated.');
     }
     checkMidnightRollover();
-    await syncOrRestoreTimerAfterHydrate();
+    await syncOrRestoreTimerAfterHydrate({ suppressToast: emittedWarning });
     renderAll();
     syncAppNav('replace');
     return ok;
@@ -397,5 +403,31 @@ export const profileContainer: AppProfileContainer = {
     if (!cleanId || cleanId === storage.getScope().profileId) return false;
     return removeProfileEntry(cleanId);
   },
+  deleteProfileSafe: async (profileId) => {
+    const cleanId = resolveExplicitProfileId(profileId);
+    if (!cleanId || cleanId === storage.getScope().profileId) return false;
+    if (await isProfileActiveInOtherTab(cleanId)) {
+      showToast('That profile is currently open in another tab — close it before deleting.');
+      return false;
+    }
+    return removeProfileEntry(cleanId);
+  },
   switchProfile
 };
+
+export function syncDevicePrefsFromStorage(): boolean {
+  const curMode = storage.getMode();
+  if (curMode === 'readonly' || curMode === 'init') return false;
+  const incoming = readDevicePrefs();
+  if (!incoming) return false;
+  const curDev = extractDevicePrefs(state);
+  const nextDev = sanitizeDevicePrefs(incoming, curDev);
+  if (JSON.stringify(nextDev) === JSON.stringify(curDev)) return false;
+  const affectsViews =
+    nextDev.railState !== curDev.railState
+    || JSON.stringify(nextDev.railModules) !== JSON.stringify(curDev.railModules)
+    || JSON.stringify(nextDev.designCraft) !== JSON.stringify(curDev.designCraft);
+  return storage.mutateDevice((draft) => {
+    draft.device = nextDev;
+  }, { affectsViews, fromStorageEvent: true });
+}

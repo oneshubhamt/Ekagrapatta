@@ -83,19 +83,19 @@ export function createSliceRollback(draft: WorkspaceState, spec: SyncMutationSpe
   if (Array.isArray(spec.deletedCalendarIds)) for (const id of spec.deletedCalendarIds) calKeys.add(id);
   let prevCalEntries: Map<EventId, CalendarEvent | undefined> | null = null;
   let prevCalFull: CalendarMap | null = null;
-  if (calKeys.size > 0) {
-    prevCalEntries = new Map<EventId, CalendarEvent | undefined>();
-    for (const id of calKeys) {
-      const cur = draft.calendar[id];
-      prevCalEntries.set(id, cur ? cloneCalendarEvent(cur) : undefined);
-    }
-  } else if (spec.snapCalendar || spec.calendarIds !== undefined || spec.deletedCalendarIds !== undefined) {
+  if (spec.snapCalendar || (calKeys.size === 0 && (spec.calendarIds !== undefined || spec.deletedCalendarIds !== undefined))) {
     const fullCopy: CalendarMap = {};
     for (const id of typedKeys(draft.calendar)) {
       const cur = draft.calendar[id];
       if (cur) fullCopy[id] = cloneCalendarEvent(cur);
     }
     prevCalFull = fullCopy;
+  } else if (calKeys.size > 0) {
+    prevCalEntries = new Map<EventId, CalendarEvent | undefined>();
+    for (const id of calKeys) {
+      const cur = draft.calendar[id];
+      prevCalEntries.set(id, cur ? cloneCalendarEvent(cur) : undefined);
+    }
   }
 
   return (): void => {

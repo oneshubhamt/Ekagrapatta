@@ -7,19 +7,39 @@ import type { DiagnosticArea, DiagnosticEntry } from '../types/index';
 
 const diagnosticLog: DiagnosticEntry[] = [];
 
+function sanitizeDiagnosticText(raw: string): string {
+  return raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]')
+    .replace(/\{[^}]{16,}\}/g, '[json]')
+    .trim()
+    .slice(0, 160);
+}
+
 function formatDiagnosticDetail(err: unknown): string {
   if (err === undefined || err === null) return '';
-  if (err instanceof Error) {
-    const raw = err.name && err.message ? `${err.name}: ${err.message}` : (err.message || err.name);
-    return raw.replace(/[\r\n]+/g, ' ').trim().slice(0, 160);
+  try {
+    if (err instanceof Error) {
+      const name = typeof err.name === 'string' ? err.name : '';
+      const msg = typeof err.message === 'string' ? err.message : '';
+      const raw = name && msg ? `${name}: ${msg}` : (msg || name);
+      if (raw) return sanitizeDiagnosticText(raw);
+    }
+    if (isRecord(err)) {
+      const name = typeof err['name'] === 'string' ? err['name'] : '';
+      const msg = typeof err['message'] === 'string' ? err['message'] : '';
+      const raw = name && msg ? `${name}: ${msg}` : (msg || name);
+      if (raw) return sanitizeDiagnosticText(raw);
+    }
+    if (typeof err === 'string' || typeof err === 'number' || typeof err === 'boolean' || typeof err === 'bigint') {
+      return sanitizeDiagnosticText(String(err));
+    }
+    if (typeof err === 'symbol') return sanitizeDiagnosticText(err.description || 'symbol');
+    if (typeof err === 'object') return '[object]';
+    return sanitizeDiagnosticText(String(err));
+  } catch (_fmtErr) {
+    return '[unserializable error]';
   }
-  if (isRecord(err)) {
-    const name = typeof err['name'] === 'string' ? err['name'] : '';
-    const msg = typeof err['message'] === 'string' ? err['message'] : '';
-    const raw = name && msg ? `${name}: ${msg}` : (msg || name);
-    if (raw) return raw.replace(/[\r\n]+/g, ' ').trim().slice(0, 160);
-  }
-  return String(err).replace(/[\r\n]+/g, ' ').trim().slice(0, 160);
 }
 
 export function recordDiagnostic(area: DiagnosticArea, code: string, err?: unknown): void {

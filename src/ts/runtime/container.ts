@@ -48,7 +48,7 @@ import type {
   AppRuntimeTimer,
   AppRuntimeUi,
   CreateAppRuntimeOptions,
-  IsolatedTimerFactory,
+  CreateIsolatedAppRuntimeOptions,
   IsoDateKey,
   RuntimeResetPhase,
   StorageScope,
@@ -64,16 +64,11 @@ interface ResetHookEntry {
 }
 
 let timerAdapter: TimerRuntimeAdapter | null = null;
-let isolatedTimerFactory: IsolatedTimerFactory | null = null;
 const runtimeResetHooks = new Map<string, ResetHookEntry>();
 let activeRuntime: AppRuntime | null = null;
 
-export function registerTimerRuntime(
-  adapter: TimerRuntimeAdapter,
-  isolatedFactory?: IsolatedTimerFactory | null
-): void {
+export function registerTimerRuntime(adapter: TimerRuntimeAdapter): void {
   timerAdapter = adapter;
-  if (isolatedFactory !== undefined) isolatedTimerFactory = isolatedFactory;
 }
 
 export function registerRuntimeResetHook(
@@ -108,16 +103,15 @@ function requireTimerAdapter(): TimerRuntimeAdapter {
 }
 
 function resolveIsolatedTimer(
-  opts: CreateAppRuntimeOptions,
+  opts: CreateIsolatedAppRuntimeOptions,
   readState: () => WorkspaceState,
   readActiveDateKey: () => IsoDateKey
 ): TimerRuntimeAdapter {
   if (opts.timer) return opts.timer;
-  const factory = opts.isolatedTimerFactory ?? isolatedTimerFactory;
-  if (!factory) {
-    throw new Error('IsolatedTimerFactory not wired — call wireAppHooks() or pass { isolatedTimerFactory }.');
+  if (!opts.isolatedTimerFactory) {
+    throw new Error('IsolatedTimerFactory required — pass { isolatedTimerFactory } or { timer }.');
   }
-  return factory(readState, readActiveDateKey);
+  return opts.isolatedTimerFactory(readState, readActiveDateKey);
 }
 
 function createBoundTimerProxy(): AppRuntimeTimer {
@@ -133,72 +127,77 @@ function createBoundTimerProxy(): AppRuntimeTimer {
   };
 }
 
+export function createIsolatedAppRuntime(
+  scope: StorageScope,
+  opts: CreateIsolatedAppRuntimeOptions = {}
+): AppRuntime {
+  const targetScope: StorageScope = scope;
+  let isolatedState: WorkspaceState = opts.initialState ?? createDefaultState();
+  let isolatedDateKey: IsoDateKey = opts.activeDateKey ?? localDateKey();
+
+  const storeBinding: StorageStoreBinding = {
+    getMutableState: () => isolatedState,
+    setState: (next) => { isolatedState = next; }
+  };
+  const isolatedStorage = createStorageEngine(targetScope, storeBinding);
+  const isolatedNoteRepo = isolatedStorage.notes;
+  const localCaches = new Set<() => void>();
+  const isolatedTimer = resolveIsolatedTimer(opts, () => isolatedState, () => isolatedDateKey);
+  const isolatedUi = createIsolatedUiStores();
+
+  const isolatedStore: AppRuntimeStore = {
+    getState: () => isolatedState,
+    getMutableState: () => isolatedState,
+    setState: (next) => { isolatedState = next; },
+    getActiveDateKey: () => isolatedDateKey,
+    setActiveDateKey: (next) => { isolatedDateKey = next; }
+  };
+  const isolatedCaches: AppRuntimeCaches = {
+    register: (fn) => {
+      localCaches.add(fn);
+      return () => { localCaches.delete(fn); };
+    },
+    resetAll: () => {
+      for (const fn of localCaches) {
+        try { fn(); } catch (err) { recordDiagnostic('runtime', 'isolated-cache-reset-failed', err); }
+      }
+    }
+  };
+
+  const isolatedRuntime: AppRuntime = {
+    get scope(): StorageScope { return isolatedStorage.getScope(); },
+    isolated: true,
+    store: isolatedStore,
+    storage: isolatedStorage,
+    noteRepo: isolatedNoteRepo,
+    timer: isolatedTimer,
+    ui: isolatedUi,
+    caches: isolatedCaches,
+    resetForProfileSwitch: () => {
+      isolatedCaches.resetAll();
+      isolatedUi.resetEphemeralForBackup();
+      isolatedTimer.detachForProfileSwitch();
+    },
+    dispose: () => {
+      isolatedCaches.resetAll();
+      isolatedUi.resetAll();
+      isolatedTimer.detachForProfileSwitch();
+      isolatedStorage.dispose();
+      localCaches.clear();
+      if (activeRuntime === isolatedRuntime) activeRuntime = null;
+    }
+  };
+  return isolatedRuntime;
+}
+
 export function createAppRuntime(
   scope: StorageScope = storage.getScope(),
   opts: CreateAppRuntimeOptions = {}
 ): AppRuntime {
-  if (opts.isolated) {
-    const targetScope: StorageScope = scope;
-    let isolatedState: WorkspaceState = opts.initialState ?? createDefaultState();
-    let isolatedDateKey: IsoDateKey = opts.activeDateKey ?? localDateKey();
-
-    const storeBinding: StorageStoreBinding = {
-      getMutableState: () => isolatedState,
-      setState: (next) => { isolatedState = next; }
-    };
-    const isolatedStorage = createStorageEngine(targetScope, storeBinding);
-    const isolatedNoteRepo = isolatedStorage.notes;
-    const localCaches = new Set<() => void>();
-    const isolatedTimer = resolveIsolatedTimer(opts, () => isolatedState, () => isolatedDateKey);
-    const isolatedUi = createIsolatedUiStores();
-
-    const isolatedStore: AppRuntimeStore = {
-      getState: () => isolatedState,
-      getMutableState: () => isolatedState,
-      setState: (next) => { isolatedState = next; },
-      getActiveDateKey: () => isolatedDateKey,
-      setActiveDateKey: (next) => { isolatedDateKey = next; }
-    };
-    const isolatedCaches: AppRuntimeCaches = {
-      register: (fn) => {
-        localCaches.add(fn);
-        return () => { localCaches.delete(fn); };
-      },
-      resetAll: () => {
-        for (const fn of localCaches) {
-          try { fn(); } catch (err) { recordDiagnostic('runtime', 'isolated-cache-reset-failed', err); }
-        }
-      }
-    };
-
-    return {
-      get scope(): StorageScope { return isolatedStorage.getScope(); },
-      isolated: true,
-      store: isolatedStore,
-      storage: isolatedStorage,
-      noteRepo: isolatedNoteRepo,
-      timer: isolatedTimer,
-      ui: isolatedUi,
-      caches: isolatedCaches,
-      resetForProfileSwitch: () => {
-        isolatedCaches.resetAll();
-        isolatedUi.resetEphemeralForBackup();
-        isolatedTimer.detachForProfileSwitch();
-      },
-      dispose: () => {
-        isolatedCaches.resetAll();
-        isolatedUi.resetAll();
-        isolatedTimer.detachForProfileSwitch();
-        isolatedStorage.dispose();
-        localCaches.clear();
-      }
-    };
-  }
-
   const liveScope = storage.getScope();
-  if (scope.profileId !== liveScope.profileId || scope.dbName !== liveScope.dbName) {
+  if (scope.profileId !== liveScope.profileId || scope.dbName !== liveScope.dbName || scope.dbVersion !== liveScope.dbVersion || scope.liveKey !== liveScope.liveKey || scope.lockName !== liveScope.lockName || scope.syncChannelName !== liveScope.syncChannelName) {
     throw new RangeError(
-      `createAppRuntime(scope) in bound mode requires the live storage scope ("${liveScope.profileId}"); pass { isolated: true } for standalone runtimes.`
+      `createAppRuntime(scope) in bound mode requires the live storage scope ("${liveScope.profileId}"); use createIsolatedAppRuntime() for standalone runtimes.`
     );
   }
 

@@ -142,7 +142,11 @@ export function createIsolatedTimerAdapter(
   readState: () => ReadonlyWorkspaceState,
   readActiveDateKey: () => IsoDateKey
 ): TimerRuntimeAdapter {
-  let localTimer: TimerState = createInitialTimerState(readState().config.focusMin);
+  const initFromState = (): TimerState => {
+    const cur = readState();
+    return createInitialTimerState(cur.config.focusMin, getVoiceCopy(cur.config.voice).timerInit);
+  };
+  let localTimer: TimerState = initFromState();
 
   return {
     getState: () => localTimer,
@@ -151,23 +155,16 @@ export function createIsolatedTimerAdapter(
       return localTimer;
     },
     reset: (opts) => {
-      const resetPhase = Boolean(opts?.resetPhase);
-      const nextPhase = resetPhase ? 'focus' : localTimer.phase;
-      const targetMin = nextPhase === 'rest' ? readState().config.restMin : readState().config.focusMin;
+      const resetPatch = computeResetPatch(localTimer, readState(), opts);
       localTimer = buildTimerState(localTimer, {
-        phase: nextPhase,
-        status: 'idle',
-        mode: 'standard',
-        targetSec: Math.max(1, targetMin) * 60,
-        activeBlockId: null,
-        overrideFocusMin: null,
-        ...(resetPhase ? { selectedRestIdx: 0, lastLoggedDayKey: null, restDone: false } : {}),
-        statusMsg: opts?.statusMsg ?? ''
+        ...resetPatch,
+        targetSec: Math.max(1, Math.round((resetPatch.targetSec ?? localTimer.targetSec) / 60)) * 60,
+        ...(opts?.resetPhase ? { restDone: false } : {})
       }, readActiveDateKey);
       return true;
     },
     detachForProfileSwitch: () => {
-      localTimer = createInitialTimerState(readState().config.focusMin);
+      localTimer = initFromState();
     },
     isRunning: () => isTimerStateRunning(localTimer),
     isIdle: () => isTimerStateIdle(localTimer),
@@ -342,11 +339,24 @@ const hasElapsedSnapshot = (
 
 export function parseLiveTimerSnapshot(raw: unknown, schemaVersion: number): LiveTimerSnapshot | null {
   if (!isRecord(raw) || raw['v'] !== schemaVersion || (raw['phase'] !== 'focus' && raw['phase'] !== 'rest')) return null;
-  const targetSec = Number(raw['targetSec']);
-  if (!Number.isFinite(targetSec) || targetSec <= 0) return null;
-  if (!hasElapsedSnapshot(raw)) return null;
-  if (raw['status'] !== undefined && raw['status'] !== 'running' && raw['status'] !== 'overtime') return null;
-  const status = raw['status'] === 'overtime' ? 'overtime' : 'running';
+  const rawTargetSec = Number(raw['targetSec']);
+  if (!Number.isFinite(rawTargetSec) || rawTargetSec <= 0) return null;
+  const targetSec = Math.min(240 * 60, rawTargetSec);
+  const rawStatus = raw['status'];
+  if (rawStatus !== undefined && rawStatus !== 'running' && rawStatus !== 'overtime' && rawStatus !== 'paused') return null;
+  const status: 'running' | 'overtime' | 'paused' = rawStatus === 'paused' ? 'paused' : (rawStatus === 'overtime' ? 'overtime' : 'running');
+  let accumulatedMs = 0;
+  let segmentStartedAt = 0;
+  if (status === 'paused') {
+    if (typeof raw['accumulatedMs'] !== 'number' || !Number.isFinite(raw['accumulatedMs']) || raw['accumulatedMs'] < 0) return null;
+    if (raw['segmentStartedAt'] !== undefined && (typeof raw['segmentStartedAt'] !== 'number' || !Number.isFinite(raw['segmentStartedAt']) || raw['segmentStartedAt'] < 0)) return null;
+    accumulatedMs = raw['accumulatedMs'];
+    segmentStartedAt = 0;
+  } else {
+    if (!hasElapsedSnapshot(raw)) return null;
+    accumulatedMs = raw['accumulatedMs'];
+    segmentStartedAt = raw['segmentStartedAt'];
+  }
   const snap: LiveTimerSnapshot = {
     v: schemaVersion,
     tabId: typeof raw['tabId'] === 'string' ? raw['tabId'] : '',
@@ -354,8 +364,8 @@ export function parseLiveTimerSnapshot(raw: unknown, schemaVersion: number): Liv
     mode: raw['phase'] === 'focus' && raw['mode'] === 'recovery' ? 'recovery' : 'standard',
     status,
     targetSec,
-    accumulatedMs: raw['accumulatedMs'],
-    segmentStartedAt: raw['segmentStartedAt'],
+    accumulatedMs,
+    segmentStartedAt,
     endsAt: (typeof raw['endsAt'] === 'number' && Number.isFinite(raw['endsAt'])) ? raw['endsAt'] : 0,
     overtimeChimed: Boolean(raw['overtimeChimed']),
     overrideFocusMin: (raw['phase'] === 'focus' && typeof raw['overrideFocusMin'] === 'number' && Number.isFinite(raw['overrideFocusMin'])) ? raw['overrideFocusMin'] : null,
@@ -364,6 +374,9 @@ export function parseLiveTimerSnapshot(raw: unknown, schemaVersion: number): Liv
     goalId: parseEntityId<GoalId>(raw['goalId']),
     domainId: parseEntityId<DomainId>(raw['domainId'])
   };
+  if (status === 'paused' && typeof raw['pausedAt'] === 'number' && Number.isFinite(raw['pausedAt']) && raw['pausedAt'] > 0) {
+    snap.pausedAt = raw['pausedAt'];
+  }
   if (raw['posture'] === 'standing' || raw['posture'] === 'seated') snap.posture = raw['posture'];
   if (typeof raw['intent'] === 'string') snap.intent = raw['intent'];
   if (typeof raw['restTitle'] === 'string') snap.restTitle = raw['restTitle'];

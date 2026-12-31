@@ -72,7 +72,7 @@ import {
   setTimerSelectedRestIdx,
   syncActiveFocusContext
 } from '../timer/engine';
-import { renderSettingsModal } from '../views/modals';
+import { ensureModalMounted, renderSettingsModal } from '../views/modals';
 import { batchUiUpdates, runViewTransition } from '../views/shell';
 import { ensureWritable, openModal } from './focus';
 import type {
@@ -80,7 +80,7 @@ import type {
   DayMode,
   DeepReadonly,
   DesignCraft,
-  DomId,
+  DomHtmlId,
   FloorUnit,
   FrictionRule,
   IsoDateKey,
@@ -327,6 +327,7 @@ export function openRhythmSeasonForm(editId: SeasonId | null = null): boolean {
     showToast(`Limit of ${MAX_RHYTHM_SEASONS} rhythm seasons reached.`);
     return false;
   }
+  ensureModalMounted('settings-modal');
   setSettingsUiState({ seasonsOpen: true, seasonFormOpen: true, editingSeasonId: existing ? existing.id : null });
   if (existing) {
     byInput('season-name-input').value = existing.name;
@@ -579,7 +580,7 @@ export function toggleSettingsAccordion(section: 'rituals' | 'cues' | 'seasons')
 
 export function startSettingsRowEdit(
   edit: { uiKey: 'editingRuleId'; id: RuleId } | { uiKey: 'editingRestId'; id: RestActivityId },
-  listId: DomId,
+  listId: DomHtmlId,
   inputAttr: string
 ): void {
   if (edit.uiKey === 'editingRuleId') setSettingsUiState({ editingRuleId: edit.id });
@@ -589,7 +590,7 @@ export function startSettingsRowEdit(
   if (inp) { inp.focus(); inp.select(); }
 }
 
-export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: RuleId | RestActivityId, listId: DomId, editAttr: string): void {
+export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: RuleId | RestActivityId, listId: DomHtmlId, editAttr: string): void {
   setSettingsUiState(uiKey === 'editingRuleId' ? { editingRuleId: null } : { editingRestId: null });
   renderSettingsModal();
   byId(listId).querySelector<HTMLElement>(`[${editAttr}="${id}"]`)?.focus();
@@ -597,7 +598,7 @@ export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', 
 
 export function deleteSettingsRowAndFocus<Id extends string, T extends { id: Id }>(
   id: Id, getListFn: () => readonly T[], deleteFn: (targetId: Id) => boolean,
-  listId: DomId, editAttr: string, fallbackId: DomId
+  listId: DomHtmlId, editAttr: string, fallbackId: DomHtmlId
 ): void {
   const delIdx = getListFn().findIndex((r) => r.id === id);
   if (!deleteFn(id)) return;
@@ -606,7 +607,7 @@ export function deleteSettingsRowAndFocus<Id extends string, T extends { id: Id 
   (row ? byId(listId).querySelector<HTMLElement>(`[${editAttr}="${row.id}"]`) : byIdOrNull(fallbackId))?.focus();
 }
 
-export function focusMovedRowControl(listId: DomId, moveAttr: string, dirAttr: string, editAttr: string, id: string, dir: number): void {
+export function focusMovedRowControl(listId: DomHtmlId, moveAttr: string, dirAttr: string, editAttr: string, id: string, dir: number): void {
   const listEl = byId(listId);
   const sameBtn = listEl.querySelector<HTMLButtonElement>(`[${moveAttr}="${id}"][${dirAttr}="${dir}"]`);
   const oppBtn = listEl.querySelector<HTMLButtonElement>(`[${moveAttr}="${id}"][${dirAttr}="${-dir}"]`);

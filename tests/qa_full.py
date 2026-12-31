@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va173 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va176 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 ---------------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -123,9 +123,9 @@ def check_node_suites(cache: SourceCache, suite_files: list[Path]) -> tuple[list
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va173" not in mjs_text
+        or "va176" not in mjs_text
     ):
-        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va173) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va176) target")
 
     if shutil.which("node"):
         parts: list[str] = []

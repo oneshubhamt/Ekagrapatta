@@ -49,8 +49,8 @@ interface MockIdbEnv {
  * Ekagra Patta — Behavioral Suite: Schema v6, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl }: SuiteContext): void {
-  test("1. Version lock: APP_VERSION='a173', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a173');
+  test("1. Version lock: APP_VERSION='a176', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a176');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 6);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -2377,9 +2377,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       ctx.BroadcastChannel = origBc;
     }
 
-    // 4) Isolated runtime created via EP.createAppRuntime(scope, { isolated: true }) never leaks into EP.runtime
+    // 4) Isolated runtime created via EP.createIsolatedAppRuntime(scope, { isolatedTimerFactory }) never leaks into EP.runtime
     const isoScope = { ...EP.storageScope, profileId: 'iso_test', dbName: 'ekagrapatta_db_iso_test', liveKey: 'ekagrapatta.v6.iso_test.live' };
-    const isoRt = EP.createAppRuntime(isoScope, { isolated: true });
+    const isoRt = EP.createIsolatedAppRuntime(isoScope, { isolatedTimerFactory: EP.createIsolatedTimerAdapter });
     try {
       assert.equal(isoRt.isolated, true);
       assert.notEqual(isoRt.storage, EP.runtime.storage);
@@ -2809,6 +2809,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       const savedRegRaw = lsStore.get('ekagrapatta.v6.profiles');
       assert.ok(savedRegRaw && !savedRegRaw.includes('"activeProfileId":"broken_p2"'), 'Failed unavailable profile switch must not persist activeProfileId');
       assert.equal(await EP.profileContainer.switchProfile(''), true);
+      assert.equal(EP.runtime.timer.getState().status, 'paused', 'K1: switching back restores section 1b paused timer');
+      EP.runtime.timer.reset({ resetPhase: true });
       assert.equal(EP.profileContainer.deleteProfile('broken_p2'), true);
     } finally {
       ctx.indexedDB = origIdb;
@@ -2906,7 +2908,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     EP.resetMountedModals();
     assert.equal(EP.toggleDataPasteDrawer(true), true, 'M5: toggleDataPasteDrawer(true) must mount lazy data-modal before accessing textarea');
 
-    // 7) M12: readLiveTimer() rejects crafted idle/paused snapshots while accepting running/overtime
+    // 7) K1 + M12: readLiveTimer() rejects crafted idle snapshots while accepting valid paused snapshots for reload/profile-switch
     const liveKey = EP.profileContainer.getScope().liveKey;
     lsStore.set(liveKey, JSON.stringify({
       v: EP.SCHEMA_VERSION, phase: 'focus', mode: 'standard', status: 'idle',
@@ -2915,9 +2917,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(EP.readLiveTimer(), null, 'M12: readLiveTimer must reject crafted idle snapshot');
     lsStore.set(liveKey, JSON.stringify({
       v: EP.SCHEMA_VERSION, phase: 'focus', mode: 'standard', status: 'paused',
-      targetSec: 1500, accumulatedMs: 1000, segmentStartedAt: Date.now(), endsAt: Date.now() + 1499000, startedDateKey: todayKey
+      targetSec: 1500, accumulatedMs: 1000, segmentStartedAt: 0, endsAt: 0, startedDateKey: todayKey
     }));
-    assert.equal(EP.readLiveTimer(), null, 'M12: readLiveTimer must reject crafted paused snapshot');
+    const pausedRead = EP.readLiveTimer();
+    assert.ok(pausedRead !== null && pausedRead.status === 'paused' && pausedRead.accumulatedMs === 1000, 'K1: readLiveTimer must accept valid paused snapshot');
     lsStore.delete(liveKey);
   });
 
@@ -2952,8 +2955,22 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(await EP.runtime.storage.replaceAll(EP.createDefaultState()), false);
       assert.equal(EP.runtime.noteRepo.save('scratch', 'Blocked init note'), false);
       assert.equal(EP.saveDayHeadlineText(todayKey, 'Blocked headline', true), false);
+      // R1 & K15: All mutating/clock-clearing timer actions + restoreLiveTimer must not wipe LIVE_KEY during 'init'
+      const liveKeyInit = EP.profileContainer.getScope().liveKey;
+      const initSnap = JSON.stringify({
+        v: EP.SCHEMA_VERSION, tabId: 'tab_prev', phase: 'focus', mode: 'standard', status: 'running',
+        targetSec: 1500, accumulatedMs: 60000, segmentStartedAt: Date.now() - 5000,
+        endsAt: Date.now() + 1435000, startedDateKey: todayKey
+      });
+      lsStore.set(liveKeyInit, initSnap);
       assert.equal(EP.dispatchTimer('START'), false);
+      assert.equal(EP.dispatchTimer('TAKE_REST'), false);
+      assert.equal(EP.dispatchTimer('RESET'), false);
+      assert.equal(EP.dispatchTimer('LAUNCH_RECOVERY', { minutes: 10 }), false);
+      assert.equal(EP.restoreLiveTimer(), false);
+      assert.equal(lsStore.get(liveKeyInit), initSnap, 'R1: Cold-boot timer actions during init must preserve ekagrapatta.v6.live');
       assert.equal(EP.runtime.timer.isIdle(), true);
+      lsStore.delete(liveKeyInit);
 
       assert.equal(EP.runtime.store.getState().config.focusMin, origFocusMin);
       assert.equal(EP.runtime.store.getState().device.theme, origTheme);
@@ -3074,5 +3091,184 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     getMockEl('btn-close-recovery').click();
     assert.equal(getMockEl('recovery-modal').hidden, true, 'Re-wired lazy modal close button must work cleanly');
     assert.equal(swUpdateCalls, 0);
+  });
+
+  test("61. Pass A (va174): Direct replaceAll reactive refresh (K18), staleWakeTimer dispose cleanup (K11), K12 terminal sync & K19 activateGoal guard", async () => {
+    // K18: direct storage.replaceAll() refreshes active views & voice copy via onSliceChange('shell-views')
+    const replacement = EP.createDefaultState();
+    replacement.config.voice = 'direct';
+    assert.equal(await EP.runtime.storage.replaceAll(replacement), true);
+    assert.equal(getMockEl('rail-title').textContent, EP.getVoiceCopy('direct').railTitle);
+
+    // K19: activateGoal() must check ensureWritable() BEFORE invoking window.confirm() on completed goals
+    const st1 = EP.runtime.store.getMutableState();
+    const gDone = at(st1.goals, 0);
+    gDone.status = 'completed';
+    gDone.pattaSnapshot = { totalMinutes: 25, totalBlocks: 1, activeDays: 1, peakHour: 9, topDomains: [], reflection: 'Done' };
+    let confirmCalls = 0;
+    const origConfirm = ctx.confirm;
+    ctx.confirm = () => { confirmCalls += 1; return true; };
+    try {
+      withReadOnly(() => {
+        assert.equal(EP.activateGoal(gDone.id), false);
+      });
+      assert.equal(confirmCalls, 0, 'K19: activateGoal must not prompt confirm() when read-only or init');
+    } finally {
+      ctx.confirm = origConfirm;
+    }
+
+    // K12: reconcileUiSelectionsAfterSync() closes phaseFormOpen / cycleFormOpen when selected goal becomes terminal
+    EP.openGoalManager();
+    EP.runtime.ui.setGoalManagerState({ selectedGoalId: gDone.id, phaseFormOpen: true, cycleFormOpen: true });
+    EP.reconcileUiSelectionsAfterSync();
+    assert.equal(EP.runtime.ui.gm.phaseFormOpen, false, 'K12: terminal goal must clear phaseFormOpen');
+    assert.equal(EP.runtime.ui.gm.cycleFormOpen, false, 'K12: terminal goal must clear cycleFormOpen');
+    EP.closeModal('goal-manager-modal');
+
+    // K11: queued staleWakeTimerId is cleared by runtime.dispose() so calendarGuard cannot restart post-dispose
+    let scheduledWakeCb: (() => void) | null = null;
+    let clearedWakeId: number | null = null;
+    const origSetTimeout = ctx.setTimeout;
+    const origClearTimeout = ctx.clearTimeout;
+    ctx.setTimeout = (fn) => { scheduledWakeCb = () => fn(); return 777; };
+    ctx.clearTimeout = (id) => { if (id === 777) { clearedWakeId = id; scheduledWakeCb = null; } };
+    try {
+      EP.wireEvents();
+      ctx.document.dispatchEvent({ type: 'scroll', target: ctx.document.body });
+      assert.ok(scheduledWakeCb !== null, 'K11: scroll while calendarGuard is stale must arm staleWakeTimerId');
+      EP.runtime.dispose();
+      assert.equal(clearedWakeId, 777, 'K11: dispose() must clear pending staleWakeTimerId');
+      assert.equal(scheduledWakeCb, null);
+    } finally {
+      ctx.setTimeout = origSetTimeout;
+      ctx.clearTimeout = origClearTimeout;
+      EP.wireAppHooks();
+      EP.wireEvents();
+    }
+  });
+
+  test("62. Pass B (va175): K1 paused timer reload & profile-switch persistence, K2 warning toast priority, K5 deleteProfileSafe & K6 cross-profile device sync", async () => {
+    const pWork = EP.profileContainer.createProfile('Work', null, 'k1_work');
+    assert.ok(pWork !== null && pWork.id === 'k1_work');
+    // MINOR #4: invalid preferredId with punctuation falls back to generated prof_* ID
+    const pBad = must(EP.profileContainer.createProfile('BadId', null, 'bad!!!id'));
+    assert.equal(pBad.id.startsWith('prof_'), true);
+    assert.equal(await EP.profileContainer.deleteProfileSafe(pBad.id), true);
+
+    // K1: Pause focus timer -> persists paused snapshot in LIVE_KEY -> survives reload & profile switch
+    assert.equal(EP.dispatchTimer('START'), true);
+    EP.runtime.timer.patch({ accumulatedMs: 42000 });
+    assert.equal(EP.pauseTimer(), true);
+    assert.equal(EP.runtime.timer.getState().status, 'paused');
+    const savedPaused = must(EP.readLiveTimer());
+    assert.equal(savedPaused.status, 'paused');
+    assert.ok(savedPaused.accumulatedMs >= 42000);
+
+    // Simulate reload: reset in-memory timer to idle without clearing LIVE_KEY, then restore
+    EP.runtime.timer.detachForProfileSwitch();
+    assert.equal(EP.runtime.timer.isIdle(), true);
+    assert.equal(EP.restoreLiveTimer(), true);
+    assert.equal(EP.runtime.timer.getState().status, 'paused', 'K1: reload must restore paused timer in paused state');
+    assert.ok(EP.runtime.timer.getState().accumulatedMs >= 42000);
+
+    // Switch to k1_work -> K2 warning toast (unavailable mode) must NOT be overwritten by timer restore toast
+    await EP.profileContainer.switchProfile('k1_work');
+    assert.equal(EP.runtime.timer.isIdle(), true, 'Target profile with no live timer starts idle');
+    // Switch back to default -> paused timer restores cleanly and K2 warning toast stays intact
+    await EP.profileContainer.switchProfile('');
+    assert.equal(EP.runtime.timer.getState().status, 'paused', 'K1: switching back restores paused timer');
+    assert.ok(EP.runtime.timer.getState().accumulatedMs >= 42000);
+    assert.ok(getMockEl('toast').textContent.includes('unavailable'), 'K2: switchProfile warning toast must not be overwritten by timer restore toast');
+
+    // P3: Context edits (posture/intent) while paused refresh persisted LIVE_KEY
+    EP.setPosture('standing');
+    assert.equal(must(EP.readLiveTimer()).posture, 'standing', 'P3: posture edit while paused must refresh persisted LIVE_KEY');
+    EP.setIntentText('Paused intent update', true);
+    assert.equal(must(EP.readLiveTimer()).intent, 'Paused intent update', 'P3: intent edit while paused must refresh persisted LIVE_KEY');
+
+    // P3b: Context edit while paused must NOT clobber LIVE_KEY if another tab owns a running timer
+    const liveKeyDef = EP.profileContainer.getScope().liveKey;
+    const remoteRunningSnap = JSON.stringify({
+      v: EP.SCHEMA_VERSION, tabId: 'tab_remote_running', phase: 'focus', mode: 'standard', status: 'running',
+      targetSec: 1500, accumulatedMs: 10000, segmentStartedAt: Date.now() - 2000, endsAt: Date.now() + 1488000,
+      startedDateKey: EP.localDateKey()
+    });
+    lsStore.set(liveKeyDef, remoteRunningSnap);
+    EP.setPosture('seated');
+    assert.equal(lsStore.get(liveKeyDef), remoteRunningSnap, 'P3: paused tab context edit must never overwrite another tab running LIVE_KEY');
+
+    // P1: Stale paused snapshot older than LIVE_MAX_STALE_MS (12h) expires and clears LIVE_KEY on restore
+    EP.runtime.timer.reset({ resetPhase: true });
+    lsStore.set(liveKeyDef, JSON.stringify({
+      v: EP.SCHEMA_VERSION, tabId: EP.runtime.storage.getTabId(), phase: 'focus', mode: 'standard', status: 'paused',
+      targetSec: 1500, accumulatedMs: 60000, segmentStartedAt: 0, endsAt: 0,
+      pausedAt: Date.now() - (12 * 3600 * 1000) - 5000, startedDateKey: EP.localDateKey()
+    }));
+    assert.equal(EP.restoreLiveTimer(), false, 'P1: abandoned paused timer older than 12h must expire');
+    assert.equal(lsStore.has(liveKeyDef), false, 'P1: expired paused timer must clear LIVE_KEY');
+
+    // P2: Paused snapshot owned by another live tab is NOT hydrated by a second tab
+    const origProbeP2 = EP.runtime.storage.probeRemoteActiveTimer;
+    let probedTabId = '';
+    EP.runtime.storage.probeRemoteActiveTimer = async (tid) => { probedTabId = String(tid || ''); return true; };
+    try {
+      lsStore.set(liveKeyDef, JSON.stringify({
+        v: EP.SCHEMA_VERSION, tabId: 'tab_remote_paused', phase: 'focus', mode: 'standard', status: 'paused',
+        targetSec: 1500, accumulatedMs: 60000, segmentStartedAt: 0, endsAt: 0,
+        pausedAt: Date.now() - 1000, startedDateKey: EP.localDateKey()
+      }));
+      assert.equal(await EP.restoreLiveTimerIfUnowned(), false, 'P2: remote-owned paused timer must not duplicate into second tab');
+      assert.equal(probedTabId, 'tab_remote_paused');
+    } finally {
+      EP.runtime.storage.probeRemoteActiveTimer = origProbeP2;
+      lsStore.delete(liveKeyDef);
+    }
+
+    // P2b: Remote timer-started event clears a local paused timer WITHOUT wiping remote LIVE_KEY
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.pauseTimer(), true);
+    lsStore.set(liveKeyDef, remoteRunningSnap);
+    assert.equal(EP.dispatchTimer('RESET', { keepLiveTimer: true }), true);
+    assert.equal(EP.runtime.timer.isIdle(), true);
+    assert.equal(lsStore.get(liveKeyDef), remoteRunningSnap, 'P2: RESET({ keepLiveTimer: true }) must preserve remote LIVE_KEY');
+    lsStore.delete(liveKeyDef);
+
+    // K6 + P4: Cross-profile 'storage' sync on shell-only prefs skips view render; view-affecting prefs re-render
+    EP.wireEvents();
+    EP.setWorkspaceView('focus');
+    let focusRendersP4 = 0;
+    const origFocusRenderP4 = EP.WORKSPACE_VIEWS.focus.render;
+    EP.WORKSPACE_VIEWS.focus.render = () => { focusRendersP4 += 1; origFocusRenderP4(); };
+    try {
+      assert.equal(EP.runtime.store.getState().device.theme, 'light');
+      const curDev = EP.extractDevicePrefs(EP.runtime.store.getState());
+      lsStore.set(EP.storageScope.devicePrefsKey, JSON.stringify({ ...curDev, theme: 'dark', grayscale: true, textScale: 110, chime: false }));
+      ctx.dispatchEvent({ type: 'storage', key: EP.storageScope.devicePrefsKey });
+      assert.equal(EP.runtime.store.getState().device.theme, 'dark', 'K6: storage event on devicePrefsKey must sync theme across profiles');
+      assert.equal(EP.runtime.store.getState().device.grayscale, true);
+      assert.equal(focusRendersP4, 0, 'P4: shell-only device pref sync must not re-render active workspace view');
+
+      lsStore.set(EP.storageScope.devicePrefsKey, JSON.stringify({ ...curDev, theme: 'dark', grayscale: true, railState: 'open' }));
+      ctx.dispatchEvent({ type: 'storage', key: EP.storageScope.devicePrefsKey });
+      assert.equal(focusRendersP4, 1, 'P4: railState device pref sync must refresh active workspace view');
+
+      // P5: applyBackupJsonText() renders active workspace view once (no replaceAll + renderAll double-render)
+      const origConfirmP5 = ctx.confirm;
+      ctx.confirm = () => true;
+      focusRendersP4 = 0;
+      try {
+        const bkpPayload = JSON.stringify(EP.buildBackupPayload(EP.createDefaultState()));
+        assert.equal(await EP.applyBackupJsonText(bkpPayload), true);
+        assert.equal(focusRendersP4, 1, 'P5: applyBackupJsonText must render active Focus view exactly once');
+      } finally {
+        ctx.confirm = origConfirmP5;
+      }
+    } finally {
+      EP.WORKSPACE_VIEWS.focus.render = origFocusRenderP4;
+    }
+
+    // Clean up
+    EP.runtime.timer.reset({ resetPhase: true });
+    assert.equal(await EP.profileContainer.deleteProfileSafe('k1_work'), true);
   });
 }

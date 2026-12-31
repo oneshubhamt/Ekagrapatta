@@ -25,6 +25,7 @@ import {
   toLogicalDayMin
 } from '../core/utils';
 import {
+  btnEl,
   buildRatingPills,
   byButton,
   byId,
@@ -105,6 +106,8 @@ import type {
   DaylineWindow,
   DeepReadonly,
   DomButtonId,
+  DomChild,
+  ElProps,
   GoalId,
   IsoDateKey,
   PhaseDayCue,
@@ -208,6 +211,27 @@ function buildPlanAgendaItems(
   return { timed, beads: proj.unscheduledBlocks || [] };
 }
 
+function buildPlanStreamCard(
+  rowProps: ElProps,
+  timeLbl: string,
+  title: string,
+  subText: string,
+  endNode: DomChild,
+  footerNode?: DomChild
+): HTMLDivElement {
+  return el('div', rowProps,
+    el('div', { className: 'plan-stream-main' },
+      el('span', { className: 'plan-stream-time mono' }, timeLbl),
+      el('div', { className: 'plan-stream-copy' },
+        el('div', { className: 'plan-item-title', title }, title),
+        el('div', { className: 'plan-item-sub mono' }, subText)
+      ),
+      endNode
+    ),
+    footerNode
+  );
+}
+
 function buildPlanStreamRow(
   item: PlanStreamItem,
   dateKey: IsoDateKey,
@@ -227,18 +251,15 @@ function buildPlanStreamRow(
     }
     if (g) subBits.push(g.name);
     if (evt.recurrence) subBits.push(`↻ ${evt.recurrence.freq}`);
-    return el('div', { className: 'plan-stream-row', dataset: { accent: acc } },
-      el('div', { className: 'plan-stream-main' },
-        el('span', { className: 'plan-stream-time mono' }, item.timeLbl),
-        el('div', { className: 'plan-stream-copy' },
-          el('div', { className: 'plan-item-title', title: evt.title }, evt.title),
-          el('div', { className: 'plan-item-sub mono' }, subBits.join(' · '))
-        ),
-        el('div', { className: 'plan-stream-end' },
-          evt.recurrence && el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planSkipOccEvt: evt.id, planSkipOccDate: evt.occurrenceDate || dateKey }, title: `Skip only ${evt.occurrenceDate || dateKey}` }, 'Skip'),
-          el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planEditEvent: evt.id } }, 'Edit'),
-          el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planDeleteEvent: evt.id }, 'aria-label': `Remove event ${evt.title}` }, '×')
-        )
+    return buildPlanStreamCard(
+      { className: 'plan-stream-row', dataset: { accent: acc } },
+      item.timeLbl,
+      evt.title,
+      subBits.join(' · '),
+      el('div', { className: 'plan-stream-end' },
+        evt.recurrence && btnEl('btn-ghost btn-xs', 'Skip', { disabled: readOnly, dataset: { planSkipOccEvt: evt.id, planSkipOccDate: evt.occurrenceDate || dateKey }, title: `Skip only ${evt.occurrenceDate || dateKey}` }),
+        btnEl('btn-ghost btn-xs', 'Edit', { disabled: readOnly, dataset: { planEditEvent: evt.id } }),
+        btnEl('btn-ghost btn-xs', '×', { disabled: readOnly, dataset: { planDeleteEvent: evt.id }, 'aria-label': `Remove event ${evt.title}` })
       )
     );
   }
@@ -255,23 +276,20 @@ function buildPlanStreamRow(
     const passed = isToday && !isBead && !live && isPlannedSketchPassed(blk, dateKey, activeDateKey, curMin, cut);
     const shortBuckets: Record<BlockBucket, string> = { morning: 'Morn', afternoon: 'Aftn', evening: 'Eve', anytime: 'Any' };
     const timeLbl = isBead ? `○ ${shortBuckets[blk.bucket] || 'Any'}` : (item.timeLbl || 'Planned');
-    return el('div', { className: 'plan-stream-row is-planned' + (isSel ? ' is-selected' : '') + (passed ? ' is-passed' : ''), dataset: { accent: labels.accentToken } },
-      el('div', { className: 'plan-stream-main' },
-        el('span', { className: 'plan-stream-time mono' }, timeLbl),
-        el('div', { className: 'plan-stream-copy' },
-          el('div', { className: 'plan-item-title', title: headline }, headline),
-          el('div', { className: 'plan-item-sub mono' }, `${blk.plannedMin}m · ${isBead ? getBucketLabel(blk.bucket) : (passed ? 'Earlier' : 'Planned')} · ${labels.goalName}`)
-        ),
-        live
-          ? el('span', { className: 'tag-pill tag-domain' }, 'Active')
-          : el('div', { className: 'plan-stream-end' },
-              isToday && el('button', { type: 'button', className: 'btn-sage-soft btn-xs', disabled: readOnly, dataset: { planLoadFocus: blk.id } }, 'Focus'),
-              passed && el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planShiftBlockId: blk.id }, title: 'Shift forward to the next 5-minute mark' }, 'Shift'),
-              isBead && el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planPinBlockId: blk.id, planDate: dateKey } }, 'Pin'),
-              el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planEditBlockId: blk.id, planDate: dateKey } }, 'Edit'),
-              el('button', { type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly, dataset: { planDelBlockId: blk.id, planDate: dateKey }, 'aria-label': `Remove planned ${headline}` }, '×')
-            )
-      )
+    return buildPlanStreamCard(
+      { className: 'plan-stream-row is-planned' + (isSel ? ' is-selected' : '') + (passed ? ' is-passed' : ''), dataset: { accent: labels.accentToken } },
+      timeLbl,
+      headline,
+      `${blk.plannedMin}m · ${isBead ? getBucketLabel(blk.bucket) : (passed ? 'Earlier' : 'Planned')} · ${labels.goalName}`,
+      live
+        ? el('span', { className: 'tag-pill tag-domain' }, 'Active')
+        : el('div', { className: 'plan-stream-end' },
+            isToday && btnEl('btn-sage-soft btn-xs', 'Focus', { disabled: readOnly, dataset: { planLoadFocus: blk.id } }),
+            passed && btnEl('btn-ghost btn-xs', 'Shift', { disabled: readOnly, dataset: { planShiftBlockId: blk.id }, title: 'Shift forward to the next 5-minute mark' }),
+            isBead && btnEl('btn-ghost btn-xs', 'Pin', { disabled: readOnly, dataset: { planPinBlockId: blk.id, planDate: dateKey } }),
+            btnEl('btn-ghost btn-xs', 'Edit', { disabled: readOnly, dataset: { planEditBlockId: blk.id, planDate: dateKey } }),
+            btnEl('btn-ghost btn-xs', '×', { disabled: readOnly, dataset: { planDelBlockId: blk.id, planDate: dateKey }, 'aria-label': `Remove planned ${headline}` })
+          )
     );
   }
 
@@ -282,32 +300,21 @@ function buildPlanStreamRow(
     const isSel = planUi.selectedBlockId === blk.id;
     const rowKey = `${dateKey}:${blk.id}`;
     const armed = focusUi.confirmDeleteSessionKey === rowKey;
-    return el('div', {
-      className: 'plan-stream-row is-clickable' + (isSel ? ' is-selected' : ''),
-      role: 'button',
-      tabIndex: 0,
-      'aria-expanded': String(isSel),
-      dataset: { accent: labels.accentToken, planSelectBlock: blk.id }
-    },
-      el('div', { className: 'plan-stream-main' },
-        el('span', { className: 'plan-stream-time mono' }, item.timeLbl),
-        el('div', { className: 'plan-stream-copy' },
-          el('div', { className: 'plan-item-title', title: headline }, headline),
-          el('div', { className: 'plan-item-sub mono' }, `${labels.goalName} · ${labels.domainName}${isValidRating(blk.rating) ? ` · ${blk.rating}/5` : ''}`)
-        ),
-        el('span', { className: 'plan-stream-dur mono' }, `${blk.actualMin}m`)
-      ),
+    return buildPlanStreamCard(
+      { className: 'plan-stream-row is-clickable' + (isSel ? ' is-selected' : ''), role: 'button', tabIndex: 0, 'aria-expanded': String(isSel), dataset: { accent: labels.accentToken, planSelectBlock: blk.id } },
+      item.timeLbl,
+      headline,
+      `${labels.goalName} · ${labels.domainName}${isValidRating(blk.rating) ? ` · ${blk.rating}/5` : ''}`,
+      el('span', { className: 'plan-stream-dur mono' }, `${blk.actualMin}m`),
       isSel && el('div', { className: 'plan-rate-row between-wrap gap-xs' },
         el('div', { className: 'rating-pills row gap-xs', role: 'group', 'aria-label': `Rate ${headline} session 1 to 5` },
           ...buildRatingPills(blk.rating, 'planRateVal', { planRateDate: dateKey, planRateIdx: String(idx) }, readOnly)
         ),
-        el('button', {
-          type: 'button',
-          className: armed ? 'btn-terra-soft btn-xs' : 'btn-ghost btn-xs',
+        btnEl(armed ? 'btn-terra-soft btn-xs' : 'btn-ghost btn-xs', armed ? 'Remove?' : 'Remove', {
           disabled: readOnly,
           dataset: { planDelSessIdx: String(idx), planDelSessKey: rowKey, planDelSessDate: dateKey },
           'aria-label': armed ? `Confirm remove ${blk.actualMin}m ${headline} session` : `Remove ${blk.actualMin}m ${headline} session`
-        }, armed ? 'Remove?' : 'Remove')
+        })
       )
     );
   }
@@ -315,19 +322,16 @@ function buildPlanStreamRow(
   const rBlk = item.rBlk;
   const restTitle = rBlk.intent || 'Screen-free rest';
   const isSel = planUi.selectedBlockId === rBlk.id;
-  return el('div', { className: 'plan-stream-row is-rest' + (isSel ? ' is-selected' : ''), dataset: { accent: 'sage' } },
-    el('div', { className: 'plan-stream-main' },
-      el('span', { className: 'plan-stream-time mono' }, item.timeLbl),
-      el('div', { className: 'plan-stream-copy' },
-        el('div', { className: 'plan-item-title', title: restTitle }, restTitle),
-        el('div', { className: 'plan-item-sub mono' }, `${rBlk.actualMin}m screen-free rest`)
-      ),
-      el('button', {
-        type: 'button', className: 'btn-ghost btn-xs', disabled: readOnly,
-        dataset: { planDelRestId: rBlk.id, planDate: dateKey },
-        'aria-label': `Remove ${rBlk.actualMin}m ${restTitle} rest spacer`
-      }, '×')
-    )
+  return buildPlanStreamCard(
+    { className: 'plan-stream-row is-rest' + (isSel ? ' is-selected' : ''), dataset: { accent: 'sage' } },
+    item.timeLbl,
+    restTitle,
+    `${rBlk.actualMin}m screen-free rest`,
+    btnEl('btn-ghost btn-xs', '×', {
+      disabled: readOnly,
+      dataset: { planDelRestId: rBlk.id, planDate: dateKey },
+      'aria-label': `Remove ${rBlk.actualMin}m ${restTitle} rest spacer`
+    })
   );
 }
 
@@ -936,6 +940,8 @@ export function renderPlanView(): void {
           title: `Remove all ${f.count} imported ${f.count === 1 ? 'event' : 'events'} from ${f.sourceTag}`
         }, `${f.sourceTag} (${f.count}) ×`))
       );
+    } else {
+      feedsEl.replaceChildren();
     }
   }
 

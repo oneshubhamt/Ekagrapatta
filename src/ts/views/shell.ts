@@ -62,7 +62,8 @@ import { renderPlanView } from './plan-sheet';
 import type {
   AppVoice,
   DevicePrefs,
-  DomId,
+  DomButtonId,
+  DomHtmlId,
   InvalidateScope,
   ReactiveSurfaceId,
   ReadonlyWorkspaceState,
@@ -75,7 +76,7 @@ import type {
 } from '../types/index';
 
 type VoiceBindingTarget = 'aria-label' | 'title' | 'placeholder';
-type VoiceDomBinding = readonly [DomId, (vc: VoiceCopy) => string, VoiceBindingTarget?];
+type VoiceDomBinding = readonly [DomHtmlId, (vc: VoiceCopy) => string, VoiceBindingTarget?];
 
 let themeSwitchRafId: number | null = null;
 export function readBootThemeHints(): Partial<DevicePrefs> {
@@ -235,8 +236,8 @@ export function setWorkspaceView(
   if (changed) syncAppNav('push');
 }
 
-function syncToggleBtn(id: DomId, active: boolean, label: string): void {
-  const btn = byId(id);
+function syncToggleBtn(id: DomButtonId, active: boolean, label: string): void {
+  const btn = byButton(id);
   btn.setAttribute('aria-pressed', String(active));
   btn.setAttribute('aria-label', label);
   btn.title = label;
@@ -262,14 +263,14 @@ export function renderHeaderControls(): void {
   const dark = state.device.theme === 'dark';
   applyThemeSurface(state.device.theme, state.device.grayscale, state.device.textScale);
   syncToggleBtn('btn-theme', dark, dark ? 'Theme: Night (switch to Day)' : 'Theme: Day (switch to Night)');
-  byId('icon-theme-day').hidden = dark;
-  byId('icon-theme-night').hidden = !dark;
+  byId('icon-theme-day').toggleAttribute('hidden', dark);
+  byId('icon-theme-night').toggleAttribute('hidden', !dark);
 
   syncToggleBtn('btn-grayscale', state.device.grayscale, `Grayscale: ${state.device.grayscale ? 'On' : 'Off'}`);
 
   syncToggleBtn('btn-sound', state.device.chime, `Chime: ${state.device.chime ? 'On' : 'Off'}`);
-  byId('icon-sound-on').hidden = !state.device.chime;
-  byId('icon-sound-off').hidden = state.device.chime;
+  byId('icon-sound-on').toggleAttribute('hidden', !state.device.chime);
+  byId('icon-sound-off').toggleAttribute('hidden', state.device.chime);
 }
 
 const VOICE_DOM_BINDINGS: readonly VoiceDomBinding[] = [
@@ -584,18 +585,22 @@ export function renderAll(): void {
 }
 
 let toastTimerId: ReturnType<typeof setTimeout> | null = null;
-export function clearToastTimer(): void {
+export function clearToastTimer(hide = false): void {
   if (toastTimerId !== null) {
     clearTimeout(toastTimerId);
     toastTimerId = null;
   }
+  if (hide) {
+    const t = byIdOrNull('toast');
+    if (t) t.hidden = true;
+  }
 }
 
 export function showToastImpl(msg: string): void {
+  clearToastTimer(false);
   const t = byId('toast');
   t.textContent = msg;
   t.hidden = false;
-  clearToastTimer();
   toastTimerId = setTimeout(() => {
     toastTimerId = null;
     t.hidden = true;

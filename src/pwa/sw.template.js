@@ -19,8 +19,8 @@ function isCacheableStaticAsset(pathname) {
   if (!pathname.startsWith(SCOPE_PATH)) return false;
   const rel = pathname.slice(SCOPE_PATH.length);
   if (rel === 'manifest.webmanifest') return true;
-  if (rel.startsWith('icons/') && !rel.includes('..')) return true;
-  return /^app\.[a-f0-9]+\.(?:js|css)$/.test(rel);
+  if (rel.startsWith('icons/') && !rel.split('/').includes('..')) return true;
+  return /^app\.[a-f0-9]{10}\.(?:js|css)$/.test(rel);
 }
 
 self.addEventListener('install', (event) => {
@@ -65,7 +65,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.endsWith('/sw.js')) return;
+  if (url.pathname === `${SCOPE_PATH}sw.js`) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(

@@ -175,6 +175,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
         noteWriteFailed = true;
         setStatus('Storage: IndexedDB Note Save Retry Queued', true);
         if (onNoteCommitted) onNoteCommitted(Array.from(notePending), false);
+        scheduleBoundedNoteRetry();
         return false;
       }
       if (!isHydrated() || getMode() !== 'idb' || !noteIndexHydrated || notePending.size === 0) return true;
@@ -354,7 +355,15 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       if (onNoteIndexChange) onNoteIndexChange();
       return flushOk;
     } catch (err) {
-      recordDiagnostic('notes', 'note-index-hydrate', err);
+      if (startEpoch === noteEpoch && getTransport() === startTransport) {
+        recordDiagnostic('notes', 'note-index-hydrate', err);
+        if (notePending.size > 0 || pendingPreIndexDeletes.size > 0) {
+          noteWriteFailed = true;
+          setStatus('Storage: IndexedDB Note Save Retry Queued', true);
+          if (onNoteCommitted && notePending.size > 0) onNoteCommitted(Array.from(notePending), false);
+          scheduleBoundedNoteRetry();
+        }
+      }
       return false;
     }
   }
@@ -365,9 +374,10 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       return Promise.resolve(true);
     }
     if (!noteIndexPromise) {
-      noteIndexPromise = getTransport().withStorageLock(hydrateNoteIndexUnlocked).finally(() => {
-        noteIndexPromise = null;
+      const created = getTransport().withStorageLock(hydrateNoteIndexUnlocked).finally(() => {
+        if (noteIndexPromise === created) noteIndexPromise = null;
       });
+      noteIndexPromise = created;
     }
     return noteIndexPromise;
   }
@@ -526,10 +536,11 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     if (isNoteLoaded(key)) return Promise.resolve(getCachedNote(key));
     let p = noteLoadPromises.get(key);
     if (!p) {
-      p = getTransport().withStorageLock(() => loadSingleNoteUnlocked(key)).finally(() => {
-        noteLoadPromises.delete(key);
+      const created = getTransport().withStorageLock(() => loadSingleNoteUnlocked(key)).finally(() => {
+        if (noteLoadPromises.get(key) === created) noteLoadPromises.delete(key);
       });
-      noteLoadPromises.set(key, p);
+      noteLoadPromises.set(key, created);
+      p = created;
     }
     return p;
   }
@@ -746,6 +757,9 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     clearDebounceTimer: () => { if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; } },
     clearInFlightForDispose: () => {
       if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
+      noteEpoch += 1;
+      noteIndexPromise = null;
+      noteLoadPromises.clear();
       noteInFlight.clear();
       noteInFlightBusy = false;
       activeFlushToken = 0;

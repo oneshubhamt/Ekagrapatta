@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va173 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va176 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Compiles src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/bootstrap.ts) into:
@@ -89,15 +89,29 @@ class _DomIdCollector(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self.id_tags: dict[str, str] = {}
+        self.lazy_ids: set[str] = set()
+        self._tpl_stack: list[bool] = []
 
-    def _record(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def _record(self, tag: str, attrs: list[tuple[str, str | None]]) -> str | None:
         t = tag.lower()
+        found_id: str | None = None
         for k, v in attrs:
-            if k.lower() == "id" and v and v not in self.id_tags:
-                self.id_tags[v] = t
+            if k.lower() == "id" and v:
+                found_id = v
+                if v not in self.id_tags:
+                    self.id_tags[v] = t
+                    if any(self._tpl_stack):
+                        self.lazy_ids.add(v)
+        return found_id
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._record(tag, attrs)
+        found_id = self._record(tag, attrs)
+        if tag.lower() == "template":
+            self._tpl_stack.append(bool(found_id and found_id.startswith("tpl-modal-")))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "template" and self._tpl_stack:
+            self._tpl_stack.pop()
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._record(tag, attrs)
@@ -109,6 +123,9 @@ DOM_TAG_TS_TYPES: dict[str, str] = {
     "textarea": "HTMLTextAreaElement",
     "button": "HTMLButtonElement",
     "template": "HTMLTemplateElement",
+    "svg": "SVGSVGElement",
+    "symbol": "SVGSymbolElement",
+    "meta": "HTMLMetaElement",
 }
 
 
@@ -122,6 +139,8 @@ def generate_dom_ids_ts(template_text: str) -> str:
         f"  '{dom_id}': {DOM_TAG_TS_TYPES.get(tag, 'HTMLElement')};"
         for dom_id, tag in sorted(collector.id_tags.items())
     ]
+    lazy_entries = [f"  | '{dom_id}'" for dom_id in sorted(collector.lazy_ids)]
+    lazy_union = "\n".join(lazy_entries) if lazy_entries else "  never"
     return (
         "/* =========================================================================\n"
         " * AUTO-GENERATED DOM ELEMENT ID MAP (DO NOT EDIT MANUALLY — RUN build.py)\n"
@@ -130,7 +149,14 @@ def generate_dom_ids_ts(template_text: str) -> str:
         + "\n".join(entries)
         + "\n}\n\n"
         "export type DomId = keyof DomElementMap;\n"
-        "export type DomIdsOf<T extends HTMLElement> = {\n"
+        "export type LazyDomId =\n"
+        + lazy_union
+        + ";\n"
+        "export type EagerDomId = Exclude<DomId, LazyDomId>;\n"
+        "export type DomHtmlId = {\n"
+        "  [K in DomId]: DomElementMap[K] extends HTMLElement ? K : never;\n"
+        "}[DomId];\n"
+        "export type DomIdsOf<T extends Element> = {\n"
         "  [K in DomId]: [DomElementMap[K], T] extends [T, DomElementMap[K]] ? K : never;\n"
         "}[DomId];\n"
         "export type DomInputId = DomIdsOf<HTMLInputElement>;\n"
@@ -680,7 +706,7 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[lis
         for req_frag, msg in (
             ("cache: 'reload'", "sw.js install must use { cache: 'reload' } to avoid caching stale HTTP responses"),
             ("Promise.allSettled", "sw.js install must cache non-critical PNG icons best-effort via Promise.allSettled"),
-            ("endsWith('/sw.js')", "sw.js fetch handler must bypass /sw.js"),
+            ("url.pathname === `${SCOPE_PATH}sw.js`", "sw.js fetch handler must bypass scoped sw.js"),
             ("cacheName: CACHE_NAME", "sw.js caches.match calls must scope to { cacheName: CACHE_NAME }"),
             ("!res.redirected", "sw.js dynamic cache.put must guard against redirected responses"),
             ("status: 503", "sw.js offline fetch must catch network failures with a 503 fallback Response"),
@@ -705,10 +731,14 @@ _JS_COMMENT_OR_STRING_RE = re.compile(
 
 
 def check_js_delimiters(js_code: str) -> list[str]:
-    """Verify balanced (), [], {} in JS/TS assets while ignoring comments, strings, templates, and regex literals."""
+    """Verify balanced (), [], {} and terminated comments/strings/templates/regexes in JS/TS assets."""
     out: list[str] = []
+    lex_errors: list[str] = []
     n = len(js_code)
-    regex_prev_kw = re.compile(r"(?:^|[^A-Za-z0-9_$])(return|case|throw|in|of|typeof|void|delete|new|await|yield)$")
+    regex_prev_kw = re.compile(r"(?:^|[^A-Za-z0-9_$])(return|case|throw|in|of|typeof|void|delete|new|await|yield|else|do)$")
+
+    def line_at(pos: int) -> int:
+        return js_code.count("\n", 0, pos) + 1
 
     def scan_segment(i: int, stop_on_rbrace: bool) -> int:
         brace_depth = 0
@@ -720,25 +750,41 @@ def check_js_delimiters(js_code: str) -> list[str]:
                     i += 1
                 continue
             if ch == "/" and nxt == "*":
+                start = i
                 i += 2
                 while i + 1 < n and not (js_code[i] == "*" and js_code[i + 1] == "/"):
                     if js_code[i] == "\n":
                         out.append("\n")
                     i += 1
+                if i + 1 >= n:
+                    lex_errors.append(f"Unterminated block comment at line {line_at(start)}")
+                    return n
                 i += 2
                 continue
             if ch in ("'", '"'):
                 q = ch
+                start = i
                 i += 1
-                while i < n and js_code[i] != q:
-                    i += 2 if js_code[i] == "\\" else 1
+                while i < n and js_code[i] != q and js_code[i] != "\n":
+                    if js_code[i] == "\\":
+                        if i + 1 < n and js_code[i + 1] == "\n":
+                            out.append("\n")
+                        i += 2
+                    else:
+                        i += 1
+                if i >= n or js_code[i] != q:
+                    lex_errors.append(f"Unterminated string literal at line {line_at(start)}")
+                    return n
                 i += 1
                 out.append("''")
                 continue
             if ch == "`":
+                start = i
                 i += 1
                 while i < n and js_code[i] != "`":
                     if js_code[i] == "\\":
+                        if i + 1 < n and js_code[i + 1] == "\n":
+                            out.append("\n")
                         i += 2
                     elif js_code[i] == "$" and i + 1 < n and js_code[i + 1] == "{":
                         out.append(" ")
@@ -747,16 +793,22 @@ def check_js_delimiters(js_code: str) -> list[str]:
                         if js_code[i] == "\n":
                             out.append("\n")
                         i += 1
+                if i >= n or js_code[i] != "`":
+                    lex_errors.append(f"Unterminated template literal at line {line_at(start)}")
+                    return n
                 i += 1
                 out.append("''")
                 continue
             if ch == "/" and nxt not in ("/", "*"):
                 prev = "".join(out).rstrip()
                 if not prev or prev[-1] in "(=[,;:!&|?{}+-*%^~<>" or regex_prev_kw.search(prev):
+                    start = i
                     j = i + 1
                     in_cls = False
                     while j < n and (js_code[j] != "/" or in_cls):
                         if js_code[j] == "\\":
+                            if j + 1 >= n or js_code[j + 1] == "\n":
+                                break
                             j += 2
                             continue
                         if js_code[j] == "[":
@@ -766,13 +818,15 @@ def check_js_delimiters(js_code: str) -> list[str]:
                         elif js_code[j] == "\n":
                             break
                         j += 1
-                    if j < n and js_code[j] == "/":
+                    if j < n and js_code[j] == "/" and not in_cls:
                         j += 1
                         while j < n and js_code[j].isalpha():
                             j += 1
                         out.append("/re/")
                         i = j
                         continue
+                    lex_errors.append(f"Unterminated regex literal at line {line_at(start)}")
+                    return n
             if stop_on_rbrace:
                 if ch == "{":
                     brace_depth += 1
@@ -782,9 +836,13 @@ def check_js_delimiters(js_code: str) -> list[str]:
                     brace_depth -= 1
             out.append(ch)
             i += 1
+        if stop_on_rbrace:
+            lex_errors.append("Unterminated template expression '${...}'")
         return i
 
     scan_segment(0, stop_on_rbrace=False)
+    if lex_errors:
+        return lex_errors
     cleaned = "".join(out)
     pairs = {"(": ")", "[": "]", "{": "}"}
     closing = {v: k for k, v in pairs.items()}
@@ -937,20 +995,23 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if unused_vars:
         errors.append(f"Unused CSS vars: {unused_vars}")
 
-    # External URLs
+    # External URLs (including protocol-relative URLs in HTML attributes)
     urls = set(re.findall(r"""https?://[^\s'"<>\)]+""", html_text))
     bad_urls = sorted(u for u in urls if u not in ALLOWED_URLS)
     if bad_urls:
         errors.append(f"External URLs found: {bad_urls}")
+    proto_rel = sorted(set(re.findall(r"""(?:href|src|action)\s*=\s*['"](//[^'"\s>]+)['"]""", html_skeleton, re.I)))
+    if proto_rel:
+        errors.append(f"Protocol-relative external URLs found in HTML: {proto_rel}")
 
     # Forbidden JS patterns (Trusted Types zero-sink guarantee)
     for pat, label in [
-        (r"\.innerHTML\b", "innerHTML"),
-        (r"\.outerHTML\b", "outerHTML"),
+        (r"\.innerHTML\b|\[['\"]innerHTML['\"]\]", "innerHTML"),
+        (r"\.outerHTML\b|\[['\"]outerHTML['\"]\]", "outerHTML"),
         (r"insertAdjacentHTML\b", "insertAdjacentHTML"),
-        (r"\beval\s*\(", "eval()"),
+        (r"\beval\s*\(|\(\s*0\s*,\s*eval\s*\)\s*\(", "eval()"),
         (r"\bnew\s+Function\b", "new Function()"),
-        (r"document\.write\s*\(", "document.write()"),
+        (r"document\.write(?:ln)?\s*\(", "document.write(ln)()"),
         (r"\bimportScripts\s*\(", "importScripts()"),
         (r"\bsetTimeout\s*\(\s*['\"`]", "setTimeout(string)"),
         (r"\bsetInterval\s*\(\s*['\"`]", "setInterval(string)"),
@@ -1099,7 +1160,7 @@ def run_e2e_smoke() -> tuple[list[str], str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va173 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va176 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/ for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")

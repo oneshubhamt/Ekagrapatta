@@ -175,7 +175,10 @@ export interface AppRuntimeCaches {
 }
 
 export interface CreateAppRuntimeOptions {
-  readonly isolated?: boolean;
+  readonly timer?: TimerRuntimeAdapter;
+}
+
+export interface CreateIsolatedAppRuntimeOptions {
   readonly initialState?: WorkspaceState;
   readonly activeDateKey?: IsoDateKey;
   readonly timer?: TimerRuntimeAdapter;

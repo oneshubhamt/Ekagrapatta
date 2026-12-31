@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va173 — Typed Behavioral Test Harness (Node 24+)
+ * Ekagra Patta va176 — Typed Behavioral Test Harness (Node 24+)
  * -----------------------------------------------------------------------
  * Bundles tests/harness-entry.ts in memory via esbuild and runs it inside an
  * isolated vm context with a lightweight DOM tree / selector / event-bubbling
@@ -332,7 +332,20 @@ class MockElement implements MockElementLike {
   removeAttribute(k: string): void {
     delete this._attrs[k];
     if (k === 'class') this.classList._set.clear();
+    else if (k === 'hidden') this.hidden = false;
     else if (k.startsWith('data-')) delete this.dataset[kebabToCamel(k.slice(5))];
+  }
+  toggleAttribute(k: string, force?: boolean): boolean {
+    const cur = k === 'hidden' ? (this.hidden || Object.prototype.hasOwnProperty.call(this._attrs, k)) : Object.prototype.hasOwnProperty.call(this._attrs, k);
+    const next = force === undefined ? !cur : Boolean(force);
+    if (next) {
+      this._attrs[k] = '';
+      if (k === 'hidden') this.hidden = true;
+    } else {
+      delete this._attrs[k];
+      if (k === 'hidden') this.hidden = false;
+    }
+    return next;
   }
   append(...items: Array<MockElementLike | string | number | false | null | undefined>): void {
     for (const item of items) {

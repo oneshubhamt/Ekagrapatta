@@ -123,7 +123,8 @@ export function registerProfileEntry(
   if (reg.profiles.length >= MAX_PROFILES) return null;
   const cleanLabel = String(label || '').trim().slice(0, 40);
   if (!cleanLabel) return null;
-  const preferred = normalizeProfileId(preferredId);
+  const explicitPref = preferredId ? resolveExplicitProfileId(preferredId) : '';
+  const preferred = explicitPref || '';
   let id = preferred && !reg.profiles.some((p) => p.id === preferred) ? preferred : makeId('prof');
   while (reg.profiles.some((p) => p.id === id)) id = makeId('prof');
   const now = Date.now();
@@ -176,6 +177,48 @@ export function removeProfileEntry(profileId: string): boolean {
     }
   } catch (err) { recordDiagnostic('idb', 'profile-delete-db', err); }
   return true;
+}
+
+export async function isProfileActiveInOtherTab(profileId: string, timeoutMs = 60): Promise<boolean> {
+  const cleanId = resolveExplicitProfileId(profileId);
+  if (cleanId === null) return false;
+  const targetScope = createStorageScope(cleanId);
+  const locks = (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function')
+    ? navigator.locks
+    : null;
+  if (locks) {
+    try {
+      const busy = await locks.request(targetScope.lockName, { ifAvailable: true }, (lock) => !lock);
+      if (busy) return true;
+    } catch (_err) { /* fall through to BroadcastChannel probe */ }
+  }
+  if (typeof BroadcastChannel !== 'function') return false;
+  const probeId = makeId('pprobe');
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let ch: BroadcastChannel | null = null;
+    const finish = (alive: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(tid);
+      if (ch) {
+        try { ch.onmessage = null; ch.close(); } catch (_err) { /* ignore */ }
+        ch = null;
+      }
+      resolve(alive);
+    };
+    const tid = setTimeout(() => finish(false), clampInt(timeoutMs, 20, 500, 60));
+    try {
+      ch = new BroadcastChannel(targetScope.syncChannelName);
+      ch.onmessage = (ev: unknown) => {
+        const msg = isRecord(ev) ? ev['data'] : null;
+        if (isRecord(msg) && msg['type'] === 'profile-alive' && msg['probeId'] === probeId) finish(true);
+      };
+      ch.postMessage({ type: 'profile-ping', probeId });
+    } catch (_err) {
+      finish(false);
+    }
+  });
 }
 
 export function setActiveProfileId(profileId: string): ProfileRegistry {
