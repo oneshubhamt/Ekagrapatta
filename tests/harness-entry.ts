@@ -1,27 +1,35 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva156)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva167)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
- * tests/behavioral.ts. Imports all 33 pre-bootstrap runtime modules (01..15c;
- * 16-bootstrap.ts), wires app hooks identically to 16-bootstrap.ts via
- * wireAppHooks(), and mounts globalThis.__EKAGRA__ with all verified
+ * tests/behavioral.ts. Imports all 38 pre-bootstrap runtime modules (core..events;
+ * excluding bootstrap.ts), wires app hooks identically to bootstrap.ts via
+ * wireAppHooks() + bindAppRuntime(createAppRuntime()), and mounts
+ * globalThis.__EKAGRA__ with all verified
  * behavioral test exports so dist/pwa/index.html stays 100% pure with zero
  * test hooks. Checked strictly by `tsc --noEmit -p tsconfig.tests.json`.
  * ========================================================================= */
 import type {
+  AppRuntime,
   AppVoice,
   BlockId,
   CalendarEvent,
-  FocusIdleTimerState,
-  FocusRunningTimerState,
-  FocusTimerState,
-  RestTimerState,
   DataUi,
   DayMode,
   DayRecord,
+  DomButtonId,
+  DomDatasetKey,
+  DomId,
+  DomInputId,
+  DomSelectId,
+  DomTemplateId,
+  DomTextAreaId,
   DomainId,
   EventId,
   FloorUnit,
+  FocusIdleTimerState,
+  FocusRunningTimerState,
+  FocusTimerState,
   FocusUi,
   GmUi,
   GoalId,
@@ -35,13 +43,14 @@ import type {
   NotesUi,
   PlanUi,
   ReadonlyWorkspaceState,
+  RestTimerState,
   ScopedDraft,
   SettingsUi,
   ShellUi,
   StorageEngine,
   StorageScope,
-  TimerState,
   WorkspaceState,
+  WorkspaceViewId,
   WorkspaceViewsRegistry
 } from '../src/ts/types/index';
 
@@ -66,7 +75,7 @@ import {
   MAX_NOTES,
   NOTE_CACHE_MAX,
   getVoiceCopy
-} from '../src/ts/01-constants';
+} from '../src/ts/core/constants';
 import {
   isValidEntityId,
   isValidIsoDate,
@@ -96,7 +105,7 @@ import {
   formatCsvCell,
   daysInCivilMonth,
   getCivilWeekday
-} from '../src/ts/02a-utils-pure';
+} from '../src/ts/core/utils';
 import {
   attrDateKey,
   attrId,
@@ -108,7 +117,10 @@ import {
   byButton,
   dataDateKey,
   dataId,
+  delData,
   el,
+  getData,
+  setData,
   eventEl,
   closestElAs,
   closestFromEvent,
@@ -120,7 +132,7 @@ import {
   shouldDeferDomRefresh,
   getVisibleFocusables,
   setRovingFocus
-} from '../src/ts/02b-dom';
+} from '../src/ts/core/dom';
 import {
   createDefaultState,
   createEmptyDay,
@@ -153,8 +165,8 @@ import {
   getDesignCraft,
   sanitizeTextScale,
   getBlockDayInterval
-} from '../src/ts/03-schema';
-import { findDomainById, getCacheRevToken, getMutableState, initBootDevicePrefs, setActiveDateKey, setState, state } from '../src/ts/03a-store';
+} from '../src/ts/core/schema';
+import { findDomainById, getCacheRevToken, initBootDevicePrefs, state } from '../src/ts/core/store';
 import {
   addCivilMonthsClamped,
   expandCalendarRange,
@@ -164,7 +176,7 @@ import {
   buildIcsExport,
   getImportedIcsFeeds,
   detectHorizonDeadlineOverlaps
-} from '../src/ts/03b-calendar';
+} from '../src/ts/core/calendar';
 import {
   getDaySummary,
   findRhythmSeasonForDate,
@@ -195,8 +207,8 @@ import {
   getWarmPauseCuesForDate,
   getCurrentGoalPhase,
   getGoalPhaseHorizonMarkers
-} from '../src/ts/03c-selectors';
-import { buildLedgerDays, computeInsights } from '../src/ts/04-analytics';
+} from '../src/ts/core/selectors';
+import { buildLedgerDays, computeInsights } from '../src/ts/core/analytics';
 import {
   storageScope,
   extractMetaClock,
@@ -206,39 +218,31 @@ import {
   extractDevicePrefs,
   readDevicePrefs,
   extractDay
-} from '../src/ts/05a-storage-idb';
-import '../src/ts/05b-note-repo';
-import { storage, noteRepo } from '../src/ts/05c-storage-engine';
+} from '../src/ts/storage/idb';
+import '../src/ts/storage/note-repo';
+import '../src/ts/storage/engine';
 import {
+  armSessionDelete,
   checkMidnightRollover,
   clearPendingMidnightInvalidate,
   clearSessionDeleteArm,
-  getActiveDateKey,
+  isCalendarGuardStale,
+  onBlockEvent,
   runCalendarGuardNow,
   startCalendarGuard,
-  stopCalendarGuard,
-  isCalendarGuardStale,
-  notesUi,
-  shellUi,
-  focusUi,
-  insightsUi,
-  planUi,
-  gm,
-  settingsUi,
-  dataUi,
-  mlUi,
-  onBlockEvent
-} from '../src/ts/06-runtime';
-import { playChime } from '../src/ts/06b-platform-cues';
+  stopCalendarGuard
+} from '../src/ts/runtime/state';
+import {
+  bindAppRuntime,
+  createAppRuntime,
+  getAppRuntime
+} from '../src/ts/runtime/container';
+import { playChime } from '../src/ts/runtime/cues';
 import {
   dispatchTimer,
   evaluateFocusFinish,
   handleFocusDoneClick,
-  isTimerRunning,
-  isTimerOvertime,
   getTargetMinutes,
-  getTimer,
-  patchTimerState,
   pauseTimer,
   setDurations,
   stepDefaultFocus,
@@ -252,7 +256,6 @@ import {
   shuffleRestActivity,
   setRestActivityDone,
   getRestRatingDayKey,
-  resetTimer,
   finishCurrentPhase,
   takeStandaloneRest,
   tickTimer,
@@ -260,7 +263,9 @@ import {
   returnToFocusView,
   restoreLiveTimer,
   restoreLiveTimerIfUnowned,
+  syncOrRestoreTimerAfterHydrate,
   readLiveTimer,
+  writeLiveTimer,
   setTimerActiveBlock,
   stageTimerForBlock,
   isBlockLiveActive,
@@ -268,7 +273,7 @@ import {
   logFocusBlock,
   logRestBlock,
   launchRecoverySprint
-} from '../src/ts/07-timer';
+} from '../src/ts/timer/engine';
 import {
   getDefaultSketchStartMin,
   isPlannedSketchPassed,
@@ -277,7 +282,7 @@ import {
   renderDaylinePulse,
   getEnergyTideClass,
   renderDaylineSvg
-} from '../src/ts/08a-dayline';
+} from '../src/ts/views/dayline';
 import {
   renderStageChrome,
   renderDurations,
@@ -287,17 +292,20 @@ import {
   renderSessionLog,
   renderRestView,
   renderClockTick
-} from '../src/ts/08b-render-focus';
-import { buildCompletionPlate, renderGoalManager } from '../src/ts/09a-render-goal-manager';
+} from '../src/ts/views/focus';
+import { buildCompletionPlate, renderGoalManager } from '../src/ts/views/goal-manager';
 import {
-  renderSettingsModal,
+  ensureModalMounted,
+  isModalMounted,
   renderDataModal,
-  syncManualLogControls,
-  renderManualLogModal
-} from '../src/ts/09b-render-modals';
-import { renderNotesDrawer } from '../src/ts/10-render-notes';
-import { formatBaselineDaySummary, formatHeatDaySummary } from '../src/ts/11a-insights-charts';
-import { renderInsightsView } from '../src/ts/11b-render-insights';
+  renderManualLogModal,
+  renderSettingsModal,
+  resetMountedModals,
+  syncManualLogControls
+} from '../src/ts/views/modals';
+import { renderNotesDrawer } from '../src/ts/views/notes';
+import { formatBaselineDaySummary, formatHeatDaySummary } from '../src/ts/views/insights-charts';
+import { renderInsightsView } from '../src/ts/views/insights';
 import {
   getPlanSelectedKey,
   getPlanCursorKey,
@@ -306,29 +314,36 @@ import {
   getWeekDates,
   formatPlanPeriodTitle,
   pulsePlanWeekTodayRow
-} from '../src/ts/11c-render-plan-views';
+} from '../src/ts/views/plan-views';
 import {
   isPlanShowingTodayDayline,
   renderPlanHoursStudio,
   renderPlanDaySheet,
   renderPlanView
-} from '../src/ts/11d-render-plan-sheet';
+} from '../src/ts/views/plan-sheet';
 import {
-  applyThemeSurface,
-  setWorkspaceView,
   WORKSPACE_VIEWS,
+  applyThemeSurface,
+  applyVoiceCopy,
+  batchUiUpdates,
+  flushScheduledRenders,
+  getReactiveFlushMode,
   invalidateViews,
-  renderVoiceCopy,
+  markDependentViewsDirty,
+  renderActiveViewIf,
+  renderAll,
   renderHeaderControls,
   renderStorageStatus,
-  renderAll
-} from '../src/ts/12-render-shell';
+  renderVoiceCopy,
+  setReactiveFlushMode,
+  setWorkspaceView
+} from '../src/ts/views/shell';
 import {
   ensureWritable,
   hasPendingRemoteSync,
-  clearPendingDayHeadline,
   clearPendingRemoteSync,
   maybeApplyRemoteSync,
+  reconcileUiSelectionsAfterSync,
   closeModal,
   openNotesDrawer,
   setNotesTab,
@@ -360,7 +375,7 @@ import {
   handleSessionDeleteClick,
   adjustFloor,
   resetTodayFloorPin
-} from '../src/ts/13a-actions-focus';
+} from '../src/ts/actions/focus';
 import {
   buildBackupPayload,
   hasEkagraBackupSignature,
@@ -397,6 +412,8 @@ import {
   resetRestActivitiesToDefault,
   toggleSettingsAccordion,
   buildCsvExport,
+  buildDiagnosticsPayload,
+  copyDiagnostics,
   exportCsv,
   exportBackup,
   applyBackupJsonText,
@@ -405,7 +422,7 @@ import {
   setRailState,
   toggleRailExpanded,
   setRailModule
-} from '../src/ts/13b-actions-manage';
+} from '../src/ts/actions/manage';
 import {
   openGoalManager,
   setGoalManagerView,
@@ -434,7 +451,7 @@ import {
   toggleDomainPosture,
   archiveDomain,
   activateGoal
-} from '../src/ts/13c-actions-goals';
+} from '../src/ts/actions/goals';
 import {
   setDaylineMode,
   openDaylineComposer,
@@ -452,7 +469,7 @@ import {
   loadPlannedBlockIntoFocus,
   movePlanDateBlock,
   resizePlanDateBlock
-} from '../src/ts/13d-actions-dayline';
+} from '../src/ts/actions/dayline';
 import {
   setPlanMode,
   setPlanDayTab,
@@ -483,7 +500,7 @@ import {
   savePlanSketch,
   removePlanDateBlock,
   expandPlanStudioWindow
-} from '../src/ts/13e-actions-plan';
+} from '../src/ts/actions/plan';
 import {
   readLaunchParams,
   applyLaunchParams,
@@ -494,12 +511,14 @@ import {
   initAppNavigation,
   teardownAppNavigation,
   flushAppNav
-} from '../src/ts/14-platform';
-import '../src/ts/15a-events-core';
-import { wireEvents } from '../src/ts/15b-events-temporal';
-import { wireAppHooks } from '../src/ts/15c-wire-hooks';
+} from '../src/ts/platform/pwa';
+import '../src/ts/events/core';
+import { wireEvents } from '../src/ts/events/temporal';
+import { wireAppHooks } from '../src/ts/events/wire-hooks';
 
 wireAppHooks();
+bindAppRuntime(createAppRuntime());
+const runtime = getAppRuntime();
 
 export interface EkagraCoreBridgeContract {
   readonly APP_VERSION: string;
@@ -508,22 +527,9 @@ export interface EkagraCoreBridgeContract {
   readonly SYNC_CHANNEL_NAME: string;
   readonly SW_TRUSTED_POLICY_NAME: string;
   readonly storageScope: StorageScope;
-  readonly storage: StorageEngine;
-  readonly noteRepo: NoteRepo;
-  getTimer(): TimerState;
-  readonly shellUi: ShellUi;
-  readonly focusUi: FocusUi;
-  readonly insightsUi: InsightsUi;
-  readonly planUi: PlanUi;
-  readonly notesUi: NotesUi;
-  readonly gm: GmUi;
-  readonly settingsUi: SettingsUi;
-  readonly dataUi: DataUi;
-  readonly mlUi: MlUi;
+  readonly runtime: AppRuntime;
+  readonly createAppRuntime: typeof createAppRuntime;
   readonly WORKSPACE_VIEWS: WorkspaceViewsRegistry;
-  getState(): WorkspaceState;
-  setState(next: WorkspaceState): void;
-  setActiveDateKey(nextKey: IsoDateKey): void;
   createDefaultState(): WorkspaceState;
   createEmptyDay(): DayRecord;
   sanitizeState(raw: unknown): WorkspaceState;
@@ -540,6 +546,7 @@ export interface EkagraCoreBridgeContract {
 }
 
 type IsAssignable<A, B> = [A] extends [B] ? true : false;
+type ExactEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type AssertTrue<T extends true> = T;
 export type TimerStateUnionCheck = [
   RestTimerState['mode'] extends 'standard' ? true : never,
@@ -576,7 +583,33 @@ export type BrandedIdNominalCheck = [
   AssertTrue<IsAssignable<ReturnType<typeof getDayProjection>['inscribedBlocks'], InscribedFocusBlock[]> extends false ? true : false>,
   AssertTrue<IsAssignable<StorageEngine['mutateConfig'], (fn: (d: ScopedDraft<'config' | 'days'>) => void) => boolean> extends false ? true : false>,
   AssertTrue<IsAssignable<StorageEngine['mutateGoals'], (fn: (d: ScopedDraft<'goals' | 'calendar'>) => void, opts: { goalId: GoalId }) => boolean> extends false ? true : false>,
-  AssertTrue<IsAssignable<StorageEngine['mutateWorkspace'], (fn: (d: ScopedDraft<'workspace' | 'goals'>) => void) => boolean> extends false ? true : false>
+  AssertTrue<IsAssignable<StorageEngine['mutateWorkspace'], (fn: (d: ScopedDraft<'workspace' | 'goals'>) => void) => boolean> extends false ? true : false>,
+  AssertTrue<IsAssignable<string, DomId> extends false ? true : false>,
+  AssertTrue<IsAssignable<'btn-theme', DomInputId> extends false ? true : false>,
+  AssertTrue<IsAssignable<'input-intent', DomInputId>>,
+  AssertTrue<IsAssignable<'btn-copy-diagnostics', DomButtonId>>,
+  AssertTrue<IsAssignable<'ml-goal-select', DomSelectId>>,
+  AssertTrue<IsAssignable<'notes-textarea', DomTextAreaId>>,
+  AssertTrue<IsAssignable<ReturnType<typeof byId<'input-intent'>>, HTMLInputElement>>,
+  AssertTrue<IsAssignable<ReturnType<typeof byId<'clock-display'>>, HTMLInputElement> extends false ? true : false>,
+  AssertTrue<IsAssignable<ReturnType<typeof byId<'btn-theme'>>, HTMLButtonElement>>,
+  AssertTrue<IsAssignable<ReturnType<typeof byId<'ml-goal-select'>>, HTMLSelectElement>>,
+  AssertTrue<IsAssignable<ReturnType<typeof byId<'notes-textarea'>>, HTMLTextAreaElement>>,
+  AssertTrue<IsAssignable<ReturnType<typeof byId<'tpl-modal-settings'>>, HTMLTemplateElement>>,
+  AssertTrue<IsAssignable<'tpl-modal-settings', DomTemplateId>>,
+  AssertTrue<IsAssignable<string, DomDatasetKey> extends false ? true : false>,
+  AssertTrue<IsAssignable<'openPlanDate', DomDatasetKey>>,
+  AssertTrue<ExactEqual<typeof runtime.ui.shellUi, ShellUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.focusUi, FocusUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.planUi, PlanUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.insightsUi, InsightsUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.gm, GmUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.notesUi, NotesUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.settingsUi, SettingsUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.dataUi, DataUi> extends false ? true : false>,
+  AssertTrue<ExactEqual<typeof runtime.ui.mlUi, MlUi> extends false ? true : false>,
+  AssertTrue<IsAssignable<typeof runtime.ui.shellUi['dirtyViews'], Set<WorkspaceViewId>> extends false ? true : false>,
+  AssertTrue<IsAssignable<typeof runtime.ui.planUi['evtRecWeekdays'], number[]> extends false ? true : false>
 ];
 
 export const ekagraTestBridge = {
@@ -637,6 +670,9 @@ export const ekagraTestBridge = {
   attrId,
   dataDateKey,
   attrDateKey,
+  getData,
+  setData,
+  delData,
   el,
   onInput,
   onTextAreaInput,
@@ -722,8 +758,8 @@ export const ekagraTestBridge = {
   getImportedIcsFeeds,
   detectHorizonDeadlineOverlaps,
   storageScope,
-  storage,
-  noteRepo,
+  runtime,
+  createAppRuntime,
   extractMetaClock,
   extractMetaConfig,
   extractMetaWorkspace,
@@ -737,29 +773,16 @@ export const ekagraTestBridge = {
   clearPendingMidnightInvalidate,
   clearSessionDeleteArm,
   playChime,
-  getActiveDateKey,
   runCalendarGuardNow,
   startCalendarGuard,
   stopCalendarGuard,
   isCalendarGuardStale,
-  notesUi,
-  shellUi,
-  focusUi,
-  insightsUi,
-  planUi,
-  gm,
-  settingsUi,
-  dataUi,
-  mlUi,
+  armSessionDelete,
   onBlockEvent,
   dispatchTimer,
   evaluateFocusFinish,
   handleFocusDoneClick,
-  isTimerRunning,
-  isTimerOvertime,
   getTargetMinutes,
-  getTimer,
-  patchTimerState,
   pauseTimer,
   setDurations,
   stepDefaultFocus,
@@ -773,7 +796,6 @@ export const ekagraTestBridge = {
   shuffleRestActivity,
   setRestActivityDone,
   getRestRatingDayKey,
-  resetTimer,
   finishCurrentPhase,
   takeStandaloneRest,
   tickTimer,
@@ -781,7 +803,9 @@ export const ekagraTestBridge = {
   returnToFocusView,
   restoreLiveTimer,
   restoreLiveTimerIfUnowned,
+  syncOrRestoreTimerAfterHydrate,
   readLiveTimer,
+  writeLiveTimer,
   setTimerActiveBlock,
   stageTimerForBlock,
   isBlockLiveActive,
@@ -803,6 +827,9 @@ export const ekagraTestBridge = {
   renderDaylinePulse,
   getEnergyTideClass,
   renderDaylineSvg,
+  ensureModalMounted,
+  isModalMounted,
+  resetMountedModals,
   renderSettingsModal,
   renderDataModal,
   buildCompletionPlate,
@@ -827,6 +854,13 @@ export const ekagraTestBridge = {
   setWorkspaceView,
   WORKSPACE_VIEWS,
   invalidateViews,
+  markDependentViewsDirty,
+  renderActiveViewIf,
+  setReactiveFlushMode,
+  getReactiveFlushMode,
+  flushScheduledRenders,
+  batchUiUpdates,
+  applyVoiceCopy,
   renderVoiceCopy,
   renderHeaderControls,
   renderStorageStatus,
@@ -834,9 +868,9 @@ export const ekagraTestBridge = {
   renderAll,
   ensureWritable,
   hasPendingRemoteSync,
-  clearPendingDayHeadline,
   clearPendingRemoteSync,
   maybeApplyRemoteSync,
+  reconcileUiSelectionsAfterSync,
   closeModal,
   openNotesDrawer,
   setNotesTab,
@@ -902,6 +936,8 @@ export const ekagraTestBridge = {
   resetRestActivitiesToDefault,
   toggleSettingsAccordion,
   buildCsvExport,
+  buildDiagnosticsPayload,
+  copyDiagnostics,
   exportCsv,
   exportBackup,
   applyBackupJsonText,
@@ -994,15 +1030,12 @@ export const ekagraTestBridge = {
   setRovingFocus,
   wireEvents,
   wireAppHooks,
-  getState: (): WorkspaceState => getMutableState(),
-  initBootDevicePrefs,
-  setState,
-  setActiveDateKey
+  initBootDevicePrefs
 };
 
 export type EkagraTestBridge = typeof ekagraTestBridge;
 
-/** Compile-time assertion that all 33 pre-bootstrap runtime modules (01..15c) satisfy EkagraCoreBridgeContract. */
+/** Compile-time assertion that all 38 pre-bootstrap runtime modules (core..events) satisfy EkagraCoreBridgeContract. */
 export const coreBridgeContractCheck: Omit<EkagraCoreBridgeContract, 'sampleGoalType'> = ekagraTestBridge;
 
 const testHost = globalThis as { __EKAGRA__?: EkagraTestBridge };

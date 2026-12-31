@@ -1,9 +1,11 @@
 /* =========================================================================
- * CANONICAL NOMINAL / BRANDED SEMANTIC ID & KEYSPACE TYPES (SCHEMA_VERSION = 5)
+ * CANONICAL NOMINAL / BRANDED SEMANTIC ID & KEYSPACE TYPES (SCHEMA_VERSION = 6)
  * ========================================================================= */
 
-/** Zero-runtime-cost nominal phantom brand wrapper. */
-type Brand<T, B extends string> = T & { readonly __brand: B };
+declare const __brand: unique symbol;
+
+/** Zero-runtime-cost nominal phantom brand wrapper (unique symbol prevents string-key reflection collisions). */
+type Brand<T, B extends string> = T & { readonly [__brand]: B };
 
 /** Local civil date in strict YYYY-MM-DD format. */
 export type IsoDateKey = Brand<string, 'IsoDateKey'>;

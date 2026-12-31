@@ -3,7 +3,9 @@ const CACHE_NAME = '{{CACHE_NAME}}';
 const CORE_PRECACHE_URLS = [
   './',
   './manifest.webmanifest',
-  './icons/icon.svg'
+  './icons/icon.svg',
+  './{{APP_CSS}}',
+  './{{APP_JS}}'
 ];
 const ICON_PRECACHE_URLS = [
   './icons/icon-192.png',

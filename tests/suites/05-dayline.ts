@@ -8,12 +8,12 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
   function resetDaylineFixture() {
     const s = EP.createDefaultState();
     const todayKey = EP.localDateKey();
-    EP.setState(s);
-    EP.setActiveDateKey(todayKey);
-    EP.resetTimer({ resetPhase: true });
-    EP.focusUi.daylineMode = 'stream';
-    EP.focusUi.daylineSelectedId = null;
-    EP.focusUi.daylineComposerOpen = false;
+    EP.runtime.store.setState(s);
+    EP.runtime.store.setActiveDateKey(todayKey);
+    EP.runtime.timer.reset({ resetPhase: true });
+    EP.runtime.ui.setFocusUiState({ daylineMode: 'stream' });
+    EP.runtime.ui.setFocusUiState({ daylineSelectedId: null });
+    EP.runtime.ui.setFocusUiState({ daylineComposerOpen: false });
     return { s, todayKey };
   }
 
@@ -46,23 +46,23 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
       }]
     });
 
-    const spill = must(EP.getCrossMidnightSpillover(EP.getState(), todayKey));
+    const spill = must(EP.getCrossMidnightSpillover(EP.runtime.store.getMutableState(), todayKey));
     assert.ok(spill);
     assert.equal(spill.prevDateKey, prevKey);
     assert.equal(spill.startMin, 0);
     assert.equal(spill.endMin, 15);
-    const win = EP.computeEffectiveDayWindow(EP.getState(), todayKey, EP.getDayProjection(EP.getState(), todayKey), null, spill);
+    const win = EP.computeEffectiveDayWindow(EP.runtime.store.getMutableState(), todayKey, EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey), null, spill);
     assert.equal(win.startMin, 0);
     assert.equal(win.endMin, 1380);
 
     // Idle "Now" outside default 06:00-23:00 expands today's window outward
-    const earlyWin = EP.computeEffectiveDayWindow(EP.getState(), todayKey, EP.getDayProjection(EP.getState(), todayKey), null, null, 150);
+    const earlyWin = EP.computeEffectiveDayWindow(EP.runtime.store.getMutableState(), todayKey, EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey), null, null, 150);
     assert.equal(earlyWin.startMin, 120);
-    const lateWin = EP.computeEffectiveDayWindow(EP.getState(), todayKey, EP.getDayProjection(EP.getState(), todayKey), null, null, 1410);
+    const lateWin = EP.computeEffectiveDayWindow(EP.runtime.store.getMutableState(), todayKey, EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey), null, null, 1410);
     assert.equal(lateWin.endMin, 1440);
 
     for (const density of ['ribbon', 'studio', 'inspector'] as const) {
-      assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: todayKey, density }));
+      assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: todayKey, density }));
     }
     // renderDaylineSvg() uses opts.stateRef.config (not global state.config) for Open Focus Pockets
     const altState = EP.createDefaultState();
@@ -82,7 +82,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('dl-duration-min').value = '30';
     getMockEl('dl-intent-input').value = 'Core algebra';
     assert.equal(EP.saveDaylineSketch(), true);
-    const created = asAnchored(must(EP.getState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
+    const created = asAnchored(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
     assert.ok(created);
     assert.equal(created.plannedStartMin, 545);
     assert.equal(created.plannedMin, 30);
@@ -109,58 +109,58 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('dl-duration-min').value = '90';
     getMockEl('dl-intent-input').value = 'Core algebra';
     assert.equal(EP.saveDaylineSketch(), true);
-    const created = asAnchored(must(EP.getState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
+    const created = asAnchored(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
 
     // Load into Focus -> setDurations clears overrideFocusMin -> switching Domain detaches activeBlockId
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
-    assert.equal(EP.getTimer().activeBlockId, created.id);
-    assert.equal(EP.getTimer().overrideFocusMin, 90);
-    assert.equal(EP.getState().local.intentText, 'Core algebra');
+    assert.equal(EP.runtime.timer.getState().activeBlockId, created.id);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 90);
+    assert.equal(EP.runtime.store.getMutableState().local.intentText, 'Core algebra');
     assert.equal(EP.setDurations(25, 5), true);
-    assert.equal(EP.getTimer().overrideFocusMin, null);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, null);
 
     // Re-load and switch Domain while idle -> clears stale staged activeBlockId
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
-    const secondDom = at(at(EP.getState().goals, 0).domains, 1);
+    const secondDom = at(at(EP.runtime.store.getMutableState().goals, 0).domains, 1);
     if (secondDom) {
       assert.equal(EP.selectDomain(secondDom.id), true);
-      assert.equal(EP.getTimer().activeBlockId, null);
-      assert.equal(EP.getTimer().overrideFocusMin, null);
+      assert.equal(EP.runtime.timer.getState().activeBlockId, null);
+      assert.equal(EP.runtime.timer.getState().overrideFocusMin, null);
     }
 
     // Resizing, editing intent, nudging, or deleting a staged planned block keeps Focus synced without mutating default focusMin
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
-    assert.equal(EP.getTimer().overrideFocusMin, 90);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 90);
     assert.equal(EP.stepFocus(-1), true);
-    assert.equal(EP.getTimer().overrideFocusMin, 85);
-    assert.equal(EP.getState().config.focusMin, 25); // default focusMin untouched!
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 85);
+    assert.equal(EP.runtime.store.getMutableState().config.focusMin, 25); // default focusMin untouched!
     assert.equal(EP.resizePlannedBlock(created.id, 60), true);
-    assert.equal(EP.getTimer().overrideFocusMin, 60);
-    assert.equal(EP.getTimer().targetSec, 3600);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 60);
+    assert.equal(EP.runtime.timer.getState().targetSec, 3600);
     assert.equal(EP.openDaylineComposer(null, created.id), true);
     getMockEl('dl-start-time').value = '09:00';
     getMockEl('dl-duration-min').value = '90';
     getMockEl('dl-intent-input').value = 'Core algebra revised';
     assert.equal(EP.saveDaylineSketch(), true);
-    assert.equal(EP.getTimer().overrideFocusMin, 90);
-    assert.equal(EP.getState().local.intentText, 'Core algebra revised');
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 90);
+    assert.equal(EP.runtime.store.getMutableState().local.intentText, 'Core algebra revised');
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.setDurations(30, 5), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
     assert.equal(EP.setDurations(25, 5), true);
     const tempStage: AnchoredFocusBlock = {
       id: blkId('blk_temp_stage_del'), kind: 'focus', state: 'anchored',
-      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
       intent: 'Temp 75m', posture: 'seated', bucket: null, plannedStartMin: 780, plannedMin: 75,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
-    must(EP.getState().days[todayKey]).blocks.push(tempStage);
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.push(tempStage);
     assert.equal(EP.loadPlannedBlockIntoFocus(tempStage.id), true);
-    assert.equal(EP.getTimer().overrideFocusMin, 75);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 75);
     assert.equal(EP.removePlannedBlock(tempStage.id), true);
-    assert.equal(EP.getTimer().activeBlockId, null);
-    assert.equal(EP.getTimer().overrideFocusMin, null);
-    assert.equal(EP.getTimer().targetSec, EP.getState().config.focusMin * 60);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, null);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, null);
+    assert.equal(EP.runtime.timer.getState().targetSec, EP.runtime.store.getMutableState().config.focusMin * 60);
 
     // Reload recovery preserves >60m staged overrideFocusMin (90m) without clamping to 60m
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
@@ -174,17 +174,17 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(EP.removePlannedBlock(created.id), false);
     const liveRaw = must(lsStore.get('ekagrapatta.v6.live'));
     assert.ok(liveRaw);
-    assert.equal(EP.resetTimer({ resetPhase: true }), true);
-    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.runtime.timer.reset({ resetPhase: true }), true);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, null);
     lsStore.set('ekagrapatta.v6.live', liveRaw);
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.getTimer().overrideFocusMin, 90);
-    assert.equal(EP.getTimer().activeBlockId, created.id);
-    assert.equal(EP.resetTimer({ resetPhase: true }), true);
-    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 90);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, created.id);
+    assert.equal(EP.runtime.timer.reset({ resetPhase: true }), true);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, null);
 
     // Loading a sketch belonging to a paused Goal & archived Domain promotes the Goal and falls back to an active Domain
-    const pausedGoal = at(EP.getState().goals, 2);
+    const pausedGoal = at(EP.runtime.store.getMutableState().goals, 2);
     const archivedDom: DomainRecord = { id: domId('dom_arc_test'), name: 'Old Dom', defaultPosture: 'seated', archived: true };
     pausedGoal.status = 'paused';
     pausedGoal.domains.push(archivedDom);
@@ -194,14 +194,14 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
       posture: 'seated', bucket: null, plannedStartMin: 660, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
-    must(EP.getState().days[todayKey]).blocks.push(crossBlk);
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.push(crossBlk);
     assert.equal(EP.loadPlannedBlockIntoFocus(crossBlk.id), true);
     assert.equal(pausedGoal.status, 'active');
-    assert.equal(EP.getState().workspace.activeGoalContextId, pausedGoal.id);
-    assert.notEqual(EP.getState().workspace.activeDomainId, archivedDom.id);
-    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(EP.runtime.store.getMutableState().workspace.activeGoalContextId, pausedGoal.id);
+    assert.notEqual(EP.runtime.store.getMutableState().workspace.activeDomainId, archivedDom.id);
+    assert.equal(EP.runtime.timer.reset({ resetPhase: true }), true);
     assert.equal(EP.removePlannedBlock(crossBlk.id), true);
-    assert.equal(EP.activateGoal(at(EP.getState().goals, 0).id, false), true);
+    assert.equal(EP.activateGoal(at(EP.runtime.store.getMutableState().goals, 0).id, false), true);
 
     // Loading a sketch whose parent Goal is terminal (retired) falls back cleanly to active Goal and inscribes in place without duplicating
     pausedGoal.status = 'retired';
@@ -211,40 +211,40 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
       posture: 'seated', bucket: null, plannedStartMin: 690, plannedMin: 25,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
-    must(EP.getState().days[todayKey]).blocks.push(termBlk);
-    const countBeforeTermLog = must(EP.getState().days[todayKey]).blocks.length;
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.push(termBlk);
+    const countBeforeTermLog = must(EP.runtime.store.getMutableState().days[todayKey]).blocks.length;
     assert.equal(EP.loadPlannedBlockIntoFocus(termBlk.id), true);
-    assert.equal(EP.getState().workspace.activeGoalContextId, at(EP.getState().goals, 0).id);
+    assert.equal(EP.runtime.store.getMutableState().workspace.activeGoalContextId, at(EP.runtime.store.getMutableState().goals, 0).id);
     assert.equal(pausedGoal.status, 'retired');
     assert.equal(EP.logFocusBlock(todayKey, 25, false, { ts: Date.now(), blockId: termBlk.id }), 25);
-    assert.equal(must(EP.getState().days[todayKey]).blocks.length, countBeforeTermLog);
-    const inscribedTermBlk = asInscribed(must(EP.getState().days[todayKey]).blocks.find((b) => b.id === termBlk.id));
+    assert.equal(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.length, countBeforeTermLog);
+    const inscribedTermBlk = asInscribed(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.id === termBlk.id));
     assert.ok(inscribedTermBlk);
     assert.equal(inscribedTermBlk.state, 'inscribed');
-    assert.equal(inscribedTermBlk.goalId, at(EP.getState().goals, 0).id);
-    assert.equal(EP.resetTimer({ resetPhase: true }), true);
+    assert.equal(inscribedTermBlk.goalId, at(EP.runtime.store.getMutableState().goals, 0).id);
+    assert.equal(EP.runtime.timer.reset({ resetPhase: true }), true);
 
     // Mid-session Goal switch detaches activeBlockId from another open Goal and never overwrites that Goal's planned sketch
-    const otherGoal = at(EP.getState().goals, 1);
+    const otherGoal = at(EP.runtime.store.getMutableState().goals, 1);
     otherGoal.status = 'active';
     const g0Sketch: AnchoredFocusBlock = {
       id: blkId('blk_g0_guard'), kind: 'focus', state: 'anchored',
-      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
       intent: 'Goal 0 planned', posture: 'seated', bucket: null, plannedStartMin: 720, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
-    must(EP.getState().days[todayKey]).blocks.push(g0Sketch);
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.push(g0Sketch);
     assert.equal(EP.loadPlannedBlockIntoFocus(g0Sketch.id), true);
     assert.equal(EP.dispatchTimer('START'), true);
-    assert.equal(EP.getTimer().activeBlockId, g0Sketch.id);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, g0Sketch.id);
     assert.equal(EP.activateGoal(otherGoal.id, false), true);
-    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, null);
     assert.equal(EP.isBlockLiveActive(g0Sketch.id), false);
-    assert.equal(EP.resetTimer({ resetPhase: true }), true);
-    assert.equal(EP.activateGoal(at(EP.getState().goals, 0).id, false), true);
+    assert.equal(EP.runtime.timer.reset({ resetPhase: true }), true);
+    assert.equal(EP.activateGoal(at(EP.runtime.store.getMutableState().goals, 0).id, false), true);
     EP.logFocusBlock(todayKey, 25, false, { goalId: otherGoal.id, domainId: at(otherGoal.domains, 0).id, blockId: g0Sketch.id });
     assert.equal(g0Sketch.state, 'anchored');
-    assert.equal(g0Sketch.goalId, at(EP.getState().goals, 0).id);
+    assert.equal(g0Sketch.goalId, at(EP.runtime.store.getMutableState().goals, 0).id);
     assert.equal(EP.removePlannedBlock(g0Sketch.id), true);
     resetDaylineFixture();
   });
@@ -256,23 +256,23 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('dl-duration-min').value = '90';
     getMockEl('dl-intent-input').value = 'Deep derivation';
     assert.equal(EP.saveDaylineSketch(), true);
-    const created = asAnchored(must(EP.getState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
+    const created = asAnchored(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
     const plannedStartSaved = created.plannedStartMin;
 
     // In-place inscribing preserves plannedStartMin/plannedMin
     assert.equal(EP.loadPlannedBlockIntoFocus(created.id), true);
     const endAt = Date.now() - 1000;
     const mins = EP.logFocusBlock(todayKey, 80, false, {
-      ts: endAt, startAt: endAt - 80 * 60000, plannedMinutes: 90, blockId: EP.getTimer().activeBlockId
+      ts: endAt, startAt: endAt - 80 * 60000, plannedMinutes: 90, blockId: EP.runtime.timer.getState().activeBlockId
     });
     assert.equal(mins, 80);
-    const inscribedCreated = asInscribed(must(EP.getState().days[todayKey]).blocks.find((b) => b.id === created.id));
+    const inscribedCreated = asInscribed(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.id === created.id));
     assert.ok(inscribedCreated);
     assert.equal(inscribedCreated.state, 'inscribed');
     assert.equal(inscribedCreated.plannedStartMin, plannedStartSaved);
     assert.equal(inscribedCreated.plannedMin, 90);
     assert.equal(inscribedCreated.actualMin, 80);
-    assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).blocks, 1);
+    assert.equal(EP.getDaySummary(EP.runtime.store.getMutableState().days[todayKey]).blocks, 1);
 
     // Stream | List toggle
     assert.equal(EP.setDaylineMode('list'), true);
@@ -286,7 +286,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('dl-duration-min').value = '25';
     getMockEl('dl-intent-input').value = 'To dissolve';
     assert.equal(EP.saveDaylineSketch(), true);
-    const toRemove = asAnchored(must(EP.getState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
+    const toRemove = asAnchored(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
     withReadOnly(() => {
       EP.renderSessionLog();
       assert.equal(getMockEl('btn-dayline-plan').disabled, true);
@@ -302,10 +302,10 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     // Remove planned sketch clears activeBlockId if bound
     EP.setTimerActiveBlock(toRemove.id);
     assert.equal(EP.removePlannedBlock(toRemove.id), true);
-    assert.equal(EP.getTimer().activeBlockId, null);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, null);
 
     // MAX_BLOCKS_PER_DAY guard rejects new sketch without evicting completed blocks[0]
-    const dayBlocks = must(EP.getState().days[todayKey]).blocks;
+    const dayBlocks = must(EP.runtime.store.getMutableState().days[todayKey]).blocks;
     const newestCompletedId = at(dayBlocks, 0).id;
     while (dayBlocks.length < EP.MAX_BLOCKS_PER_DAY) {
       dayBlocks.push({
@@ -364,25 +364,25 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     try {
       assert.equal(EP.DAY_RHYTHM_PRESETS.length, 4);
       assert.equal(EP.applyDayRhythmPreset('night'), true);
-      assert.equal(EP.getState().config.dayCutoffMin, 240);
-      assert.equal(EP.getState().config.dayWindow.dayStartMin, 600);
-      assert.equal(EP.getState().config.dayWindow.dayEndMin, 1560);
+      assert.equal(EP.runtime.store.getMutableState().config.dayCutoffMin, 240);
+      assert.equal(EP.runtime.store.getMutableState().config.dayWindow.dayStartMin, 600);
+      assert.equal(EP.runtime.store.getMutableState().config.dayWindow.dayEndMin, 1560);
       assert.equal(getMockEl('settings-day-span-pill').textContent, '10:00–02:00 (+1)');
       assert.ok(getMockEl('settings-day-summary').textContent.includes('04:00'));
 
       // Smart wrap & 2h rollover buffer: picking End=02:00 (120) while Start=06:00 wraps to 02:00 (+1) with 04:00 cutoff
       assert.equal(EP.applyDayRhythmPreset('standard'), true);
-      assert.equal(EP.getState().config.dayCutoffMin, 0);
+      assert.equal(EP.runtime.store.getMutableState().config.dayCutoffMin, 0);
       assert.equal(EP.setDayRhythm({ dayEndMin: 120 }), true);
-      assert.equal(EP.getState().config.dayWindow.dayEndMin, 1560);
-      assert.equal(EP.getState().config.dayCutoffMin, 240);
+      assert.equal(EP.runtime.store.getMutableState().config.dayWindow.dayEndMin, 1560);
+      assert.equal(EP.runtime.store.getMutableState().config.dayCutoffMin, 240);
       // Picking End=05:00 (+1) caps buffered rollover cleanly at 06:00 (360)
       assert.equal(EP.setDayRhythm({ dayEndMin: 1740 }), true);
-      assert.equal(EP.getState().config.dayCutoffMin, 360);
+      assert.equal(EP.runtime.store.getMutableState().config.dayCutoffMin, 360);
       // Picking Start earlier than cutoff auto-lowers cutoff cleanly
       assert.equal(EP.setDayRhythm({ dayStartMin: 60 }), true);
-      assert.equal(EP.getState().config.dayCutoffMin, 60);
-      assert.equal(EP.getState().config.dayWindow.dayStartMin, 60);
+      assert.equal(EP.runtime.store.getMutableState().config.dayCutoffMin, 60);
+      assert.equal(EP.runtime.store.getMutableState().config.dayWindow.dayStartMin, 60);
 
       // Read-only guard rejects mutations & disables selects
       withReadOnly(() => {
@@ -404,19 +404,19 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     const { todayKey } = resetDaylineFixture();
     const nextKey = EP.dateKeyOffset(todayKey, 1);
     assert.equal(EP.applyDayRhythmPreset('night'), true);
-    const activeKey = EP.getState().config.dayCutoffMin > 0 ? EP.getLogicalDateKey(new Date(), EP.getState().config.dayCutoffMin) : todayKey;
-    EP.setActiveDateKey(activeKey);
+    const activeKey = EP.runtime.store.getMutableState().config.dayCutoffMin > 0 ? EP.getLogicalDateKey(new Date(), EP.runtime.store.getMutableState().config.dayCutoffMin) : todayKey;
+    EP.runtime.store.setActiveDateKey(activeKey);
 
     // Planned sketch at 00:30 (+1) is NOT marked passed when now is 23:30 (1410)
     const lateSketch = {
       id: 'blk_night_owl', kind: 'focus', state: 'anchored',
-      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
       intent: 'Night sprint', posture: 'seated', bucket: null,
       plannedStartMin: 30, plannedMin: 45,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     };
-    EP.getState().days[activeKey] = EP.sanitizeDay({ blocks: [lateSketch] });
-    const storedSketch = asAnchored(at(must(EP.getState().days[activeKey]).blocks, 0));
+    EP.runtime.store.getMutableState().days[activeKey] = EP.sanitizeDay({ blocks: [lateSketch] });
+    const storedSketch = asAnchored(at(must(EP.runtime.store.getMutableState().days[activeKey]).blocks, 0));
     assert.equal(EP.isPlannedSketchPassed(storedSketch, activeKey, activeKey, 1410, 240), false);
     assert.equal(EP.isPlannedSketchPassed(storedSketch, activeKey, activeKey, 1500, 240), true);
     const iv = EP.getBlockDayInterval(storedSketch, activeKey, 240);
@@ -434,27 +434,27 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
 
     // Next civil day early-AM event projects onto logical night window [1440..1440+cut]
     const nextCivil = EP.dateKeyOffset(activeKey, 1);
-    EP.getState().calendar[evtId('evt_night_anchor')] = {
+    EP.runtime.store.getMutableState().calendar[evtId('evt_night_anchor')] = {
       id: evtId('evt_night_anchor'), title: 'Late Call', kind: 'anchor', timeMode: 'interval',
       startDate: nextCivil, endDate: nextCivil, startMin: 60, endMin: 120,
       recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
     };
-    const spans = EP.getDaylineEventSpans(EP.getState(), activeKey);
+    const spans = EP.getDaylineEventSpans(EP.runtime.store.getMutableState(), activeKey);
     assert.equal(spans.length, 1);
     assert.equal(at(spans, 0).startMin, 1500);
     assert.equal(at(spans, 0).endMin, 1560);
-    delete EP.getState().calendar[evtId('evt_night_anchor')];
+    delete EP.runtime.store.getMutableState().calendar[evtId('evt_night_anchor')];
     // Post-midnight timed point event projects onto logical night window [1440..1440+cut] via getDaylinePointMarkers()
-    EP.getState().calendar[evtId('evt_night_pt')] = {
+    EP.runtime.store.getMutableState().calendar[evtId('evt_night_pt')] = {
       id: evtId('evt_night_pt'), title: 'Midnight Cutoff', kind: 'milestone', timeMode: 'point',
       startDate: nextCivil, endDate: nextCivil, startMin: 90, endMin: null,
       recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
     };
-    const nightPts = EP.getDaylinePointMarkers(EP.getState(), activeKey);
+    const nightPts = EP.getDaylinePointMarkers(EP.runtime.store.getMutableState(), activeKey);
     assert.equal(nightPts.length, 1);
     assert.equal(at(nightPts, 0).timeMin, 1530);
-    assert.equal(EP.getDaylineEventSpans(EP.getState(), activeKey).length, 0);
-    delete EP.getState().calendar[evtId('evt_night_pt')];
+    assert.equal(EP.getDaylineEventSpans(EP.runtime.store.getMutableState(), activeKey).length, 0);
+    delete EP.runtime.store.getMutableState().calendar[evtId('evt_night_pt')];
 
     // Manual Quick-Log on a past logical day at 01:30 stores timestamp on civil day + 1
     const pastLogical = EP.dateKeyOffset(activeKey, -2);
@@ -463,7 +463,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('ml-time').value = '01:30';
     getMockEl('ml-intent').value = 'Late night study';
     EP.saveManualLog();
-    const logged = asInscribed(at(must(EP.getState().days[pastLogical]).blocks, 0));
+    const logged = asInscribed(at(must(EP.runtime.store.getMutableState().days[pastLogical]).blocks, 0));
     assert.ok(logged);
     assert.equal(EP.localDateKey(new Date(must(logged.endAt))), EP.dateKeyOffset(pastLogical, 1));
     assert.equal(EP.timestampToLocalDayMin(must(logged.endAt), pastLogical, 240), 1530);
@@ -477,19 +477,19 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(EP.getDefaultSketchStartMin(240, midOwlMs), 0);
 
     // Ribbon & Studio SVG render cleanly across midnight seam, and >17h ribbons use scale-locked tiers
-    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'ribbon' }));
-    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'studio' }));
-    EP.focusUi.daylineLegendOpen = false;
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: activeKey, density: 'ribbon' }));
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: activeKey, density: 'studio' }));
+    EP.runtime.ui.setFocusUiState({ daylineLegendOpen: false });
     EP.renderTodayDayline();
     assert.equal(getMockEl('dayline-legend-drawer').hidden, true);
     assert.equal(getMockEl('btn-dayline-legend').getAttribute('aria-expanded'), 'false');
-    EP.focusUi.daylineLegendOpen = true;
+    EP.runtime.ui.setFocusUiState({ daylineLegendOpen: true });
     EP.renderTodayDayline();
     assert.equal(getMockEl('dayline-legend-drawer').hidden, false);
     assert.equal(getMockEl('btn-dayline-legend').getAttribute('aria-expanded'), 'true');
-    EP.focusUi.daylineLegendOpen = false;
+    EP.runtime.ui.setFocusUiState({ daylineLegendOpen: false });
     assert.equal(EP.applyDayRhythmPreset('full'), true);
-    const fullSvg = EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: activeKey, density: 'ribbon' });
+    const fullSvg = EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: activeKey, density: 'ribbon' });
     assert.ok(fullSvg);
     assert.equal(EP.applyDayRhythmPreset('night'), true);
     EP.setWorkspaceView('insights');
@@ -503,25 +503,25 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(getMockEl('btn-plan-studio-earlier').hidden, false);
     assert.equal(getMockEl('btn-plan-studio-later').hidden, false);
     assert.equal(EP.expandPlanStudioWindow('earlier'), true);
-    assert.equal(EP.planUi.studioPadBeforeMin, 120);
-    assert.equal(EP.getState().config.dayWindow.dayStartMin, 360);
+    assert.equal(EP.runtime.ui.planUi.studioPadBeforeMin, 120);
+    assert.equal(EP.runtime.store.getMutableState().config.dayWindow.dayStartMin, 360);
     assert.equal(EP.expandPlanStudioWindow('later'), true);
-    assert.equal(EP.planUi.studioPadAfterMin, 60);
+    assert.equal(EP.runtime.ui.planUi.studioPadAfterMin, 60);
     assert.equal(getMockEl('btn-plan-studio-later').hidden, true);
     assert.equal(EP.expandPlanStudioWindow('later'), false);
     // Switching date resets ephemeral Studio pads cleanly
     assert.equal(EP.selectPlanDate(nextKey, true), true);
-    assert.equal(EP.planUi.studioPadBeforeMin, 0);
-    assert.equal(EP.planUi.studioPadAfterMin, 0);
+    assert.equal(EP.runtime.ui.planUi.studioPadBeforeMin, 0);
+    assert.equal(EP.runtime.ui.planUi.studioPadAfterMin, 0);
 
     // Pre-cutoff historical block (02:00 AM logged under Standard, viewed under Night Owl 04:00 cutoff) is not clipped in Day Studio
     assert.equal(EP.applyDayRhythmPreset('night'), true);
     const histKey = EP.dateKeyOffset(todayKey, -4);
     const hist2am = must(EP.parseIsoDate(histKey)).getTime() + 2 * 3600000;
-    EP.getState().days[histKey] = EP.sanitizeDay({
+    EP.runtime.store.getMutableState().days[histKey] = EP.sanitizeDay({
       blocks: [{
         id: 'blk_pre_cut_hist', kind: 'focus', state: 'inscribed',
-        goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+        goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
         intent: 'Early history', plannedMin: 30, startAt: hist2am, endAt: hist2am + 30 * 60000,
         actualMin: 30, posture: 'seated', source: 'timer', rating: null
       }]
@@ -555,7 +555,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     const { todayKey } = resetDaylineFixture();
     // Create unscheduled bead via Focus Dayline composer
     assert.equal(EP.openDaylineComposer(null, null, 'bead'), true);
-    assert.equal(EP.focusUi.daylineDraftKind, 'bead');
+    assert.equal(EP.runtime.ui.focusUi.daylineDraftKind, 'bead');
     assert.equal(EP.setDaylineComposerKind('anchored'), true);
     assert.equal(EP.setDaylineComposerKind('bead'), true);
     getMockEl('dl-bucket-select').value = 'anytime';
@@ -563,7 +563,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('dl-intent-input').value = 'Read chapter 4';
     assert.equal(EP.saveDaylineSketch(), true);
 
-    const beads = EP.getUnscheduledBeads(EP.getState().days[todayKey]);
+    const beads = EP.getUnscheduledBeads(EP.runtime.store.getMutableState().days[todayKey]);
     assert.equal(beads.length, 1);
     const bead = at(beads, 0);
     assert.equal(bead.state, 'bead');
@@ -571,7 +571,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(bead.plannedStartMin, null);
     assert.equal(bead.plannedMin, 35);
     assert.equal(bead.intent, 'Read chapter 4');
-    assert.equal(EP.getDayProjection(EP.getState(), todayKey).unscheduledBlocks.length, 1);
+    assert.equal(EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey).unscheduledBlocks.length, 1);
 
     // Current bucket resolution respects dayCutoffMin
     assert.equal(EP.getCurrentDayBucket(new Date(2026, 11, 22, 9, 0, 0).getTime(), 0), 'morning');
@@ -580,29 +580,29 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(EP.getCurrentDayBucket(new Date(2026, 11, 23, 1, 30, 0).getTime(), 240), 'evening');
 
     // Start Focus from idle with blank intent auto-claims matching bead -> live Now -> reload survives -> inscribes in place
-    assert.equal(EP.findAutoStartBead(EP.getState(), todayKey)?.id, bead.id);
+    assert.equal(EP.findAutoStartBead(EP.runtime.store.getMutableState(), todayKey)?.id, bead.id);
     assert.equal(EP.dispatchTimer('START'), true);
-    assert.equal(EP.getTimer().activeBlockId, bead.id);
-    assert.equal(EP.getTimer().overrideFocusMin, 35);
-    assert.equal(EP.getState().local.intentText, 'Read chapter 4');
+    assert.equal(EP.runtime.timer.getState().activeBlockId, bead.id);
+    assert.equal(EP.runtime.timer.getState().overrideFocusMin, 35);
+    assert.equal(EP.runtime.store.getMutableState().local.intentText, 'Read chapter 4');
     assert.equal(EP.isBlockLiveActive(bead.id), true);
 
     const liveRaw = must(lsStore.get('ekagrapatta.v6.live'));
     assert.ok(liveRaw && JSON.parse(liveRaw).activeBlockId === bead.id);
-    EP.resetTimer({ resetPhase: true });
+    EP.runtime.timer.reset({ resetPhase: true });
     lsStore.set('ekagrapatta.v6.live', liveRaw);
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.getTimer().activeBlockId, bead.id);
+    assert.equal(EP.runtime.timer.getState().activeBlockId, bead.id);
 
     // Inscribe the claimed bead in place (state bead -> inscribed, stale bucket cleared)
     EP.logFocusBlock(todayKey, 35, false, { blockId: bead.id });
-    const inscribedBead = asInscribed(must(EP.getState().days[todayKey]).blocks.find((b) => b.id === bead.id));
+    const inscribedBead = asInscribed(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.id === bead.id));
     assert.ok(inscribedBead);
     assert.equal(inscribedBead.state, 'inscribed');
     assert.equal(inscribedBead.bucket, null);
     assert.equal(inscribedBead.actualMin, 35);
-    assert.equal(EP.getUnscheduledBeads(EP.getState().days[todayKey]).length, 0);
-    EP.resetTimer({ resetPhase: true });
+    assert.equal(EP.getUnscheduledBeads(EP.runtime.store.getMutableState().days[todayKey]).length, 0);
+    EP.runtime.timer.reset({ resetPhase: true });
 
     // Create unscheduled bead in Plan editor & Pin to time (bead -> anchored)
     const futureKey = EP.dateKeyOffset(todayKey, 2);
@@ -613,10 +613,10 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     getMockEl('plan-sk-duration').value = '45';
     getMockEl('plan-sk-intent').value = 'Draft outline';
     assert.equal(EP.savePlanSketch(), true);
-    const planBead = at(EP.getUnscheduledBeads(EP.getState().days[futureKey]), 0);
+    const planBead = at(EP.getUnscheduledBeads(EP.runtime.store.getMutableState().days[futureKey]), 0);
     assert.ok(planBead && planBead.bucket === 'morning');
     assert.equal(EP.pinUnscheduledBlock(futureKey, planBead.id), true);
-    const pinnedPlanBead = asAnchored(must(EP.getState().days[futureKey]).blocks.find((b) => b.id === planBead.id));
+    const pinnedPlanBead = asAnchored(must(EP.runtime.store.getMutableState().days[futureKey]).blocks.find((b) => b.id === planBead.id));
     assert.ok(pinnedPlanBead);
     assert.equal(pinnedPlanBead.state, 'anchored');
     assert.equal(pinnedPlanBead.bucket, null);
@@ -666,7 +666,7 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     assert.equal(restLogged, 10);
 
     // Rest blocks never bleed into Focus counts/minutes or floor progress
-    const proj = EP.getDayProjection(EP.getState(), todayKey);
+    const proj = EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey);
     assert.equal(proj.summary.blocks, 1);
     assert.equal(proj.summary.focusMinutes, 50);
     assert.equal(proj.restBlocks.length, 1);
@@ -679,12 +679,12 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
     patchTimer({ accumulatedMs: 4 * 60 * 1000 });
     patchTimer({ segmentStartedAt: Date.now() });
     assert.equal(EP.finishCurrentPhase(), true);
-    assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 2);
-    assert.equal(EP.getDaySummary(EP.getState().days[todayKey]).blocks, 1);
+    assert.equal(EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey).restBlocks.length, 2);
+    assert.equal(EP.getDaySummary(EP.runtime.store.getMutableState().days[todayKey]).blocks, 1);
 
     // Ribbon & Studio render cleanly with Energy Tide + Rest spacers + rating/duration classes
     for (const density of ['ribbon', 'studio', 'inspector'] as const) {
-      assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: todayKey, density }));
+      assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: todayKey, density }));
     }
 
     // Reload recovery of a finished Rest timer records a screen-free Rest spacer cleanly
@@ -695,45 +695,45 @@ export function registerSuite({ test, assert, withReadOnly, patchTimer, EP, lsSt
       endsAt: restDoneNow - 85 * 60000, overtimeChimed: false, startedDateKey: todayKey
     }));
     assert.equal(EP.restoreLiveTimer(), true);
-    assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 3);
+    assert.equal(EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey).restBlocks.length, 3);
 
     // Plan Day Panel renders rest spacers and supports clean removal
     EP.openPlanForDate(todayKey, 'day');
     const firstRestId = at(proj.restBlocks, 0).id;
     assert.equal(EP.removeRestBlock(todayKey, firstRestId), true);
-    assert.equal(EP.getDayProjection(EP.getState(), todayKey).restBlocks.length, 2);
+    assert.equal(EP.getDayProjection(EP.runtime.store.getMutableState(), todayKey).restBlocks.length, 2);
     EP.setWorkspaceView('focus');
 
     // No-op dayline deletes/resizes/moves on missing dates or unchanged values never create phantom DayRecords or bump clock.seq
     const phantomDate = EP.dateKeyOffset(todayKey, 21);
-    delete EP.getState().days[phantomDate];
-    const seqBeforeNoop = EP.getState().clock.seq;
-    const daysRevBeforeNoop = EP.storage.getRev('days');
+    delete EP.runtime.store.getMutableState().days[phantomDate];
+    const seqBeforeNoop = EP.runtime.store.getMutableState().clock.seq;
+    const daysRevBeforeNoop = EP.runtime.storage.getRev('days');
     assert.equal(EP.removePlanDateBlock(phantomDate, blkId('blk_missing_noop')), false);
     assert.equal(EP.removeRestBlock(phantomDate, blkId('blk_missing_rest')), false);
     assert.equal(EP.movePlanDateBlock(phantomDate, blkId('blk_missing_move'), 600), false);
     assert.equal(EP.resizePlanDateBlock(phantomDate, blkId('blk_missing_resize'), 30), false);
-    assert.equal(EP.getState().days[phantomDate], undefined);
-    assert.equal(EP.getState().clock.seq, seqBeforeNoop);
-    assert.equal(EP.storage.getRev('days'), daysRevBeforeNoop);
+    assert.equal(EP.runtime.store.getMutableState().days[phantomDate], undefined);
+    assert.equal(EP.runtime.store.getMutableState().clock.seq, seqBeforeNoop);
+    assert.equal(EP.runtime.storage.getRev('days'), daysRevBeforeNoop);
 
     // openDaylineComposer() returns false on missing or live-active editBlockId (never opens blank new-block form)
     EP.closeDaylineComposer();
     assert.equal(EP.openDaylineComposer(null, blkId('blk_vanished_id')), false);
-    assert.equal(EP.focusUi.daylineComposerOpen, false);
-    const liveEditDay = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
+    assert.equal(EP.runtime.ui.focusUi.daylineComposerOpen, false);
+    const liveEditDay = EP.runtime.store.getMutableState().days[todayKey] || (EP.runtime.store.getMutableState().days[todayKey] = EP.sanitizeDay({}));
     liveEditDay.blocks.push({
       id: blkId('blk_live_edit_guard'), kind: 'focus', state: 'anchored',
-      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
       intent: 'Live guarded block', posture: 'seated', bucket: null, plannedStartMin: 600, plannedMin: 25,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.stageTimerForBlock(blkId('blk_live_edit_guard'), 25);
     EP.dispatchTimer('START');
     assert.equal(EP.openDaylineComposer(null, blkId('blk_live_edit_guard')), false);
-    assert.equal(EP.focusUi.daylineComposerOpen, false);
+    assert.equal(EP.runtime.ui.focusUi.daylineComposerOpen, false);
     assert.ok(getMockEl('toast').textContent.includes('Finish or reset the active timer'));
-    EP.resetTimer({ resetPhase: true });
+    EP.runtime.timer.reset({ resetPhase: true });
 
     resetDaylineFixture();
     EP.renderAll();

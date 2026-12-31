@@ -2,6 +2,10 @@
  * PARTITIONED EPHEMERAL UI STORES, NAVIGATION SNAPSHOT & DOM HELPER TYPES
  * ========================================================================= */
 import type {
+  DomButtonId,
+  DomId,
+} from './dom-ids.generated';
+import type {
   BlockId,
   CycleId,
   DomainId,
@@ -14,6 +18,7 @@ import type {
   RestActivityId,
   RuleId,
   SeasonId,
+  StoreRevName,
   WorkspaceViewId
 } from './ids';
 import type {
@@ -145,12 +150,46 @@ export interface MlUi {
   rating: BlockRating | null;
 }
 
+export type ReadonlyShellUi = Readonly<Omit<ShellUi, 'dirtyViews'>> & {
+  readonly dirtyViews: ReadonlySet<WorkspaceViewId>;
+};
+export type ReadonlyFocusUi = Readonly<FocusUi>;
+export type ReadonlyPlanUi = Readonly<Omit<PlanUi, 'evtRecWeekdays'>> & {
+  readonly evtRecWeekdays: readonly number[];
+};
+export type ReadonlyInsightsUi = Readonly<InsightsUi>;
+export type ReadonlyGmUi = Readonly<GmUi>;
+export type ReadonlyNotesUi = Readonly<NotesUi>;
+export type ReadonlySettingsUi = Readonly<Omit<SettingsUi, 'seasonDraftModes' | 'seasonDraftOffsets' | 'seasonDraftWeek'>> & {
+  readonly seasonDraftModes: Readonly<FloorModesMap> | null;
+  readonly seasonDraftOffsets: Readonly<FloorOffsetsMap> | null;
+  readonly seasonDraftWeek: Readonly<RhythmWeek> | null;
+};
+export type ReadonlyDataUi = Readonly<DataUi>;
+export type ReadonlyMlUi = Readonly<MlUi>;
+
+export type ReactiveFlushMode = 'sync' | 'microtask';
+export type ReactiveSurfaceId =
+  | 'header'
+  | 'goal-manager'
+  | 'settings-modal'
+  | 'manual-log-modal'
+  | 'data-modal'
+  | 'recovery-modal'
+  | 'notes-drawer';
+
+export interface ModalMountHooks {
+  readonly wireModalEventsOnce: (id: ModalId) => void;
+  readonly applyVoiceCopy: (scope?: HTMLElement | null) => void;
+}
+
 /* --- Workspace Views Registry --- */
 
 interface WorkspaceViewConfig {
-  panelId: string;
-  tabId: string;
+  panelId: DomId;
+  tabId: DomButtonId;
   allowFocusMode: boolean;
+  readonly revDeps: readonly StoreRevName[];
   render: () => void;
 }
 
@@ -189,9 +228,161 @@ export interface NavSnapshot {
 export type DomElement = HTMLElement | SVGElement;
 export type DomChild = Node | string | false | null | undefined;
 
+export interface DomDatasetMap {
+  /* Shell, header, timer & focus chrome */
+  vt: string;
+  accent: string;
+  clock: string;
+  mins: string;
+  suppressClick: string;
+  presetFocus: string;
+  presetRest: string;
+  restIdx: string;
+  restRating: string;
+  domainId: string;
+  goalId: string;
+  frictionId: string;
+  sessionIdx: string;
+  pickSessionRating: string;
+  rateSessionKey: string;
+  delSessionIdx: string;
+  delSessionKey: string;
+
+  /* Dayline */
+  dlCenteredKey: string;
+  dlCenteredAligned: string;
+  dlDurPreset: string;
+  dlNudgeDelta: string;
+  dlNudgeId: string;
+  dlBeadId: string;
+  dlLoadId: string;
+  dlPinId: string;
+  dlShiftId: string;
+  dlEditPlanId: string;
+  dlDelPlanId: string;
+  dlDelRestId: string;
+  dlSelClose: string;
+
+  /* Goal Manager */
+  gmAccent: string;
+  gmGoalId: string;
+  gmOpenPlateGoal: string;
+  gmEditPhase: string;
+  gmDeletePhase: string;
+  gmCloseCycle: string;
+  gmEditCycle: string;
+  gmDeleteCycle: string;
+  gmTogglePosture: string;
+  gmStartRename: string;
+  gmSaveRename: string;
+  gmCancelRename: string;
+  gmRenameInput: string;
+  gmArchiveDomain: string;
+  gmRestoreDomain: string;
+
+  /* Notes Drawer */
+  domSig: string;
+  noteKey: string;
+  noteHitKey: string;
+  noteHitDomain: string;
+  noteHitDate: string;
+
+  /* Modals & Settings */
+  mlGoalSig: string;
+  mlDomSig: string;
+  mlDomainId: string;
+  mlPresetMin: string;
+  mlRating: string;
+  rangeKey: string;
+  dayRhythmPreset: string;
+  craftKey: string;
+  floorModeStep: string;
+  floorStepDelta: string;
+  floorWeekDay: string;
+  seasonEdit: string;
+  seasonDel: string;
+  ritualEdit: string;
+  ritualSave: string;
+  ritualCancel: string;
+  ritualMove: string;
+  ritualDir: string;
+  ritualDel: string;
+  ritualTitleInput: string;
+  ritualDescInput: string;
+  cueEdit: string;
+  cueSave: string;
+  cueCancel: string;
+  cueMove: string;
+  cueDir: string;
+  cueDel: string;
+  cueInput: string;
+
+  /* Insights */
+  insRange: string;
+  insFocusDomain: string;
+  insSwitchAll: string;
+  heatSpan: string;
+  heatAligned: string;
+  heatKey: string;
+  baseKey: string;
+  todIdx: string;
+  wdKey: string;
+  openPlanDate: string;
+
+  /* Plan & Day Studio */
+  hzMonths: string;
+  weekScrollReset: string;
+  planDate: string;
+  planSelectDate: string;
+  planOpenStudio: string;
+  planWeekDate: string;
+  planWeekSub: string;
+  planDayTab: string;
+  planDayMode: string;
+  planStampPick: string;
+  planToggleRhythm: string;
+  planSlot: string;
+  planRibbonDate: string;
+  planRibbonNote: string;
+  planHeadlineDate: string;
+  planHeadlineStatus: string;
+  planOpenDiary: string;
+  planLogDate: string;
+  planAddEvent: string;
+  planEditEvent: string;
+  planDeleteEvent: string;
+  planSkipOccEvt: string;
+  planSkipOccDate: string;
+  planEvtGoalSig: string;
+  planRecDow: string;
+  planRemoveFeed: string;
+  planAddSketch: string;
+  planDurPreset: string;
+  planSelectBlock: string;
+  planEditBlockId: string;
+  planDelBlockId: string;
+  planDelRestId: string;
+  planLoadFocus: string;
+  planPinBlockId: string;
+  planShiftBlockId: string;
+  planFillPocketStart: string;
+  planFillPocketEnd: string;
+  planRateDate: string;
+  planRateIdx: string;
+  planRateVal: string;
+  planDelSessDate: string;
+  planDelSessIdx: string;
+  planDelSessKey: string;
+  planResumeGoal: string;
+  planResumeNote: string;
+  planManageGoal: string;
+}
+
+export type DomDatasetKey = keyof DomDatasetMap;
+
 export interface ElProps {
   className?: string | null;
-  dataset?: Record<string, string | undefined> | null;
+  dataset?: Partial<Record<DomDatasetKey, string | number | undefined>> | null;
   id?: string | null;
   title?: string | null;
   hidden?: boolean;

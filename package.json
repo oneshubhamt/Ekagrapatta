@@ -10,9 +10,12 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
     "build": "python3 build.py",
+    "build:prod": "python3 build.py --minify",
+    "audit": "node tests/ast-audit.ts",
     "check": "python3 build.py --check",
-    "test": "python3 build.py && node tests/unit-pure.ts && node tests/behavioral.ts",
-    "build:prod": "python3 build.py --minify"
+    "test": "python3 build.py && node tests/ast-audit.ts && node tests/unit-pure.ts && node tests/behavioral.ts",
+    "test:e2e": "node tests/e2e-smoke.mjs",
+    "check:release": "python3 build.py --minify --check --e2e"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

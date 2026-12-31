@@ -1095,6 +1095,7 @@
 
   <!-- GOAL / TRACK & FOCUS DOMAIN MANAGER MODAL -->
   <div id="goal-manager-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="gm-modal-title">
+    <template id="tpl-modal-goal-manager">
     <div class="card modal modal-wide modal-sticky col">
       <div class="settings-head col gap-sm">
         <div class="between align-start">
@@ -1403,10 +1404,12 @@
       </div>
       </div>
     </div>
+    </template>
   </div>
 
   <!-- LIGHTWEIGHT SLIDE-OVER NOTES DRAWER (Scratchpad + Domain + Daily Diary) -->
   <div id="notes-drawer" class="drawer-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="notes-drawer-title">
+    <template id="tpl-modal-notes">
     <aside class="notes-panel">
       <div class="between align-start gap-sm">
         <div class="min-w-0">
@@ -1468,10 +1471,12 @@
         </div>
       </div>
     </aside>
+    </template>
   </div>
 
   <!-- MANUAL QUICK-LOG MODAL -->
   <div id="manual-log-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="manual-log-modal-title">
+    <template id="tpl-modal-manual-log">
     <div class="card modal col">
       <div class="between align-start">
         <div>
@@ -1537,10 +1542,12 @@
         <button id="btn-ml-cancel" type="button" class="btn-sm">Cancel</button>
       </div>
     </div>
+    </template>
   </div>
 
   <!-- DATA & BACKUPS MODAL (Canonical Vault — Local Storage, Backups, Clipboard Restore & CSV Export) -->
   <div id="data-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="data-modal-title">
+    <template id="tpl-modal-data">
     <div class="card modal modal-wide col">
       <div class="between align-start">
         <div>
@@ -1593,14 +1600,19 @@
             <span class="kicker">Exports</span>
             <p class="muted modal-desc">Export inscribed focus sessions, daily floors, headlines, and recovery wins as formula-safe CSV.</p>
           </div>
-          <button id="btn-export-csv" type="button" class="btn-sm" title="Export session &amp; day history as spreadsheet CSV">Export Sessions CSV</button>
+          <div class="row-wrap gap-xs">
+            <button id="btn-export-csv" type="button" class="btn-sm" title="Export session &amp; day history as spreadsheet CSV">Export Sessions CSV</button>
+            <button id="btn-copy-diagnostics" type="button" class="btn-sm" title="Copy local storage &amp; runtime diagnostics (zero personal data)">Copy Diagnostics</button>
+          </div>
         </div>
       </div>
     </div>
+    </template>
   </div>
 
   <!-- RE-CENTER / RECOVERY MODAL (Centered dialog on desktop/iPad, Bottom Sheet on phones) -->
   <div id="recovery-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="recovery-modal-title">
+    <template id="tpl-modal-recovery">
     <div class="card modal col">
       <div class="between align-start">
         <div>
@@ -1633,14 +1645,16 @@
         <button id="btn-launch-15m" type="button" class="btn-terra-soft btn-sm btn-modal-cta">15-Min Restart</button>
       </div>
     </div>
+    </template>
   </div>
 
   <!-- SETTINGS & GUIDE MODAL -->
   <div id="settings-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <template id="tpl-modal-settings">
     <div class="card modal modal-wide modal-sticky col">
       <div class="settings-head col gap-sm">
         <div class="between gap-sm">
-          <span class="badge-sage m-0">Personalize · Local-First · va156</span>
+          <span class="badge-sage m-0">Personalize · Local-First · va167</span>
           <button id="btn-close-settings" type="button" class="modal-close" aria-label="Close settings and guide">
             <svg class="icon" aria-hidden="true"><use href="#ico-close"></use></svg>
           </button>
@@ -1988,6 +2002,7 @@
         </div>
       </div>
     </div>
+    </template>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

@@ -36,6 +36,26 @@ import type {
   ScopedDraft,
   WorkspaceState
 } from './schema';
+import type {
+  DataUi,
+  FocusUi,
+  GmUi,
+  InsightsUi,
+  MlUi,
+  NotesUi,
+  PlanUi,
+  ReadonlyDataUi,
+  ReadonlyFocusUi,
+  ReadonlyGmUi,
+  ReadonlyInsightsUi,
+  ReadonlyMlUi,
+  ReadonlyNotesUi,
+  ReadonlyPlanUi,
+  ReadonlySettingsUi,
+  ReadonlyShellUi,
+  SettingsUi,
+  ShellUi
+} from './ui';
 
 export interface StorageScope {
   readonly profileId: string;
@@ -76,6 +96,38 @@ export type StorageMode = 'init' | 'idb' | 'readonly' | 'unavailable';
 export interface StorageStatus {
   label: string;
   warn: boolean;
+}
+
+export type DiagnosticArea = 'storage' | 'idb' | 'notes' | 'platform';
+
+export interface DiagnosticEntry {
+  readonly ts: number;
+  readonly area: DiagnosticArea;
+  readonly code: string;
+  readonly detail: string;
+}
+
+export interface DiagnosticsSnapshot {
+  readonly app: 'ekagrapatta';
+  readonly appVersion: string;
+  readonly schemaVersion: number;
+  readonly capturedAt: number;
+  readonly storage: {
+    readonly mode: StorageMode;
+    readonly status: string;
+    readonly warn: boolean;
+    readonly persisted: boolean;
+    readonly allDaysHydrated: boolean;
+    readonly notesIndexHydrated: boolean;
+    readonly customProfile: boolean;
+  };
+  readonly counts: {
+    readonly goals: number;
+    readonly days: number;
+    readonly calendar: number;
+    readonly notes: number;
+  };
+  readonly diagnostics: readonly DiagnosticEntry[];
 }
 
 export interface WorkspaceReplacedPayload {
@@ -229,6 +281,23 @@ export interface NoteRepo {
   setChangeListener(fn: (() => void) | null): Unsubscribe;
 }
 
+export interface NoteRepoInternal {
+  hasUncommitted: () => boolean;
+  isBusy: () => boolean;
+  getEpoch: () => number;
+  isWriteFailed: () => boolean;
+  clearDebounceTimer: () => void;
+  scheduleRetryFlush: () => void;
+  markUnavailable: () => void;
+  stageReplaceNotes: (list: NoteRecord[] | null) => void;
+  takeInFlightReplaceNotes: (isReplaceAll: boolean) => NoteRecord[] | null;
+  completeInFlightReplaceNotes: (committedReplaceAll: boolean, targetNoteEpoch: number) => void;
+  failInFlightReplaceNotes: (failedReplaceAll: boolean) => void;
+  applyRemoteNotePatch: (notePairs: ReadonlyArray<[string, unknown]>) => void;
+  reconcileRemoteFullNotes: (opened: IDBDatabase | null) => Promise<boolean>;
+  resetForScopeSwitch: () => void;
+}
+
 export interface MutateConfigOptions {
   local?: boolean;
   dayKey?: IsoDateKey | null;
@@ -243,6 +312,7 @@ export interface MutateWorkspaceOptions {
 
 export interface MutateDayOptions {
   immediate?: boolean;
+  skipActiveViewRender?: boolean;
 }
 
 export interface MutateGoalOptions {
@@ -275,161 +345,89 @@ export interface MutateLocalOptions {
   immediate?: boolean;
 }
 
+export interface MutateDeviceOptions {
+  affectsViews?: boolean;
+}
+
+export interface SliceChangeMeta {
+  readonly affectsViews?: boolean;
+  readonly skipActiveViewRender?: boolean;
+}
+
 export type Unsubscribe = () => void;
+
+export type SliceChangeSource = 'mutate' | 'hydrate-older' | 'remote' | 'replaceAll' | 'hydrate';
+export type SliceChangeListener = (
+  slices: readonly StoreRevName[],
+  source: SliceChangeSource,
+  meta?: SliceChangeMeta
+) => void;
 
 export type MutateResult<R> =
   | { readonly mutated: true; readonly value: R }
   | { readonly mutated: false; readonly value: undefined };
 
-export interface MutateConfigBaseOptions {
-  local?: false;
-  dayKey?: null;
-  immediate?: boolean;
-}
+/* Explicit per-combination overloads on StorageEngine below are retained intentionally over a
+ * single deferred conditional ScopedDraft<Cond<O>> signature: under TS 7.1 strict rules, deferred
+ * conditional drafts trigger TS2394 against WorkspaceState inside storage/engine.ts and degrade
+ * contextual `draft` parameter inference when callers pass boolean/nullable option variables. */
+export type ConfigMutateOpts<L extends boolean = false, D extends boolean = false> =
+  { immediate?: boolean }
+  & (L extends true ? { local: boolean } : { local?: false })
+  & (D extends true ? { dayKey: IsoDateKey | null } : { dayKey?: null });
 
-export interface MutateConfigLocalOptions {
-  local: boolean;
-  dayKey?: null;
-  immediate?: boolean;
-}
+export type WorkspaceMutateOpts<L extends boolean = false, G extends boolean = false> =
+  { immediate?: boolean }
+  & (L extends true ? { local: boolean } : { local?: false })
+  & (G extends true ? { goalIds: GoalId[] } : { goalIds?: never });
 
-export interface MutateConfigDayOptions {
-  local?: false;
-  dayKey: IsoDateKey | null;
-  immediate?: boolean;
-}
-
-export interface MutateConfigLocalDayOptions {
-  local: boolean;
-  dayKey: IsoDateKey | null;
-  immediate?: boolean;
-}
-
-export interface MutateWorkspaceBaseOptions {
-  local?: false;
-  goalIds?: never;
-  immediate?: boolean;
-}
-
-export interface MutateWorkspaceLocalOptions {
-  local: boolean;
-  goalIds?: never;
-  immediate?: boolean;
-}
-
-export interface MutateWorkspaceGoalsOptions {
-  local?: false;
-  goalIds: GoalId[];
-  immediate?: boolean;
-}
-
-export interface MutateWorkspaceLocalGoalsOptions {
-  local: boolean;
-  goalIds: GoalId[];
-  immediate?: boolean;
-}
-
-export interface MutateGoalsBaseOptions {
-  goalId?: GoalId;
-  goalIds?: GoalId[];
-  deletedGoalId?: GoalId;
-  workspace?: false;
-  local?: false;
-  calendarIds?: never;
-  immediate?: boolean;
-}
-
-export interface MutateGoalsLocalOptions {
-  goalId?: GoalId;
-  goalIds?: GoalId[];
-  deletedGoalId?: GoalId;
-  workspace?: false;
-  local: boolean;
-  calendarIds?: never;
-  immediate?: boolean;
-}
-
-export interface MutateGoalsWorkspaceOptions {
-  goalId?: GoalId;
-  goalIds?: GoalId[];
-  deletedGoalId?: GoalId;
-  workspace: boolean;
-  local?: false;
-  calendarIds?: never;
-  immediate?: boolean;
-}
-
-export interface MutateGoalsWorkspaceLocalOptions {
-  goalId?: GoalId;
-  goalIds?: GoalId[];
-  deletedGoalId?: GoalId;
-  workspace: boolean;
-  local: boolean;
-  calendarIds?: never;
-  immediate?: boolean;
-}
-
-export interface MutateGoalsCalendarOptions {
-  goalId?: GoalId;
-  goalIds?: GoalId[];
-  deletedGoalId?: GoalId;
-  workspace?: false;
-  local?: false;
-  calendarIds: EventId[];
-  immediate?: boolean;
-}
-
-export interface MutateGoalsFullOptions {
-  goalId?: GoalId;
-  goalIds?: GoalId[];
-  deletedGoalId?: GoalId;
-  workspace: boolean;
-  local: boolean;
-  calendarIds: EventId[];
-  immediate?: boolean;
-}
+export type GoalsMutateOpts<W extends boolean = false, L extends boolean = false, C extends boolean = false> =
+  { goalId?: GoalId; goalIds?: GoalId[]; deletedGoalId?: GoalId; immediate?: boolean }
+  & (W extends true ? { workspace: boolean } : { workspace?: false })
+  & (L extends true ? { local: boolean } : { local?: false })
+  & (C extends true ? { calendarIds: EventId[] } : { calendarIds?: never });
 
 export interface StorageEngine {
   hydrate(): Promise<void>;
   rebindScope(nextScope: StorageScope): Promise<boolean>;
   dispose(): void;
   ensureAllDaysHydrated(opts?: { urgent?: boolean }): Promise<boolean>;
-  mutateDevice(fn: (draft: ScopedDraft<'device'>) => void): boolean;
-  mutateDeviceWith<R>(fn: (draft: ScopedDraft<'device'>) => R): MutateResult<R>;
+  mutateDevice(fn: (draft: ScopedDraft<'device'>) => void, opts?: MutateDeviceOptions): boolean;
+  mutateDeviceWith<R>(fn: (draft: ScopedDraft<'device'>) => R, opts?: MutateDeviceOptions): MutateResult<R>;
   mutateLocal(fn: (draft: ScopedDraft<'local'>) => void, opts?: MutateLocalOptions): boolean;
   mutateLocalWith<R>(fn: (draft: ScopedDraft<'local'>) => R, opts?: MutateLocalOptions): MutateResult<R>;
-  mutateConfig(fn: (draft: ScopedDraft<'config'>) => void, opts?: MutateConfigBaseOptions): boolean;
-  mutateConfig(fn: (draft: ScopedDraft<'config' | 'local'>) => void, opts: MutateConfigLocalOptions): boolean;
-  mutateConfig(fn: (draft: ScopedDraft<'config' | 'days'>) => void, opts: MutateConfigDayOptions): boolean;
-  mutateConfig(fn: (draft: ScopedDraft<'config' | 'local' | 'days'>) => void, opts: MutateConfigLocalDayOptions): boolean;
-  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config'>) => R, opts?: MutateConfigBaseOptions): MutateResult<R>;
-  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'local'>) => R, opts: MutateConfigLocalOptions): MutateResult<R>;
-  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'days'>) => R, opts: MutateConfigDayOptions): MutateResult<R>;
-  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'local' | 'days'>) => R, opts: MutateConfigLocalDayOptions): MutateResult<R>;
-  mutateWorkspace(fn: (draft: ScopedDraft<'workspace'>) => void, opts?: MutateWorkspaceBaseOptions): boolean;
-  mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'local'>) => void, opts: MutateWorkspaceLocalOptions): boolean;
-  mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'goals'>) => void, opts: MutateWorkspaceGoalsOptions): boolean;
-  mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'local' | 'goals'>) => void, opts: MutateWorkspaceLocalGoalsOptions): boolean;
-  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace'>) => R, opts?: MutateWorkspaceBaseOptions): MutateResult<R>;
-  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'local'>) => R, opts: MutateWorkspaceLocalOptions): MutateResult<R>;
-  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'goals'>) => R, opts: MutateWorkspaceGoalsOptions): MutateResult<R>;
-  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'local' | 'goals'>) => R, opts: MutateWorkspaceLocalGoalsOptions): MutateResult<R>;
+  mutateConfig(fn: (draft: ScopedDraft<'config'>) => void, opts?: ConfigMutateOpts): boolean;
+  mutateConfig(fn: (draft: ScopedDraft<'config' | 'local'>) => void, opts: ConfigMutateOpts<true>): boolean;
+  mutateConfig(fn: (draft: ScopedDraft<'config' | 'days'>) => void, opts: ConfigMutateOpts<false, true>): boolean;
+  mutateConfig(fn: (draft: ScopedDraft<'config' | 'local' | 'days'>) => void, opts: ConfigMutateOpts<true, true>): boolean;
+  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config'>) => R, opts?: ConfigMutateOpts): MutateResult<R>;
+  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'local'>) => R, opts: ConfigMutateOpts<true>): MutateResult<R>;
+  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'days'>) => R, opts: ConfigMutateOpts<false, true>): MutateResult<R>;
+  mutateConfigWith<R>(fn: (draft: ScopedDraft<'config' | 'local' | 'days'>) => R, opts: ConfigMutateOpts<true, true>): MutateResult<R>;
+  mutateWorkspace(fn: (draft: ScopedDraft<'workspace'>) => void, opts?: WorkspaceMutateOpts): boolean;
+  mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'local'>) => void, opts: WorkspaceMutateOpts<true>): boolean;
+  mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'goals'>) => void, opts: WorkspaceMutateOpts<false, true>): boolean;
+  mutateWorkspace(fn: (draft: ScopedDraft<'workspace' | 'local' | 'goals'>) => void, opts: WorkspaceMutateOpts<true, true>): boolean;
+  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace'>) => R, opts?: WorkspaceMutateOpts): MutateResult<R>;
+  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'local'>) => R, opts: WorkspaceMutateOpts<true>): MutateResult<R>;
+  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'goals'>) => R, opts: WorkspaceMutateOpts<false, true>): MutateResult<R>;
+  mutateWorkspaceWith<R>(fn: (draft: ScopedDraft<'workspace' | 'local' | 'goals'>) => R, opts: WorkspaceMutateOpts<true, true>): MutateResult<R>;
   mutateDay(dayKey: IsoDateKey, fn: (day: DayRecord, read: ReadonlyWorkspaceState) => void, opts?: MutateDayOptions): boolean;
   mutateDayWith<R>(dayKey: IsoDateKey, fn: (day: DayRecord, read: ReadonlyWorkspaceState) => R, opts?: MutateDayOptions): MutateResult<R>;
   mutateGoal(goalId: GoalId, fn: (goal: GoalRecord, read: ReadonlyWorkspaceState) => void, opts?: MutateGoalOptions): boolean;
   mutateGoalWith<R>(goalId: GoalId, fn: (goal: GoalRecord, read: ReadonlyWorkspaceState) => R, opts?: MutateGoalOptions): MutateResult<R>;
-  mutateGoals(fn: (draft: ScopedDraft<'goals'>) => void, opts?: MutateGoalsBaseOptions): boolean;
-  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'local'>) => void, opts: MutateGoalsLocalOptions): boolean;
-  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace'>) => void, opts: MutateGoalsWorkspaceOptions): boolean;
-  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local'>) => void, opts: MutateGoalsWorkspaceLocalOptions): boolean;
-  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'calendar'>) => void, opts: MutateGoalsCalendarOptions): boolean;
-  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local' | 'calendar'>) => void, opts: MutateGoalsFullOptions): boolean;
-  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals'>) => R, opts?: MutateGoalsBaseOptions): MutateResult<R>;
-  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'local'>) => R, opts: MutateGoalsLocalOptions): MutateResult<R>;
-  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace'>) => R, opts: MutateGoalsWorkspaceOptions): MutateResult<R>;
-  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local'>) => R, opts: MutateGoalsWorkspaceLocalOptions): MutateResult<R>;
-  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'calendar'>) => R, opts: MutateGoalsCalendarOptions): MutateResult<R>;
-  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local' | 'calendar'>) => R, opts: MutateGoalsFullOptions): MutateResult<R>;
+  mutateGoals(fn: (draft: ScopedDraft<'goals'>) => void, opts?: GoalsMutateOpts): boolean;
+  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'local'>) => void, opts: GoalsMutateOpts<false, true>): boolean;
+  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace'>) => void, opts: GoalsMutateOpts<true>): boolean;
+  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local'>) => void, opts: GoalsMutateOpts<true, true>): boolean;
+  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'calendar'>) => void, opts: GoalsMutateOpts<false, false, true>): boolean;
+  mutateGoals(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local' | 'calendar'>) => void, opts: GoalsMutateOpts<true, true, true>): boolean;
+  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals'>) => R, opts?: GoalsMutateOpts): MutateResult<R>;
+  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'local'>) => R, opts: GoalsMutateOpts<false, true>): MutateResult<R>;
+  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace'>) => R, opts: GoalsMutateOpts<true>): MutateResult<R>;
+  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local'>) => R, opts: GoalsMutateOpts<true, true>): MutateResult<R>;
+  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'calendar'>) => R, opts: GoalsMutateOpts<false, false, true>): MutateResult<R>;
+  mutateGoalsWith<R>(fn: (draft: ScopedDraft<'goals' | 'workspace' | 'local' | 'calendar'>) => R, opts: GoalsMutateOpts<true, true, true>): MutateResult<R>;
   mutateCalendarEvent(
     evtId: EventId,
     fn: (evt: CalendarEvent | null, read: ReadonlyWorkspaceState) => CalendarEvent | null | undefined,
@@ -453,12 +451,16 @@ export interface StorageEngine {
   isAllDaysHydrated(): boolean;
   isSyncBusyOrDirty(hint?: SyncHint | null): boolean;
   getDaysWindowCutoff(): IsoDateKey | null;
+  recordDiagnostic(area: DiagnosticArea, code: string, err?: unknown): void;
+  getDiagnostics(): readonly DiagnosticEntry[];
+  clearDiagnostics(): void;
   setStatusListener(fn: ((label: string, warn: boolean) => void) | null): Unsubscribe;
   setNoticeListener(fn: ((msg: string) => void) | null): Unsubscribe;
   setWorkspaceReplacedListener(fn: ((payload: WorkspaceReplacedPayload) => void) | null): Unsubscribe;
   setDaysHydratedListener(fn: ((addedCount: number) => void) | null): Unsubscribe;
   onStateCommit(keyOrFn: string | (() => void), maybeFn?: (() => void) | null): Unsubscribe;
   onWriteIdle(keyOrFn: string | (() => void), maybeFn?: (() => void) | null): Unsubscribe;
+  onSliceChange(keyOrFn: string | SliceChangeListener, maybeFn?: SliceChangeListener | null): Unsubscribe;
   setRemoteSyncListener(fn: ((hint: SyncHint) => void) | null): Unsubscribe;
   setRemoteTimerListener(fn: ((msg: TimerStartedMessage) => void) | null): Unsubscribe;
   setReadOnlyListener(fn: (() => void) | null): Unsubscribe;
@@ -762,4 +764,205 @@ export interface GoalLookupResult {
   goalStatus: GoalStatus;
   accentToken: AccentToken;
   domainName: string;
+}
+
+export interface DirtyBag {
+  config: boolean;
+  workspace: boolean;
+  local: boolean;
+  goals: Set<GoalId>;
+  deletedGoals: Set<GoalId>;
+  days: Set<IsoDateKey>;
+  deletedDays: Set<IsoDateKey>;
+  calendar: Set<EventId>;
+  deletedCalendar: Set<EventId>;
+  replaceAll: boolean;
+}
+
+export interface SyncMutationSpec {
+  config?: boolean;
+  workspace?: boolean;
+  local?: boolean;
+  dayKey?: IsoDateKey | null;
+  goalId?: GoalId;
+  goalIds?: GoalId[];
+  deletedGoalId?: GoalId;
+  snapGoals?: boolean;
+  calendarId?: EventId;
+  calendarIds?: EventId[];
+  deletedCalendarId?: EventId;
+  deletedCalendarIds?: EventId[];
+  snapCalendar?: boolean;
+  immediate?: boolean;
+  skipActiveViewRender?: boolean;
+}
+
+export interface StorageStoreBinding {
+  readonly getMutableState: () => WorkspaceState;
+  readonly setState: (next: WorkspaceState) => void;
+}
+
+export interface DirtyFlushContext {
+  store?: StorageStoreBinding;
+  getScopeEpoch: () => number;
+  getTransport: () => IdbTransport;
+  getMode: () => StorageMode;
+  isHydrated: () => boolean;
+  isReadOnlyMode: () => boolean;
+  getIdleStatus: () => string;
+  setStatus: (label: string, warn: boolean) => void;
+  getLastBroadcastSeq: () => number;
+  setLastBroadcastSeq: (seq: number) => void;
+  getNotesApi: () => NoteRepo;
+  getNotesInt: () => NoteRepoInternal;
+  emitStateCommitted: () => void;
+  emitWriteIdle: () => void;
+}
+
+export interface DirtyFlushController {
+  hasUncommitted: () => boolean;
+  isCoreBusy: () => boolean;
+  isLocalBusyOrPending: () => boolean;
+  isAnyBusyOrDirty: () => boolean;
+  isDayDirty: (dayKey: IsoDateKey) => boolean;
+  markReplaceAllDirty: () => void;
+  markMutationDirty: (spec: SyncMutationSpec, prunedDays: readonly IsoDateKey[], keptDays: readonly IsoDateKey[]) => void;
+  scheduleCoreFlush: (immediate: boolean) => void;
+  markLocalDirtyAndSchedule: (immediate: boolean) => void;
+  clearPendingAndTimers: () => void;
+  clearTimersOnly: () => void;
+  resetForScopeSwitch: () => void;
+  flushNowUnlocked: () => Promise<boolean>;
+  flushNow: () => Promise<boolean>;
+  flushLocalNowUnlocked: () => Promise<boolean>;
+  flushLocalNow: () => Promise<boolean>;
+  flushPending: () => Promise<boolean>;
+}
+
+export interface WindowedDaysContext {
+  store?: StorageStoreBinding;
+  getScopeEpoch: () => number;
+  getTransport: () => IdbTransport;
+  getMode: () => StorageMode;
+  isDayDirty: (k: IsoDateKey) => boolean;
+  getNotesApi: () => NoteRepo;
+  onOlderDaysMerged: () => void;
+}
+
+export interface WindowedDaysHydrator {
+  isAllHydrated: () => boolean;
+  getCutoff: () => IsoDateKey | null;
+  hasInFlight: () => boolean;
+  isUrgent: () => boolean;
+  reset: (markHydrated?: boolean, cutoff?: IsoDateKey | null) => void;
+  ensureAllDaysHydrated: (opts?: { urgent?: boolean }) => Promise<boolean>;
+  scheduleDeferredHydration: () => void;
+  setDaysHydratedListener: (fn: ((addedCount: number) => void) | null) => Unsubscribe;
+}
+
+export interface RemoteSyncOutcome {
+  updated: boolean;
+  replaced: WorkspaceReplacedPayload | null;
+}
+
+export interface RemoteSyncContext {
+  store?: StorageStoreBinding;
+  getScopeEpoch: () => number;
+  getTransport: () => IdbTransport;
+  getMode: () => StorageMode;
+  setMode: (next: StorageMode) => void;
+  isHydrated: () => boolean;
+  setHydrated: (next: boolean) => void;
+  revs: Record<StoreRevName, number>;
+  bumpAllRevs: (includeDevice?: boolean) => void;
+  emitSliceChange: (slices: readonly StoreRevName[], source: SliceChangeSource) => void;
+  setLastBroadcastSeq: (seq: number) => void;
+  flushCtrl: DirtyFlushController;
+  daysHydrator: WindowedDaysHydrator;
+  getNotesApi: () => NoteRepo;
+  getNotesInt: () => NoteRepoInternal;
+  setStatus: (label: string, warn: boolean) => void;
+  emitNotice: (msg: string) => void;
+  emitWorkspaceReplaced: (payload: WorkspaceReplacedPayload) => void;
+}
+
+export interface RemoteSyncCoordinator {
+  isBlocked: (hint?: SyncHint | null) => boolean;
+  enterReadOnlyFromSnapshot: (opened: IDBDatabase | null, snap: IdbCoreSnapshot, loadedNotes?: Record<string, unknown>) => void;
+  enterReadOnlyFromCoreSnapshot: (opened: IDBDatabase | null, snap: IdbCoreSnapshot, epoch: number, opTransport: IdbTransport) => Promise<void>;
+  syncFromRemote: (hint?: SyncHint | null) => Promise<boolean>;
+}
+
+/* --- App Runtime Container Contracts (L3 Runtime, DOM-Free) --- */
+
+export type RuntimeResetPhase = 'profile-switch' | 'dispose' | 'both';
+
+export interface TimerRuntimeAdapter {
+  readonly getState: () => TimerState;
+  readonly patch: (patch: TimerStatePatch) => TimerState;
+  readonly reset: (opts?: { resetPhase?: boolean; statusMsg?: string }) => boolean;
+  readonly detachForProfileSwitch: () => void;
+  readonly isRunning: () => boolean;
+  readonly isIdle: () => boolean;
+  readonly isOvertime: () => boolean;
+  readonly isRecovery: () => boolean;
+}
+
+export interface AppRuntimeStore {
+  readonly getState: () => ReadonlyWorkspaceState;
+  readonly getMutableState: () => WorkspaceState;
+  readonly setState: (next: WorkspaceState) => void;
+  readonly getActiveDateKey: () => IsoDateKey;
+  readonly setActiveDateKey: (next: IsoDateKey) => void;
+}
+
+export interface AppRuntimeUi {
+  readonly shellUi: ReadonlyShellUi;
+  readonly focusUi: ReadonlyFocusUi;
+  readonly insightsUi: ReadonlyInsightsUi;
+  readonly planUi: ReadonlyPlanUi;
+  readonly gm: ReadonlyGmUi;
+  readonly notesUi: ReadonlyNotesUi;
+  readonly settingsUi: ReadonlySettingsUi;
+  readonly dataUi: ReadonlyDataUi;
+  readonly mlUi: ReadonlyMlUi;
+  readonly setShellState: (patch: Partial<Pick<ShellUi, 'activeView' | 'focusMode'>>) => void;
+  readonly setFocusUiState: (patch: Partial<Omit<FocusUi, 'confirmDeleteSessionKey'>>) => void;
+  readonly setPlanUiState: (patch: Partial<PlanUi>) => void;
+  readonly setGoalManagerState: (patch: Partial<GmUi>) => void;
+  readonly setNotesDrawerState: (patch: Partial<NotesUi>) => void;
+  readonly setSettingsUiState: (patch: Partial<SettingsUi>) => void;
+  readonly setInsightsFilters: (patch: Partial<InsightsUi>) => void;
+  readonly setManualLogTarget: (patch: Partial<MlUi>) => void;
+  readonly setDataUiState: (patch: Partial<DataUi>) => void;
+  readonly clearAllDirtyViews: () => void;
+  readonly resetEphemeralForBackup: () => void;
+  readonly resetAll: () => void;
+}
+
+export type AppRuntimeTimer = TimerRuntimeAdapter;
+
+export interface AppRuntimeCaches {
+  readonly register: (fn: () => void) => Unsubscribe;
+  readonly resetAll: () => void;
+}
+
+export interface CreateAppRuntimeOptions {
+  readonly isolated?: boolean;
+  readonly initialState?: WorkspaceState;
+  readonly activeDateKey?: IsoDateKey;
+  readonly timer?: TimerRuntimeAdapter;
+}
+
+export interface AppRuntime {
+  readonly scope: StorageScope;
+  readonly isolated: boolean;
+  readonly store: AppRuntimeStore;
+  readonly storage: StorageEngine;
+  readonly noteRepo: NoteRepo;
+  readonly timer: AppRuntimeTimer;
+  readonly ui: AppRuntimeUi;
+  readonly caches: AppRuntimeCaches;
+  readonly resetForProfileSwitch: () => void;
+  readonly dispose: () => void;
 }

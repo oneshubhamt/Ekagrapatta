@@ -11,6 +11,11 @@ import type {
   BrandedId,
   CalendarEvent,
   CycleId,
+  DomButtonId,
+  DomId,
+  DomInputId,
+  DomSelectId,
+  DomTextAreaId,
   DomainId,
   EventId,
   GoalId,
@@ -152,6 +157,8 @@ export interface MockElementLike {
   contains(other: MockElementLike | null | undefined): boolean;
   querySelectorAll(sel: string): MockElementLike[];
   querySelector(sel: string): MockElementLike | null;
+  readonly content?: MockElementLike;
+  cloneNode?(deep?: boolean): MockElementLike;
 }
 
 export interface SandboxLocation {
@@ -212,6 +219,9 @@ export interface SandboxNavigator {
   wakeLock?: {
     request(type: string): Promise<{ release(): Promise<void>; addEventListener?(t: string, fn: () => void): void }>;
   };
+  clipboard?: {
+    writeText(text: string): Promise<void>;
+  } | undefined;
 }
 
 export interface MockBroadcastChannelInstance {
@@ -399,6 +409,11 @@ export const seaId = (raw: string): SeasonId => brand<SeasonId>(raw);
 export const ruleId = (raw: string): RuleId => brand<RuleId>(raw);
 export const restId = (raw: string): RestActivityId => brand<RestActivityId>(raw);
 export const noteKey = (raw: string): NoteKey => raw as NoteKey;
+export const unsafeDomId = (raw: string): DomId => raw as DomId;
+export const unsafeInputId = (raw: string): DomInputId => raw as DomInputId;
+export const unsafeButtonId = (raw: string): DomButtonId => raw as DomButtonId;
+export const unsafeSelectId = (raw: string): DomSelectId => raw as DomSelectId;
+export const unsafeTextAreaId = (raw: string): DomTextAreaId => raw as DomTextAreaId;
 
 /** Runtime-checked Navigation API / History state snapshot narrowers for event suites. */
 export function asNavSnapshot(val: unknown, label = 'Expected NavSnapshot'): NavSnapshot {

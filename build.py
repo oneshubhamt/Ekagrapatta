@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va156 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va167 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
-Stitches src/index.template.html + src/css/*.css + esbuild-bundled
-src/ts/ ES modules (standalone IIFE via src/ts/16-bootstrap.ts) in deterministic order into:
+Compiles src/index.template.html + src/css/*.css + esbuild-bundled
+src/ts/ ES modules (standalone IIFE via src/ts/bootstrap.ts) into:
   dist/pwa/ — 100% offline, Firebase-ready Progressive Web App bundle
-              (index.html, manifest.webmanifest, sw.js, icons/*)
+              (index.html, app.<hash>.css, app.<hash>.js, manifest.webmanifest, sw.js, icons/*)
 
 Usage:
-  python3 build.py                   # Build unminified dist/pwa/
-  python3 build.py --minify          # Build minified production dist/pwa/ (deploy only)
-  python3 build.py --check           # Build + run full CLEER static, PWA & behavioral QA suite
-  python3 build.py --pwa-dir path    # Custom PWA output directory (default: dist/pwa)
+  python3 build.py                         # Build unminified dist/pwa/ (hashed app.<hash>.css/js)
+  python3 build.py --minify                # Build minified production dist/pwa/
+  python3 build.py --check                 # Build + run full CLEER static, PWA & behavioral QA
+  python3 build.py --minify --check --e2e  # Full pre-release gate incl. Playwright E2E smoke
+  python3 build.py --pwa-dir path          # Custom PWA output directory (default: dist/pwa)
 """
 
 from __future__ import annotations
@@ -37,7 +38,12 @@ TEMPLATE_PATH = SRC_DIR / "index.template.html"
 CSS_DIR = SRC_DIR / "css"
 JS_DIR = SRC_DIR / "js"
 TS_DIR = SRC_DIR / "ts"
-TS_BOOT_ENTRY = TS_DIR / "16-bootstrap.ts"
+TS_BOOT_ENTRY = TS_DIR / "bootstrap.ts"
+TS_LAYER_ORDER: dict[str, int] = {
+    "core": 1, "storage": 2, "runtime": 3, "timer": 4,
+    "views": 5, "actions": 6, "platform": 7, "events": 8, "": 9,
+}
+DOM_IDS_TYPES_PATH = TS_DIR / "types" / "dom-ids.generated.ts"
 TSCONFIG_PATH = ROOT / "tsconfig.json"
 TSCONFIG_TESTS_PATH = ROOT / "tsconfig.tests.json"
 PWA_SRC_DIR = SRC_DIR / "pwa"
@@ -74,124 +80,87 @@ HTML_BLOCK_TAGS = frozenset({
     "header", "nav", "main", "section", "article", "aside", "footer",
     "div", "form", "fieldset", "legend", "ul", "ol", "li", "dl", "dt", "dd",
     "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6",
-    "p", "hr", "br", "dialog", "option", "optgroup",
+    "p", "hr", "br", "dialog", "template", "option", "optgroup",
     "svg", "defs", "symbol", "path", "line", "rect", "circle", "polygon", "polyline", "use",
 })
 
 
-def minify_css(css_text: str) -> str:
-    """Token-safe CSS minifier preserving strings, calc()/clamp() spacing, media queries, and selectors."""
-    out: list[str] = []
-    i = 0
-    n = len(css_text)
-    block_stack: list[str] = []   # 'at' for @media/@supports/@keyframes, 'decl' for rule body
-    paren_stack: list[bool] = []  # True when inside calc()/min()/max()/clamp()
-    at_prelude = False
-    pending_space = False
+class _DomIdCollector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.id_tags: dict[str, str] = {}
 
-    def last_ch() -> str:
-        return out[-1][-1] if out else ""
+    def _record(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        for k, v in attrs:
+            if k.lower() == "id" and v and v not in self.id_tags:
+                self.id_tags[v] = t
 
-    def emit_space_if_needed(next_ch: str) -> None:
-        nonlocal pending_space
-        if not pending_space or not out:
-            pending_space = False
-            return
-        prev = last_ch()
-        in_math = any(paren_stack)
-        in_decl = bool(block_stack) and block_stack[-1] == "decl"
-        if prev in "{};,>~" or next_ch in "{};,>~":
-            pending_space = False
-            return
-        if prev == "(" or next_ch == ")":
-            pending_space = False
-            return
-        if prev == ":" and (in_decl or (at_prelude and paren_stack)):
-            pending_space = False
-            return
-        if not in_math and (prev == "+" or next_ch == "+"):
-            pending_space = False
-            return
-        out.append(" ")
-        pending_space = False
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._record(tag, attrs)
 
-    while i < n:
-        ch = css_text[i]
-        if ch == "/" and i + 1 < n and css_text[i + 1] == "*":
-            end = css_text.find("*/", i + 2)
-            i = n if end == -1 else end + 2
-            if out and last_ch() not in "{};,>~(:+":
-                pending_space = True
-            continue
-        if ch in ("'", '"'):
-            emit_space_if_needed(ch)
-            j = i + 1
-            while j < n:
-                if css_text[j] == "\\":
-                    j += 2
-                    continue
-                if css_text[j] == ch:
-                    j += 1
-                    break
-                j += 1
-            out.append(css_text[i:j])
-            i = j
-            continue
-        if ch.isspace():
-            pending_space = True
-            i += 1
-            continue
-        if ch == "@":
-            at_prelude = True
-        if ch == "{":
-            pending_space = False
-            block_stack.append("at" if at_prelude else "decl")
-            at_prelude = False
-            out.append("{")
-            i += 1
-            continue
-        if ch == "}":
-            if pending_space and block_stack and block_stack[-1] == "decl" and last_ch() == ":":
-                if re.search(r"(?:^|[{;])--[a-zA-Z0-9_-]+:$", "".join(out[-48:])):
-                    out.append(" ")
-            pending_space = False
-            if out and out[-1] == ";":
-                out.pop()
-            if block_stack:
-                block_stack.pop()
-            out.append("}")
-            i += 1
-            continue
-        if ch == ";":
-            if pending_space and block_stack and block_stack[-1] == "decl" and last_ch() == ":":
-                if re.search(r"(?:^|[{;])--[a-zA-Z0-9_-]+:$", "".join(out[-48:])):
-                    out.append(" ")
-            pending_space = False
-            at_prelude = False
-            if not (out and out[-1] == ";"):
-                out.append(";")
-            i += 1
-            continue
-        if ch == "(":
-            emit_space_if_needed("(")
-            tail = "".join(out[-8:]).lower()
-            is_math = bool(re.search(r"(?:calc|min|max|clamp)$", tail))
-            paren_stack.append(is_math)
-            out.append("(")
-            i += 1
-            continue
-        if ch == ")":
-            pending_space = False
-            if paren_stack:
-                paren_stack.pop()
-            out.append(")")
-            i += 1
-            continue
-        emit_space_if_needed(ch)
-        out.append(ch)
-        i += 1
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._record(tag, attrs)
 
-    return "".join(out).strip()
+
+DOM_TAG_TS_TYPES: dict[str, str] = {
+    "input": "HTMLInputElement",
+    "select": "HTMLSelectElement",
+    "textarea": "HTMLTextAreaElement",
+    "button": "HTMLButtonElement",
+    "template": "HTMLTemplateElement",
+}
+
+
+def generate_dom_ids_ts(template_text: str) -> str:
+    """Generate compile-time DomElementMap & tag-specific Dom*Id unions from src/index.template.html."""
+    skel = re.sub(r"<(style|script)>.*?</\1>", r"<\1></\1>", template_text, flags=re.S)
+    collector = _DomIdCollector()
+    collector.feed(skel)
+    collector.close()
+    entries = [
+        f"  '{dom_id}': {DOM_TAG_TS_TYPES.get(tag, 'HTMLElement')};"
+        for dom_id, tag in sorted(collector.id_tags.items())
+    ]
+    return (
+        "/* =========================================================================\n"
+        " * AUTO-GENERATED DOM ELEMENT ID MAP (DO NOT EDIT MANUALLY — RUN build.py)\n"
+        " * ========================================================================= */\n"
+        "export interface DomElementMap {\n"
+        + "\n".join(entries)
+        + "\n}\n\n"
+        "export type DomId = keyof DomElementMap;\n"
+        "export type DomIdsOf<T extends HTMLElement> = {\n"
+        "  [K in DomId]: [DomElementMap[K], T] extends [T, DomElementMap[K]] ? K : never;\n"
+        "}[DomId];\n"
+        "export type DomInputId = DomIdsOf<HTMLInputElement>;\n"
+        "export type DomSelectId = DomIdsOf<HTMLSelectElement>;\n"
+        "export type DomTextAreaId = DomIdsOf<HTMLTextAreaElement>;\n"
+        "export type DomButtonId = DomIdsOf<HTMLButtonElement>;\n"
+        "export type DomTemplateId = DomIdsOf<HTMLTemplateElement>;\n"
+    )
+
+
+def sync_dom_ids_types(template_text: str) -> None:
+    if not DOM_IDS_TYPES_PATH.parent.is_dir():
+        return
+    expected = generate_dom_ids_ts(template_text)
+    if not DOM_IDS_TYPES_PATH.is_file() or DOM_IDS_TYPES_PATH.read_text(encoding="utf-8") != expected:
+        write_utf8_lf(DOM_IDS_TYPES_PATH, expected)
+
+
+def minify_css_with_esbuild(css_text: str) -> str:
+    """Minify assembled CSS using esbuild's spec-compliant CSS minifier (zero extra deps)."""
+    esbuild_cmd = find_local_bin("esbuild")
+    if not esbuild_cmd:
+        raise RuntimeError(
+            "esbuild not found in node_modules. Run `npm ci` (or `npm install`) before minifying CSS."
+        )
+    cmd = [*esbuild_cmd, "--loader=css", "--minify", "--charset=utf8", "--legal-comments=none"]
+    res = subprocess.run(cmd, cwd=ROOT, input=css_text, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"esbuild CSS minification failed:\n{res.stderr or res.stdout}")
+    return res.stdout.strip()
 
 
 def minify_html(html_text: str) -> str:
@@ -257,6 +226,22 @@ def collect_ordered_files(directory: Path, ext: str, required: bool = True) -> l
     return files
 
 
+def collect_runtime_ts_files(ts_dir: Path = TS_DIR) -> list[Path]:
+    if not ts_dir.is_dir():
+        raise FileNotFoundError(f"Missing module directory: {ts_dir}")
+    files = [
+        p for p in ts_dir.rglob("*.ts")
+        if p.is_file() and "types" not in p.relative_to(ts_dir).parts
+    ]
+    if not files:
+        raise FileNotFoundError(f"No runtime *.ts modules found in {ts_dir}")
+    def sort_key(p: Path) -> tuple[int, str]:
+        rel = p.relative_to(ts_dir)
+        layer = rel.parts[0] if len(rel.parts) > 1 else ""
+        return (TS_LAYER_ORDER.get(layer, 99), rel.as_posix())
+    return sorted(files, key=sort_key)
+
+
 def find_local_bin(name: str) -> list[str] | None:
     bin_dir = ROOT / "node_modules" / ".bin"
     for candidate in (bin_dir / name, bin_dir / f"{name}.cmd"):
@@ -317,11 +302,15 @@ def extract_app_version(js_text: str) -> str:
     return m.group(1)
 
 
-def assemble(*, minify: bool = False) -> tuple[str, list[Path], list[Path], str]:
+def assemble(
+    *, minify: bool = False, include_qa: bool = False
+) -> tuple[str, list[Path], list[Path], str, dict[str, str], str]:
+    """Assemble canonical PWA index.html + content-hashed app.<hash>.css/js (+ optional unminified QA HTML)."""
     if not TEMPLATE_PATH.is_file():
         raise FileNotFoundError(f"Missing template: {TEMPLATE_PATH}")
 
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
+    sync_dom_ids_types(template)
     for marker in ("{{CSS}}", "{{JS}}"):
         if template.count(marker) != 1:
             raise ValueError(f"Template must contain exactly one {marker} marker")
@@ -332,26 +321,40 @@ def assemble(*, minify: bool = False) -> tuple[str, list[Path], list[Path], str]
     if not TS_BOOT_ENTRY.is_file():
         raise FileNotFoundError(f"Missing TypeScript bootstrap entry: {TS_BOOT_ENTRY}")
 
-    ts_runtime_files = collect_ordered_files(TS_DIR, ".ts", required=True)
+    ts_runtime_files = collect_runtime_ts_files(TS_DIR)
     raw_css = "\n\n".join(
         indent_block(p.read_text(encoding="utf-8")) for p in css_files
     )
-    css_bundle = minify_css(raw_css) if minify else raw_css
-    js_bundle = bundle_ts_entry(TS_BOOT_ENTRY, minify=minify).rstrip("\n")
-    source_modules = ts_runtime_files
+    unmin_js = bundle_ts_entry(TS_BOOT_ENTRY, minify=False).rstrip("\n") if (include_qa or not minify) else ""
+    css_bundle = minify_css_with_esbuild(raw_css) if minify else raw_css
+    js_bundle = bundle_ts_entry(TS_BOOT_ENTRY, minify=True).rstrip("\n") if minify else unmin_js
 
-    version_src = (TS_DIR / "01-constants.ts").read_text(encoding="utf-8") if minify else js_bundle
-    app_version = extract_app_version(version_src)
+    app_version = extract_app_version((TS_DIR / "core" / "constants.ts").read_text(encoding="utf-8"))
+    css_hash = hashlib.sha256(css_bundle.encode("utf-8")).hexdigest()[:10]
+    js_hash = hashlib.sha256(js_bundle.encode("utf-8")).hexdigest()[:10]
+    css_name = f"app.{css_hash}.css"
+    js_name = f"app.{js_hash}.js"
+    extra_assets = {css_name: css_bundle, js_name: js_bundle}
 
-    if minify:
-        # Minify HTML shell before injecting minified CSS/JS (exact marker replacement, zero regex escaping risk)
-        tpl_min = minify_html(template)
-        tpl_min = re.sub(r"<style>\s*\{\{CSS\}\}\s*</style>", "<style>{{CSS}}</style>", tpl_min, count=1)
-        tpl_min = re.sub(r"<script>\s*\{\{JS\}\}\s*</script>", "<script>{{JS}}</script>", tpl_min, count=1)
-        pwa_html = tpl_min.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
-    else:
-        pwa_html = template.replace("{{CSS}}", css_bundle, 1).replace("{{JS}}", js_bundle, 1)
-    return pwa_html, css_files, source_modules, app_version
+    shell_tpl = minify_html(template) if minify else template
+    pwa_html = re.sub(
+        r"<style>\s*\{\{CSS\}\}\s*</style>",
+        f'<link rel="stylesheet" href="./{css_name}">',
+        shell_tpl,
+        count=1,
+    )
+    pwa_html = re.sub(
+        r"<script>\s*\{\{JS\}\}\s*</script>",
+        f'<script src="./{js_name}" defer></script>',
+        pwa_html,
+        count=1,
+    )
+    qa_html = template.replace("{{CSS}}", raw_css, 1).replace("{{JS}}", unmin_js, 1) if include_qa else ""
+    return pwa_html, css_files, ts_runtime_files, app_version, extra_assets, qa_html
+
+
+EXT_CSS_LINK_RE = re.compile(r'<link\s+rel="stylesheet"\s+href="\./(app\.[a-f0-9]{10}\.css)">')
+EXT_JS_SCRIPT_RE = re.compile(r'<script\s+src="\./(app\.[a-f0-9]{10}\.js)"(?:\s+defer)?></script>')
 
 
 def compute_csp_header(pwa_html: str) -> str:
@@ -361,12 +364,16 @@ def compute_csp_header(pwa_html: str) -> str:
 
     script_hashes = [sha256_src(s) for s in re.findall(r"<script>(.*?)</script>", pwa_html, re.S)]
     style_hashes = [sha256_src(s) for s in re.findall(r"<style>(.*?)</style>", pwa_html, re.S)]
-    if len(script_hashes) != 2 or len(style_hashes) != 1:
-        raise ValueError(f"Expected 2 <script> and 1 <style> blocks for CSP hashing, found {len(script_hashes)}/{len(style_hashes)}")
+    ext_css = EXT_CSS_LINK_RE.findall(pwa_html)
+    ext_js = EXT_JS_SCRIPT_RE.findall(pwa_html)
+    if len(ext_css) != 1 or len(ext_js) != 1 or len(script_hashes) != 1 or len(style_hashes) != 0:
+        raise ValueError(
+            f"Expected 1 inline pre-paint <script>, 0 inline <style>, and external app.<hash>.css/js (got inline {len(script_hashes)}/{len(style_hashes)}, external {len(ext_js)}/{len(ext_css)})"
+        )
     return (
         "default-src 'none'; "
-        f"script-src 'self' {' '.join(script_hashes)}; "
-        f"style-src {' '.join(style_hashes)}; "
+        f"script-src 'self' {script_hashes[0]}; "
+        "style-src 'self'; "
         "img-src 'self' data:; "
         "connect-src 'self'; "
         "manifest-src 'self'; "
@@ -401,7 +408,12 @@ def sync_firebase_csp(pwa_html: str) -> None:
         write_utf8_lf(fb_path, json.dumps(fb, indent=2) + "\n")
 
 
-def build_pwa_bundle(pwa_html: str, pwa_dir: Path, app_version: str) -> tuple[str, list[Path]]:
+def build_pwa_bundle(
+    pwa_html: str,
+    pwa_dir: Path,
+    app_version: str,
+    extra_assets: dict[str, str] | None = None,
+) -> tuple[str, list[Path]]:
     manifest_src = PWA_SRC_DIR / "manifest.webmanifest"
     sw_tpl_src = PWA_SRC_DIR / "sw.template.js"
     icons_src = PWA_SRC_DIR / "icons"
@@ -418,6 +430,12 @@ def build_pwa_bundle(pwa_html: str, pwa_dir: Path, app_version: str) -> tuple[st
     index_out = pwa_dir / "index.html"
     write_utf8_lf(index_out, pwa_html)
 
+    extra_out_files: list[Path] = []
+    for fname, content in sorted((extra_assets or {}).items()):
+        out_p = pwa_dir / fname
+        write_utf8_lf(out_p, content)
+        extra_out_files.append(out_p)
+
     manifest_out = pwa_dir / "manifest.webmanifest"
     shutil.copyfile(manifest_src, manifest_out)
 
@@ -429,22 +447,28 @@ def build_pwa_bundle(pwa_html: str, pwa_dir: Path, app_version: str) -> tuple[st
 
     # Deterministic content hash across precached assets for automatic SW cache busting
     hasher = hashlib.sha256()
-    for asset in [index_out, manifest_out, *icon_files]:
+    for asset in [index_out, *extra_out_files, manifest_out, *icon_files]:
         hasher.update(asset.relative_to(pwa_dir).as_posix().encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(asset.read_bytes())
         hasher.update(b"\0")
     cache_name = f"ekagrapatta-v{app_version}-{hasher.hexdigest()[:10]}"
 
+    css_out_name = next((p.name for p in extra_out_files if p.name.endswith(".css")), "")
+    js_out_name = next((p.name for p in extra_out_files if p.name.endswith(".js")), "")
+    if not css_out_name or not js_out_name:
+        raise ValueError("Expected fingerprinted app.<hash>.css and app.<hash>.js assets for PWA bundle")
     sw_text = (
         sw_tpl_src.read_text(encoding="utf-8")
         .replace("{{APP_VERSION}}", app_version)
         .replace("{{CACHE_NAME}}", cache_name)
+        .replace("{{APP_CSS}}", css_out_name)
+        .replace("{{APP_JS}}", js_out_name)
     )
     sw_out = pwa_dir / "sw.js"
     write_utf8_lf(sw_out, sw_text)
     sync_firebase_csp(pwa_html)
-    return cache_name, [index_out, manifest_out, sw_out, *icon_files]
+    return cache_name, [index_out, *extra_out_files, manifest_out, sw_out, *icon_files]
 
 
 def read_png_header(path: Path) -> tuple[int, int, int]:
@@ -565,6 +589,9 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[lis
             errors.append("firebase.json missing no-cache Cache-Control header for /")
         if "immutable" in get_cc("/icons/**"):
             errors.append("firebase.json must not mark unfingerprinted /icons/** as immutable")
+        for fp_glob in ("/app.*.js", "/app.*.css"):
+            if "immutable" not in get_cc(fp_glob):
+                errors.append(f"firebase.json missing immutable Cache-Control header for fingerprinted {fp_glob}")
         all_hdrs = {x.get("key"): x.get("value", "") for x in hdr_sources.get("**", [])}
         csp = all_hdrs.get("Content-Security-Policy", "")
         expected_csp = compute_csp_header(pwa_html)
@@ -618,7 +645,20 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[lis
         for precache in sorted(precache_entries):
             if precache and not (pwa_dir / precache).is_file():
                 errors.append(f"sw.js precache entry missing on disk: ./{precache}")
-        expected_precache = {"", "manifest.webmanifest"} | {
+        ext_css_refs = EXT_CSS_LINK_RE.findall(pwa_html)
+        ext_js_refs = EXT_JS_SCRIPT_RE.findall(pwa_html)
+        disk_ext_assets = sorted(
+            p.name for p in pwa_dir.iterdir()
+            if p.is_file() and re.match(r"^app\.[a-f0-9]{10}\.(?:css|js)$", p.name)
+        )
+        if len(ext_css_refs) != 1 or len(ext_js_refs) != 1:
+            errors.append(f"PWA index.html must link exactly 1 app.<hash>.css and 1 app.<hash>.js (got {ext_css_refs}/{ext_js_refs})")
+        if sorted([*ext_css_refs, *ext_js_refs]) != disk_ext_assets:
+            errors.append(f"External hashed asset mismatch: HTML refs={sorted([*ext_css_refs, *ext_js_refs])} vs disk={disk_ext_assets}")
+        for ext_name in disk_ext_assets:
+            if ext_name not in core_entries:
+                errors.append(f"sw.js CORE_PRECACHE_URLS missing external asset ./{ext_name}")
+        expected_precache = {"", "manifest.webmanifest", *disk_ext_assets} | {
             p.relative_to(pwa_dir).as_posix()
             for p in (pwa_dir / "icons").iterdir() if p.is_file()
         }
@@ -644,300 +684,44 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[lis
     return errors, {"pwa_files": len(pwa_files), "pwa_icons": manifest_icons_count}
 
 
-REGEX_KEYWORDS = frozenset({
-    "return", "case", "throw", "typeof", "in", "of", "else",
-    "yield", "await", "void", "delete", "do", "new", "instanceof",
-})
-REGEX_PREV_TOKENS = frozenset({
-    "", "(", "[", "{", "}", ",", ";", ":", "=", "!", "?",
-    "&", "|", "+", "-", "*", "%", "^", "~", "<", ">",
-})
-
-
-_JS_SPECIAL_RE = re.compile(
+_JS_COMMENT_OR_STRING_RE = re.compile(
     r"//[^\n]*"
-    r"|/\*[\s\S]*?(?:\*/|\Z)"
-    r"|'(?:\\[\s\S]|[^'\\\n])*'?"
-    r"|\"(?:\\[\s\S]|[^\"\\\n])*\"?"
-    r"|`"
-    r"|/"
-    r"|[()\[\]{}]"
+    r"|/\*[\s\S]*?\*/"
+    r"|'(?:\\[\s\S]|[^'\\\n])*'"
+    r'|"(?:\\[\s\S]|[^"\\\n])*"'
+    r"|`(?:\\[\s\S]|[^`\\])*`"
 )
-_JS_REGEX_BODY_RE = re.compile(
-    r"(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*(?:\]|(?=\n|\Z))|[^/\\\n\[])*"
-)
-_JS_TPL_SPECIAL_RE = re.compile(r"\\[\s\S]|\$\{|`")
-_JS_PREV_TOK_RE = re.compile(r"([A-Za-z_$][A-Za-z0-9_$]*|[0-9][A-Za-z0-9_.]*|\+\+|--|\S)\s*$")
-
-
-def scan_js_full(
-    js_code: str,
-    want_comments: bool = False,
-    want_literals: bool = False,
-    check_delims: bool = False,
-) -> tuple[str, str, list[str]]:
-    """Single regex/template-aware JS scanner for comment stripping, literal stripping, and delimiter checks."""
-    out_c: list[str] = []
-    out_l: list[str] = []
-    errors: list[str] = []
-    stack: list[tuple[str, int]] = []
-    pairs = {"(": ")", "[": "]", "{": "}"}
-    closing = {")": "(", "]": "[", "}": "{"}
-
-    append_c = out_c.append
-    append_l = out_l.append
-    search_code = _JS_SPECIAL_RE.search
-    match_regex = _JS_REGEX_BODY_RE.match
-    search_tpl = _JS_TPL_SPECIAL_RE.search
-
-    n = len(js_code)
-    pos = 0
-    state = "code"
-    brace_depth = 0
-    tpl_brace_depth: list[int] = []
-    last_lit_pos = -1
-    last_lit_kind = ""
-    comment_ranges: list[tuple[int, int]] = []
-
-    def prev_token_before(slash_pos: int) -> str:
-        cur = slash_pos
-        c_idx = len(comment_ranges) - 1
-        while cur > 0:
-            while cur > 0 and js_code[cur - 1].isspace():
-                cur -= 1
-            if cur == 0:
-                return ""
-            while c_idx >= 0 and comment_ranges[c_idx][1] > cur:
-                c_idx -= 1
-            if c_idx >= 0 and comment_ranges[c_idx][1] == cur:
-                cur = comment_ranges[c_idx][0]
-                c_idx -= 1
-                continue
-            if cur == last_lit_pos:
-                return last_lit_kind
-            pm = _JS_PREV_TOK_RE.search(js_code, max(0, cur - 64), cur)
-            if not pm:
-                return ""
-            t = pm.group(1)
-            return "num" if t[0].isdigit() else t
-        return ""
-
-    while pos < n:
-        if state == "tpl":
-            m = search_tpl(js_code, pos)
-            if m is None:
-                chunk = js_code[pos:n]
-                if want_comments:
-                    append_c(chunk)
-                if want_literals:
-                    nl_cnt = chunk.count("\n")
-                    if nl_cnt:
-                        append_l("\n" * nl_cnt)
-                pos = n
-                break
-            ms = m.start()
-            me = m.end()
-            if ms > pos:
-                chunk = js_code[pos:ms]
-                if want_comments:
-                    append_c(chunk)
-                if want_literals:
-                    nl_cnt = chunk.count("\n")
-                    if nl_cnt:
-                        append_l("\n" * nl_cnt)
-            tok = m.group()
-            pos = me
-            if tok[0] == "\\":
-                if want_comments:
-                    append_c(tok)
-                if want_literals and tok == "\\\n":
-                    append_l("\n")
-            elif tok == "`":
-                if want_comments:
-                    append_c("`")
-                if want_literals:
-                    append_l(" ")
-                state = "code"
-                last_lit_pos = pos
-                last_lit_kind = "tpl"
-            else:  # "${"
-                if want_comments:
-                    append_c("${")
-                if want_literals:
-                    append_l(" ")
-                tpl_brace_depth.append(brace_depth)
-                brace_depth += 1
-                if check_delims:
-                    stack.append(("{", ms))
-                state = "code"
-            continue
-
-        m = search_code(js_code, pos)
-        if m is None:
-            chunk = js_code[pos:n]
-            if want_comments:
-                append_c(chunk)
-            if want_literals:
-                append_l(chunk)
-            pos = n
-            break
-
-        ms = m.start()
-        me = m.end()
-        if ms > pos:
-            chunk = js_code[pos:ms]
-            if want_comments:
-                append_c(chunk)
-            if want_literals:
-                append_l(chunk)
-
-        tok = m.group()
-        ch = tok[0]
-        pos = me
-
-        if ch in pairs:
-            if ch == "{":
-                brace_depth += 1
-            if check_delims:
-                stack.append((ch, ms))
-            if want_comments:
-                append_c(ch)
-            if want_literals:
-                append_l(ch)
-        elif ch in closing:
-            if check_delims:
-                if not stack or stack[-1][0] != closing[ch]:
-                    line_no = js_code.count("\n", 0, ms) + 1
-                    errors.append(f"Unmatched {ch!r} at JS line {line_no}")
-                else:
-                    stack.pop()
-            if ch == "}":
-                if brace_depth > 0:
-                    brace_depth -= 1
-                if tpl_brace_depth and brace_depth == tpl_brace_depth[-1]:
-                    tpl_brace_depth.pop()
-                    state = "tpl"
-                    if want_comments:
-                        append_c("}")
-                    if want_literals:
-                        append_l(" ")
-                    continue
-            if want_comments:
-                append_c(ch)
-            if want_literals:
-                append_l(ch)
-        elif ch == "`":
-            state = "tpl"
-            if want_comments:
-                append_c("`")
-            if want_literals:
-                append_l(" ")
-        elif ch == "'" or ch == '"':
-            nl_cnt = tok.count("\n")
-            if len(tok) >= 2 and tok[-1] == ch:
-                bs = 0
-                k = len(tok) - 2
-                while k >= 1 and tok[k] == "\\":
-                    bs += 1
-                    k -= 1
-                terminated = (bs % 2 == 0)
-            else:
-                terminated = False
-            if terminated:
-                if want_comments:
-                    append_c(tok)
-                if want_literals:
-                    append_l(" " + ("\n" * nl_cnt) + " ")
-                last_lit_pos = pos
-                last_lit_kind = "str"
-            else:
-                if want_comments:
-                    append_c(tok)
-                if want_literals:
-                    append_l(" " + ("\n" * nl_cnt))
-                if check_delims:
-                    s_name = "sq" if ch == "'" else "dq"
-                    if pos < n and js_code[pos] == "\n":
-                        line_no = js_code.count("\n", 0, pos) + 1
-                        errors.append(f"Unterminated JS {s_name} literal before newline at line {line_no}")
-                    else:
-                        state = s_name
-        elif tok.startswith("//"):
-            comment_ranges.append((ms, me))
-            if want_comments:
-                append_c(" ")
-            if want_literals:
-                append_l(" ")
-        elif tok.startswith("/*"):
-            comment_ranges.append((ms, me))
-            nl_cnt = tok.count("\n")
-            closed = len(tok) >= 4 and tok.endswith("*/")
-            if not closed:
-                state = "block_comment"
-            rep = ("\n" * nl_cnt) + (" " if closed else "")
-            if rep:
-                if want_comments:
-                    append_c(rep)
-                if want_literals:
-                    append_l(rep)
-        else:  # single "/"
-            pt = prev_token_before(ms)
-            if pt in REGEX_PREV_TOKENS or pt in REGEX_KEYWORDS:
-                rm = match_regex(js_code, pos)
-                body_end = rm.end()
-                if body_end < n and js_code[body_end] == "/":
-                    if want_comments:
-                        append_c(js_code[ms : body_end + 1])
-                    if want_literals:
-                        append_l("  ")
-                    pos = body_end + 1
-                    last_lit_pos = pos
-                    last_lit_kind = "regex"
-                else:
-                    if want_comments:
-                        append_c(js_code[ms:body_end])
-                    if want_literals:
-                        append_l(" ")
-                    pos = body_end
-                    if check_delims:
-                        if pos < n and js_code[pos] == "\n":
-                            line_no = js_code.count("\n", 0, pos) + 1
-                            errors.append(f"Unterminated JS regex literal before newline at line {line_no}")
-                        else:
-                            state = "regex"
-            else:
-                if want_comments:
-                    append_c("/")
-                if want_literals:
-                    append_l("/")
-
-    if check_delims:
-        if stack:
-            err_stack = [(c, js_code.count("\n", 0, p) + 1) for c, p in stack[:5]]
-            errors.append(f"Unclosed delimiters in JS: {err_stack}")
-        if state not in ("code", "line_comment"):
-            errors.append(f"Unterminated JS lexer state at EOF: {state}")
-
-    return (
-        "".join(out_c) if want_comments else "",
-        "".join(out_l) if want_literals else "",
-        errors,
-    )
-
-
-def strip_js_comments(js_code: str) -> str:
-    """Replace JS line/block comments with whitespace while preserving strings, templates, and regexes."""
-    return scan_js_full(js_code, want_comments=True)[0]
-
-
-def strip_js_literals(js_code: str) -> str:
-    """Replace JS comments, strings, regexes, and template text with spaces while preserving code and ${...}."""
-    return scan_js_full(js_code, want_literals=True)[1]
 
 
 def check_js_delimiters(js_code: str) -> list[str]:
-    """Verify balanced (), [], {} outside strings, template literals, comments, and regexes."""
-    return scan_js_full(js_code, check_delims=True)[2]
+    """Verify balanced (), [], {} in standalone JS assets (e.g. sw.js) while ignoring comments and string literals."""
+    cleaned = _JS_COMMENT_OR_STRING_RE.sub(lambda m: "\n" * m.group(0).count("\n"), js_code)
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    closing = {v: k for k, v in pairs.items()}
+    stack: list[tuple[str, int]] = []
+    line = 1
+    for ch in cleaned:
+        if ch == "\n":
+            line += 1
+        elif ch in pairs:
+            stack.append((ch, line))
+        elif ch in closing:
+            if not stack or stack[-1][0] != closing[ch]:
+                return [f"Unmatched '{ch}' at line {line}"]
+            stack.pop()
+    if stack:
+        op, ln = stack[-1]
+        return [f"Unclosed '{op}' opened at line {ln}"]
+    return []
+
+
+def strip_js_comments(js_code: str) -> str:
+    """Strip line/block comments while preserving string and template literals (AST checks live in tests/ast-audit.ts)."""
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        return re.sub(r"[^\n]", " ", tok) if tok.startswith("/") else tok
+    return _JS_COMMENT_OR_STRING_RE.sub(_repl, js_code)
+
 
 class AuditHTMLParser(HTMLParser):
     def __init__(self) -> None:
@@ -1025,6 +809,12 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     if dup_ids:
         errors.append(f"Duplicate DOM IDs: {dup_ids}")
 
+    # Generated compile-time DomElementMap sync check
+    if TEMPLATE_PATH.is_file():
+        expected_dom_ts = generate_dom_ids_ts(TEMPLATE_PATH.read_text(encoding="utf-8"))
+        if not DOM_IDS_TYPES_PATH.is_file() or DOM_IDS_TYPES_PATH.read_text(encoding="utf-8") != expected_dom_ts:
+            errors.append("src/ts/types/dom-ids.generated.ts is out of sync with src/index.template.html; run python3 build.py")
+
     # HTML aria-controls / aria-labelledby / <label for> target ID verification
     missing_aria_refs = sorted({f"{attr}={ref}" for attr, ref in parser.id_attr_refs if ref not in seen_ids})
     if missing_aria_refs:
@@ -1088,10 +878,8 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
         if re.search(pat, app_js):
             errors.append(f"Legacy shim remnant found: {label}")
 
-    # Single-pass JS scan for app_js (comments and delimiter balance in one traversal)
-    app_js_clean, _app_js_literals, app_delim_errs = scan_js_full(
-        app_js, want_comments=True, want_literals=False, check_delims=True
-    )
+    # Comment-stripped script view for shipped-artifact checks (full TS AST checks live in tests/ast-audit.ts)
+    app_js_clean = strip_js_comments(app_js)
     pre_scripts_clean = [strip_js_comments(s) for s in script_blocks[:-1]]
     all_scripts_clean = "\n".join([*pre_scripts_clean, app_js_clean]) if script_blocks else ""
 
@@ -1107,22 +895,6 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     raw_ls_writes = re.findall(r"localStorage\s*(?:\.\s*setItem\s*\(|\[['\"]setItem['\"]\])", all_scripts_clean)
     if len(raw_ls_writes) != 1:
         errors.append(f"Expected exactly 1 localStorage.setItem (inside lsSet helper), found {len(raw_ls_writes)}")
-
-    # JS/TS delimiter balance (compiled app + behavioral test harness + TypeScript sources)
-    errors.extend(app_delim_errs)
-    beh_files = [
-        ROOT / "tests" / "unit-pure.ts",
-        ROOT / "tests" / "e2e-smoke.mjs",
-        ROOT / "tests" / "behavioral.ts",
-        ROOT / "tests" / "types.ts",
-        ROOT / "tests" / "harness-entry.ts",
-        *sorted((ROOT / "tests" / "suites").glob("*.ts")),
-        *(sorted(TS_DIR.rglob("*.ts")) if TS_DIR.is_dir() else []),
-    ]
-    for beh_path in beh_files:
-        if beh_path.is_file():
-            rel_beh = beh_path.relative_to(ROOT)
-            errors.extend(f"{rel_beh}: {e}" for e in check_js_delimiters(beh_path.read_text(encoding="utf-8")))
 
     # Unused CSS class check (strip CSS comments; O(N) token set + exact fallback; exclude dynamic heat-l0..4)
     css_no_comments = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
@@ -1182,61 +954,90 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
     return errors, stats
 
 
+def verify_shipped_artifacts(pwa_html: str, extra_assets: dict[str, str]) -> list[str]:
+    """Verify HTML balance, zero external URLs, zero unsafe sinks, and 1-localStorage.setItem on shipped output."""
+    errs: list[str] = []
+    skel = re.sub(r"<(style|script)>.*?</\1>", r"<\1></\1>", pwa_html, flags=re.S)
+    parser = AuditHTMLParser()
+    parser.feed(skel)
+    parser.close()
+    errs.extend(f"Shipped HTML: {e}" for e in parser.errors)
+    if parser.stack:
+        errs.append(f"Shipped HTML unclosed tags: {parser.stack}")
+    combined = pwa_html + "\n" + "\n".join(extra_assets.values())
+    urls = sorted(u for u in set(re.findall(r"""https?://[^\s'"<>\)]+""", combined)) if u not in ALLOWED_URLS)
+    if urls:
+        errs.append(f"Shipped bundle external URLs found: {urls}")
+    inline_scripts = re.findall(r"<script>(.*?)</script>", pwa_html, re.S)
+    ext_js_blobs = [v for k, v in extra_assets.items() if k.endswith(".js")]
+    all_scripts = [*inline_scripts, *ext_js_blobs]
+    app_js = ext_js_blobs[0] if ext_js_blobs else (inline_scripts[-1] if len(inline_scripts) == 2 else "")
+    if not app_js:
+        errs.append("Shipped bundle missing compiled app JS payload")
+    if "__EKAGRA__" in app_js:
+        errs.append("Shipped bundle contains forbidden __EKAGRA__ hook")
+    for pat, label in (
+        (r"\.innerHTML\b", "innerHTML"),
+        (r"\.outerHTML\b", "outerHTML"),
+        (r"insertAdjacentHTML\b", "insertAdjacentHTML"),
+        (r"\beval\s*\(", "eval()"),
+        (r"\bnew\s+Function\b", "new Function()"),
+        (r"document\.write\s*\(", "document.write()"),
+    ):
+        if re.search(pat, app_js):
+            errs.append(f"Shipped bundle forbidden JS pattern found: {label}")
+    ls_writes = re.findall(r"localStorage\s*(?:\.\s*setItem\s*\(|\[['\"]setItem['\"]\])", "\n".join(all_scripts))
+    if len(ls_writes) != 1:
+        errs.append(f"Shipped bundle expected 1 localStorage.setItem, found {len(ls_writes)}")
+    return errs
+
+
+def run_e2e_smoke() -> tuple[list[str], str]:
+    e2e_path = ROOT / "tests" / "e2e-smoke.mjs"
+    if not e2e_path.is_file():
+        return ["Missing tests/e2e-smoke.mjs"], "MISSING"
+    if not shutil.which("node"):
+        return ["Node.js not found on PATH; cannot run Playwright E2E smoke."], "MISSING node"
+    res = subprocess.run(["node", str(e2e_path)], cwd=ROOT, capture_output=True, text=True)
+    if res.returncode == 0:
+        return [], (res.stdout.strip().splitlines()[-1] if res.stdout.strip() else "PASSED")
+    out = (res.stdout + "\n" + res.stderr).strip()
+    return [f"Playwright E2E smoke failed (exit {res.returncode}):\n{out}"], "FAILED"
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va156 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va167 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
-    ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/index.html for production deploy")
+    ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/ for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
+    ap.add_argument("--e2e", action="store_true", help="Run real-browser Playwright E2E smoke & computed-style checks against dist/pwa/")
     args = ap.parse_args(argv)
 
-    pwa_html, css_files, js_files, app_version = assemble(minify=args.minify)
-    cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version)
+    pwa_html, css_files, js_files, app_version, extra_assets, qa_html = assemble(
+        minify=args.minify, include_qa=args.check
+    )
+    cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version, extra_assets)
 
     mode_tag = " [minified]" if args.minify else ""
+    extra_info = ", ".join(f"{k} {len(v.encode('utf-8')):,} B" for k, v in sorted(extra_assets.items()))
     print(
         f"Built PWA{mode_tag} {args.pwa_dir} ({len(pwa_files)} files, cache={cache_name}, "
-        f"index.html {len(pwa_html.encode('utf-8')):,} bytes, {len(pwa_html.splitlines()):,} lines)"
+        f"index.html {len(pwa_html.encode('utf-8')):,} B, {extra_info})"
     )
     print(f"  CSS modules ({len(css_files)}): " + ", ".join(p.name for p in css_files))
-    print(f"  TS modules ({len(js_files)}): " + ", ".join(p.name for p in js_files))
+    print(f"  TS modules ({len(js_files)}): " + ", ".join(p.relative_to(TS_DIR).as_posix() for p in js_files))
 
+    errors: list[str] = []
     if args.check:
-        # Keep static & structural QA anchored to the unminified assembly even when --minify is passed
-        qa_html = assemble(minify=False)[0] if args.minify else pwa_html
         tsc_errs, tsc_status = run_tsc_check()
-        errors, stats = run_qa(qa_html)
+        qa_errs, stats = run_qa(qa_html)
+        errors.extend(qa_errs)
         errors.extend(tsc_errs)
-        if args.minify:
-            min_skel = re.sub(r"<(style|script)>.*?</\1>", r"<\1></\1>", pwa_html, flags=re.S)
-            min_parser = AuditHTMLParser()
-            min_parser.feed(min_skel)
-            min_parser.close()
-            errors.extend(f"Minified HTML: {e}" for e in min_parser.errors)
-            if min_parser.stack:
-                errors.append(f"Minified HTML unclosed tags: {min_parser.stack}")
-            min_urls = sorted(u for u in set(re.findall(r"""https?://[^\s'"<>\)]+""", pwa_html)) if u not in ALLOWED_URLS)
-            if min_urls:
-                errors.append(f"Minified HTML external URLs found: {min_urls}")
-            min_scripts = re.findall(r"<script>(.*?)</script>", pwa_html, re.S)
-            min_app_js = min_scripts[-1] if len(min_scripts) == 2 else ""
-            if "__EKAGRA__" in min_app_js:
-                errors.append("Minified HTML contains forbidden __EKAGRA__ hook")
-            for pat, label in (
-                (r"\.innerHTML\b", "innerHTML"),
-                (r"\.outerHTML\b", "outerHTML"),
-                (r"insertAdjacentHTML\b", "insertAdjacentHTML"),
-                (r"\beval\s*\(", "eval()"),
-                (r"\bnew\s+Function\b", "new Function()"),
-                (r"document\.write\s*\(", "document.write()"),
-            ):
-                if re.search(pat, min_app_js):
-                    errors.append(f"Minified HTML forbidden JS pattern found: {label}")
-            min_ls_writes = re.findall(r"localStorage\s*(?:\.\s*setItem\s*\(|\[['\"]setItem['\"]\])", "\n".join(min_scripts))
-            if len(min_ls_writes) != 1:
-                errors.append(f"Minified HTML expected 1 localStorage.setItem, found {len(min_ls_writes)}")
+        errors.extend(verify_shipped_artifacts(pwa_html, extra_assets))
         print(f"TypeScript QA: {tsc_status}")
-        ship_raw = len(pwa_html.encode("utf-8"))
-        ship_gz = len(gzip.compress(pwa_html.encode("utf-8"), 9))
+        ship_blobs = [pwa_html.encode("utf-8"), *(v.encode("utf-8") for v in extra_assets.values())]
+        ship_raw = sum(len(b) for b in ship_blobs)
+        ship_gz = sum(len(gzip.compress(b, 9)) for b in ship_blobs)
         print(
             f"QA Stats: {ship_raw:,} B raw | {ship_gz:,} B gzip | "
             f"IDs {stats['dom_ids_referenced']}/{stats['dom_ids_total']} | "
@@ -1262,6 +1063,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 errors.extend(full_errs)
 
+    if args.e2e:
+        e2e_errs, e2e_status = run_e2e_smoke()
+        print(f"E2E QA: {e2e_status}")
+        errors.extend(e2e_errs)
+
+    if args.check or args.e2e:
         if errors:
             print("QA FAILED:")
             for err in errors:

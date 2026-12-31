@@ -18,8 +18,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
         { id: 'blk_lc_2', kind: 'focus', state: 'inscribed', goalId: g0.id, domainId: at(g0.domains, 0).id, intent: 'Partial warmup', plannedMin: 25, startAt: endAt + 10 * 60000, endAt: endAt + 20 * 60000, actualMin: 10, posture: 'standing', source: 'partial', rating: 4 }
       ]
     });
-    EP.setState(s);
-    EP.setActiveDateKey(todayKey);
+    EP.runtime.store.setState(s);
+    EP.runtime.store.setActiveDateKey(todayKey);
     return { s, todayKey, g0, g1, g2 };
   }
 
@@ -30,7 +30,8 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     const glyphs = new Set(statuses.map((st) => EP.getGoalStatusMeta(st).glyph));
     assert.equal(glyphs.size, 5);
 
-    EP.gm.selectedGoalId = g0.id;
+    EP.ensureModalMounted('goal-manager-modal');
+    EP.runtime.ui.setGoalManagerState({ selectedGoalId: g0.id });
     getMockEl('goal-manager-modal').hidden = false;
     try {
       assert.equal(EP.openGoalPhaseEditor(null), true);
@@ -55,7 +56,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(ph1.name, 'Core Foundation');
       assert.equal(ph1.endDate, todayKey);
 
-      const markers = EP.getGoalPhaseHorizonMarkers(EP.getState(), EP.dateKeyOffset(todayKey, -5), EP.dateKeyOffset(todayKey, 10));
+      const markers = EP.getGoalPhaseHorizonMarkers(EP.runtime.store.getMutableState(), EP.dateKeyOffset(todayKey, -5), EP.dateKeyOffset(todayKey, 10));
       assert.equal(markers.some((m) => m.kind === 'phase' && m.phaseId === ph1.id), true);
 
       // Earlier dated phase auto-sorts chronologically ahead of later dated phases
@@ -82,7 +83,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     const resumeIso = EP.dateKeyOffset(todayKey, 14);
     getMockEl('goal-manager-modal').hidden = false;
     try {
-      EP.gm.selectedGoalId = g2.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g2.id });
       assert.equal(EP.pauseSelectedGoal(resumeIso, 'Resume after sprint'), true);
       assert.equal(g2.status, 'paused');
       assert.equal(must(g2.pauseState).resumeDate, resumeIso);
@@ -95,11 +96,11 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       // Pause active goal g0 switches active context safely to another open goal/track and refreshes an open Dayline composer
       assert.equal(EP.openDaylineComposer(600), true);
       assert.ok(getMockEl('dl-composer-context').textContent.includes(g0.name));
-      EP.gm.selectedGoalId = g0.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g0.id });
       assert.equal(EP.pauseSelectedGoal(resumeIso, 'Short breather'), true);
       assert.equal(g0.status, 'paused');
-      assert.notEqual(EP.getState().workspace.activeGoalContextId, g0.id);
-      const nextCtxGoal = must(EP.getState().goals.find((item) => item.id === EP.getState().workspace.activeGoalContextId));
+      assert.notEqual(EP.runtime.store.getMutableState().workspace.activeGoalContextId, g0.id);
+      const nextCtxGoal = must(EP.runtime.store.getMutableState().goals.find((item) => item.id === EP.runtime.store.getMutableState().workspace.activeGoalContextId));
       assert.ok(getMockEl('dl-composer-context').textContent.includes(nextCtxGoal.name));
       EP.closeDaylineComposer();
 
@@ -127,25 +128,25 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(getMockEl('btn-gm-delete').disabled, true);
       assert.equal(getMockEl('gm-delete-guard-note').hidden, false);
       assert.equal(EP.deleteSelectedGoal(), false);
-      assert.ok(EP.getState().goals.some((item) => item.id === g0.id));
+      assert.ok(EP.runtime.store.getMutableState().goals.some((item) => item.id === g0.id));
 
       // Unreferenced retired goal g2 CAN be 2-tap hard-deleted & clears dangling calendar[].goalId links
-      EP.getState().calendar[evtId('evt_g2_link')] = {
+      EP.runtime.store.getMutableState().calendar[evtId('evt_g2_link')] = {
         id: evtId('evt_g2_link'), title: 'Linked Exam', kind: 'milestone', timeMode: 'allDay',
         startDate: todayKey, endDate: todayKey, startMin: null, endMin: null,
         recurrence: null, goalId: g2.id, source: 'local', externalUid: null, sourceTag: null, updatedAt: Date.now()
       };
-      EP.gm.selectedGoalId = g2.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g2.id });
       assert.equal(EP.archiveSelectedGoal(), true);
       assert.equal(g2.status, 'retired');
       assert.equal(EP.deleteSelectedGoal(), false);
       assert.equal(EP.deleteSelectedGoal(), true);
-      assert.equal(EP.getState().goals.some((item) => item.id === g2.id), false);
-      assert.equal(must(EP.getState().calendar[evtId('evt_g2_link')]).goalId, null);
-      delete EP.getState().calendar[evtId('evt_g2_link')];
+      assert.equal(EP.runtime.store.getMutableState().goals.some((item) => item.id === g2.id), false);
+      assert.equal(must(EP.runtime.store.getMutableState().calendar[evtId('evt_g2_link')]).goalId, null);
+      delete EP.runtime.store.getMutableState().calendar[evtId('evt_g2_link')];
 
       // Completed goal hides Set Active and requires confirmation before clearing frozen pattaSnapshot
-      EP.gm.selectedGoalId = g0.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g0.id });
       EP.renderGoalManager(false);
       assert.equal(getMockEl('btn-gm-activate').hidden, true);
       const origConfirm = ctx.window.confirm;
@@ -176,14 +177,15 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
   test('46c. Goal Manager read-only parity, createGoal dirty-plan invalidation & Track phase suppression', () => {
     const { todayKey, g0, g1 } = seedLifecycleFixture();
     const resumeIso = EP.dateKeyOffset(todayKey, 14);
-    EP.gm.selectedGoalId = g0.id;
+    EP.ensureModalMounted('goal-manager-modal');
+    EP.runtime.ui.setGoalManagerState({ selectedGoalId: g0.id });
     getMockEl('goal-manager-modal').hidden = false;
 
     try {
       withReadOnly(() => {
-        EP.gm.pauseOpen = true;
-        EP.gm.completeOpen = true;
-        EP.gm.phaseFormOpen = true;
+        EP.runtime.ui.setGoalManagerState({ pauseOpen: true });
+        EP.runtime.ui.setGoalManagerState({ completeOpen: true });
+        EP.runtime.ui.setGoalManagerState({ phaseFormOpen: true });
         EP.renderGoalManager(false);
         assert.equal(getMockEl('gm-edit-start-date').disabled, true);
         assert.equal(getMockEl('btn-gm-pause').disabled, true);
@@ -200,29 +202,29 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       getMockEl('goal-manager-modal').hidden = true;
     }
 
-    EP.shellUi.dirtyViews.clear();
-    EP.gm.creating = true;
-    EP.gm.newKind = 'goal';
+    EP.runtime.ui.clearAllDirtyViews();
+    EP.runtime.ui.setGoalManagerState({ creating: true });
+    EP.runtime.ui.setGoalManagerState({ newKind: 'goal' });
     getMockEl('gm-new-name').value = 'New Horizon Goal';
     getMockEl('gm-new-date').value = EP.dateKeyOffset(todayKey, 30);
     getMockEl('gm-new-domain').value = 'Core';
     getMockEl('gm-new-tentative').value = '';
     assert.equal(EP.createGoalFromModal(), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.gm.completeOpen = true;
-    EP.gm.phaseFormOpen = true;
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.setGoalManagerState({ completeOpen: true });
+    EP.runtime.ui.setGoalManagerState({ phaseFormOpen: true });
     assert.equal(EP.setSelectedGoalKind('track'), true);
-    assert.equal(EP.gm.completeOpen, false);
-    assert.equal(EP.gm.phaseFormOpen, false);
+    assert.equal(EP.runtime.ui.gm.completeOpen, false);
+    assert.equal(EP.runtime.ui.gm.phaseFormOpen, false);
 
     assert.equal(g1.kind, 'track');
-    EP.gm.selectedGoalId = g1.id;
+    EP.runtime.ui.setGoalManagerState({ selectedGoalId: g1.id });
     getMockEl('goal-manager-modal').hidden = false;
     EP.renderGoalManager(true);
     assert.equal(getMockEl('gm-phases-section').hidden, true);
     getMockEl('goal-manager-modal').hidden = true;
 
-    EP.setState(EP.createDefaultState());
+    EP.runtime.store.setState(EP.createDefaultState());
     EP.renderAll();
   });
 
@@ -244,32 +246,32 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       domains: [{ id: domId('dom_mus_1'), name: 'Scales', defaultPosture: 'seated', archived: false }]
     };
     s.goals.push(t2, t3);
-    EP.setState(s);
-    EP.setActiveDateKey(todayKey);
+    EP.runtime.store.setState(s);
+    EP.runtime.store.setActiveDateKey(todayKey);
 
     // Promote t1 & t2 as Companion Tracks alongside North Star g0
     assert.equal(EP.toggleCompanionTrack(t1.id), true);
     assert.equal(EP.toggleCompanionTrack(t2.id), true);
-    assert.equal(EP.getActiveCompanionTracks(EP.getState()).length, 2);
+    assert.equal(EP.getActiveCompanionTracks(EP.runtime.store.getMutableState()).length, 2);
     assert.equal(g0.status, 'active');
 
     // Adding a 3rd Companion Track pauses oldest non-context companion (keeps max 2)
     assert.equal(EP.toggleCompanionTrack(t3.id), true);
-    const activeComps = EP.getActiveCompanionTracks(EP.getState());
+    const activeComps = EP.getActiveCompanionTracks(EP.runtime.store.getMutableState());
     assert.equal(activeComps.length, 2);
     assert.equal(activeComps.some((t) => t.id === t3.id), true);
     assert.equal(t1.status, 'paused');
 
     // Context-safe eviction: when focused on t2, promoting t1 evicts t3 rather than t2
     assert.equal(EP.activateGoal(t2.id, false), true);
-    assert.equal(EP.getState().workspace.activeGoalContextId, t2.id);
+    assert.equal(EP.runtime.store.getMutableState().workspace.activeGoalContextId, t2.id);
     assert.equal(EP.toggleCompanionTrack(t1.id), true);
     assert.equal(t2.status, 'active');
-    assert.equal(EP.getState().workspace.activeGoalContextId, t2.id);
+    assert.equal(EP.runtime.store.getMutableState().workspace.activeGoalContextId, t2.id);
     assert.equal(t3.status, 'paused');
 
     // Hairline accent change persists on selected Goal/Track & propagates to Focus Stage dots
-    EP.gm.selectedGoalId = t1.id;
+    EP.runtime.ui.setGoalManagerState({ selectedGoalId: t1.id });
     assert.equal(EP.setSelectedGoalAccent('amber'), true);
     assert.equal(t1.accentToken, 'amber');
     assert.equal(EP.setSelectedGoalAccent('amber'), false); // no-op when unchanged
@@ -279,7 +281,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
 
     // Logging time against an active Companion Track does NOT trigger Strategy Drift warning
     const endAt = must(EP.parseIsoDate(todayKey)).getTime() + 11 * 3600000;
-    EP.getState().days[todayKey] = EP.sanitizeDay({
+    EP.runtime.store.getMutableState().days[todayKey] = EP.sanitizeDay({
       blocks: [{
         id: 'blk_comp_1', kind: 'focus', state: 'inscribed',
         goalId: t1.id, domainId: at(t1.domains, 0).id, intent: 'Book chapter',
@@ -287,10 +289,10 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       }]
     });
     EP.activateGoal(g0.id, false);
-    const activeIds = EP.getActiveFocusGoalIds(EP.getState());
+    const activeIds = EP.getActiveFocusGoalIds(EP.runtime.store.getMutableState());
     assert.equal(activeIds.has(g0.id), true);
     assert.equal(activeIds.has(t1.id), true);
-    const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+    const ins = EP.computeInsights(EP.runtime.store.getMutableState(), '30d', todayKey, 30);
     assert.notEqual(ins.synthesis.tone, 'terra');
     assert.ok(!ins.synthesis.text.includes('parked targets'));
     // Goal Allocation card also exempts active Companion Tracks from terracotta Strategy Drift callout
@@ -305,7 +307,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     assert.equal(t1.status, 'paused');
     assert.equal(g0.status, 'active');
 
-    EP.setState(EP.createDefaultState());
+    EP.runtime.store.setState(EP.createDefaultState());
     EP.renderAll();
   });
 
@@ -313,28 +315,29 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     const { todayKey, g0, g1 } = seedLifecycleFixture();
     // Add focus block on Track g1 so cycle stats & last touched domain are non-empty
     const endAt = must(EP.parseIsoDate(todayKey)).getTime() + 14 * 3600000;
-    must(EP.getState().days[todayKey]).blocks.push({
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.push({
       id: blkId('blk_cy_1'), kind: 'focus', state: 'inscribed',
       goalId: g1.id, domainId: at(g1.domains, 1).id, intent: 'Take notes', bucket: null, plannedStartMin: null,
       plannedMin: 30, startAt: endAt - 30 * 60000, endAt, actualMin: 30, posture: 'seated', source: 'timer', rating: 4, ref: null
     });
 
+    EP.ensureModalMounted('goal-manager-modal');
     getMockEl('goal-manager-modal').hidden = false;
     try {
-      EP.gm.selectedGoalId = g1.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g1.id });
       assert.equal(EP.openTrackCycleEditor(null), true);
       getMockEl('gm-cycle-name').value = 'Q1 2027 Cadence';
       getMockEl('gm-cycle-start').value = EP.dateKeyOffset(todayKey, -3);
       getMockEl('gm-cycle-end').value = EP.dateKeyOffset(todayKey, 30);
       getMockEl('gm-cycle-target-days').value = '4';
       getMockEl('gm-cycle-target-blocks').value = '12';
-      EP.shellUi.dirtyViews.clear();
+      EP.runtime.ui.clearAllDirtyViews();
       assert.equal(EP.saveTrackCycle(), true);
-      assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+      assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
       assert.equal(g1.cycles.length, 1);
       const cy = at(g1.cycles, 0);
       assert.equal(EP.getActiveTrackCycle(g1)?.id, cy.id);
-      const cyStats = EP.computeCycleStats(EP.getState(), g1, cy, todayKey);
+      const cyStats = EP.computeCycleStats(EP.runtime.store.getMutableState(), g1, cy, todayKey);
       assert.equal(cyStats.totalMinutes, 30);
       assert.equal(cyStats.totalBlocks, 1);
       assert.equal(cyStats.weekDays, 1);
@@ -358,9 +361,9 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(EP.openTrackCycleEditor(cy.id), false); // closed snapshot locked
 
       // Complete Goal g0 so gallery has both a Completed Goal plate & a Closed Track Cycle plate
-      EP.gm.selectedGoalId = g0.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g0.id });
       assert.equal(EP.completeSelectedGoal('Goal wrapped cleanly.'), true);
-      const plates = EP.getCompletedArchivePlates(EP.getState());
+      const plates = EP.getCompletedArchivePlates(EP.runtime.store.getMutableState());
       assert.equal(plates.length, 2);
       assert.equal(EP.setGoalManagerView('archive'), true);
       assert.equal(getMockEl('gm-rail-bar').hidden, true);
@@ -371,7 +374,7 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       assert.equal(getMockEl('gm-rail-bar').hidden, false);
 
       // Switching Track -> Goal confirms before wiping Track cycles (decline preserves cycles)
-      EP.gm.selectedGoalId = g1.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g1.id });
       const origKindConfirm = ctx.window.confirm;
       ctx.window.confirm = () => false;
       try {
@@ -383,31 +386,31 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
       }
 
       // Delete closed cycle cleanly
-      EP.gm.selectedGoalId = g1.id;
+      EP.runtime.ui.setGoalManagerState({ selectedGoalId: g1.id });
       assert.equal(EP.deleteTrackCycle(cy.id), true);
       assert.equal(g1.cycles.length, 0);
 
       // Warm Pause breadcrumb -> Calendar cue -> Open Last Domain Note -> Resume Focus
       const resumeDay = EP.dateKeyOffset(todayKey, 1);
       assert.equal(EP.pauseSelectedGoal(resumeDay, 'Paused at page 120'), true);
-      const cues = EP.getWarmPauseCuesForDate(EP.getState(), resumeDay, todayKey);
+      const cues = EP.getWarmPauseCuesForDate(EP.runtime.store.getMutableState(), resumeDay, todayKey);
       assert.equal(cues.length, 1);
       assert.equal(at(cues, 0).note, 'Paused at page 120');
-      assert.equal(EP.findLastTouchedDomainForGoal(EP.getState(), g1)?.id, at(g1.domains, 1).id);
+      assert.equal(EP.findLastTouchedDomainForGoal(EP.runtime.store.getMutableState(), g1)?.id, at(g1.domains, 1).id);
       EP.openPlanForDate(resumeDay, 'day');
       assert.equal(EP.openGoalLastDomainNote(g1.id), true);
-      assert.equal(EP.notesUi.tab, 'domain');
-      assert.equal(EP.notesUi.pinnedDomainId, at(g1.domains, 1).id);
+      assert.equal(EP.runtime.ui.notesUi.tab, 'domain');
+      assert.equal(EP.runtime.ui.notesUi.pinnedDomainId, at(g1.domains, 1).id);
       EP.closeModal('notes-drawer');
       assert.equal(EP.resumeGoalFromPlan(g1.id), true);
       assert.equal(g1.status, 'active');
-      assert.equal(EP.shellUi.activeView, 'focus');
+      assert.equal(EP.runtime.ui.shellUi.activeView, 'focus');
     } finally {
       getMockEl('goal-manager-modal').hidden = true;
       getMockEl('notes-drawer').hidden = true;
     }
 
-    EP.setState(EP.createDefaultState());
+    EP.runtime.store.setState(EP.createDefaultState());
     EP.renderAll();
   });
 }

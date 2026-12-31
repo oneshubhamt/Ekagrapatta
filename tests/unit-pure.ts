@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va156 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va167 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
- * Imports DOM-free pure TS modules directly (01, 02a, 03, 03b, 03c, 04, 05a)
+ * Imports DOM-free pure TS modules directly (core/*, storage/*, and runtime/container)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
  * extensionless relative imports. Keeps tests/harness-entry.ts lean for DOM/VM
  * integration suites while exercising pure domain, calendar, selector,
@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import type { EventId, GoalId, IsoDateKey, RuleId } from '../src/ts/types/index.ts';
+import type { EventId, GoalId, IdbCoreSnapshot, IsoDateKey, RuleId } from '../src/ts/types/index.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -27,18 +27,24 @@ registerHooks({
   }
 });
 
-const constants = await import('../src/ts/01-constants.ts');
-const utils = await import('../src/ts/02a-utils-pure.ts');
-const schema = await import('../src/ts/03-schema.ts');
-const calendar = await import('../src/ts/03b-calendar.ts');
-const selectors = await import('../src/ts/03c-selectors.ts');
-const analytics = await import('../src/ts/04-analytics.ts');
-const storageIdb = await import('../src/ts/05a-storage-idb.ts');
+const constants = await import('../src/ts/core/constants.ts');
+const utils = await import('../src/ts/core/utils.ts');
+const schema = await import('../src/ts/core/schema.ts');
+const calendar = await import('../src/ts/core/calendar.ts');
+const selectors = await import('../src/ts/core/selectors.ts');
+const analytics = await import('../src/ts/core/analytics.ts');
+const storageIdb = await import('../src/ts/storage/idb.ts');
+const storageRollback = await import('../src/ts/storage/rollback.ts');
+const storageDirtyFlush = await import('../src/ts/storage/dirty-flush.ts');
+const storageHydrator = await import('../src/ts/storage/windowed-hydrator.ts');
+const coreStore = await import('../src/ts/core/store.ts');
+const storageRemoteSync = await import('../src/ts/storage/remote-sync.ts');
+const runtimeContainer = await import('../src/ts/runtime/container.ts');
 
-const tests: Array<{ name: string; fn: () => void }> = [];
-const unit = (name: string, fn: () => void): void => { tests.push({ name, fn }); };
+const tests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
+const unit = (name: string, fn: () => void | Promise<void>): void => { tests.push({ name, fn }); };
 
-unit('1. 02a-utils-pure: unified 48-char entity IDs, branded maps, narrowed formatters & bounded dateFmtCache', () => {
+unit('1. core/utils: unified 48-char entity IDs, branded maps, narrowed formatters & bounded dateFmtCache', () => {
   assert.equal(utils.ENTITY_ID_MAX_LEN, 48);
   assert.equal(utils.isValidEntityId('goal_primary'), true);
   assert.equal(utils.isValidEntityId('a'.repeat(48)), true);
@@ -64,7 +70,7 @@ unit('1. 02a-utils-pure: unified 48-char entity IDs, branded maps, narrowed form
   }
 });
 
-unit('2. 02a-utils-pure: civil date math, leap-year centuries & month-end clamping', () => {
+unit('2. core/utils: civil date math, leap-year centuries & month-end clamping', () => {
   assert.equal(utils.daysInCivilMonth(2024, 2), 29);
   assert.equal(utils.daysInCivilMonth(2026, 2), 28);
   assert.equal(utils.daysInCivilMonth(2000, 2), 29);
@@ -79,7 +85,7 @@ unit('2. 02a-utils-pure: civil date math, leap-year centuries & month-end clampi
   assert.equal(utils.getCivilWeekday('2026-12-23'), 3);
 });
 
-unit('3. 03-schema: DOM-free default state, 48-char NoteKey/friction parity, rhythm week & exhaustive cloning', () => {
+unit('3. core/schema: DOM-free default state, 48-char NoteKey/friction parity, rhythm week & exhaustive cloning', () => {
   const s = schema.createDefaultState();
   assert.equal(s.clock.version, 6);
   assert.equal(s.device.theme, 'light');
@@ -134,7 +140,7 @@ unit('3. 03-schema: DOM-free default state, 48-char NoteKey/friction parity, rhy
   assert.equal(clonedEvt.timeMode, 'point');
 });
 
-unit('4. 03-schema & 05a-storage-idb: strict FocusBlock/RestBlock union sanitization, startAt clamping & sparse round-trip', () => {
+unit('4. core/schema & storage/idb: strict FocusBlock/RestBlock union sanitization, startAt clamping & sparse round-trip', () => {
   const dk = utils.formatIsoParts(2026, 12, 28);
   const clampedDay = schema.sanitizeDay({
     blocks: [{ id: 'blk_inv', kind: 'focus', state: 'inscribed', startAt: 2000000, endAt: 1000000, actualMin: 15, plannedMin: 15 }]
@@ -184,7 +190,7 @@ unit('4. 03-schema & 05a-storage-idb: strict FocusBlock/RestBlock union sanitiza
   assert.ok(rbRest && rbRest.kind === 'rest' && rbRest.actualMin === 5 && !('goalId' in rbRest));
 });
 
-unit('5. 03-schema: MAX_CALENDAR_EVENTS overflow cap protects local future milestones over stale .ics imports', () => {
+unit('5. core/schema: MAX_CALENDAR_EVENTS overflow cap protects local future milestones over stale .ics imports', () => {
   const overflowList: Record<string, unknown>[] = [];
   for (let i = 0; i < constants.MAX_CALENDAR_EVENTS + 5; i += 1) {
     overflowList.push({
@@ -202,7 +208,7 @@ unit('5. 03-schema: MAX_CALENDAR_EVENTS overflow cap protects local future miles
   assert.ok(vipId && cappedCal[vipId]);
 });
 
-unit('6. 03b-calendar: RRULE monthly/yearly/leap/EXDATE expansion, overlap packing & 75-octet UTF-8 .ics folding', () => {
+unit('6. core/calendar: RRULE monthly/yearly/leap/EXDATE expansion, overlap packing & 75-octet UTF-8 .ics folding', () => {
   const monthlyEvt = schema.sanitizeCalendarEvent({
     id: 'evt_m31', title: 'Month-end Review', kind: 'anchor', timeMode: 'allDay',
     startDate: '2024-01-31', endDate: '2024-01-31', startMin: null, endMin: null,
@@ -251,7 +257,7 @@ unit('6. 03b-calendar: RRULE monthly/yearly/leap/EXDATE expansion, overlap packi
   assert.equal(reparsed.events[0]?.title, utf8Evt.title);
 });
 
-unit('7. 03c-selectors: overnight interval day-span clipping, point-event exclusion & DeepReadonly projections', () => {
+unit('7. core/selectors: overnight interval day-span clipping, point-event exclusion & DeepReadonly projections', () => {
   const s = schema.createDefaultState();
   const d1 = utils.formatIsoParts(2026, 12, 28);
   const d2 = utils.formatIsoParts(2026, 12, 29);
@@ -281,7 +287,7 @@ unit('7. 03c-selectors: overnight interval day-span clipping, point-event exclus
   assert.equal(selectors.getDaylinePointMarkers(s, d2, p2).length, 1);
 });
 
-unit('8. 04-analytics: Insights baselines, streaks, correlations, staleness & focus quality', () => {
+unit('8. core/analytics: Insights baselines, streaks, correlations, staleness & focus quality', () => {
   const s = schema.createDefaultState();
   const dk = utils.formatIsoParts(2026, 12, 28);
   const g0 = selectors.getActiveGoal(s);
@@ -306,8 +312,8 @@ unit('8. 04-analytics: Insights baselines, streaks, correlations, staleness & fo
   assert.equal(analytics.buildLedgerDays(s, dk).length, 7);
 });
 
-unit('9. 01-constants & 05a-storage-idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a156');
+unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
+  assert.equal(constants.APP_VERSION, 'a167');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);
@@ -331,7 +337,7 @@ unit('9. 01-constants & 05a-storage-idb: satisfies-verified seeds, StorageScope 
   assert.equal(persisted.headline, 'Calm focus');
 });
 
-unit('10. 05a-storage-idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & IdbTransport.dispose()', () => {
+unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & IdbTransport.dispose()', async () => {
   assert.equal(storageIdb.normalizeProfileId('  Work_01!@# '), 'Work_01');
   assert.equal(storageIdb.normalizeProfileId(123), '');
 
@@ -360,15 +366,235 @@ unit('10. 05a-storage-idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD 
   storageIdb.writeProfileRegistry(cleanReg);
   assert.equal(storageIdb.renameProfileEntry('!!!', 'Hacked'), false);
   assert.equal(storageIdb.removeProfileEntry('!!!'), false);
+  assert.equal(storageIdb.resolveExplicitProfileId(''), '');
+  assert.equal(storageIdb.resolveExplicitProfileId('work'), 'work');
+  assert.equal(storageIdb.resolveExplicitProfileId('work!!!'), null);
   const tr = storageIdb.createIdbTransport(storageIdb.createStorageScope('work'));
   assert.equal(tr.scope.dbName, 'ekagrapatta_db_work');
   tr.dispose();
-  tr.ensureDb().then(
-    () => { throw new Error('disposed transport must not reopen DB'); },
-    (err: unknown) => { assert.ok(String(err).includes('disposed')); }
+  await assert.rejects(() => tr.ensureDb(), /disposed/);
+
+  storageIdb.clearDiagnostics();
+  for (let i = 0; i < constants.DIAGNOSTIC_LOG_MAX + 5; i += 1) {
+    storageIdb.recordDiagnostic('storage', `evt-${i}`, new Error(`err-${i}`));
+  }
+  const diag = storageIdb.getDiagnostics();
+  assert.equal(diag.length, constants.DIAGNOSTIC_LOG_MAX);
+  assert.equal(diag[0]?.code, 'evt-5');
+  assert.ok(diag[diag.length - 1]?.detail.includes('err-34'));
+  storageIdb.clearDiagnostics();
+  assert.equal(storageIdb.getDiagnostics().length, 0);
+});
+
+unit('11. storage/rollback + dirty-flush: atomic slice rollback, DirtyBag helpers & buildIdbCommitBatch', () => {
+  const s = schema.createDefaultState();
+  const dk = utils.formatIsoParts(2026, 12, 20);
+  const origDay = schema.createEmptyDay();
+  origDay.headline = 'Original headline';
+  s.days[dk] = origDay;
+  const origFocusMin = s.config.focusMin;
+  const g0 = s.goals[0];
+  assert.ok(g0);
+  const g0Id = g0.id;
+  const origGoalName = g0.name;
+  const evId = utils.makeId('evt');
+  const origEvt = schema.sanitizeCalendarEvent({ id: evId, title: 'Original Event', startDate: dk });
+  assert.ok(origEvt);
+  s.calendar[evId] = origEvt;
+
+  const rollback = storageRollback.createSliceRollback(
+    s,
+    { config: true, workspace: true, local: true, dayKey: dk, goalId: g0Id, calendarId: evId },
+    dk
   );
+  s.config.focusMin = 50;
+  const mutDay = s.days[dk];
+  assert.ok(mutDay);
+  mutDay.headline = 'Corrupted';
+  g0.name = 'Corrupted Goal';
+  const mutEvt = s.calendar[evId];
+  assert.ok(mutEvt);
+  mutEvt.title = 'Corrupted Event';
+  rollback();
+  assert.equal(s.config.focusMin, origFocusMin);
+  assert.equal(s.days[dk]?.headline, 'Original headline');
+  assert.equal(s.goals[0]?.name, origGoalName);
+  assert.equal(s.calendar[evId]?.title, 'Original Event');
+
+  const clonedCfg = storageRollback.cloneConfigSnapshot(s.config);
+  clonedCfg.focusMin = 99;
+  assert.equal(s.config.focusMin, origFocusMin);
+  const curDay = s.days[dk];
+  assert.ok(curDay);
+  const clonedDay = storageRollback.cloneDaySnapshot(curDay);
+  clonedDay.headline = 'Mutated clone';
+  assert.equal(s.days[dk]?.headline, 'Original headline');
+  const restBlk = {
+    id: utils.makeId('blk'), kind: 'rest' as const, state: 'inscribed' as const,
+    intent: 'Walk', plannedMin: 5, startAt: 1000, endAt: 2000, actualMin: 5, source: 'timer' as const
+  };
+  assert.deepEqual(storageRollback.cloneBlockSnapshot(restBlk), restBlk);
+
+  const bag = storageDirtyFlush.createEmptyDirtyBag();
+  assert.equal(storageDirtyFlush.hasDirtyBag(bag), false);
+  bag.config = true;
+  bag.days.add(dk);
+  bag.goals.add(g0Id);
+  assert.equal(storageDirtyFlush.hasDirtyBag(bag), true);
+  const { batch, changedSummary } = storageDirtyFlush.buildIdbCommitBatch(s, bag, null);
+  assert.equal(changedSummary.config, true);
+  assert.deepEqual(changedSummary.days, [dk]);
+  assert.deepEqual(changedSummary.goals, [g0Id]);
+  assert.ok(batch.config !== null);
+  assert.equal(batch.days.length, 1);
+  assert.equal(batch.goals.length, 1);
+  storageDirtyFlush.clearDirtyBag(bag);
+  assert.equal(storageDirtyFlush.hasDirtyBag(bag), false);
+});
+
+unit('12. storage/windowed-hydrator + remote-sync: chunked older-day sanitization, targeted patch & full reload', async () => {
+  const cutoff = utils.formatIsoParts(2026, 12, 10);
+  const olderRaw: Record<string, unknown> = {
+    '2026-11-01': { headline: 'Older 1', blocks: [] },
+    '2026-12-05': { headline: 'Older 2', blocks: [] },
+    '2026-12-10': { headline: 'At cutoff (excluded)', blocks: [] },
+    'not-a-date': { headline: 'Invalid', blocks: [] }
+  };
+  let yields = 0;
+  const rows = await storageHydrator.hydrateOlderDaysLoop(
+    olderRaw,
+    cutoff,
+    () => false,
+    () => false,
+    async () => { yields += 1; }
+  );
+  assert.ok(rows !== null);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.some(([k]) => k === '2026-11-01'), true);
+  assert.equal(rows.some(([k]) => k === '2026-12-05'), true);
+  assert.equal(yields, 0);
+
+  const cancelled = await storageHydrator.hydrateOlderDaysLoop(olderRaw, cutoff, () => true, () => false, async () => {});
+  assert.equal(cancelled, null);
+
+  const cur = schema.createDefaultState();
+  cur.clock.seq = 1;
+  const revs = { days: 0, goals: 0, calendar: 0, config: 0, workspace: 0, device: 0 };
+  const appliedNotes: Array<[string, unknown]> = [];
+  const dk = utils.formatIsoParts(2026, 12, 20);
+  const patchRes = storageRemoteSync.applyRemoteTargetedPatch(
+    cur,
+    {
+      clock: { version: 6, seq: 2, updatedAt: 5000, notesUpdatedAt: 100 },
+      config: { ...cur.config, focusMin: 35 },
+      workspace: null,
+      local: null,
+      goals: [],
+      days: [[dk, { headline: 'Synced day', blocks: [] }]],
+      calendar: [],
+      notes: [['scratch', { body: 'remote note', updatedAt: 100 }]]
+    },
+    { config: true, workspace: false, local: false, goals: [], deletedGoals: [], days: [dk], deletedDays: [], calendar: [], deletedCalendar: [] },
+    2,
+    revs,
+    (notes) => { appliedNotes.push(...notes); }
+  );
+  assert.deepEqual(patchRes.delDays, []);
+  assert.equal(cur.clock.seq, 2);
+  assert.equal(cur.config.focusMin, 35);
+  assert.equal(cur.days[dk]?.headline, 'Synced day');
+  assert.equal(revs.config, 1);
+  assert.equal(revs.days, 1);
+  assert.equal(appliedNotes.length, 1);
+
+  const snap: IdbCoreSnapshot = {
+    clock: { version: 6, seq: 3, updatedAt: 9000, notesUpdatedAt: 100 },
+    config: { ...cur.config, focusMin: 40 },
+    workspace: { ...cur.workspace },
+    local: { ...cur.local },
+    goals: [...cur.goals],
+    days: Object.fromEntries(Object.entries(cur.days)),
+    calendar: Object.fromEntries(Object.entries(cur.calendar)),
+    windowedDays: false,
+    daysCutoff: null
+  };
+  const assembled = storageRemoteSync.assembleSnapshotRaw(snap, cur.device);
+  assert.ok(utils.isRecord(assembled['clock']));
+  assert.equal(assembled['clock']['seq'], 3);
+  const reloaded = storageRemoteSync.applyRemoteFullReload(cur, snap, false, false);
+  assert.ok(reloaded !== null);
+  assert.equal(reloaded.next.config.focusMin, 40);
+});
+
+
+unit('13. runtime/container: concurrent isolated AppRuntime instances share zero mutable state, revisions, UI, timer, or caches', () => {
+  const prodFocusBefore = coreStore.state.config.focusMin;
+  const scopeA = storageIdb.createStorageScope('alpha');
+  const scopeB = storageIdb.createStorageScope('beta');
+  const rtA = runtimeContainer.createAppRuntime(scopeA, { isolated: true });
+  const rtB = runtimeContainer.createAppRuntime(scopeB, { isolated: true });
+  try {
+    assert.equal(rtA.isolated, true);
+    assert.equal(rtB.isolated, true);
+    assert.equal(rtA.scope.profileId, 'alpha');
+    assert.equal(rtB.scope.profileId, 'beta');
+    assert.notEqual(rtA.storage, rtB.storage);
+    assert.notEqual(rtA.noteRepo, rtB.noteRepo);
+    assert.notEqual(rtA.store.getState(), rtB.store.getState());
+    assert.notEqual(rtA.store.getState(), coreStore.state);
+
+    const dayA = utils.formatIsoParts(2026, 12, 24);
+    const dayB = utils.formatIsoParts(2026, 12, 25);
+    assert.equal(rtA.storage.mutateConfig((d) => { d.config.focusMin = 45; }), true);
+    assert.equal(rtA.storage.mutateDay(dayA, (day) => { day.headline = 'Alpha deep work'; }), true);
+    assert.equal(rtA.noteRepo.save('scratch', 'Alpha scratch note'), true);
+    rtA.store.setActiveDateKey(dayA);
+    rtA.ui.setShellState({ activeView: 'plan' });
+    rtA.timer.patch({ phase: 'focus', status: 'running', accumulatedMs: 60000, segmentStartedAt: 1000 });
+
+    // Zero cross-bleed into rtB or production core/store singleton
+    assert.equal(rtA.store.getState().config.focusMin, 45);
+    assert.equal(rtB.store.getState().config.focusMin, 25);
+    assert.equal(coreStore.state.config.focusMin, prodFocusBefore);
+    assert.equal(rtA.storage.getRev('config'), 1);
+    assert.equal(rtA.storage.getRev('days'), 1);
+    assert.equal(rtB.storage.getRev('config'), 0);
+    assert.equal(rtB.storage.getRev('days'), 0);
+    assert.equal(rtA.store.getState().days[dayA]?.headline, 'Alpha deep work');
+    assert.equal(rtB.store.getState().days[dayA], undefined);
+    assert.equal(rtA.noteRepo.hasKey('scratch'), true);
+    assert.equal(rtB.noteRepo.hasKey('scratch'), false);
+    assert.equal(rtA.store.getActiveDateKey(), dayA);
+    assert.notEqual(rtB.store.getActiveDateKey(), dayA);
+    assert.equal(rtA.ui.shellUi.activeView, 'plan');
+    assert.equal(rtB.ui.shellUi.activeView, 'focus');
+    assert.equal(rtA.timer.isRunning(), true);
+    assert.equal(rtB.timer.isIdle(), true);
+
+    // Independent mutation in rtB does not disturb rtA
+    assert.equal(rtB.storage.mutateConfig((d) => { d.config.focusMin = 50; }), true);
+    assert.equal(rtB.storage.mutateDay(dayB, (day) => { day.headline = 'Beta research'; }), true);
+    assert.equal(rtA.store.getState().config.focusMin, 45);
+    assert.equal(rtB.store.getState().config.focusMin, 50);
+    assert.equal(rtA.store.getState().days[dayB], undefined);
+    assert.equal(rtB.store.getState().days[dayB]?.headline, 'Beta research');
+
+    // Independent cache registries & resetForProfileSwitch() isolation
+    let resetsA = 0;
+    let resetsB = 0;
+    rtA.caches.register(() => { resetsA += 1; });
+    rtB.caches.register(() => { resetsB += 1; });
+    rtA.resetForProfileSwitch();
+    assert.equal(resetsA, 1);
+    assert.equal(resetsB, 0);
+    assert.equal(rtA.timer.isIdle(), true);
+    assert.equal(rtB.store.getState().config.focusMin, 50);
+  } finally {
+    rtA.dispose();
+    rtB.dispose();
+  }
 });
 
 const t0 = Date.now();
-for (const tc of tests) tc.fn();
+for (const tc of tests) await tc.fn();
 console.log(`Pure TS unit tests passed: ${tests.length}/${tests.length} (${Date.now() - t0}ms)`);

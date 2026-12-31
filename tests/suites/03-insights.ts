@@ -135,14 +135,14 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
   });
 
   test('13. Midnight rollover clears chart pins & roving focus helper', () => {
-    EP.insightsUi.selectedHeatKey = iso('2026-12-18');
-    EP.insightsUi.pinnedBaseKey = iso('2026-12-18');
-    EP.insightsUi.pinnedRhythmKey = '4';
-    EP.setActiveDateKey(iso('2020-01-01'));
+    EP.runtime.ui.setInsightsFilters({ selectedHeatKey: iso('2026-12-18') });
+    EP.runtime.ui.setInsightsFilters({ pinnedBaseKey: iso('2026-12-18') });
+    EP.runtime.ui.setInsightsFilters({ pinnedRhythmKey: '4' });
+    EP.runtime.store.setActiveDateKey(iso('2020-01-01'));
     EP.checkMidnightRollover();
-    assert.equal(EP.insightsUi.selectedHeatKey, null);
-    assert.equal(EP.insightsUi.pinnedBaseKey, null);
-    assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+    assert.equal(EP.runtime.ui.insightsUi.selectedHeatKey, null);
+    assert.equal(EP.runtime.ui.insightsUi.pinnedBaseKey, null);
+    assert.equal(EP.runtime.ui.insightsUi.pinnedRhythmKey, null);
 
     const tabs = [makeEl('a'), makeEl('b'), makeEl('c')];
     const attrs = tabs.map((t) => {
@@ -193,7 +193,7 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     const sMod = EP.createDefaultState();
     sMod.device.railState = 'open';
     sMod.device.railModules = { posture: false, cues: false, sleep: false };
-    EP.setState(sMod);
+    EP.runtime.store.setState(sMod);
     EP.openSettingsModal('prefs');
     assert.equal(getMockEl('btn-rail-auto').disabled, true);
     assert.equal(getMockEl('btn-rail-open').disabled, true);
@@ -207,18 +207,20 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     assert.equal(getMockEl('btn-toggle-settings-cues').disabled, false);
     assert.equal(getMockEl('settings-cues-hidden-note').hidden, true);
     assert.equal(getMockEl('settings-cues-body').hidden, true); // collapsed by default until expanded
-    EP.settingsUi.cuesOpen = true;
+    EP.runtime.ui.setSettingsUiState({ cuesOpen: true });
     EP.renderSettingsModal();
     assert.equal(getMockEl('settings-cues-body').hidden, false);
     EP.closeModal('settings-modal');
 
     // 3) Warning-only #storage-pill runtime lifecycle: unavailable (warn=true) -> healthy IDB (warn=false) -> readonly newer DB (warn=true)
     delete ctx.indexedDB;
-    await EP.storage.hydrate();
-    assert.equal(EP.storage.getMode(), 'unavailable');
+    await EP.runtime.storage.hydrate();
+    assert.equal(EP.runtime.storage.getMode(), 'unavailable');
     assert.equal(getMockEl('storage-pill').hidden, false);
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
+    EP.openDataModal(false);
     assert.ok(getMockEl('data-storage-status').textContent.includes('In-Memory Only'));
+    EP.closeModal('data-modal');
 
     const makeMockIdb = (metaMap: Record<string, unknown>, goalsRec: GoalRecord[] = []) => {
       let connRef: { onversionchange?: () => void } | null = null;
@@ -262,8 +264,8 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
     const healthyBase = EP.createDefaultState();
     const healthyMock = makeMockIdb({ clock: EP.extractMetaClock(healthyBase), config: EP.extractMetaConfig(healthyBase), workspace: EP.extractMetaWorkspace(healthyBase), local: EP.extractMetaLocal(healthyBase) }, healthyBase.goals);
     ctx.indexedDB = healthyMock.api;
-    await EP.storage.hydrate();
-    assert.equal(EP.storage.getMode(), 'idb');
+    await EP.runtime.storage.hydrate();
+    assert.equal(EP.runtime.storage.getMode(), 'idb');
     assert.equal(getMockEl('storage-pill').hidden, true);
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), false);
     assert.ok(getMockEl('data-storage-status').textContent.includes('IndexedDB'));
@@ -271,8 +273,8 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
 
     const newerMock = makeMockIdb({ clock: { key: 'clock', version: EP.SCHEMA_VERSION + 1 } }, healthyBase.goals);
     ctx.indexedDB = newerMock.api;
-    await EP.storage.hydrate();
-    assert.equal(EP.storage.getMode(), 'readonly');
+    await EP.runtime.storage.hydrate();
+    assert.equal(EP.runtime.storage.getMode(), 'readonly');
     assert.equal(getMockEl('storage-pill').hidden, false);
     assert.equal(getMockEl('storage-pill').classList.contains('is-warn'), true);
     assert.ok(getMockEl('data-storage-status').textContent.includes('Read-Only'));
@@ -280,8 +282,8 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
 
     // Restore clean environment
     delete ctx.indexedDB;
-    await EP.storage.hydrate();
-    EP.setState(EP.createDefaultState());
+    await EP.runtime.storage.hydrate();
+    EP.runtime.store.setState(EP.createDefaultState());
     EP.renderAll();
   });
 
@@ -335,9 +337,9 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
       ]
     });
 
-    EP.setState(s);
-    EP.setActiveDateKey(todayKey);
-    const ins = EP.computeInsights(EP.getState(), '30d', todayKey, 30);
+    EP.runtime.store.setState(s);
+    EP.runtime.store.setActiveDateKey(todayKey);
+    const ins = EP.computeInsights(EP.runtime.store.getMutableState(), '30d', todayKey, 30);
     assert.equal(ins.plannedActual.inscribedCount, 2);
     assert.equal(ins.plannedActual.plannedMinutes, 50);
     assert.equal(ins.plannedActual.actualMinutes, 55);
@@ -363,27 +365,25 @@ export function registerSuite({ test, assert, EP, ctx, getMockEl, makeEl }: Suit
 
     // Pure renderers fall back cleanly to default readouts for stale pinned keys without mutating insightsUi mid-render
     const emptyDayKey = EP.dateKeyOffset(todayKey, -5);
-    EP.insightsUi.pinnedBaseKey = emptyDayKey;
-    EP.insightsUi.pinnedRhythmKey = '0'; // 00:00–02:00 bucket has 0 focus & 0 recovery
-    EP.insightsUi.rhythmTab = 'hour';
+    EP.runtime.ui.setInsightsFilters({ rhythmTab: 'hour', pinnedBaseKey: emptyDayKey, pinnedRhythmKey: '0' }); // 00:00–02:00 bucket has 0 focus & 0 recovery
     EP.renderInsightsView();
-    assert.equal(EP.insightsUi.pinnedBaseKey, emptyDayKey);
-    assert.equal(EP.insightsUi.pinnedRhythmKey, '0');
+    assert.equal(EP.runtime.ui.insightsUi.pinnedBaseKey, emptyDayKey);
+    assert.equal(EP.runtime.ui.insightsUi.pinnedRhythmKey, '0');
     assert.ok(getMockEl('ins-tod-readout').textContent.includes('08:00–10:00') || getMockEl('ins-tod-readout').textContent.includes('10:00–12:00'));
     EP.setInsightsRhythmTab('weekday');
-    assert.equal(EP.insightsUi.pinnedRhythmKey, null);
+    assert.equal(EP.runtime.ui.insightsUi.pinnedRhythmKey, null);
     const zeroWd = ins.weekdayProfile.find((w) => w.avgMinutes === 0);
     if (zeroWd) {
-      EP.insightsUi.pinnedRhythmKey = zeroWd.key;
+      EP.runtime.ui.setInsightsFilters({ pinnedRhythmKey: zeroWd.key });
       EP.renderInsightsView();
-      assert.equal(EP.insightsUi.pinnedRhythmKey, zeroWd.key);
+      assert.equal(EP.runtime.ui.insightsUi.pinnedRhythmKey, zeroWd.key);
       assert.notEqual(getMockEl('ins-tod-readout').textContent, '');
     }
     EP.setInsightsRhythmTab('hour');
-    EP.insightsUi.pinnedBaseKey = null;
+    EP.runtime.ui.setInsightsFilters({ pinnedBaseKey: null });
 
     EP.setWorkspaceView('focus');
-    EP.setState(EP.createDefaultState());
+    EP.runtime.store.setState(EP.createDefaultState());
     EP.renderAll();
   });
 }

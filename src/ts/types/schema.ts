@@ -238,7 +238,7 @@ export interface BlockRef {
   id: string;
 }
 
-interface RestBlock {
+export interface RestBlock {
   id: BlockId;
   kind: 'rest';
   state: 'inscribed';
@@ -392,24 +392,14 @@ export type ReadonlyWorkspaceState = DeepReadonly<WorkspaceState>;
 export type ScopedDraft<K extends keyof WorkspaceState> =
   Omit<ReadonlyWorkspaceState, K> & Pick<WorkspaceState, K>;
 export type ReadonlyGoalRecord = DeepReadonly<GoalRecord>;
-export type ReadonlyGoalItem = DeepReadonly<GoalItem>;
-export type ReadonlyTrackItem = DeepReadonly<TrackItem>;
-export type ReadonlyTrackCycle = DeepReadonly<TrackCycle>;
-export type ReadonlyGoalPhase = DeepReadonly<GoalPhase>;
 export type ReadonlyDomainRecord = DeepReadonly<DomainRecord>;
 export type ReadonlyDayRecord = DeepReadonly<DayRecord>;
 export type ReadonlyBlock = DeepReadonly<Block>;
-export type ReadonlyRestBlock = DeepReadonly<RestBlock>;
 export type ReadonlyBeadFocusBlock = DeepReadonly<BeadFocusBlock>;
-export type ReadonlyAnchoredFocusBlock = DeepReadonly<AnchoredFocusBlock>;
 export type ReadonlyInscribedFocusBlock = DeepReadonly<InscribedFocusBlock>;
 export type ReadonlyPlannedFocusBlock = DeepReadonly<PlannedFocusBlock>;
 export type ReadonlyCalendarEvent = DeepReadonly<CalendarEvent>;
 export type ReadonlyCalendarOccurrence = DeepReadonly<CalendarOccurrence>;
-export type ReadonlyCalendarMap = DeepReadonly<CalendarMap>;
-export type ReadonlyDaysMap = DeepReadonly<DaysMap>;
-export type ReadonlyRecurrenceRule = DeepReadonly<RecurrenceRule>;
-export type ReadonlyPattaSnapshot = DeepReadonly<PattaSnapshot>;
 export type ReadonlyRhythmProfile = DeepReadonly<RhythmProfile>;
 export type ReadonlyRhythmSeason = DeepReadonly<RhythmSeason>;
 
@@ -499,7 +489,7 @@ export interface DayProjection {
   isZeroRest: boolean;
   summary: DaySummary;
   inscribedBlocks: readonly ReadonlyInscribedFocusBlock[];
-  restBlocks: readonly ReadonlyRestBlock[];
+  restBlocks: readonly DeepReadonly<RestBlock>[];
   unscheduledBlocks: readonly ReadonlyBeadFocusBlock[];
   plannedBlocks: readonly ReadonlyPlannedFocusBlock[];
   events: readonly ReadonlyCalendarOccurrence[];

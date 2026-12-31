@@ -5,15 +5,16 @@ import type { CycleId, DomainId, GoalId, IsoDateKey } from './ids';
 import type {
   AccentToken,
   DayCue,
+  DeepReadonly,
   FloorUnit,
   GoalKind,
+  GoalPhase,
   GoalStatus,
   NotesMap,
+  PattaSnapshot,
   PattaSnapshotDomain,
   ReadonlyCalendarOccurrence,
-  ReadonlyGoalPhase,
-  ReadonlyInscribedFocusBlock,
-  ReadonlyPattaSnapshot
+  ReadonlyInscribedFocusBlock
 } from './schema';
 
 export interface DayFloorProgress {
@@ -88,7 +89,7 @@ export interface CompletedArchivePlate {
   subtitle: string;
   accentToken: AccentToken;
   closedAt: number;
-  snapshot: ReadonlyPattaSnapshot;
+  snapshot: DeepReadonly<PattaSnapshot>;
 }
 
 export interface WarmPauseCue {
@@ -104,7 +105,7 @@ export interface WarmPauseCue {
 }
 
 export interface CurrentGoalPhaseInfo {
-  phase: ReadonlyGoalPhase;
+  phase: DeepReadonly<GoalPhase>;
   index: number;
   total: number;
 }

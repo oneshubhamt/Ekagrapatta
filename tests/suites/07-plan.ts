@@ -6,27 +6,27 @@ import type { SuiteContext } from '../types.ts';
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockEl, makeEl }: SuiteContext): void {
   function resetPlanUiState() {
-    EP.planUi.mode = 'month';
-    EP.planUi.dayTab = 'agenda';
-    EP.planUi.rhythmOpen = false;
-    EP.planUi.horizonOpen = true;
-    EP.planUi.horizonMonths = 6;
-    EP.planUi.stampMode = null;
-    EP.planUi.toolsOpen = false;
-    EP.planUi.cursorDateKey = null;
-    EP.planUi.selectedDateKey = null;
-    EP.planUi.selectedBlockId = null;
-    EP.planUi.eventFormOpen = false;
-    EP.planUi.evtMoreOpen = false;
-    EP.planUi.editingEventId = null;
-    EP.planUi.evtDraftGoalId = null;
-    EP.planUi.evtRecWeekdays = [];
-    EP.planUi.sketchFormOpen = false;
-    EP.planUi.editingBlockId = null;
-    EP.planUi.sketchDraftKind = 'anchored';
-    EP.planUi.sketchDraftBucket = 'anytime';
-    EP.planUi.studioPadBeforeMin = 0;
-    EP.planUi.studioPadAfterMin = 0;
+    EP.runtime.ui.setPlanUiState({ mode: 'month' });
+    EP.runtime.ui.setPlanUiState({ dayTab: 'agenda' });
+    EP.runtime.ui.setPlanUiState({ rhythmOpen: false });
+    EP.runtime.ui.setPlanUiState({ horizonOpen: true });
+    EP.runtime.ui.setPlanUiState({ horizonMonths: 6 });
+    EP.runtime.ui.setPlanUiState({ stampMode: null });
+    EP.runtime.ui.setPlanUiState({ toolsOpen: false });
+    EP.runtime.ui.setPlanUiState({ cursorDateKey: null });
+    EP.runtime.ui.setPlanUiState({ selectedDateKey: null });
+    EP.runtime.ui.setPlanUiState({ selectedBlockId: null });
+    EP.runtime.ui.setPlanUiState({ eventFormOpen: false });
+    EP.runtime.ui.setPlanUiState({ evtMoreOpen: false });
+    EP.runtime.ui.setPlanUiState({ editingEventId: null });
+    EP.runtime.ui.setPlanUiState({ evtDraftGoalId: null });
+    EP.runtime.ui.setPlanUiState({ evtRecWeekdays: [] });
+    EP.runtime.ui.setPlanUiState({ sketchFormOpen: false });
+    EP.runtime.ui.setPlanUiState({ editingBlockId: null });
+    EP.runtime.ui.setPlanUiState({ sketchDraftKind: 'anchored' });
+    EP.runtime.ui.setPlanUiState({ sketchDraftBucket: 'anytime' });
+    EP.runtime.ui.setPlanUiState({ studioPadBeforeMin: 0 });
+    EP.runtime.ui.setPlanUiState({ studioPadAfterMin: 0 });
   }
 
   function seedPlanFixture() {
@@ -44,16 +44,16 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
         actualMin: 45, posture: 'seated', source: 'timer', rating: 5
       }]
     });
-    EP.setState(s);
-    EP.setActiveDateKey(todayKey);
+    EP.runtime.store.setState(s);
+    EP.runtime.store.setActiveDateKey(todayKey);
     resetPlanUiState();
     EP.setWorkspaceView('focus');
     return { s, todayKey, tomorrowKey, pastKey, pastEnd };
   }
 
   function resetPlanToFocus() {
-    EP.setState(EP.createDefaultState());
-    EP.setActiveDateKey(EP.localDateKey());
+    EP.runtime.store.setState(EP.createDefaultState());
+    EP.runtime.store.setActiveDateKey(EP.localDateKey());
     resetPlanUiState();
     EP.setWorkspaceView('focus');
     EP.renderAll();
@@ -62,13 +62,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
   test('47a. Plan 3-tab shell, ?view=plan launch param, Month/Week/Day geometry & Day Modes', () => {
     const { todayKey, tomorrowKey, pastKey } = seedPlanFixture();
 
-    assert.equal(EP.shellUi.activeView, 'focus');
+    assert.equal(EP.runtime.ui.shellUi.activeView, 'focus');
     assert.ok(EP.WORKSPACE_VIEWS.plan);
     assert.ok(EP.WORKSPACE_VIEWS.focus);
     assert.ok(EP.WORKSPACE_VIEWS.insights);
 
     assert.equal(EP.applyLaunchParams(EP.readLaunchParams('?view=plan')), true);
-    assert.equal(EP.shellUi.activeView, 'plan');
+    assert.equal(EP.runtime.ui.shellUi.activeView, 'plan');
     assert.equal(getMockEl('main-view-plan').hidden, false);
     assert.equal(getMockEl('main-view-focus').hidden, true);
 
@@ -84,9 +84,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.jumpPlanToday(), true);
 
     assert.equal(EP.selectPlanDate(pastKey, true), true);
-    assert.equal(EP.planUi.mode, 'week');
-    assert.equal(EP.planUi.dayTab, 'hours');
-    assert.equal(EP.planUi.selectedDateKey, pastKey);
+    assert.equal(EP.runtime.ui.planUi.mode, 'week');
+    assert.equal(EP.runtime.ui.planUi.dayTab, 'hours');
+    assert.equal(EP.runtime.ui.planUi.selectedDateKey, pastKey);
     assert.equal(getMockEl('plan-day-sheet').hidden, false);
     assert.equal(getMockEl('plan-hours-pane').hidden, false);
     assert.equal(EP.setPlanDayTab('agenda'), true);
@@ -99,18 +99,18 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(getMockEl('plan-sheet-bar').children.every((ch) => (ch as unknown) !== false && String(ch) !== 'false'), true);
 
     assert.equal(EP.setDateDayMode(tomorrowKey, 'rest'), true);
-    assert.equal(EP.resolveDayRhythm(EP.getState(), tomorrowKey).floor, 0);
+    assert.equal(EP.resolveDayRhythm(EP.runtime.store.getMutableState(), tomorrowKey).floor, 0);
     assert.equal(EP.setDateDayMode(tomorrowKey, 'light'), true);
-    assert.equal(EP.resolveDayRhythm(EP.getState(), tomorrowKey).floor, 2);
+    assert.equal(EP.resolveDayRhythm(EP.runtime.store.getMutableState(), tomorrowKey).floor, 2);
     assert.equal(EP.selectPlanDate(tomorrowKey, false), true);
     assert.equal(getMockEl('plan-sheet-bar').textContent.includes('Light / Travel'), false);
     assert.ok(getMockEl('plan-sheet-bar').textContent.includes('Light'));
     assert.equal(EP.setDateDayMode(tomorrowKey, 'sprint'), true);
-    assert.equal(EP.resolveDayRhythm(EP.getState(), tomorrowKey).floor, 6);
+    assert.equal(EP.resolveDayRhythm(EP.runtime.store.getMutableState(), tomorrowKey).floor, 6);
     assert.equal(EP.setDateDayMode(tomorrowKey, 'standard'), true);
 
     assert.equal(EP.setDateDayMode(todayKey, 'rest'), true);
-    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('focus'), true);
     EP.setWorkspaceView('focus');
     assert.equal(getMockEl('floor-label').textContent, 'Rest Day · 0 Floor');
     assert.equal(getMockEl('btn-floor-inc').disabled, true);
@@ -123,9 +123,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     const { s, todayKey, tomorrowKey } = seedPlanFixture();
     EP.setWorkspaceView('plan');
 
-    EP.planUi.editingBlockId = blkId('blk_stale');
+    EP.runtime.ui.setPlanUiState({ editingBlockId: blkId('blk_stale') });
     assert.equal(EP.openCalendarEventEditor(null, tomorrowKey), true);
-    assert.equal(EP.planUi.editingBlockId, null);
+    assert.equal(EP.runtime.ui.planUi.editingBlockId, null);
     getMockEl('plan-evt-title').value = 'Midterm Exam';
     getMockEl('plan-evt-kind').value = 'milestone';
     getMockEl('plan-evt-goal').value = at(s.goals, 0).id;
@@ -135,7 +135,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-evt-start-time').value = '10:00';
     getMockEl('plan-evt-end-time').value = '12:00';
     assert.equal(EP.saveCalendarEvent(), true);
-    const evts = Object.values(EP.getState().calendar);
+    const evts = Object.values(EP.runtime.store.getMutableState().calendar);
     assert.equal(evts.length, 1);
     const evt = asIntervalEvt(at(evts, 0));
     assert.equal(evt.title, 'Midterm Exam');
@@ -170,7 +170,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     try {
       assert.equal(EP.openCalendarEventEditor(evt.id), true);
       assert.equal(goalSelEl.value, at(s.goals, 0).id);
-      assert.equal(EP.planUi.evtDraftGoalId, null);
+      assert.equal(EP.runtime.ui.planUi.evtDraftGoalId, null);
       assert.equal(getMockEl('plan-evt-end-time').value, '23:59');
     } finally {
       goalSelEl.replaceChildren = origReplace;
@@ -181,7 +181,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-evt-title').value = 'Final Exam';
     assert.equal(EP.setPlanEventTimeMode('allDay'), true);
     assert.equal(EP.saveCalendarEvent(), true);
-    const edited = must(EP.getState().calendar[evt.id]);
+    const edited = must(EP.runtime.store.getMutableState().calendar[evt.id]);
     assert.equal(edited.title, 'Final Exam');
     assert.equal(edited.timeMode, 'allDay');
     assert.equal('allDay' in edited, false);
@@ -197,15 +197,15 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     edited.kind = 'external';
     edited.startDate = todayKey;
     edited.endDate = dayAfter;
-    EP.planUi.selectedDateKey = tomorrowKey;
+    EP.runtime.ui.setPlanUiState({ selectedDateKey: tomorrowKey });
     assert.equal(EP.openCalendarEventEditor(evt.id), true);
     assert.equal(getMockEl('plan-evt-kind').value, 'external');
     assert.equal(getMockEl('plan-evt-goal').value, at(s.goals, 0).id);
     getMockEl('plan-evt-goal').value = '';
     assert.equal(EP.saveCalendarEvent(), true);
-    assert.equal(must(EP.getState().calendar[evt.id]).kind, 'external');
-    assert.equal(must(EP.getState().calendar[evt.id]).goalId, null);
-    assert.equal(EP.planUi.selectedDateKey, tomorrowKey);
+    assert.equal(must(EP.runtime.store.getMutableState().calendar[evt.id]).kind, 'external');
+    assert.equal(must(EP.runtime.store.getMutableState().calendar[evt.id]).goalId, null);
+    assert.equal(EP.runtime.ui.planUi.selectedDateKey, tomorrowKey);
 
     // Multi-day overnight timed event clips cleanly on startDate [22:00..24:00] and endDate [00:00..02:00]
     const nightState = EP.createDefaultState();
@@ -223,22 +223,22 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(spanDay2.endMin, 120);
 
     // Cross-view invalidation between Plan and Focus
-    EP.shellUi.dirtyViews.clear();
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.saveDayHeadlineText(todayKey, 'Edited from Plan', true), true);
-    assert.equal(EP.shellUi.dirtyViews.has('focus'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('focus'), true);
     EP.setWorkspaceView('focus');
     EP.openDaylineComposer(600);
     getMockEl('dl-start-time').value = '10:00';
     getMockEl('dl-duration-min').value = '25';
     getMockEl('dl-intent-input').value = 'Sync test';
     assert.equal(EP.saveDaylineSketch(), true);
-    const syncBlk = asAnchored(must(EP.getState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
-    EP.shellUi.dirtyViews.clear();
+    const syncBlk = asAnchored(must(EP.runtime.store.getMutableState().days[todayKey]).blocks.find((b) => b.state === 'anchored'));
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.movePlannedBlock(syncBlk.id, 660), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.resizePlannedBlock(syncBlk.id, 45), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
 
     // Timed Point Event (timeMode === 'point'): single clock timestamp, forces endDate === startDate & endMin === null,
     // projects into cues[] and getDaylinePointMarkers() WITHOUT blocking Open Focus Pockets or hatched eventSpans
@@ -251,41 +251,41 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.setPlanEventTimeMode('point'), true);
     getMockEl('plan-evt-start-time').value = '17:00';
     assert.equal(EP.saveCalendarEvent(), true);
-    const ptEvt = asPointEvt(Object.values(EP.getState().calendar).find((e) => e?.title === 'Application Cutoff'));
+    const ptEvt = asPointEvt(Object.values(EP.runtime.store.getMutableState().calendar).find((e) => e?.title === 'Application Cutoff'));
     assert.ok(ptEvt);
     assert.equal(ptEvt.timeMode, 'point');
     assert.equal(ptEvt.startDate, tomorrowKey);
     assert.equal(ptEvt.endDate, tomorrowKey);
     assert.equal(ptEvt.startMin, 1020);
     assert.equal(ptEvt.endMin, null);
-    assert.equal(EP.getDaylineEventSpans(EP.getState(), tomorrowKey).some((sp) => sp.evt.id === ptEvt.id), false);
-    const ptProj = EP.getDayProjection(EP.getState(), tomorrowKey);
+    assert.equal(EP.getDaylineEventSpans(EP.runtime.store.getMutableState(), tomorrowKey).some((sp) => sp.evt.id === ptEvt.id), false);
+    const ptProj = EP.getDayProjection(EP.runtime.store.getMutableState(), tomorrowKey);
     assert.ok(ptProj.cues.some((c) => c.kind === 'point' && c.id === ptEvt.id && c.timeMin === 1020));
-    const ptMarkers = EP.getDaylinePointMarkers(EP.getState(), tomorrowKey, ptProj);
+    const ptMarkers = EP.getDaylinePointMarkers(EP.runtime.store.getMutableState(), tomorrowKey, ptProj);
     assert.equal(ptMarkers.length, 1);
     assert.equal(at(ptMarkers, 0).timeMin, 1020);
-    const ptSpans = EP.getDaylineEventSpans(EP.getState(), tomorrowKey, ptProj);
+    const ptSpans = EP.getDaylineEventSpans(EP.runtime.store.getMutableState(), tomorrowKey, ptProj);
     assert.equal(ptSpans.some((sp) => sp.evt.id === ptEvt.id), false);
     const pocketsWithPt = EP.computeOpenPockets(tomorrowKey, ptProj.day, ptSpans, { startMin: 960, endMin: 1140 }, { focusMin: 25, restMin: 5 });
     assert.equal(pocketsWithPt.length, 1);
     assert.equal(at(pocketsWithPt, 0).startMin, 960);
     assert.equal(at(pocketsWithPt, 0).endMin, 1140);
-    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: tomorrowKey, projection: ptProj, density: 'ribbon' }));
-    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: tomorrowKey, projection: ptProj, density: 'studio' }));
-    assert.ok(EP.renderDaylineSvg({ stateRef: EP.getState(), dateKey: tomorrowKey, projection: ptProj, density: 'inspector' }));
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: tomorrowKey, projection: ptProj, density: 'ribbon' }));
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: tomorrowKey, projection: ptProj, density: 'studio' }));
+    assert.ok(EP.renderDaylineSvg({ stateRef: EP.runtime.store.getMutableState(), dateKey: tomorrowKey, projection: ptProj, density: 'inspector' }));
     // Tapping a point marker shows toast on Focus (openEditorIfWritable=false) and opens editor in Plan (openEditorIfWritable=true)
     assert.equal(EP.inspectDaylinePointMarker(ptEvt.id, false), true);
     assert.ok(getMockEl('toast').textContent.includes('Application Cutoff'));
     assert.equal(EP.inspectDaylinePointMarker(ptEvt.id, true, tomorrowKey), true);
-    assert.equal(EP.planUi.eventFormOpen, true);
-    assert.equal(EP.planUi.evtDraftTimeMode, 'point');
+    assert.equal(EP.runtime.ui.planUi.eventFormOpen, true);
+    assert.equal(EP.runtime.ui.planUi.evtDraftTimeMode, 'point');
     assert.equal(getMockEl('plan-evt-start-time').value, '17:00');
     assert.equal(getMockEl('plan-evt-end-date-field').hidden, true);
     assert.equal(getMockEl('plan-evt-end-time-field').hidden, true);
     EP.closeCalendarEventEditor();
-    assert.equal(EP.planUi.evtDraftTimeMode, 'interval');
+    assert.equal(EP.runtime.ui.planUi.evtDraftTimeMode, 'interval');
     // RFC 5545 zero-duration .ics import & export round-trip preserves timeMode === 'point', while sub-minute PT30S stays a 1m interval
-    const ptExp = EP.buildIcsExport(EP.getState(), { includePlanned: false, includeMilestones: false });
+    const ptExp = EP.buildIcsExport(EP.runtime.store.getMutableState(), { includePlanned: false, includeMilestones: false });
     const ptDateBasic = tomorrowKey.replace(/-/g, '');
     assert.ok(ptExp.ics.includes(`DTSTART:${ptDateBasic}T170000`));
     assert.ok(ptExp.ics.includes(`DTEND:${ptDateBasic}T170000`));
@@ -311,7 +311,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(subMinEvt.startMin, 730);
     assert.equal(subMinEvt.endMin, 731);
     assert.equal(EP.deleteCalendarEvent(ptEvt.id), true);
-    assert.equal(EP.planUi.evtDraftTimeMode, 'interval');
+    assert.equal(EP.runtime.ui.planUi.evtDraftTimeMode, 'interval');
 
     // Single-pass RFC 5545 unescape preserves literal backslashes before n/,/; without double-unescaping
     const escIcs = [
@@ -322,11 +322,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     const parsedEsc = EP.parseIcsText(escIcs, 'escape.ics');
     assert.equal(parsedEsc.events.length, 1);
     assert.equal(at(parsedEsc.events, 0).title, 'C:\\notes, part; 1\nLine2');
-    EP.getState().calendar[at(parsedEsc.events, 0).id] = at(parsedEsc.events, 0);
-    const rtIcs = EP.buildIcsExport(EP.getState(), { includePlanned: false, includeMilestones: false }).ics;
+    EP.runtime.store.getMutableState().calendar[at(parsedEsc.events, 0).id] = at(parsedEsc.events, 0);
+    const rtIcs = EP.buildIcsExport(EP.runtime.store.getMutableState(), { includePlanned: false, includeMilestones: false }).ics;
     const reparsedEsc = EP.parseIcsText(rtIcs, 'rt.ics');
     assert.equal(reparsedEsc.events.find((e) => e.externalUid === 'esc-single-pass@test')?.title, 'C:\\notes, part; 1\nLine2');
-    delete EP.getState().calendar[at(parsedEsc.events, 0).id];
+    delete EP.runtime.store.getMutableState().calendar[at(parsedEsc.events, 0).id];
 
     // Quote-aware parseIcsProperty() keeps semicolons inside quoted parameter values intact
     const quotedParamIcs = [
@@ -346,7 +346,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(at(parsedQuoted.events, 0).startDate, tomorrowKey);
 
     assert.equal(EP.deleteCalendarEvent(evt.id), true);
-    assert.equal(Object.keys(EP.getState().calendar).length, 0);
+    assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, 0);
     resetPlanToFocus();
   });
 
@@ -361,14 +361,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-evt-end-date').value = tomorrowKey;
     assert.equal(EP.setPlanEventTimeMode('allDay'), true);
     assert.equal(EP.saveCalendarEvent(), true);
-    const evt = must(at(Object.values(EP.getState().calendar), 0));
+    const evt = must(at(Object.values(EP.runtime.store.getMutableState().calendar), 0));
 
     assert.equal(EP.openPlanSketchEditor(600, tomorrowKey), true);
     getMockEl('plan-sk-start-time').value = '10:00';
     getMockEl('plan-sk-duration').value = '45';
     getMockEl('plan-sk-intent').value = 'Mock paper';
     assert.equal(EP.savePlanSketch(), true);
-    const futureBlk = asAnchored(must(EP.getState().days[tomorrowKey]).blocks.find((b) => b.state === 'anchored'));
+    const futureBlk = asAnchored(must(EP.runtime.store.getMutableState().days[tomorrowKey]).blocks.find((b) => b.state === 'anchored'));
     assert.ok(futureBlk);
     assert.equal(futureBlk.plannedStartMin, 600);
     assert.equal(futureBlk.plannedMin, 45);
@@ -382,13 +382,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-sk-duration').value = '50';
     getMockEl('plan-sk-intent').value = 'Updated mock paper';
     assert.equal(EP.savePlanSketch(), true);
-    const updatedFutureBlk = asAnchored(must(EP.getState().days[tomorrowKey]).blocks.find((b) => b.id === futureBlk.id));
+    const updatedFutureBlk = asAnchored(must(EP.runtime.store.getMutableState().days[tomorrowKey]).blocks.find((b) => b.id === futureBlk.id));
     assert.ok(updatedFutureBlk);
     assert.equal(updatedFutureBlk.plannedStartMin, 690);
     assert.equal(updatedFutureBlk.plannedMin, 50);
     assert.equal(updatedFutureBlk.intent, 'Updated mock paper');
     assert.equal(EP.removePlanDateBlock(tomorrowKey, futureBlk.id), true);
-    assert.equal(EP.getState().days[tomorrowKey], undefined); // Central pristine-day pruning removes empty future day
+    assert.equal(EP.runtime.store.getMutableState().days[tomorrowKey], undefined); // Central pristine-day pruning removes empty future day
 
     withReadOnly(() => {
       assert.equal(EP.setDateDayMode(tomorrowKey, 'rest'), false);
@@ -400,7 +400,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     });
 
     assert.equal(EP.deleteCalendarEvent(evt.id), true);
-    assert.equal(Object.keys(EP.getState().calendar).length, 0);
+    assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, 0);
     resetPlanToFocus();
   });
 
@@ -408,12 +408,12 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     const { s, todayKey, tomorrowKey, pastKey, pastEnd } = seedPlanFixture();
 
     EP.setWorkspaceView('insights');
-    assert.equal(EP.shellUi.activeView, 'insights');
+    assert.equal(EP.runtime.ui.shellUi.activeView, 'insights');
     assert.equal(EP.openPlanForDate(pastKey, 'day'), true);
-    assert.equal(EP.shellUi.activeView, 'plan');
-    assert.equal(EP.planUi.selectedDateKey, pastKey);
-    assert.equal(EP.planUi.mode, 'month');
-    assert.equal(EP.planUi.dayTab, 'hours');
+    assert.equal(EP.runtime.ui.shellUi.activeView, 'plan');
+    assert.equal(EP.runtime.ui.planUi.selectedDateKey, pastKey);
+    assert.equal(EP.runtime.ui.planUi.mode, 'month');
+    assert.equal(EP.runtime.ui.planUi.dayTab, 'hours');
     assert.equal(getMockEl('plan-hours-pane').hidden, false);
 
     const busyBlocks = Array.from({ length: 10 }, (_, idx) => ({
@@ -423,40 +423,40 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       startAt: pastEnd + idx * 30 * 60000, endAt: pastEnd + (idx * 30 + 25) * 60000,
       actualMin: 25, posture: 'seated' as const, source: 'timer' as const, rating: 4 as const, ref: null
     }));
-    must(EP.getState().days[pastKey]).blocks = busyBlocks;
-    EP.planUi.selectedBlockId = blkId('blk_busy_9');
+    must(EP.runtime.store.getMutableState().days[pastKey]).blocks = busyBlocks;
+    EP.runtime.ui.setPlanUiState({ selectedBlockId: blkId('blk_busy_9') });
     EP.renderPlanView();
 
     assert.equal(EP.openCalendarEventEditor(null, todayKey), true);
-    assert.equal(EP.planUi.eventFormOpen, true);
+    assert.equal(EP.runtime.ui.planUi.eventFormOpen, true);
     assert.equal(EP.selectPlanDate(tomorrowKey, false), true);
-    assert.equal(EP.planUi.eventFormOpen, false);
+    assert.equal(EP.runtime.ui.planUi.eventFormOpen, false);
     assert.equal(EP.openPlanSketchEditor(540, tomorrowKey), true);
     assert.equal(EP.shiftPlanPeriod(1), true);
-    assert.equal(EP.planUi.sketchFormOpen, false);
+    assert.equal(EP.runtime.ui.planUi.sketchFormOpen, false);
     assert.equal(EP.openCalendarEventEditor(null, tomorrowKey), true);
     assert.equal(EP.jumpPlanToday(), true);
-    assert.equal(EP.planUi.eventFormOpen, false);
-    at(EP.getState().goals, 0).targetDate = tomorrowKey;
+    assert.equal(EP.runtime.ui.planUi.eventFormOpen, false);
+    at(EP.runtime.store.getMutableState().goals, 0).targetDate = tomorrowKey;
     assert.equal(EP.setDateDayMode(tomorrowKey, 'sprint'), true);
     assert.equal(EP.setPlanMode('week'), true);
     assert.equal(EP.setPlanMode('month'), true);
-    assert.equal(EP.planUi.selectedBlockId, null);
+    assert.equal(EP.runtime.ui.planUi.selectedBlockId, null);
 
     const curMonth = todayKey.slice(0, 7);
     assert.equal(EP.shiftPlanPeriod(1), true);
-    assert.notEqual(must(EP.planUi.selectedDateKey).slice(0, 7), curMonth);
-    assert.equal(EP.planUi.selectedDateKey, EP.planUi.cursorDateKey);
+    assert.notEqual(must(EP.runtime.ui.planUi.selectedDateKey).slice(0, 7), curMonth);
+    assert.equal(EP.runtime.ui.planUi.selectedDateKey, EP.runtime.ui.planUi.cursorDateKey);
     const crossYearTitle = EP.formatPlanPeriodTitle('week', iso('2026-12-30'));
     assert.ok(crossYearTitle.includes('2026') && crossYearTitle.includes('2027'));
 
     assert.equal(EP.selectPlanDate(tomorrowKey, true, { sketchStartMin: 600 }), true);
-    assert.equal(EP.planUi.mode, 'month');
-    assert.equal(EP.planUi.dayTab, 'hours');
-    assert.equal(EP.planUi.sketchFormOpen, true);
+    assert.equal(EP.runtime.ui.planUi.mode, 'month');
+    assert.equal(EP.runtime.ui.planUi.dayTab, 'hours');
+    assert.equal(EP.runtime.ui.planUi.sketchFormOpen, true);
     assert.equal(getMockEl('plan-sk-start-time').value, '10:00');
     assert.equal(EP.selectPlanDate(pastKey, true, { selectedBlockId: blkId('blk_busy_0') }), true);
-    assert.equal(EP.planUi.selectedBlockId, 'blk_busy_0');
+    assert.equal(EP.runtime.ui.planUi.selectedBlockId, 'blk_busy_0');
     resetPlanToFocus();
   });
 
@@ -472,14 +472,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.isValidNoteKey(undefined), false);
     assert.equal(EP.isValidNoteKey(123), false);
     assert.equal(EP.openDiaryForDate(pastKey), true);
-    assert.equal(EP.notesUi.tab, 'diary');
+    assert.equal(EP.runtime.ui.notesUi.tab, 'diary');
     assert.equal(getMockEl('notes-diary-date').value, pastKey);
     assert.equal(EP.saveActiveNoteDraft('Longer evening reflection for past day.'), true);
-    assert.equal(must(EP.noteRepo.getCached(dKey)).body, 'Longer evening reflection for past day.');
-    assert.equal('date' in must(EP.noteRepo.getCached(dKey)), false);
-    getMockEl('notes-textarea').value = must(EP.noteRepo.getCached(dKey)).body;
+    assert.equal(must(EP.runtime.noteRepo.getCached(dKey)).body, 'Longer evening reflection for past day.');
+    assert.equal('date' in must(EP.runtime.noteRepo.getCached(dKey)), false);
+    getMockEl('notes-textarea').value = must(EP.runtime.noteRepo.getCached(dKey)).body;
     EP.insertScratchStamp();
-    assert.ok(must(EP.noteRepo.getCached(dKey)).body.includes('['));
+    assert.ok(must(EP.runtime.noteRepo.getCached(dKey)).body.includes('['));
     assert.equal(EP.shiftDiaryDate(1), true);
     assert.equal(getMockEl('notes-diary-date').value, EP.dateKeyOffset(pastKey, 1));
 
@@ -491,35 +491,35 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(getMockEl('notes-diary-date').value, todayKey);
     assert.equal(EP.shiftDiaryDate(1, true), false);
     assert.equal(EP.setDiaryDate(todayKey), true);
-    assert.equal(EP.notesUi.diaryDateKey, null);
+    assert.equal(EP.runtime.ui.notesUi.diaryDateKey, null);
     assert.equal(EP.setNotesTab('scratch'), true);
     EP.closeModal('notes-drawer');
 
-    const prevCount = must(EP.getState().days[pastKey]).blocks.length;
+    const prevCount = must(EP.runtime.store.getMutableState().days[pastKey]).blocks.length;
     EP.openManualLogModal(pastKey);
     getMockEl('ml-minutes').value = '40';
     getMockEl('ml-time').value = '14:30';
     getMockEl('ml-intent').value = 'Offline past reading';
     EP.saveManualLog();
-    assert.equal(must(EP.getState().days[pastKey]).blocks.length, prevCount + 1);
-    const addedPastBlk = at(must(EP.getState().days[pastKey]).blocks, 0);
+    assert.equal(must(EP.runtime.store.getMutableState().days[pastKey]).blocks.length, prevCount + 1);
+    const addedPastBlk = at(must(EP.runtime.store.getMutableState().days[pastKey]).blocks, 0);
     assert.equal(addedPastBlk.source, 'manual');
     assert.equal(addedPastBlk.actualMin, 40);
 
     const pastRowKey = `${pastKey}:${addedPastBlk.id}`;
-    const delIdx = EP.getInscribedFocusBlocks(EP.getState().days[pastKey]).findIndex((b) => b.id === addedPastBlk.id);
+    const delIdx = EP.getInscribedFocusBlocks(EP.runtime.store.getMutableState().days[pastKey]).findIndex((b) => b.id === addedPastBlk.id);
     assert.ok(delIdx >= 0);
-    EP.planUi.selectedBlockId = addedPastBlk.id;
+    EP.runtime.ui.setPlanUiState({ selectedBlockId: addedPastBlk.id });
     EP.handleSessionDeleteClick(delIdx, pastRowKey, pastKey);
-    assert.equal(must(EP.getState().days[pastKey]).blocks.length, prevCount + 1);
+    assert.equal(must(EP.runtime.store.getMutableState().days[pastKey]).blocks.length, prevCount + 1);
     EP.handleSessionDeleteClick(delIdx, pastRowKey, pastKey);
-    assert.equal(must(EP.getState().days[pastKey]).blocks.length, prevCount);
-    assert.equal(must(EP.getState().days[pastKey]).blocks.some((b) => b.id === addedPastBlk.id), false);
-    assert.equal(EP.planUi.selectedBlockId, null);
+    assert.equal(must(EP.runtime.store.getMutableState().days[pastKey]).blocks.length, prevCount);
+    assert.equal(must(EP.runtime.store.getMutableState().days[pastKey]).blocks.some((b) => b.id === addedPastBlk.id), false);
+    assert.equal(EP.runtime.ui.planUi.selectedBlockId, null);
 
     const restKey = EP.dateKeyOffset(todayKey, -3);
     assert.equal(EP.setDateDayMode(restKey, 'rest'), true);
-    const ledgerDays = EP.buildLedgerDays(EP.getState(), todayKey);
+    const ledgerDays = EP.buildLedgerDays(EP.runtime.store.getMutableState(), todayKey);
     const restLedger = must(ledgerDays.find((d) => d.key === restKey));
     assert.equal(restLedger.isRestDay, true);
     assert.ok(EP.formatHeatDaySummary({ key: restKey, isRestDay: true, blocks: 0, floor: 0, minutes: 0, floorMet: false, napFree: null, recoveryWins: 0, avgRating: null }).includes('Rest Day'));
@@ -610,7 +610,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
 
     const filled = EP.fillOpenPocketWithBlocks(tomorrowKey, 540, 630);
     assert.equal(filled, 3);
-    const anchored = must(EP.getState().days[tomorrowKey]).blocks.filter((b): b is AnchoredFocusBlock => b.kind === 'focus' && b.state === 'anchored');
+    const anchored = must(EP.runtime.store.getMutableState().days[tomorrowKey]).blocks.filter((b): b is AnchoredFocusBlock => b.kind === 'focus' && b.state === 'anchored');
     assert.equal(anchored.length, 3);
     assert.equal(at(anchored, 0).plannedStartMin, 540);
     assert.equal(at(anchored, 1).plannedStartMin, 570);
@@ -665,11 +665,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(second.added, 0);
     assert.equal(second.updated, 2);
     assert.equal(second.removed, 0);
-    assert.equal(Object.keys(EP.getState().calendar).length, 2);
-    assert.ok(Object.values(EP.getState().calendar).some((e) => e?.title === 'Winter Recess'));
+    assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, 2);
+    assert.ok(Object.values(EP.runtime.store.getMutableState().calendar).some((e) => e?.title === 'Winter Recess'));
     // Feed reconciliation: re-importing same sourceTag prunes removed UIDs while preserving goalId on surviving UIDs
-    const semEvt = must(Object.values(EP.getState().calendar).find((e) => e?.externalUid === 'sem-101@uni.edu'));
-    semEvt.goalId = at(EP.getState().goals, 0).id;
+    const semEvt = must(Object.values(EP.runtime.store.getMutableState().calendar).find((e) => e?.externalUid === 'sem-101@uni.edu'));
+    semEvt.goalId = at(EP.runtime.store.getMutableState().goals, 0).id;
     const prunedIcs = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -686,8 +686,8 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(reconciled.added, 0);
     assert.equal(reconciled.updated, 1);
     assert.equal(reconciled.removed, 1);
-    assert.equal(Object.keys(EP.getState().calendar).length, 1);
-    assert.equal(must(EP.getState().calendar[semEvt.id]).goalId, at(EP.getState().goals, 0).id);
+    assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, 1);
+    assert.equal(must(EP.runtime.store.getMutableState().calendar[semEvt.id]).goalId, at(EP.runtime.store.getMutableState().goals, 0).id);
     // Restore both events before subsequent assertions
     EP.importIcsText(rawIcs.replace('Winter Break', 'Winter Recess'), 'term.ics');
 
@@ -774,7 +774,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     deepEq(yOccs.map((o) => o.startDate), ['2024-02-29', '2025-02-28', '2026-02-28']);
 
     // Live importIcsText() uses the exact same priority ranking: evicts stale past .ics entries to accept upcoming imports while protecting local events
-    const savedCalBackup = { ...EP.getState().calendar };
+    const savedCalBackup = { ...EP.runtime.store.getMutableState().calendar };
     try {
       const fullCal: CalendarMap = {};
       for (let i = 0; i < EP.MAX_CALENDAR_EVENTS - 1; i += 1) {
@@ -790,7 +790,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
         startDate: iso('2028-05-01'), endDate: iso('2028-05-01'), startMin: null, endMin: null,
         recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: 500
       };
-      EP.getState().calendar = fullCal;
+      EP.runtime.store.getMutableState().calendar = fullCal;
       const futureIcs = [
         'BEGIN:VCALENDAR', 'VERSION:2.0',
         'BEGIN:VEVENT', 'UID:new-future-1@test', 'DTSTART;VALUE=DATE:20280701', 'DTEND;VALUE=DATE:20280702', 'SUMMARY:Future Conference 1', 'END:VEVENT',
@@ -801,10 +801,10 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       assert.equal(ovRes.added, 2);
       assert.equal(ovRes.removed, 2);
       assert.equal(ovRes.skipped, 0);
-      assert.equal(Object.keys(EP.getState().calendar).length, EP.MAX_CALENDAR_EVENTS);
-      assert.ok(EP.getState().calendar[evtId('evt_local_protected')]);
-      assert.equal(EP.getState().calendar[evtId('evt_stale_ics_0000')], undefined);
-      assert.equal(EP.getState().calendar[evtId('evt_stale_ics_0001')], undefined);
+      assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, EP.MAX_CALENDAR_EVENTS);
+      assert.ok(EP.runtime.store.getMutableState().calendar[evtId('evt_local_protected')]);
+      assert.equal(EP.runtime.store.getMutableState().calendar[evtId('evt_stale_ics_0000')], undefined);
+      assert.equal(EP.runtime.store.getMutableState().calendar[evtId('evt_stale_ics_0001')], undefined);
 
       // Conversely, when all slots hold higher-priority local future events, stale past .ics imports are skipped without evicting local events
       const localFullCal: CalendarMap = {};
@@ -816,7 +816,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
           recurrence: null, goalId: null, source: 'local', externalUid: null, sourceTag: null, updatedAt: 2000 + i
         };
       }
-      EP.getState().calendar = localFullCal;
+      EP.runtime.store.getMutableState().calendar = localFullCal;
       const pastIcs = [
         'BEGIN:VCALENDAR', 'VERSION:2.0',
         'BEGIN:VEVENT', 'UID:stale-drop@test', 'DTSTART;VALUE=DATE:20190101', 'DTEND;VALUE=DATE:20190102', 'SUMMARY:Ancient ICS', 'END:VEVENT',
@@ -826,47 +826,47 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       assert.equal(skipRes.added, 0);
       assert.equal(skipRes.removed, 0);
       assert.equal(skipRes.skipped, 1);
-      assert.equal(Object.keys(EP.getState().calendar).length, EP.MAX_CALENDAR_EVENTS);
+      assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, EP.MAX_CALENDAR_EVENTS);
     } finally {
-      EP.getState().calendar = savedCalBackup;
+      EP.runtime.store.getMutableState().calendar = savedCalBackup;
     }
 
     // Imported feed listing & clean bulk removal by sourceTag (leaves local events untouched)
-    const feeds = EP.getImportedIcsFeeds(EP.getState());
+    const feeds = EP.getImportedIcsFeeds(EP.runtime.store.getMutableState());
     assert.equal(feeds.length, 1);
     assert.equal(at(feeds, 0).sourceTag, 'term.ics');
     assert.equal(at(feeds, 0).count, 2);
     assert.equal(EP.removeIcsFeed('term.ics'), 2);
-    assert.equal(EP.getImportedIcsFeeds(EP.getState()).length, 0);
-    assert.equal(Object.keys(EP.getState().calendar).length, 0);
+    assert.equal(EP.getImportedIcsFeeds(EP.runtime.store.getMutableState()).length, 0);
+    assert.equal(Object.keys(EP.runtime.store.getMutableState().calendar).length, 0);
 
     // Re-import + verify Night-Owl planned block (01:00 < cutoff 04:00) exports on civil dateKey + 1 and midnight-crossing block spans to +1
     EP.importIcsText(rawIcs, 'term.ics');
-    EP.getState().config.dayCutoffMin = 240;
+    EP.runtime.store.getMutableState().config.dayCutoffMin = 240;
     const nextIso = EP.dateKeyOffset(todayKey, 1);
-    EP.getState().days[todayKey] = EP.sanitizeDay({
+    EP.runtime.store.getMutableState().days[todayKey] = EP.sanitizeDay({
       blocks: [
         {
           id: 'blk_owl_ics', kind: 'focus', state: 'anchored',
-          goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+          goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
           intent: 'Late owl block', posture: 'seated', bucket: null, plannedStartMin: 60, plannedMin: 45
         },
         {
           id: 'blk_mid_ics', kind: 'focus', state: 'anchored',
-          goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+          goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
           intent: 'Midnight span', posture: 'seated', bucket: null, plannedStartMin: 1420, plannedMin: 40
         }
       ]
     });
-    must(EP.getState().days[todayKey]).blocks.push(asRaw({
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.push(asRaw({
       id: blkId('blk_corrupt_ics'), kind: 'focus', state: 'anchored',
-      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
       intent: 'Corrupt anchored', posture: 'seated', bucket: null, plannedStartMin: null, plannedMin: 30,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     }));
-    const exp = EP.buildIcsExport(EP.getState(), { includePlanned: true, includeMilestones: true, fromDate: todayKey });
+    const exp = EP.buildIcsExport(EP.runtime.store.getMutableState(), { includePlanned: true, includeMilestones: true, fromDate: todayKey });
     assert.equal(exp.ics.includes('blk_corrupt_ics'), false);
-    must(EP.getState().days[todayKey]).blocks.pop();
+    must(EP.runtime.store.getMutableState().days[todayKey]).blocks.pop();
     assert.ok(exp.ics.includes('BEGIN:VCALENDAR') && exp.ics.includes('END:VCALENDAR'));
     assert.ok(exp.ics.includes('RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20270115T235959'));
     assert.ok(exp.ics.includes('EXDATE;VALUE=DATE:20261231'));
@@ -891,7 +891,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
       offsets: { light: -2, sprint: 2 }, week: null, note: ''
     }];
 
-    const overlaps = EP.detectHorizonDeadlineOverlaps(EP.getState(), todayKey, EP.dateKeyOffset(todayKey, 60), 14);
+    const overlaps = EP.detectHorizonDeadlineOverlaps(EP.runtime.store.getMutableState(), todayKey, EP.dateKeyOffset(todayKey, 60), 14);
     assert.equal(overlaps.length, 1);
     assert.equal(at(overlaps, 0).gapDays, 5);
 
@@ -910,7 +910,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     hzSpanBar.replaceChildren(...hzBtns);
     assert.equal(EP.getHorizonSpanRange(todayKey, 3).months.length, 3);
     assert.equal(EP.setPlanHorizonMonths(12), true);
-    assert.equal(EP.planUi.horizonMonths, 12);
+    assert.equal(EP.runtime.ui.planUi.horizonMonths, 12);
     assert.equal(at(hzBtns, 0).classList.contains('is-active'), false);
     assert.equal(at(hzBtns, 1).classList.contains('is-active'), false);
     assert.equal(at(hzBtns, 2).classList.contains('is-active'), true);
@@ -938,14 +938,14 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(getMockEl('plan-tools-drawer').hidden, false);
     assert.equal(EP.togglePlanTools(false), false);
     assert.equal(EP.setPlanStampMode('sprint'), true);
-    assert.equal(EP.planUi.stampMode, 'sprint');
-    assert.equal(EP.planUi.toolsOpen, true);
+    assert.equal(EP.runtime.ui.planUi.stampMode, 'sprint');
+    assert.equal(EP.runtime.ui.planUi.toolsOpen, true);
     assert.equal(EP.setPlanStampMode('sprint'), true);
-    assert.equal(EP.planUi.stampMode, null);
+    assert.equal(EP.runtime.ui.planUi.stampMode, null);
 
     // Local Event Editor hides More options by default, toggles cleanly, and auto-expands on recurring edit
     assert.equal(EP.openCalendarEventEditor(null, tomorrowKey), true);
-    assert.equal(EP.planUi.evtMoreOpen, false);
+    assert.equal(EP.runtime.ui.planUi.evtMoreOpen, false);
     assert.equal(getMockEl('plan-evt-more-panel').hidden, true);
     assert.equal(EP.togglePlanEvtMore(), true);
     assert.equal(getMockEl('plan-evt-more-panel').hidden, false);
@@ -960,7 +960,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     getMockEl('plan-evt-rec-interval').value = '1';
     getMockEl('plan-evt-rec-until').value = EP.dateKeyOffset(tomorrowKey, 28);
     assert.equal(EP.saveCalendarEvent(), true);
-    const savedRecEvt = must(Object.values(EP.getState().calendar).find((e) => e?.title === 'Weekly Sync'));
+    const savedRecEvt = must(Object.values(EP.runtime.store.getMutableState().calendar).find((e) => e?.title === 'Weekly Sync'));
     assert.ok(savedRecEvt && savedRecEvt.recurrence && savedRecEvt.recurrence.freq === 'weekly');
     // Editing a recurring event while viewing a later occurrence keeps Plan anchored on that date
     const laterOccKey = EP.dateKeyOffset(tomorrowKey, 7);
@@ -968,13 +968,13 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.openCalendarEventEditor(savedRecEvt.id, laterOccKey), true);
     getMockEl('plan-evt-title').value = 'Weekly Sync Updated';
     assert.equal(EP.saveCalendarEvent(), true);
-    assert.equal(EP.planUi.selectedDateKey, laterOccKey);
-    const updatedRecEvt = must(EP.getState().calendar[savedRecEvt.id]);
+    assert.equal(EP.runtime.ui.planUi.selectedDateKey, laterOccKey);
+    const updatedRecEvt = must(EP.runtime.store.getMutableState().calendar[savedRecEvt.id]);
     assert.ok(updatedRecEvt && updatedRecEvt.title === 'Weekly Sync Updated');
 
     // Skip single occurrence appends EXDATE without deleting series (re-read immutable clone from state.calendar)
     assert.equal(EP.skipCalendarEventOccurrence(updatedRecEvt.id, tomorrowKey), true);
-    const skippedRecEvt = must(EP.getState().calendar[updatedRecEvt.id]);
+    const skippedRecEvt = must(EP.runtime.store.getMutableState().calendar[updatedRecEvt.id]);
     assert.equal(must(skippedRecEvt.recurrence).exDates.includes(tomorrowKey), true);
     assert.equal(EP.expandCalendarRange({ [skippedRecEvt.id]: skippedRecEvt }, tomorrowKey, tomorrowKey).length, 0);
 
@@ -985,9 +985,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(EP.setPlanEventTimeMode('point'), true);
     EP.togglePlanEvtMore(true);
     assert.equal(getMockEl('plan-evt-goal').children[0], evtGoalOpt0);
-    assert.ok(EP.planUi.evtRecWeekdays.length > 0);
+    assert.ok(EP.runtime.ui.planUi.evtRecWeekdays.length > 0);
     EP.closeCalendarEventEditor();
-    assert.equal(EP.planUi.evtRecWeekdays.length, 0);
+    assert.equal(EP.runtime.ui.planUi.evtRecWeekdays.length, 0);
 
     const defTodayMin = EP.getDefaultSketchStartMin();
     const defTodayClock = `${String(Math.floor(defTodayMin / 60)).padStart(2, '0')}:${String(defTodayMin % 60).padStart(2, '0')}`;
@@ -998,81 +998,81 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, EP, getMockE
     assert.equal(getMockEl('plan-sk-start-time').value, '09:00');
     EP.closePlanSketchEditor();
 
-    EP.planUi.selectedBlockId = blkId('blk_dangling_studio');
+    EP.runtime.ui.setPlanUiState({ selectedBlockId: blkId('blk_dangling_studio') });
     assert.equal(EP.setPlanDayTab('hours'), true);
-    assert.equal(EP.planUi.selectedBlockId, null);
+    assert.equal(EP.runtime.ui.planUi.selectedBlockId, null);
 
     EP.setWorkspaceView('focus');
-    EP.shellUi.dirtyViews.clear();
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.setPlanDayTab('agenda'), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.togglePlanHorizon(false), false);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.setPlanHorizonMonths(12), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.togglePlanTools(true), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.togglePlanRhythmPicker(true), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
-    EP.shellUi.dirtyViews.clear();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.setPlanStampMode('light'), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
 
     // Off-view Plan editor open/close marks 'plan' dirty without mutating hidden editor DOM, and missing/live editBlockId returns false
     EP.setWorkspaceView('focus');
-    EP.planUi.eventFormOpen = false;
-    EP.planUi.sketchFormOpen = false;
+    EP.runtime.ui.setPlanUiState({ eventFormOpen: false });
+    EP.runtime.ui.setPlanUiState({ sketchFormOpen: false });
     getMockEl('plan-event-editor').hidden = true;
-    EP.shellUi.dirtyViews.clear();
+    EP.runtime.ui.clearAllDirtyViews();
     assert.equal(EP.openCalendarEventEditor(null, tomorrowKey), true);
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
     assert.equal(getMockEl('plan-event-editor').hidden, true);
-    EP.shellUi.dirtyViews.clear();
+    EP.runtime.ui.clearAllDirtyViews();
     EP.closeCalendarEventEditor();
-    assert.equal(EP.shellUi.dirtyViews.has('plan'), true);
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
     assert.equal(EP.openCalendarEventEditor(evtId('evt_missing_plan_edit'), tomorrowKey), false);
-    assert.equal(EP.planUi.eventFormOpen, false);
+    assert.equal(EP.runtime.ui.planUi.eventFormOpen, false);
     assert.equal(EP.openPlanSketchEditor(null, tomorrowKey, blkId('blk_missing_plan_edit')), false);
-    assert.equal(EP.planUi.sketchFormOpen, false);
-    const livePlanDay = EP.getState().days[todayKey] || (EP.getState().days[todayKey] = EP.sanitizeDay({}));
+    assert.equal(EP.runtime.ui.planUi.sketchFormOpen, false);
+    const livePlanDay = EP.runtime.store.getMutableState().days[todayKey] || (EP.runtime.store.getMutableState().days[todayKey] = EP.sanitizeDay({}));
     livePlanDay.blocks.push({
       id: blkId('blk_live_plan_edit'), kind: 'focus', state: 'anchored',
-      goalId: at(EP.getState().goals, 0).id, domainId: at(at(EP.getState().goals, 0).domains, 0).id,
+      goalId: at(EP.runtime.store.getMutableState().goals, 0).id, domainId: at(at(EP.runtime.store.getMutableState().goals, 0).domains, 0).id,
       intent: 'Live plan guard', posture: 'seated', bucket: null, plannedStartMin: 600, plannedMin: 25,
       startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
     });
     EP.stageTimerForBlock(blkId('blk_live_plan_edit'), 25);
     EP.dispatchTimer('START');
     assert.equal(EP.openPlanSketchEditor(null, todayKey, blkId('blk_live_plan_edit')), false);
-    assert.equal(EP.planUi.sketchFormOpen, false);
-    EP.resetTimer({ resetPhase: true });
+    assert.equal(EP.runtime.ui.planUi.sketchFormOpen, false);
+    EP.runtime.timer.reset({ resetPhase: true });
 
     // renderPlanView() Month older-day hydration probe checks actual first visible cell (2026-03-31 -> grid starts 2026-02-23, 36 days earlier)
-    const origGetMode7 = EP.storage.getMode;
-    const origAllHyd7 = EP.storage.isAllDaysHydrated;
-    const origCutoff7 = EP.storage.getDaysWindowCutoff;
-    const origEnsureAll7 = EP.storage.ensureAllDaysHydrated;
+    const origGetMode7 = EP.runtime.storage.getMode;
+    const origAllHyd7 = EP.runtime.storage.isAllDaysHydrated;
+    const origCutoff7 = EP.runtime.storage.getDaysWindowCutoff;
+    const origEnsureAll7 = EP.runtime.storage.ensureAllDaysHydrated;
     let olderHydCalls7 = 0;
-    EP.storage.getMode = () => 'idb';
-    EP.storage.isAllDaysHydrated = () => false;
-    EP.storage.getDaysWindowCutoff = () => iso('2026-02-23');
-    EP.storage.ensureAllDaysHydrated = () => { olderHydCalls7 += 1; return Promise.resolve(true); };
+    EP.runtime.storage.getMode = () => 'idb';
+    EP.runtime.storage.isAllDaysHydrated = () => false;
+    EP.runtime.storage.getDaysWindowCutoff = () => iso('2026-02-23');
+    EP.runtime.storage.ensureAllDaysHydrated = () => { olderHydCalls7 += 1; return Promise.resolve(true); };
     try {
       EP.setWorkspaceView('plan');
-      EP.planUi.mode = 'month';
-      EP.planUi.cursorDateKey = iso('2026-03-31');
-      EP.planUi.selectedDateKey = iso('2026-03-31');
+      EP.runtime.ui.setPlanUiState({ mode: 'month' });
+      EP.runtime.ui.setPlanUiState({ cursorDateKey: iso('2026-03-31') });
+      EP.runtime.ui.setPlanUiState({ selectedDateKey: iso('2026-03-31') });
       EP.renderPlanView();
       assert.equal(olderHydCalls7, 1);
     } finally {
-      EP.storage.getMode = origGetMode7;
-      EP.storage.isAllDaysHydrated = origAllHyd7;
-      EP.storage.getDaysWindowCutoff = origCutoff7;
-      EP.storage.ensureAllDaysHydrated = origEnsureAll7;
+      EP.runtime.storage.getMode = origGetMode7;
+      EP.runtime.storage.isAllDaysHydrated = origAllHyd7;
+      EP.runtime.storage.getDaysWindowCutoff = origCutoff7;
+      EP.runtime.storage.ensureAllDaysHydrated = origEnsureAll7;
     }
 
     // va109: YEARLY COUNT=200 derives exact 200th year without 100-year truncation, and IANA TZID converts cleanly

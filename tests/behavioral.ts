@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va156 — Typed Behavioral Test Harness (Node 24+)
+ * Ekagra Patta va167 — Typed Behavioral Test Harness (Node 24+)
  * -----------------------------------------------------------------------
  * Bundles tests/harness-entry.ts in memory via esbuild and runs it inside an
  * isolated vm context with a lightweight DOM tree / selector / event-bubbling
@@ -54,6 +54,7 @@ interface VmSandbox {
   docListeners: Map<string, MockEventListener[]>;
   winListeners: Map<string, MockEventListener[]>;
   domMap: Map<string, MockElement>;
+  mountedTemplates: Set<string>;
   ctx: SandboxContext;
   getMockEl: (id: string) => MockElement;
   defaultDocQuerySelector: (sel: string) => MockElement | null;
@@ -69,11 +70,14 @@ const htmlPath = path.resolve(__dirname, '..', 'dist', 'pwa', 'index.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-assert.equal(scriptMatches.length, 2, 'Expected 2 <script> blocks in dist/pwa/index.html');
+assert.equal(scriptMatches.length, 1, 'Expected 1 inline pre-paint <script> in dist/pwa/index.html');
 const prePaintScript = scriptMatches[0]?.[1] || '';
-const appScript = scriptMatches[1]?.[1] || '';
-assert.equal(appScript.includes('__EKAGRA__'), false, 'Production dist/pwa/index.html must not contain __EKAGRA__ test hooks');
-new vm.Script(appScript, { filename: 'dist/pwa/index.html' });
+const extScriptMatch = /<script\s+src="\.\/(app\.[a-f0-9]{10}\.js)"(?:\s+defer)?><\/script>/.exec(html);
+assert.ok(extScriptMatch?.[1], 'Expected fingerprinted <script src="./app.<hash>.js" defer> in dist/pwa/index.html');
+const appScriptFile = extScriptMatch[1];
+const appScript = fs.readFileSync(path.resolve(path.dirname(htmlPath), appScriptFile), 'utf8');
+assert.equal(appScript.includes('__EKAGRA__'), false, `Production dist/pwa/${appScriptFile} must not contain __EKAGRA__ test hooks`);
+new vm.Script(appScript, { filename: `dist/pwa/${appScriptFile}` });
 
 const harnessEntryPath = path.resolve(__dirname, 'harness-entry.ts');
 const bundledHarness = buildSync({
@@ -88,6 +92,7 @@ const bundledHarness = buildSync({
 });
 const coreCode = bundledHarness.outputFiles?.[0]?.text || '';
 assert.ok(coreCode.length > 0, 'esbuild failed to bundle tests/harness-entry.ts');
+const coreScript = new vm.Script(coreCode, { filename: 'tests/harness-entry.ts' });
 
 let activeSandbox: VmSandbox | null = null;
 
@@ -251,6 +256,8 @@ class MockElement implements MockElementLike {
   clientWidth = 0;
   _attrs: Record<string, string> = {};
   _listeners: Map<string, MockEventListener[]> | null = null;
+  _templateId: string | null = null;
+  _content: MockElement | null = null;
   classList: MockClassList = new MockClassList();
 
   constructor(id = '', tag = 'DIV', sandbox: VmSandbox | null = activeSandbox) {
@@ -267,6 +274,41 @@ class MockElement implements MockElementLike {
     }
   }
   get childElementCount(): number { return this.children.length; }
+  get content(): MockElement {
+    if (!this._content) {
+      const frag = new MockElement('', '#DOCUMENT-FRAGMENT', this._sandbox);
+      frag._templateId = this.id || null;
+      if (this.tagName === 'TEMPLATE' && this.id) {
+        const specs = HTML_TEMPLATE_SPECS.get(this.id) || [];
+        for (const sp of specs) {
+          const ch = new MockElement(sp.id, sp.tag, this._sandbox);
+          if (sp.className) ch.className = sp.className;
+          frag.append(ch);
+        }
+      }
+      this._content = frag;
+    }
+    return this._content;
+  }
+  cloneNode(deep = false): MockElement {
+    const copy = new MockElement(this.id, this.tagName, this._sandbox);
+    copy._templateId = this._templateId;
+    copy.hidden = this.hidden;
+    copy.value = this.value;
+    copy.title = this.title;
+    copy.placeholder = this.placeholder;
+    copy.checked = this.checked;
+    copy.disabled = this.disabled;
+    copy.readOnly = this.readOnly;
+    copy._textVal = this._textVal;
+    copy.className = this.className;
+    for (const [k, v] of Object.entries(this._attrs)) copy._attrs[k] = v;
+    for (const [k, v] of Object.entries(this.dataset)) copy.dataset[k] = v;
+    if (deep) {
+      for (const ch of this.children) copy.append(ch.cloneNode(true));
+    }
+    return copy;
+  }
   get textContent(): string {
     if (this._nodes.length === 0) return this._textVal;
     return this._nodes.map((n) => (typeof n === 'string' ? n : n.textContent)).join('');
@@ -295,6 +337,24 @@ class MockElement implements MockElementLike {
     for (const item of items) {
       if (item === null || item === undefined || item === false) continue;
       if (item instanceof MockElement) {
+        if (item.tagName === '#DOCUMENT-FRAGMENT') {
+          const sb = this._sandbox || activeSandbox;
+          if (sb && item._templateId) sb.mountedTemplates.add(item._templateId);
+          const moved = item.children.slice();
+          item.children.length = 0;
+          item._nodes.length = 0;
+          for (const ch of moved) {
+            ch.parentElement = null;
+            const existing = (sb && ch.id) ? sb.domMap.get(ch.id) : undefined;
+            const live = existing || ch;
+            if (sb && live.id && !sb.domMap.has(live.id)) sb.domMap.set(live.id, live);
+            if (live.parentElement) live.remove();
+            live.parentElement = this;
+            this.children.push(live);
+            this._nodes.push(live);
+          }
+          continue;
+        }
         if (item.parentElement) item.remove();
         item.parentElement = this;
         this.children.push(item);
@@ -419,10 +479,13 @@ const htmlSkeleton = html
   .replace(/<script>[\s\S]*?<\/script>/g, '<script></script>');
 const VALID_HTML_TAGS = new Map<string, string>();
 const HTML_ID_PARENT = new Map<string, string>();
+const HTML_ID_TEMPLATE = new Map<string, string>();
+const HTML_TEMPLATE_SPECS = new Map<string, Array<{ id: string; tag: string; className: string }>>();
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 {
-  const tagStack: Array<{ tag: string; id: string | null }> = [];
+  const tagStack: Array<{ tag: string; id: string | null; isTpl: boolean }> = [];
   const idStack: string[] = [];
+  const tplStack: string[] = [];
   for (const m of htmlSkeleton.matchAll(/<(\/)?([a-zA-Z0-9-]+)([^>]*)>/g)) {
     const isClose = Boolean(m[1]);
     const tag = (m[2] || '').toLowerCase();
@@ -431,21 +494,37 @@ const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'i
       while (tagStack.length > 0) {
         const popped = tagStack.pop();
         if (popped?.id) idStack.pop();
+        if (popped?.isTpl) tplStack.pop();
         if (popped?.tag === tag) break;
       }
       continue;
     }
     const idM = /\bid="([a-zA-Z0-9_-]+)"/.exec(attrs);
+    const clsM = /\bclass="([^"]*)"/.exec(attrs);
     const id = idM?.[1] ?? null;
+    const cls = clsM?.[1] ?? '';
+    const activeTpl = tplStack[tplStack.length - 1] ?? null;
     if (id) {
       VALID_HTML_TAGS.set(id, tag.toUpperCase());
       const parentId = idStack[idStack.length - 1];
       if (parentId) HTML_ID_PARENT.set(id, parentId);
+      if (activeTpl) {
+        HTML_ID_TEMPLATE.set(id, activeTpl);
+        const list = HTML_TEMPLATE_SPECS.get(activeTpl) || [];
+        list.push({ id, tag: tag.toUpperCase(), className: cls });
+        HTML_TEMPLATE_SPECS.set(activeTpl, list);
+      }
+    } else if (activeTpl && cls.includes('recovery-check')) {
+      const list = HTML_TEMPLATE_SPECS.get(activeTpl) || [];
+      list.push({ id: '', tag: tag.toUpperCase(), className: cls });
+      HTML_TEMPLATE_SPECS.set(activeTpl, list);
     }
+    const isTpl = tag === 'template' && Boolean(id);
     const selfClosing = attrs.endsWith('/') || VOID_TAGS.has(tag);
     if (!selfClosing) {
-      tagStack.push({ tag, id });
+      tagStack.push({ tag, id, isTpl });
       if (id) idStack.push(id);
+      if (isTpl && id) tplStack.push(id);
     }
   }
 }
@@ -471,6 +550,7 @@ function createVmSandbox(): VmSandbox {
   const docListeners = new Map<string, MockEventListener[]>();
   const winListeners = new Map<string, MockEventListener[]>();
   const domMap = new Map<string, MockElement>();
+  const mountedTemplates = new Set<string>();
   let sandboxRef: VmSandbox | null = null;
 
   const getMockEl = (id: string): MockElement => {
@@ -529,7 +609,12 @@ function createVmSandbox(): VmSandbox {
       activeElement: null,
       documentElement: htmlEl,
       body: bodyEl,
-      getElementById: (id: string) => (VALID_HTML_IDS.has(id) ? getMockEl(id) : null),
+      getElementById: (id: string) => {
+        if (!VALID_HTML_IDS.has(id)) return null;
+        const ownerTpl = HTML_ID_TEMPLATE.get(id);
+        if (ownerTpl && !mountedTemplates.has(ownerTpl)) return null;
+        return getMockEl(id);
+      },
       createElement: (tag: string) => makeEl('', tag, sandboxRef),
       createElementNS: (_ns: string, tag: string) => makeEl('', tag, sandboxRef),
       querySelector: defaultDocQuerySelector,
@@ -554,6 +639,7 @@ function createVmSandbox(): VmSandbox {
     HTMLOptionElement: makeTagCtor<HTMLOptionElement>('OPTION'),
     HTMLOptGroupElement: makeTagCtor<HTMLOptGroupElement>('OPTGROUP'),
     HTMLAnchorElement: makeTagCtor<HTMLAnchorElement>('A'),
+    HTMLTemplateElement: makeTagCtor<HTMLTemplateElement>('TEMPLATE'),
     SVGElement: MockElement,
     SVGSVGElement: makeTagCtor<SVGSVGElement>('SVG'),
     URL: Object.assign(function MockURL(input: string | URL, base?: string | URL) { return new globalThis.URL(input, base); }, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
@@ -565,7 +651,7 @@ function createVmSandbox(): VmSandbox {
   ctx.globalThis = ctx;
 
   const sandbox: VmSandbox = {
-    lsStore, docListeners, winListeners, domMap, ctx, getMockEl,
+    lsStore, docListeners, winListeners, domMap, mountedTemplates, ctx, getMockEl,
     defaultDocQuerySelector, defaultDocQuerySelectorAll,
     defaultWinAdd, defaultWinRemove, defaultDocAdd, defaultDocRemove
   };
@@ -575,7 +661,7 @@ function createVmSandbox(): VmSandbox {
   return sandbox;
 }
 
-// Production dist/pwa/index.html direct DOM boot smoke check (pre-paint script + compiled 16-bootstrap.ts IIFE)
+// Production dist/pwa/index.html direct DOM boot smoke check (pre-paint script + compiled bootstrap.ts IIFE)
 async function runProdBootSmokeTest(): Promise<void> {
   const boot = createVmSandbox();
   const prevSandbox = activeSandbox;
@@ -595,6 +681,8 @@ async function runProdBootSmokeTest(): Promise<void> {
     assert.equal(boot.ctx.document.documentElement.classList.contains('grayscale-mode'), true, 'Production boot must preserve persisted grayscale');
     assert.equal(boot.ctx.document.documentElement.getAttribute('data-text-scale'), '110', 'Production boot must preserve persisted text scale');
     assert.equal(boot.domMap.get('clock-display')?.textContent, '25:00', 'Production boot must render initial 25:00 Focus clock');
+    assert.equal(boot.mountedTemplates.size, 0, 'Production cold boot must keep all 6 modal <template> bodies unmounted');
+    assert.equal(boot.ctx.document.getElementById('settings-voice-note'), null, 'Unmounted modal body must not be live at cold boot');
     assert.ok(boot.docListeners.has('keydown'), 'Production boot must wire global document keydown listeners after hydrate');
     assert.ok(
       String(boot.domMap.get('storage-status-text')?.textContent || '').includes('In-Memory Only'),
@@ -616,40 +704,9 @@ async function runProdBootSmokeTest(): Promise<void> {
 }
 await runProdBootSmokeTest();
 
-const mainSandbox = createVmSandbox();
-activeSandbox = mainSandbox;
-const {
-  ctx, lsStore, docListeners, winListeners, domMap, getMockEl,
-  defaultDocQuerySelector, defaultDocQuerySelectorAll,
-  defaultWinAdd, defaultWinRemove, defaultDocAdd, defaultDocRemove
-} = mainSandbox;
-
-vm.runInNewContext(coreCode, ctx);
-const epMounted = ctx.__EKAGRA__;
-assert.ok(epMounted, 'Test harness export failed to mount');
-const EP = epMounted;
-
-const suite: Array<{ name: string; fn: () => void | Promise<void> }> = [];
-function test(name: string, fn: () => void | Promise<void>): void {
-  suite.push({ name, fn });
-}
-
 // Normalize VM-realm plain objects into host realm so assert/strict deepEqual passes.
 const deepEq = (actual: unknown, expected: unknown): void => assert.deepEqual(structuredClone(actual), expected);
-function withReadOnly<T>(fn: () => T): T {
-  const origGetMode = EP.storage.getMode;
-  EP.storage.getMode = () => 'readonly';
-  try {
-    return fn();
-  } finally {
-    EP.storage.getMode = origGetMode;
-  }
-}
-function patchTimer(patch: TimerStatePatch): void {
-  EP.patchTimerState(patch);
-}
 
-const harness: SuiteContext = { test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl, makeEl };
 const suiteRegistrars: readonly RegisterSuiteFn[] = [
   registerSuite1,
   registerSuite2,
@@ -660,77 +717,80 @@ const suiteRegistrars: readonly RegisterSuiteFn[] = [
   registerSuite7,
   registerSuite8
 ];
-for (const register of suiteRegistrars) register(harness);
 
-function resetTestEnv(): void {
-  EP.teardownAppNavigation();
-  EP.noteRepo.reset();
-  domMap.clear();
-  docListeners.clear();
-  winListeners.clear();
-  lsStore.clear();
-  ctx.navigation = undefined;
-  ctx.history = { state: null, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} };
-  ctx.addEventListener = defaultWinAdd;
-  ctx.removeEventListener = defaultWinRemove;
-  ctx.location.reload = defaultLocationReload;
-  ctx.document.hidden = false;
-  ctx.document.activeElement = null;
-  ctx.document.querySelector = defaultDocQuerySelector;
-  ctx.document.querySelectorAll = defaultDocQuerySelectorAll;
-  ctx.document.addEventListener = defaultDocAdd;
-  ctx.document.removeEventListener = defaultDocRemove;
-  ctx.document.documentElement.removeAttribute('data-theme');
-  ctx.document.documentElement.removeAttribute('data-text-scale');
-  ctx.document.documentElement.classList.remove('grayscale-mode');
-  ctx.document.body.className = '';
-  EP.shellUi.activeView = 'focus';
-  EP.shellUi.focusMode = false;
-  EP.shellUi.dirtyViews.clear();
-  Object.assign(EP.planUi, {
-    mode: 'month', dayTab: 'agenda', rhythmOpen: false, horizonOpen: true, horizonMonths: 6,
-    stampMode: null, toolsOpen: false, cursorDateKey: null, selectedDateKey: null, selectedBlockId: null,
-    eventFormOpen: false, evtMoreOpen: false, editingEventId: null, evtDraftGoalId: null, evtDraftTimeMode: 'interval',
-    evtRecWeekdays: [], sketchFormOpen: false, editingBlockId: null,
-    sketchDraftKind: 'anchored', sketchDraftBucket: 'anytime', studioPadBeforeMin: 0, studioPadAfterMin: 0
-  });
-  Object.assign(EP.focusUi, {
-    frictionExpanded: false, confirmDeleteSessionKey: null, ratingSessionKey: null, intervalsOpen: false,
-    restListOpen: false, igniteFloorIdx: null, skipMorphOnce: false,
-    daylineMode: 'stream', daylineSelectedId: null, daylineComposerOpen: false, daylineEditId: null,
-    daylineDraftKind: 'anchored', daylineDraftBucket: 'anytime',
-    daylineLegendOpen: false
-  });
-  Object.assign(EP.insightsUi, {
-    range: '30d', domainScope: 'active', heatSpan: 90, selectedHeatKey: null,
-    pinnedBaseKey: null, pinnedRhythmKey: null, rhythmTab: 'hour'
-  });
-  Object.assign(EP.notesUi, {
-    tab: 'scratch', pinnedDomainId: null, diaryDateKey: null, searchOpen: false, searchQuery: ''
-  });
-  Object.assign(EP.gm, {
-    viewMode: 'manage', creating: false, selectedGoalId: null, newKind: 'goal', addDomainPosture: 'seated',
-    renamingDomainId: null, confirmDeleteId: null, pauseOpen: false, completeOpen: false,
-    phaseFormOpen: false, editingPhaseId: null, cycleFormOpen: false, editingCycleId: null, closingCycleId: null
-  });
-  Object.assign(EP.settingsUi, {
-    tab: 'prefs', editingRuleId: null, editingRestId: null, ritualsOpen: false, cuesOpen: false,
-    seasonsOpen: false, seasonFormOpen: false, editingSeasonId: null, seasonDraftUnit: 'blocks',
-    seasonDraftModeCalc: 'explicit', seasonDraftModes: null, seasonDraftOffsets: null,
-    seasonDraftCustomWeek: false, seasonDraftWeek: null
-  });
-  EP.dataUi.pasteOpen = false;
-  Object.assign(EP.mlUi, {
-    dateKey: null, goalId: null, domainId: null, minutes: 25, posture: 'seated', rating: null
-  });
-  EP.clearPendingRemoteSync();
-  EP.clearPendingDayHeadline();
-  EP.clearPendingMidnightInvalidate();
-  EP.clearSessionDeleteArm();
-  EP.stopCalendarGuard();
-  EP.setState(EP.createDefaultState());
-  EP.setActiveDateKey(EP.localDateKey());
-  EP.resetTimer({ resetPhase: true });
+interface DiscoveredTest {
+  readonly registrar: RegisterSuiteFn;
+  readonly indexInSuite: number;
+  readonly name: string;
+}
+
+// Discover test metadata without sharing a long-lived sandbox across runs
+const discovered: DiscoveredTest[] = [];
+const discoverySandbox = createVmSandbox();
+const discoveryPrev = activeSandbox;
+activeSandbox = discoverySandbox;
+try {
+  coreScript.runInNewContext(discoverySandbox.ctx);
+  const discoveryEp = discoverySandbox.ctx.__EKAGRA__;
+  assert.ok(discoveryEp, 'Test harness export failed to mount');
+  try {
+    for (const registrar of suiteRegistrars) {
+      let idx = 0;
+      const noopWithReadOnly = <T>(fn: () => T): T => fn();
+      const noopPatchTimer = (_patch: TimerStatePatch): void => {};
+      registrar({
+        test: (name) => { discovered.push({ registrar, indexInSuite: idx++, name }); },
+        assert,
+        deepEq,
+        withReadOnly: noopWithReadOnly,
+        patchTimer: noopPatchTimer,
+        EP: discoveryEp,
+        ctx: discoverySandbox.ctx,
+        lsStore: discoverySandbox.lsStore,
+        getMockEl: discoverySandbox.getMockEl,
+        makeEl
+      });
+    }
+  } finally {
+    discoveryEp.runtime.dispose();
+  }
+} finally {
+  activeSandbox = discoveryPrev;
+}
+
+async function runIsolatedBehavioralTest(item: DiscoveredTest): Promise<void> {
+  const sandbox = createVmSandbox();
+  const prevSandbox = activeSandbox;
+  activeSandbox = sandbox;
+  const { ctx, lsStore, getMockEl } = sandbox;
+  coreScript.runInNewContext(ctx);
+  const epMounted = ctx.__EKAGRA__;
+  assert.ok(epMounted, 'Test harness export failed to mount');
+  const EP = epMounted;
+  try {
+    const localTests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
+    const test = (name: string, fn: () => void | Promise<void>): void => { localTests.push({ name, fn }); };
+    const withReadOnly = <T>(fn: () => T): T => {
+      const origGetMode = EP.runtime.storage.getMode;
+      EP.runtime.storage.getMode = () => 'readonly';
+      try {
+        return fn();
+      } finally {
+        EP.runtime.storage.getMode = origGetMode;
+      }
+    };
+    const patchTimer = (patch: TimerStatePatch): void => {
+      EP.runtime.timer.patch(patch);
+    };
+    const harness: SuiteContext = { test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl, makeEl };
+    item.registrar(harness);
+    const entry = localTests[item.indexInSuite];
+    assert.ok(entry && entry.name === item.name, `Suite index mismatch for test "${item.name}"`);
+    await entry.fn();
+  } finally {
+    EP.runtime.dispose();
+    activeSandbox = prevSandbox;
+  }
 }
 
 // Parse optional CLI filter (--filter <pattern>, --filter=<pattern>, or bare arg)
@@ -745,8 +805,8 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 const filterNeedle = filterStr.trim().toLowerCase();
 const selected = filterNeedle
-  ? suite.filter((item) => item.name.toLowerCase().includes(filterNeedle))
-  : suite;
+  ? discovered.filter((item) => item.name.toLowerCase().includes(filterNeedle))
+  : discovered;
 if (selected.length === 0) {
   console.error(`No behavioral tests matched filter: ${filterStr}`);
   process.exit(1);
@@ -755,15 +815,13 @@ if (selected.length === 0) {
 let passed = 0;
 const failures: Array<{ name: string; err: unknown; ms: number }> = [];
 const tStartAll = performance.now();
-for (const { name, fn } of selected) {
+for (const item of selected) {
   const t0 = performance.now();
   try {
-    await fn();
+    await runIsolatedBehavioralTest(item);
     passed += 1;
   } catch (err) {
-    failures.push({ name, err, ms: performance.now() - t0 });
-  } finally {
-    resetTestEnv();
+    failures.push({ name: item.name, err, ms: performance.now() - t0 });
   }
 }
 const totalMs = Math.round(performance.now() - tStartAll);
