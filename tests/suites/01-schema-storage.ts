@@ -49,8 +49,8 @@ interface MockIdbEnv {
  * Ekagra Patta — Behavioral Suite: Schema v6, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl }: SuiteContext): void {
-  test("1. Version lock: APP_VERSION='a169', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a169');
+  test("1. Version lock: APP_VERSION='a173', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a173');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 6);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -2386,6 +2386,9 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.notEqual(isoRt.noteRepo, EP.runtime.noteRepo);
       const liveBefore = EP.runtime.store.getState().config.focusMin;
       const revBefore = EP.runtime.storage.getRev('config');
+      assert.equal(isoRt.storage.getMode(), 'init');
+      assert.equal(isoRt.storage.mutateConfig((draft) => { draft.config.focusMin = 50; }), false);
+      await isoRt.storage.hydrate();
       assert.equal(isoRt.storage.mutateConfig((draft) => { draft.config.focusMin = 50; }), true);
       assert.equal(isoRt.store.getState().config.focusMin, 50);
       assert.equal(EP.runtime.store.getState().config.focusMin, liveBefore);
@@ -2916,5 +2919,160 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     }));
     assert.equal(EP.readLiveTimer(), null, 'M12: readLiveTimer must reject crafted paused snapshot');
     lsStore.delete(liveKey);
+  });
+
+  test("59. Pass 1 (va170): Cold-boot 'init' write guard, responsive pre-hydrate navigation & isolated listener diagnostics", async () => {
+    const todayKey = EP.localDateKey();
+    const origGetMode = EP.runtime.storage.getMode;
+    const cfgRevBefore = EP.runtime.storage.getRev('config');
+    const dayRevBefore = EP.runtime.storage.getRev('days');
+    const devRevBefore = EP.runtime.storage.getRev('device');
+    const origFocusMin = EP.runtime.store.getState().config.focusMin;
+    const origTheme = EP.runtime.store.getState().device.theme;
+
+    // 1) Under 'init' mode: navigation & modal opening work immediately, while mutations & timer start fail safely
+    EP.runtime.storage.getMode = () => 'init';
+    try {
+      EP.setWorkspaceView('plan');
+      assert.equal(EP.runtime.ui.shellUi.activeView, 'plan');
+      EP.setWorkspaceView('focus');
+      assert.equal(EP.runtime.ui.shellUi.activeView, 'focus');
+
+      EP.openNotesDrawer('scratch');
+      assert.equal(getMockEl('notes-drawer').hidden, false);
+      assert.equal(getMockEl('notes-textarea').readOnly, true);
+      EP.closeModal('notes-drawer');
+
+      assert.equal(EP.ensureWritable(), false);
+      assert.equal(getMockEl('toast').textContent, 'Loading workspace…');
+      assert.equal(EP.runtime.storage.mutateConfig((d) => { d.config.focusMin = 55; }), false);
+      assert.equal(EP.runtime.storage.mutateDay(todayKey, (d) => { d.headline = 'Blocked init'; }), false);
+      assert.equal(EP.runtime.storage.mutateLocal((d) => { d.local.intentText = 'Blocked local'; }), false);
+      assert.equal(EP.runtime.storage.mutateDevice((d) => { d.device.theme = origTheme === 'dark' ? 'light' : 'dark'; }), false);
+      assert.equal(await EP.runtime.storage.replaceAll(EP.createDefaultState()), false);
+      assert.equal(EP.runtime.noteRepo.save('scratch', 'Blocked init note'), false);
+      assert.equal(EP.saveDayHeadlineText(todayKey, 'Blocked headline', true), false);
+      assert.equal(EP.dispatchTimer('START'), false);
+      assert.equal(EP.runtime.timer.isIdle(), true);
+
+      assert.equal(EP.runtime.store.getState().config.focusMin, origFocusMin);
+      assert.equal(EP.runtime.store.getState().device.theme, origTheme);
+      assert.equal(EP.runtime.storage.getRev('config'), cfgRevBefore);
+      assert.equal(EP.runtime.storage.getRev('days'), dayRevBefore);
+      assert.equal(EP.runtime.storage.getRev('device'), devRevBefore);
+    } finally {
+      EP.runtime.storage.getMode = origGetMode;
+    }
+
+    // 2) Post-hydrate writes and timer start succeed immediately
+    assert.equal(EP.ensureWritable(), true);
+    assert.equal(EP.runtime.storage.mutateConfig((d) => { d.config.focusMin = 40; }), true);
+    assert.equal(EP.runtime.store.getState().config.focusMin, 40);
+    assert.equal(EP.runtime.noteRepo.save('scratch', 'Hydrated note', true), true);
+    assert.equal(EP.runtime.noteRepo.hasKey('scratch'), true);
+    assert.equal(EP.dispatchTimer('START'), true);
+    assert.equal(EP.runtime.timer.isRunning(), true);
+    EP.runtime.timer.reset({ resetPhase: true });
+
+    // 3) Throwing slice, commit, cache-reset & block-lifecycle listeners are isolated and recorded in getDiagnostics()
+    EP.runtime.storage.clearDiagnostics();
+    let siblingSliceRan = 0;
+    let siblingCommitRan = 0;
+    let siblingCacheRan = 0;
+    let siblingBlockRan = 0;
+    const offBadSlice = EP.runtime.storage.onSliceChange('t59-bad-slice', () => { throw new Error('slice boom'); });
+    const offGoodSlice = EP.runtime.storage.onSliceChange('t59-good-slice', () => { siblingSliceRan += 1; });
+    const offBadCommit = EP.runtime.storage.onStateCommit('t59-bad-commit', () => { throw new Error('commit boom'); });
+    const offGoodCommit = EP.runtime.storage.onStateCommit('t59-good-commit', () => { siblingCommitRan += 1; });
+    const offBadCache = EP.runtime.caches.register(() => { throw new Error('cache boom'); });
+    const offGoodCache = EP.runtime.caches.register(() => { siblingCacheRan += 1; });
+    const offBadBlock = EP.onBlockEvent(() => { throw new Error('block boom'); });
+    const offGoodBlock = EP.onBlockEvent(() => { siblingBlockRan += 1; });
+    try {
+      assert.equal(EP.runtime.storage.mutateConfig((d) => { d.config.focusMin = origFocusMin; }), true);
+      EP.runtime.caches.resetAll();
+      assert.equal(await EP.runtime.storage.replaceAll(EP.createDefaultState()), true);
+
+      assert.ok(siblingSliceRan >= 1, 'Sibling slice listener must still run after throw');
+      assert.ok(siblingCommitRan >= 1, 'Sibling commit listener must still run after throw');
+      assert.equal(siblingCacheRan, 1, 'Sibling cache resetter must still run after throw');
+      assert.ok(siblingBlockRan >= 1, 'Sibling block lifecycle listener must still run after throw');
+
+      const diags = EP.runtime.storage.getDiagnostics();
+      assert.ok(diags.some((d) => d.area === 'storage' && d.code === 'slice-listener-failed'));
+      assert.ok(diags.some((d) => d.area === 'storage' && d.code === 'commit-listener-failed'));
+      assert.ok(diags.some((d) => d.area === 'runtime' && d.code === 'cache-reset-failed'));
+      assert.ok(diags.some((d) => d.area === 'runtime' && d.code === 'block-lifecycle-listener-failed'));
+    } finally {
+      offBadSlice();
+      offGoodSlice();
+      offBadCommit();
+      offGoodCommit();
+      offBadCache();
+      offGoodCache();
+      offBadBlock();
+      offGoodBlock();
+      EP.runtime.storage.clearDiagnostics();
+    }
+  });
+
+  test("60. Pass 3 (va172): AbortController DOM/PWA teardown, symmetric lazy modal <template> re-mount & single-handler re-wire", () => {
+    EP.wireEvents();
+    ctx.document.querySelector = (sel) => (sel === 'link[rel="manifest"]' ? {} : null);
+    let swUpdateCalls = 0;
+    ctx.navigator.serviceWorker = {
+      controller: {},
+      addEventListener() {},
+      register: () => Promise.resolve({ waiting: null, addEventListener() {}, update: () => { swUpdateCalls += 1; return Promise.resolve(); } })
+    };
+    EP.initPwa();
+    getMockEl('btn-install-pwa').hidden = true;
+    ctx.dispatchEvent({ type: 'beforeinstallprompt' });
+    assert.equal(getMockEl('btn-install-pwa').hidden, false, 'Active PWA beforeinstallprompt listener must reveal #btn-install-pwa');
+    getMockEl('btn-install-pwa').hidden = true;
+
+    assert.equal(EP.ensureModalMounted('recovery-modal'), true);
+    assert.equal(EP.isModalMounted('recovery-modal'), true);
+    getMockEl('recovery-modal').hidden = false;
+    ctx.document.body.classList.add('modal-open');
+    assert.ok(ctx.document.getElementById('tpl-modal-recovery') !== null, 'ensureModalMounted must preserve inert <template> element');
+    assert.ok(ctx.document.getElementById('btn-launch-10m') !== null, 'Mounted modal child must be queryable');
+    assert.equal(getMockEl('btn-close-recovery')._listeners?.get('click')?.length, 1);
+
+    assert.equal(EP.runtime.store.getState().device.theme, 'light');
+    getMockEl('btn-theme').click();
+    assert.equal(EP.runtime.store.getState().device.theme, 'dark');
+
+    EP.runtime.dispose();
+    assert.equal(EP.isModalMounted('recovery-modal'), false, 'dispose() must reset mountedModals');
+    assert.equal(getMockEl('recovery-modal').hidden, true, 'dispose() must hide open modal backdrops');
+    assert.equal(ctx.document.body.classList.contains('modal-open'), false, 'dispose() must clear body.modal-open');
+    assert.ok(ctx.document.getElementById('tpl-modal-recovery') !== null, 'dispose() must preserve <template> for symmetric re-mount');
+    assert.equal(ctx.document.getElementById('btn-launch-10m'), null, 'dispose() must remove cloned modal children');
+    assert.equal(getMockEl('btn-close-recovery')._listeners?.get('click')?.length ?? 0, 0, 'dispose() must abort modal click listeners');
+
+    ctx.dispatchEvent({ type: 'beforeinstallprompt' });
+    assert.equal(getMockEl('btn-install-pwa').hidden, true, 'Disposed PWA beforeinstallprompt listener must not fire');
+    getMockEl('btn-theme').click();
+    assert.equal(EP.runtime.store.getState().device.theme, 'dark', 'Disposed DOM click listener must not fire');
+    ctx.document.dispatchEvent({ type: 'keydown', key: 'f', target: ctx.document.body });
+    assert.equal(EP.runtime.ui.shellUi.focusMode, false, 'Disposed document keydown listener must not fire');
+
+    EP.wireAppHooks();
+    EP.wireEvents();
+    getMockEl('btn-theme').click();
+    assert.equal(EP.runtime.store.getState().device.theme, 'light', 'Re-wired #btn-theme must toggle once (dark -> light)');
+    ctx.document.dispatchEvent({ type: 'keydown', key: 'f', target: ctx.document.body });
+    assert.equal(EP.runtime.ui.shellUi.focusMode, true, 'Re-wired F shortcut must toggle Zen once');
+    ctx.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: ctx.document.body });
+    assert.equal(EP.runtime.ui.shellUi.focusMode, false);
+
+    assert.equal(EP.ensureModalMounted('recovery-modal'), true, 'Re-mounting recovery-modal from intact <template> must succeed');
+    assert.ok(ctx.document.getElementById('btn-launch-10m') !== null);
+    assert.equal(getMockEl('btn-close-recovery')._listeners?.get('click')?.length, 1, 'Re-mounted modal must bind exactly 1 listener per control');
+    getMockEl('recovery-modal').hidden = false;
+    getMockEl('btn-close-recovery').click();
+    assert.equal(getMockEl('recovery-modal').hidden, true, 'Re-wired lazy modal close button must work cleanly');
+    assert.equal(swUpdateCalls, 0);
   });
 }

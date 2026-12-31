@@ -9,7 +9,7 @@ import { sanitizeDay } from '../core/schema';
 
 import { getMutableState } from '../core/store';
 
-import { recordDiagnostic } from './idb';
+import { recordDiagnostic } from './diagnostics';
 
 import type {
   DayRecord,

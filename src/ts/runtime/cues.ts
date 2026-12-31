@@ -4,7 +4,7 @@
 import { state } from '../core/store';
 import type { AudioContextStateWithInterrupted, PlatformWindow } from '../types/index';
 
-export type ChimeKind = 'focus-done' | 'rest-done';
+type ChimeKind = 'focus-done' | 'rest-done';
 
 let wakeLock: WakeLockSentinel | null = null;
 let wakeLockPending = false;

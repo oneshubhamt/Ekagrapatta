@@ -23,11 +23,11 @@ import {
   eventEl,
   getData,
   getVisibleFocusables,
-  onChange,
-  onClick,
-  onInput,
-  onSelectChange,
-  onTextAreaInput
+  onChange as domOnChange,
+  onClick as domOnClick,
+  onInput as domOnInput,
+  onSelectChange as domOnSelectChange,
+  onTextAreaInput as domOnTextAreaInput
 } from '../core/dom';
 import { getFrictionRules, getRestActivities, isGoalTerminal, parseNoteKey } from '../core/schema';
 import { activeDateKey, findDomainById, findGoalById, state } from '../core/store';
@@ -86,18 +86,61 @@ import {
   toggleChime, toggleFrictionRule, toggleGrayscale, toggleNapFree, toggleNotesSearch, toggleTheme
 } from '../actions/focus';
 import {
-  addCueItemFromSettings, addRestRitualFromSettings, applyBackupJsonText, applyDayRhythmPreset,
-  applyFrictionPreset, cancelSettingsRowEdit, cloneCurrentRhythmIntoSeasonForm, closeRhythmSeasonForm,
-  copyBackupJson, copyDiagnostics, cycleDefaultWeekdayMode, cycleSeasonDraftWeekday, deleteFrictionRule,
-  deleteRestActivity, deleteRhythmSeason, deleteSettingsRowAndFocus, exportBackup, exportCsv,
-  focusMovedRowControl, importBackup, mutateFrictionRules, mutateRestActivities, openDataModal,
-  openRhythmSeasonForm, openSettingsModal, resetDefaultWeekRhythm, resetRestActivitiesToDefault,
-  saveCueEdit, saveRestRitualEdit, saveRhythmSeason, setAppVoice, setDayRhythm, setDesignCraft,
-  setFloorModeCalc, setFloorUnit, setRailModule, setRailState, setRestRatingPrompt,
-  setSeasonDraftCustomWeek, setSeasonDraftModeCalc, setSeasonDraftUnit, setSettingsTab,
-  setTextScale, startSettingsRowEdit, stepDefaultFloorMode, stepSeasonDraftMode, stepTextScale,
-  swapListItem, toggleDataPasteDrawer, toggleRailExpanded, toggleSettingsAccordion, triggerBackupImportFile
-} from '../actions/manage';
+  addCueItemFromSettings,
+  addRestRitualFromSettings,
+  applyDayRhythmPreset,
+  applyFrictionPreset,
+  cancelSettingsRowEdit,
+  cloneCurrentRhythmIntoSeasonForm,
+  closeRhythmSeasonForm,
+  cycleDefaultWeekdayMode,
+  cycleSeasonDraftWeekday,
+  deleteFrictionRule,
+  deleteRestActivity,
+  deleteRhythmSeason,
+  deleteSettingsRowAndFocus,
+  focusMovedRowControl,
+  mutateFrictionRules,
+  mutateRestActivities,
+  openRhythmSeasonForm,
+  openSettingsModal,
+  resetDefaultWeekRhythm,
+  resetRestActivitiesToDefault,
+  saveCueEdit,
+  saveRestRitualEdit,
+  saveRhythmSeason,
+  setAppVoice,
+  setDayRhythm,
+  setDesignCraft,
+  setFloorModeCalc,
+  setFloorUnit,
+  setRailModule,
+  setRailState,
+  setRestRatingPrompt,
+  setSeasonDraftCustomWeek,
+  setSeasonDraftModeCalc,
+  setSeasonDraftUnit,
+  setSettingsTab,
+  setTextScale,
+  startSettingsRowEdit,
+  stepDefaultFloorMode,
+  stepSeasonDraftMode,
+  stepTextScale,
+  swapListItem,
+  toggleRailExpanded,
+  toggleSettingsAccordion
+} from '../actions/settings';
+import {
+  applyBackupJsonText,
+  copyBackupJson,
+  copyDiagnostics,
+  exportBackup,
+  exportCsv,
+  importBackup,
+  openDataModal,
+  toggleDataPasteDrawer,
+  triggerBackupImportFile
+} from '../actions/data';
 import {
   activateGoal, addDomainToSelectedGoal, archiveDomain, archiveSelectedGoal, cancelDomainRename,
   cancelNewGoalInManager, closeGoalPhaseEditor, closeTrackCycle, closeTrackCycleEditor,
@@ -113,7 +156,10 @@ import { closeDaylineComposer } from '../actions/dayline';
 import { closeCalendarEventEditor, closePlanSketchEditor, openPlanForDate, togglePlanRhythmPicker, togglePlanTools } from '../actions/plan';
 import type {
   CycleId,
+  DomId,
   DomInputId,
+  DomSelectId,
+  DomTextAreaId,
   DomainId,
   GoalId,
   IsoDateKey,
@@ -121,8 +167,52 @@ import type {
   PhaseId,
   RestActivityId,
   RuleId,
-  SeasonId
+  SeasonId,
+  Unsubscribe
 } from '../types/index';
+
+let activeEventSignal: AbortSignal | undefined;
+const modalEventAborts = new Map<ModalId, AbortController>();
+let unsubFocusHeadlineCommit: Unsubscribe | null = null;
+
+function withEventSignal(signal: AbortSignal | undefined, fn: () => void): void {
+  const prev = activeEventSignal;
+  activeEventSignal = signal;
+  try {
+    fn();
+  } finally {
+    activeEventSignal = prev;
+  }
+}
+
+const listenOpts = (extra?: AddEventListenerOptions): AddEventListenerOptions | undefined =>
+  activeEventSignal ? { ...extra, signal: activeEventSignal } : extra;
+
+const onClick = (id: DomId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, activeEventSignal);
+const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnInput(id, fn, activeEventSignal);
+const onTextAreaInput = (id: DomTextAreaId, fn: (node: HTMLTextAreaElement, ev: Event) => void): void => domOnTextAreaInput(id, fn, activeEventSignal);
+const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, activeEventSignal);
+const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void): void => domOnSelectChange(id, fn, activeEventSignal);
+
+export function teardownModalEvents(id?: ModalId): void {
+  if (id) {
+    const ctrl = modalEventAborts.get(id);
+    if (ctrl) {
+      ctrl.abort();
+      modalEventAborts.delete(id);
+    }
+    return;
+  }
+  for (const ctrl of modalEventAborts.values()) ctrl.abort();
+  modalEventAborts.clear();
+}
+
+export function teardownCoreCommitListener(): void {
+  if (unsubFocusHeadlineCommit) {
+    unsubFocusHeadlineCommit();
+    unsubFocusHeadlineCommit = null;
+  }
+}
 
 function wireHeaderAndModalEvents(): void {
   onClick('btn-theme', toggleTheme);
@@ -154,7 +244,7 @@ function wireSyncAndNotesEvents(): void {
       remoteSyncBlurTimerId = null;
       flushPendingRemoteSync();
     }, 0);
-  });
+  }, listenOpts());
   onClick('btn-open-notes', () => {
     if (byId('notes-drawer').hidden) openNotesDrawer();
     else closeModal('notes-drawer');
@@ -189,7 +279,7 @@ function wireNotesDrawerEvents(): void {
     const key = parseNoteKey(getData(hit, 'noteHitKey'));
     if (!key) return;
     openNotesSearchHit(key, dataId<DomainId>(hit, 'noteHitDomain'), getData(hit, 'noteHitDate') || '');
-  });
+  }, listenOpts());
   onClick('btn-notes-stamp', insertScratchStamp);
   onClick('btn-notes-move', moveScratchToActiveDomain);
   onClick('btn-notes-export-md', exportCurrentNoteMd);
@@ -240,7 +330,7 @@ function wireGoalManagerEvents(): void {
       ev.preventDefault();
       createGoalFromModal();
     }
-  });
+  }, listenOpts());
 
   onClick('gm-edit-kind-goal', () => setSelectedGoalKind('goal'));
   onClick('gm-edit-kind-track', () => setSelectedGoalKind('track'));
@@ -248,13 +338,13 @@ function wireGoalManagerEvents(): void {
   (['gm-edit-name', 'gm-edit-tentative'] as const).forEach((id) => {
     byId(id).addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveSelectedGoalDetails(); }
-    });
+    }, listenOpts());
   });
   byId('gm-edit-start-date').addEventListener('change', () => {
     const st = byInput('gm-edit-start-date').value;
     const en = byInput('gm-edit-date');
     if (st && en.value && en.value < st) en.value = st;
-  });
+  }, listenOpts());
   onClick('btn-gm-activate', () => {
     if (!ensureWritable()) return;
     const g = getSelectedGoal();
@@ -266,7 +356,7 @@ function wireGoalManagerEvents(): void {
   onClick('btn-gm-pause-confirm', () => pauseSelectedGoal());
   byId('gm-pause-note').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); pauseSelectedGoal(); }
-  });
+  }, listenOpts());
   onClick('btn-gm-plan', setSelectedGoalPlanned);
   onClick('btn-gm-complete', toggleGoalCompletePanel);
   onClick('btn-gm-complete-cancel', () => { setGoalManagerState({ completeOpen: false }); renderGoalManager(false); });
@@ -284,13 +374,13 @@ function wireGoalManagerEvents(): void {
   (['gm-phase-name', 'gm-phase-note'] as const).forEach((id) => {
     byId(id).addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveGoalPhase(); }
-    });
+    }, listenOpts());
   });
   byId('gm-phase-start').addEventListener('change', () => {
     const st = byInput('gm-phase-start').value;
     const en = byInput('gm-phase-end');
     if (st && en.value && en.value < st) en.value = st;
-  });
+  }, listenOpts());
   onClick('gm-phases-list', (ev) => {
     const editBtn = closestFromEvent(ev, '[data-gm-edit-phase]');
     const editPhaseId = dataId<PhaseId>(editBtn, 'gmEditPhase');
@@ -309,13 +399,13 @@ function wireGoalManagerEvents(): void {
   (['gm-cycle-name', 'gm-cycle-target-days', 'gm-cycle-target-blocks'] as const).forEach((id) => {
     byId(id).addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveTrackCycle(); }
-    });
+    }, listenOpts());
   });
   byId('gm-cycle-start').addEventListener('change', () => {
     const st = byInput('gm-cycle-start').value;
     const en = byInput('gm-cycle-end');
     if (st && en.value && en.value < st) en.value = st;
-  });
+  }, listenOpts());
   onClick('btn-gm-cycle-close-cancel', () => { setGoalManagerState({ closingCycleId: null }); renderGoalManager(false); });
   onClick('btn-gm-cycle-close-confirm', () => { if (gm.closingCycleId) closeTrackCycle(gm.closingCycleId); });
   onClick('gm-cycles-list', (ev) => {
@@ -336,7 +426,7 @@ function wireGoalManagerEvents(): void {
   onClick('btn-gm-add-domain', addDomainToSelectedGoal);
   byId('gm-add-domain-input').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addDomainToSelectedGoal(); }
-  });
+  }, listenOpts());
 
   onClick('gm-domain-list', (ev) => {
     const target = eventEl(ev);
@@ -363,7 +453,7 @@ function wireGoalManagerEvents(): void {
       ev.stopPropagation();
       cancelDomainRename(domId);
     }
-  });
+  }, listenOpts());
 
   onClick('gm-archived-domains', (ev) => {
     const resBtn = closestFromEvent(ev, '[data-gm-restore-domain]');
@@ -381,8 +471,8 @@ function bindDurationInput(id: DomInputId, isFocus: boolean): void {
   inp.addEventListener('change', () => {
     const raw = inp.value.trim();
     apply(raw === '' ? NaN : Number(raw));
-  });
-  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); });
+  }, listenOpts());
+  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); }, listenOpts());
 }
 
 function wireStageAndTimerEvents(): void {
@@ -400,7 +490,7 @@ function wireStageAndTimerEvents(): void {
       if (ev.target === node && ev.animationName === 'stage-morph-hero') {
         node.classList.remove('is-morphing');
       }
-    });
+    }, listenOpts());
   }
 
   // Focus & Rest timer controls
@@ -458,9 +548,9 @@ function wireStageAndTimerEvents(): void {
   });
 
   const intentInp = byInput('input-intent');
-  intentInp.addEventListener('input', () => setIntentText(intentInp.value, false));
-  intentInp.addEventListener('blur', () => flushActiveFocusContext());
-  intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') intentInp.blur(); });
+  intentInp.addEventListener('input', () => setIntentText(intentInp.value, false), listenOpts());
+  intentInp.addEventListener('blur', () => flushActiveFocusContext(), listenOpts());
+  intentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') intentInp.blur(); }, listenOpts());
 
   onClick('btn-posture-pill', () => setPosture(state.local.posture === 'seated' ? 'standing' : 'seated'));
 }
@@ -514,7 +604,7 @@ function wireGuardrailsAndLogEvents(): void {
     const cb = closestFromEventAs(ev, '[data-friction-id]', HTMLInputElement);
     const ruleId = dataId<RuleId>(cb, 'frictionId');
     if (cb && ruleId) toggleFrictionRule(ruleId, cb.checked);
-  });
+  }, listenOpts());
 
   onClick('btn-friction-toggle', () => {
     toggleFocusDrawer('frictionExpanded');
@@ -557,9 +647,10 @@ function wireGuardrailsAndLogEvents(): void {
   const dayHeadInp = byInput('input-day-headline');
   focusHeadlineDateKey = null;
   focusHeadlineDirty = false;
-  storage.onStateCommit('focus-headline', syncFocusHeadlineCommitted);
+  unsubFocusHeadlineCommit = storage.onStateCommit('focus-headline', syncFocusHeadlineCommitted);
   const saveDayHeadline = (immediate: boolean): void => {
-    if (storage.getMode() === 'readonly') return;
+    const mode = storage.getMode();
+    if (mode === 'readonly' || mode === 'init') return;
     const key = focusHeadlineDateKey || getActiveDateKey();
     const val = dayHeadInp.value.trim().slice(0, 300);
     const prev = state.days[key]?.headline || '';
@@ -592,8 +683,8 @@ function wireGuardrailsAndLogEvents(): void {
       byId('day-headline-status').textContent = prev ? 'Saved' : '';
     }
   };
-  dayHeadInp.addEventListener('focus', () => { focusHeadlineDateKey = getActiveDateKey(); });
-  dayHeadInp.addEventListener('input', () => saveDayHeadline(false));
+  dayHeadInp.addEventListener('focus', () => { focusHeadlineDateKey = getActiveDateKey(); }, listenOpts());
+  dayHeadInp.addEventListener('input', () => saveDayHeadline(false), listenOpts());
   dayHeadInp.addEventListener('blur', () => {
     const prevKey = focusHeadlineDateKey;
     saveDayHeadline(true);
@@ -604,10 +695,10 @@ function wireGuardrailsAndLogEvents(): void {
       dayHeadInp.value = todayHeadline;
       byId('day-headline-status').textContent = todayHeadline ? 'Saved' : '';
     }
-  });
+  }, listenOpts());
   dayHeadInp.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveDayHeadline(true); dayHeadInp.blur(); }
-  });
+  }, listenOpts());
 
 }
 
@@ -671,13 +762,13 @@ function wireManualLogEvents(): void {
   onClick('btn-ml-save', saveManualLog);
   byId('ml-minutes').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
-  });
+  }, listenOpts());
   byId('ml-intent').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
-  });
+  }, listenOpts());
   byId('ml-time').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
-  });
+  }, listenOpts());
 }
 
 function wireSettingsModalEvents(): void {
@@ -740,11 +831,11 @@ function wireSettingsModalEvents(): void {
     const st = byInput('season-start-input').value;
     const en = byInput('season-end-input');
     if (st && (!en.value || en.value < st)) en.value = st;
-  });
+  }, listenOpts());
   (['season-name-input', 'season-note-input'] as const).forEach((id) => {
     byId(id).addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveRhythmSeason(); }
-    });
+    }, listenOpts());
   });
 
   onClick('settings-day-presets', (ev) => {
@@ -762,7 +853,7 @@ function wireSettingsModalEvents(): void {
     const inp = closestFromEventAs(ev, '[data-craft-key]', HTMLInputElement);
     const craftKey = getData(inp, 'craftKey');
     if (inp && isOneOf(DESIGN_CRAFT_KEYS, craftKey)) setDesignCraft(craftKey, inp.checked);
-  });
+  }, listenOpts());
   onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
   onClick('btn-toggle-settings-cues', () => toggleSettingsAccordion('cues'));
   onClick('btn-rituals-reset-default', resetRestActivitiesToDefault);
@@ -773,7 +864,7 @@ function wireSettingsModalEvents(): void {
         ev.preventDefault();
         addRestRitualFromSettings();
       }
-    });
+    }, listenOpts());
   }
   byId('settings-rituals-list').addEventListener('click', (ev) => {
     const target = eventEl(ev);
@@ -801,7 +892,7 @@ function wireSettingsModalEvents(): void {
     }
     const delRitId = dataId<RestActivityId>(closestEl(target, '[data-ritual-del]'), 'ritualDel');
     if (delRitId) deleteSettingsRowAndFocus(delRitId, () => getRestActivities(state), deleteRestActivity, 'settings-rituals-list', 'data-ritual-edit', 'settings-ritual-add-title');
-  });
+  }, listenOpts());
   byId('settings-rituals-list').addEventListener('keydown', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
@@ -815,7 +906,7 @@ function wireSettingsModalEvents(): void {
       ev.stopPropagation();
       cancelSettingsRowEdit('editingRestId', id, 'settings-rituals-list', 'data-ritual-edit');
     }
-  });
+  }, listenOpts());
 
   onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
   onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
@@ -823,7 +914,7 @@ function wireSettingsModalEvents(): void {
   onClick('btn-cues-add', addCueItemFromSettings);
   byId('settings-cue-add-input').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addCueItemFromSettings(); }
-  });
+  }, listenOpts());
   byId('settings-cues-list').addEventListener('click', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
@@ -850,7 +941,7 @@ function wireSettingsModalEvents(): void {
     }
     const delCueId = dataId<RuleId>(closestEl(target, '[data-cue-del]'), 'cueDel');
     if (delCueId) deleteSettingsRowAndFocus(delCueId, () => getFrictionRules(state), deleteFrictionRule, 'settings-cues-list', 'data-cue-edit', 'settings-cue-add-input');
-  });
+  }, listenOpts());
   byId('settings-cues-list').addEventListener('keydown', (ev) => {
     const inp = closestFromEvent(ev, '[data-cue-input]');
     const cueId = dataId<RuleId>(inp, 'cueInput');
@@ -860,7 +951,7 @@ function wireSettingsModalEvents(): void {
       ev.stopPropagation();
       cancelSettingsRowEdit('editingRuleId', cueId, 'settings-cues-list', 'data-cue-edit');
     }
-  });
+  }, listenOpts());
 
 }
 
@@ -869,7 +960,7 @@ function wireRecoveryModalEvents(): void {
   onClick('btn-launch-10m', () => launchRecoverySprint(10, byInput('input-recovery-intent').value));
   onClick('btn-launch-15m', () => launchRecoverySprint(15, byInput('input-recovery-intent').value));
   const recIntentInp = byInput('input-recovery-intent');
-  recIntentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') recIntentInp.blur(); });
+  recIntentInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') recIntentInp.blur(); }, listenOpts());
 }
 
 function wireDataModalEvents(): void {
@@ -1018,7 +1109,7 @@ function wireGlobalLifecycleEvents(): void {
       ev.preventDefault();
       resetTimer();
     }
-  });
+  }, listenOpts());
 
   let lastResumeAt = 0;
   let staleWakeTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -1061,12 +1152,12 @@ function wireGlobalLifecycleEvents(): void {
     } else {
       handleAppResume();
     }
-  });
+  }, listenOpts());
 
-  window.addEventListener('pageshow', handleAppResume);
-  window.addEventListener('focus', handleAppResume);
-  window.addEventListener('online', handleAppResume);
-  document.addEventListener('resume', handleAppResume);
+  window.addEventListener('pageshow', handleAppResume, listenOpts());
+  window.addEventListener('focus', handleAppResume, listenOpts());
+  window.addEventListener('online', handleAppResume, listenOpts());
+  document.addEventListener('resume', handleAppResume, listenOpts());
 
   const maybeWakeStaleGuard = (): void => {
     if (document.hidden) return;
@@ -1084,11 +1175,11 @@ function wireGlobalLifecycleEvents(): void {
     warmRunningChimeAudio();
     scheduleStaleGuardWake();
   };
-  document.addEventListener('click', maybeWakeStaleGuard, { passive: true });
-  document.addEventListener('keydown', maybeWakeStaleGuard, { passive: true });
-  document.addEventListener('pointerup', onPointerUpWake, { passive: true });
-  document.addEventListener('pointercancel', scheduleStaleGuardWake, { passive: true });
-  document.addEventListener('scroll', scheduleStaleGuardWake, { capture: true, passive: true });
+  document.addEventListener('click', maybeWakeStaleGuard, listenOpts({ passive: true }));
+  document.addEventListener('keydown', maybeWakeStaleGuard, listenOpts({ passive: true }));
+  document.addEventListener('pointerup', onPointerUpWake, listenOpts({ passive: true }));
+  document.addEventListener('pointercancel', scheduleStaleGuardWake, listenOpts({ passive: true }));
+  document.addEventListener('scroll', scheduleStaleGuardWake, listenOpts({ capture: true, passive: true }));
 
   window.addEventListener('pagehide', () => {
     clearStaleWakeTimer();
@@ -1097,40 +1188,47 @@ function wireGlobalLifecycleEvents(): void {
     flushPendingDayHeadline(true);
     if (isTimerRunning()) writeLiveTimer();
     storage.flushPending();
-  });
+  }, listenOpts());
 }
 
 export function wireModalEventsOnce(id: ModalId): void {
-  switch (id) {
-    case 'goal-manager-modal':
-      wireGoalManagerEvents();
-      return;
-    case 'notes-drawer':
-      wireNotesDrawerEvents();
-      return;
-    case 'manual-log-modal':
-      wireManualLogEvents();
-      return;
-    case 'data-modal':
-      wireDataModalEvents();
-      return;
-    case 'recovery-modal':
-      wireRecoveryModalEvents();
-      return;
-    case 'settings-modal':
-      wireSettingsModalEvents();
-      return;
-    default:
-      assertNever(id, 'ModalId');
-  }
+  teardownModalEvents(id);
+  const ctrl = new AbortController();
+  modalEventAborts.set(id, ctrl);
+  withEventSignal(ctrl.signal, () => {
+    switch (id) {
+      case 'goal-manager-modal':
+        wireGoalManagerEvents();
+        return;
+      case 'notes-drawer':
+        wireNotesDrawerEvents();
+        return;
+      case 'manual-log-modal':
+        wireManualLogEvents();
+        return;
+      case 'data-modal':
+        wireDataModalEvents();
+        return;
+      case 'recovery-modal':
+        wireRecoveryModalEvents();
+        return;
+      case 'settings-modal':
+        wireSettingsModalEvents();
+        return;
+      default:
+        assertNever(id, 'ModalId');
+    }
+  });
 }
 
-export function wireCoreEvents(): void {
-  wireHeaderAndModalEvents();
-  wireSyncAndNotesEvents();
-  wireGoalStripEvents();
-  wireStageAndTimerEvents();
-  wireGuardrailsAndLogEvents();
-  wireFooterModalTriggers();
-  wireGlobalLifecycleEvents();
+export function wireCoreEvents(signal?: AbortSignal): void {
+  withEventSignal(signal, () => {
+    wireHeaderAndModalEvents();
+    wireSyncAndNotesEvents();
+    wireGoalStripEvents();
+    wireStageAndTimerEvents();
+    wireGuardrailsAndLogEvents();
+    wireFooterModalTriggers();
+    wireGlobalLifecycleEvents();
+  });
 }

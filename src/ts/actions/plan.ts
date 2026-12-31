@@ -84,14 +84,14 @@ import type {
 } from '../types/index';
 
 
-export interface SelectPlanDateOptions {
+interface SelectPlanDateOptions {
   dayTab?: 'agenda' | 'hours';
   selectedBlockId?: BlockId | null;
   sketchStartMin?: number | null;
   skipNavSync?: boolean;
 }
 
-export interface ImportIcsSummary {
+interface ImportIcsSummary {
   added: number;
   updated: number;
   removed: number;
@@ -101,7 +101,8 @@ export interface ImportIcsSummary {
 export function inspectDaylinePointMarker(evtId: EventId, openEditorIfWritable = false, dateKey: IsoDateKey | null = null): boolean {
   const evt = evtId ? (state.calendar?.[evtId] || null) : null;
   if (!evt || evt.timeMode !== 'point') return false;
-  if (openEditorIfWritable && storage.getMode() !== 'readonly') return openCalendarEventEditor(evt.id, dateKey || evt.startDate);
+  const curMode = storage.getMode();
+  if (openEditorIfWritable && curMode !== 'readonly' && curMode !== 'init') return openCalendarEventEditor(evt.id, dateKey || evt.startDate);
   const g = evt.goalId ? findGoalById(evt.goalId) : null;
   const clk = Number.isInteger(evt.startMin) ? formatMinAsClock(evt.startMin) : '';
   showToast(`◇ ${clk} · ${evt.title}${g ? ` (${g.name})` : ''}`);
@@ -420,7 +421,8 @@ export function selectPlanDate(dateKey: IsoDateKey, openHours = false, opts: Sel
     ...(opts.selectedBlockId ? { selectedBlockId: opts.selectedBlockId } : {})
   });
   const sketchStart = opts.sketchStartMin;
-  const hasSketch = typeof sketchStart === 'number' && Number.isInteger(sketchStart) && storage.getMode() !== 'readonly';
+  const curMode = storage.getMode();
+  const hasSketch = typeof sketchStart === 'number' && Number.isInteger(sketchStart) && curMode !== 'readonly' && curMode !== 'init';
   if (hasSketch) {
     setPlanUiState({ sketchFormOpen: true });
     byInput('plan-sk-start-time').value = formatMinAsClock(clampInt(sketchStart, 0, 1435, 540));

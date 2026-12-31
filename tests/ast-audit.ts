@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va169 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
+ * Ekagra Patta va173 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
  * -------------------------------------------------------------------------------------------------
  * Uses the TypeScript 7.1 modular Compiler API (`typescript/sync`, `typescript/ast`,
  * `typescript/ast/is`) to enforce structural, encapsulation, security, and type-boundary
@@ -104,12 +104,13 @@ const CENTRAL_HOOK_MEMBERS = new Set([
 const FORBIDDEN_SINKS = new Set(['innerHTML', 'outerHTML', 'insertAdjacentHTML']);
 const NON_NULLABLE_DOM = new Set(['byId', 'byInput', 'bySelect', 'byTextArea', 'byButton']);
 const DOM_FREE_CORE_STORAGE = new Set([
-  'core/utils', 'core/schema', 'core/store', 'storage/idb', 'storage/note-repo',
+  'core/utils', 'core/schema', 'core/store',
+  'storage/diagnostics', 'storage/scope', 'storage/idb', 'storage/note-repo',
   'storage/rollback', 'storage/dirty-flush', 'storage/windowed-hydrator', 'storage/remote-sync', 'storage/engine'
 ]);
 const SCOPE_PARAM_MODS = new Set([
-  'storage/note-repo', 'storage/rollback', 'storage/dirty-flush',
-  'storage/windowed-hydrator', 'storage/remote-sync', 'storage/engine', 'timer/engine'
+  'storage/diagnostics', 'storage/idb', 'storage/note-repo', 'storage/rollback', 'storage/dirty-flush',
+  'storage/windowed-hydrator', 'storage/remote-sync', 'storage/engine', 'timer/fsm', 'timer/engine'
 ]);
 const FORBIDDEN_SCOPE_CONSTS = new Set(['IDB_NAME', 'LIVE_KEY', 'STORAGE_LOCK_NAME', 'SYNC_CHANNEL_NAME']);
 const DISALLOWED_STRING_RECORDS = new Set(['DayRecord', 'PersistedDayRecord', 'CalendarEvent', 'NoteRecord', 'true']);
@@ -358,7 +359,8 @@ try {
     }
 
     const resolvedToModId = new Map<string, string>();
-    const edges = new Map<string, Set<string>>();
+    const resolvedToAnySrcId = new Map<string, string>();
+    const allEdges = new Map<string, Set<string>>();
     const exportedVals = new Map<string, Set<string>>();
     const importedVals = new Map<string, Set<string>>();
     const runtimeExportedTypes = new Map<string, Set<string>>();
@@ -366,10 +368,14 @@ try {
     const fnDeclsByMod = new Map<string, Map<string, FunctionDeclaration>>();
     const constInitsByMod = new Map<string, Map<string, Expression>>();
 
+    for (const f of allSrcFiles) {
+      const id = modRelId(f);
+      resolvedToAnySrcId.set(path.resolve(f), id);
+      allEdges.set(id, new Set());
+    }
     for (const f of runtimeFiles) {
       const id = modRelId(f);
       resolvedToModId.set(path.resolve(f), id);
-      edges.set(id, new Set());
       exportedVals.set(id, new Set());
       importedVals.set(id, new Set());
       runtimeExportedTypes.set(id, new Set());
@@ -378,13 +384,26 @@ try {
       constInitsByMod.set(id, new Map());
     }
 
-    // 1. Audit src/ts/types/*.ts (zero runtime exports, zero | '', zero untyped Record<string, ...>, zero any)
+    // 1. Audit src/ts/types/*.ts (zero runtime exports, zero | '', zero untyped Record<string, ...>, zero any, full type-graph edges)
     for (const f of typeFiles) {
       const sf = parsed.get(f);
       if (!sf) continue;
       const rel = relPosix(f);
+      const id = modRelId(f);
       scanCommentDirectives(sf, rel);
       for (const stmt of sf.statements) {
+        if ((isImportDeclaration(stmt) || isExportDeclaration(stmt))
+          && stmt.moduleSpecifier && isStringLiteral(stmt.moduleSpecifier)) {
+          const spec = stmt.moduleSpecifier.text;
+          if (spec.startsWith('.')) {
+            const clean = spec.endsWith('.ts') ? spec.slice(0, -3) : spec;
+            const target = path.resolve(path.dirname(f), `${clean}.ts`);
+            const tgtId = resolvedToAnySrcId.get(target);
+            if (!tgtId) fail(`${rel}: unresolved relative type import '${spec}'`);
+            else if (tgtId === id) fail(`${rel}: self-import '${spec}'`);
+            else getSet(allEdges, id).add(tgtId);
+          }
+        }
         if (hasExport(stmt) && (isVariableStatement(stmt) || isFunctionDeclaration(stmt)
           || isClassDeclaration(stmt) || isEnumDeclaration(stmt))) {
           fail(`${rel}:${lineOf(sf, stmt.getStart(sf))}: types/ module must not export runtime value`);
@@ -433,16 +452,18 @@ try {
             const clean = spec.endsWith('.ts') ? spec.slice(0, -3) : spec;
             const target = path.resolve(path.dirname(f), `${clean}.ts`);
             if (target.startsWith(TYPES_DIR + path.sep)) {
-              if (!fs.existsSync(target)) fail(`${rel}: unresolved type import '${spec}'`);
+              const tgtTypeId = resolvedToAnySrcId.get(target);
+              if (!tgtTypeId) fail(`${rel}: unresolved type import '${spec}'`);
+              else getSet(allEdges, id).add(tgtTypeId);
             } else {
               const tgtId = resolvedToModId.get(target);
               if (!tgtId) fail(`${rel}: unresolved relative ES import '${spec}'`);
               else if (tgtId === id) fail(`${rel}: self-import '${spec}'`);
               else {
-                getSet(edges, id).add(tgtId);
+                getSet(allEdges, id).add(tgtId);
                 const tgtRank = LAYER_RANK[modLayer(tgtId)] ?? 99;
                 if (rank < tgtRank) fail(`${rel} (L${rank}) imports upward layer ${tgtId} (L${tgtRank})`);
-                if ((DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/engine') && tgtId === 'core/dom') {
+                if ((DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine') && tgtId === 'core/dom') {
                   fail(`${rel}: DOM-free module must not import core/dom`);
                 }
                 if (DOM_FREE_CORE_STORAGE.has(id) && tgtId === 'runtime/state') {
@@ -522,10 +543,10 @@ try {
               localStorageSetItemCount += 1;
               if (id !== 'core/utils') fail(`${rel}:${ln}: localStorage.setItem outside core/utils.ts`);
             }
-            if (obj === 'document' && (DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/engine')) {
+            if (obj === 'document' && (DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine')) {
               fail(`${rel}:${ln}: 'document.${prop}' forbidden in ${id}`);
             }
-            if (obj === 'window' && (id === 'runtime/state' || id === 'runtime/container' || id === 'timer/engine')) {
+            if (obj === 'window' && (id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine')) {
               fail(`${rel}:${ln}: 'window.${prop}' forbidden in ${id}`);
             }
           }
@@ -583,7 +604,7 @@ try {
               && (name === 'byId' || name === 'byIdOrNull' || name === 'closestEl' || name === 'closestFromEvent')) {
               fail(`${rel}:${ln}: explicit type arg on '${name}<...>()' outside core/dom.ts`);
             }
-            if ((DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/engine')
+            if ((DOM_FREE_CORE_STORAGE.has(id) || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine')
               && (NON_NULLABLE_DOM.has(name) || name === 'byIdOrNull' || name === 'byIdOrNullAs' || name === 'showToast')
               && !((id === 'runtime/state' || id === 'timer/engine') && name === 'showToast')) {
               fail(`${rel}:${ln}: DOM helper '${name}()' forbidden in ${id}`);
@@ -598,7 +619,7 @@ try {
             const rootName = ch[0];
             const last = ch[ch.length - 1] ?? '';
             if (joined === 'Object.assign') {
-              if (id === 'core/store' || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/engine') fail(`${rel}:${ln}: Object.assign() forbidden in ${id}`);
+              if (id === 'core/store' || id === 'runtime/state' || id === 'runtime/container' || id === 'timer/fsm' || id === 'timer/engine') fail(`${rel}:${ln}: Object.assign() forbidden in ${id}`);
               if (n.arguments.some((a) => isAsExpression(a))) fail(`${rel}:${ln}: Object.assign(... as ...) cast forbidden`);
             }
             if (CENTRAL_HOOK_MEMBERS.has(joined) && id !== 'events/wire-hooks') fail(`${rel}:${ln}: '${joined}()' must be wired in events/wire-hooks.ts`);
@@ -619,7 +640,7 @@ try {
       visit(sf);
     }
 
-    // 3. Tarjan SCC cycle detection
+    // 3. Tarjan SCC cycle detection (full src/ts/**/*.ts graph including import type / export type & src/ts/types/*)
     const tIdx = new Map<string, number>();
     const tLow = new Map<string, number>();
     const tStack: string[] = [];
@@ -632,7 +653,7 @@ try {
       nextIdx += 1;
       tStack.push(v);
       onStack.add(v);
-      for (const w of Array.from(edges.get(v) ?? []).sort()) {
+      for (const w of Array.from(allEdges.get(v) ?? []).sort()) {
         if (!tIdx.has(w)) {
           strongconnect(w);
           tLow.set(v, Math.min(tLow.get(v) ?? 0, tLow.get(w) ?? 0));
@@ -649,10 +670,10 @@ try {
           comp.push(w);
           if (w === v) break;
         }
-        if (comp.length > 1) fail(`Circular ESM dependency SCC: [${comp.sort().join(', ')}]`);
+        if (comp.length > 1) fail(`Circular ESM/type dependency SCC: [${comp.sort().join(', ')}]`);
       }
     }
-    for (const v of Array.from(edges.keys()).sort()) if (!tIdx.has(v)) strongconnect(v);
+    for (const v of Array.from(allEdges.keys()).sort()) if (!tIdx.has(v)) strongconnect(v);
 
     // 4. Audit tests/*.ts (zero any/@ts-*, bounded asRaw/suite casts, 0 direct EP.<store> / EP.runtime.ui.<store> writes, import usage)
     for (const f of testFiles) {
@@ -755,17 +776,8 @@ try {
       visitLet(sf);
     }
     for (const [owner, tSyms] of runtimeExportedTypes) {
-      if (tSyms.size === 0) continue;
-      for (const f of runtimeFiles) {
-        const other = modRelId(f);
-        if (other === owner) continue;
-        const sf = parsed.get(f);
-        if (!sf) continue;
-        const visitRef = (n: Node): void => {
-          if (isIdentifier(n) && tSyms.has(n.text)) fail(`${other}.ts references runtime-exported type '${n.text}' from ${owner}.ts`);
-          n.forEachChild(visitRef);
-        };
-        visitRef(sf);
+      for (const sym of Array.from(tSyms).sort()) {
+        fail(`${owner}.ts exports interface/type '${sym}' outside src/ts/types/ (keep file-private or move to src/ts/types/)`);
       }
     }
     for (const c of lsSetCalls) if (!ALLOWED_LS_KEYS.has(c.key)) fail(`${c.file}:${c.line}: disallowed lsSet() key '${c.key}'`);
@@ -847,17 +859,25 @@ try {
     }
 
     const bootTxt = parsed.get(path.join(TS_DIR, 'bootstrap.ts'))?.text ?? '';
+    const idxRenderAll = bootTxt.indexOf('renderAll()');
+    const idxWireEvents = bootTxt.indexOf('wireEvents()');
+    const idxHydrate = bootTxt.indexOf('storage.hydrate()');
     if (!bootTxt.includes('wireAppHooks()') || !bootTxt.includes('bindAppRuntime(createAppRuntime(')
       || !bootTxt.includes('initAppNavigation()')
-      || bootTxt.indexOf('readDevicePrefs()') < 0 || bootTxt.indexOf('readDevicePrefs()') > bootTxt.indexOf('renderAll()')
+      || !bootTxt.includes('recordDiagnostic(')
+      || bootTxt.indexOf('readDevicePrefs()') < 0 || bootTxt.indexOf('readDevicePrefs()') > idxRenderAll
+      || idxWireEvents < 0 || idxWireEvents < idxRenderAll || idxHydrate < 0 || idxWireEvents > idxHydrate
       || !bootTxt.includes('.catch(')) {
-      fail('bootstrap.ts missing expected wireAppHooks/bindAppRuntime/readDevicePrefs-before-renderAll/initAppNavigation/guarded-hydrate sequence');
+      fail('bootstrap.ts missing expected wireAppHooks/bindAppRuntime/readDevicePrefs-before-renderAll/wireEvents-before-hydrate/initAppNavigation/diagnostic-guarded-hydrate sequence');
     }
-    if (!fnText('actions/manage', 'switchProfile').includes('getAppRuntime().resetForProfileSwitch()')) {
-      fail('actions/manage.ts:switchProfile() must delegate teardown/reset to getAppRuntime().resetForProfileSwitch()');
+    if (!fnText('actions/data', 'switchProfile').includes('getAppRuntime().resetForProfileSwitch()')) {
+      fail('actions/data.ts:switchProfile() must delegate teardown/reset to getAppRuntime().resetForProfileSwitch()');
     }
-    if (runtimeFiles.length !== 39) {
-      fail(`Expected 39 runtime TS modules under src/ts/ (excluding types/), found ${runtimeFiles.length}`);
+    if (runtimeFiles.length !== 43) {
+      fail(`Expected 43 runtime TS modules under src/ts/ (excluding types/), found ${runtimeFiles.length}`);
+    }
+    if (typeFiles.length !== 12) {
+      fail(`Expected 12 type TS modules under src/ts/types/, found ${typeFiles.length}`);
     }
   } finally {
     snapshot.dispose();

@@ -1,7 +1,7 @@
 /* =========================================================================
  * 4C. APP RUNTIME CONTAINER (L3 RUNTIME, 100% DOM-FREE, ZERO UPWARD EDGES)
  * ========================================================================= */
-import { assertNever, isValidIsoDate, localDateKey } from '../core/utils';
+import { localDateKey } from '../core/utils';
 import { createDefaultState } from '../core/schema';
 import {
   getMutableState,
@@ -9,6 +9,7 @@ import {
   setState,
   state
 } from '../core/store';
+import { recordDiagnostic } from '../storage/diagnostics';
 import { createStorageEngine, noteRepo, storage } from '../storage/engine';
 import {
   clearAllDirtyViews,
@@ -47,16 +48,12 @@ import type {
   AppRuntimeTimer,
   AppRuntimeUi,
   CreateAppRuntimeOptions,
+  IsolatedTimerFactory,
   IsoDateKey,
   RuntimeResetPhase,
   StorageScope,
   StorageStoreBinding,
-  TimerMode,
-  TimerPhase,
   TimerRuntimeAdapter,
-  TimerState,
-  TimerStatePatch,
-  TimerStatus,
   Unsubscribe,
   WorkspaceState
 } from '../types/index';
@@ -67,11 +64,16 @@ interface ResetHookEntry {
 }
 
 let timerAdapter: TimerRuntimeAdapter | null = null;
+let isolatedTimerFactory: IsolatedTimerFactory | null = null;
 const runtimeResetHooks = new Map<string, ResetHookEntry>();
 let activeRuntime: AppRuntime | null = null;
 
-export function registerTimerRuntime(adapter: TimerRuntimeAdapter): void {
+export function registerTimerRuntime(
+  adapter: TimerRuntimeAdapter,
+  isolatedFactory?: IsolatedTimerFactory | null
+): void {
   timerAdapter = adapter;
+  if (isolatedFactory !== undefined) isolatedTimerFactory = isolatedFactory;
 }
 
 export function registerRuntimeResetHook(
@@ -92,8 +94,8 @@ function invokeRegisteredResetHooks(target: 'profile-switch' | 'dispose'): void 
     if (entry.phase !== 'both' && entry.phase !== target) continue;
     try {
       entry.fn();
-    } catch (_err) {
-      /* isolate reset hook failure */
+    } catch (err) {
+      recordDiagnostic('runtime', 'reset-hook-failed', err);
     }
   }
 }
@@ -105,130 +107,17 @@ function requireTimerAdapter(): TimerRuntimeAdapter {
   return timerAdapter;
 }
 
-function createInitialTimerState(focusMin: number): TimerState {
-  return {
-    phase: 'focus',
-    status: 'idle',
-    mode: 'standard',
-    targetSec: Math.max(1, focusMin) * 60,
-    accumulatedMs: 0,
-    segmentStartedAt: 0,
-    overtimeChimed: false,
-    doneArmedUntil: 0,
-    startedDateKey: null,
-    lastLoggedDayKey: null,
-    activeBlockId: null,
-    overrideFocusMin: null,
-    selectedRestIdx: 0,
-    restDone: false,
-    statusMsg: ''
-  };
-}
-
-export function buildTimerState(
-  base: TimerState,
-  patch: TimerStatePatch,
-  resolveDefaultDateKey: () => IsoDateKey = localDateKey
-): TimerState {
-  const phase: TimerPhase = patch.phase ?? base.phase;
-  const status: TimerStatus = patch.status ?? base.status;
-  const common = {
-    targetSec: patch.targetSec ?? base.targetSec,
-    selectedRestIdx: patch.selectedRestIdx ?? base.selectedRestIdx,
-    lastLoggedDayKey: patch.lastLoggedDayKey !== undefined ? patch.lastLoggedDayKey : base.lastLoggedDayKey,
-    statusMsg: patch.statusMsg ?? base.statusMsg
-  };
-  const accMs = patch.accumulatedMs !== undefined ? Math.max(0, patch.accumulatedMs) : base.accumulatedMs;
-  const otChimed = patch.overtimeChimed !== undefined ? Boolean(patch.overtimeChimed) : base.overtimeChimed;
-  const resolveSegStart = (): number => patch.segmentStartedAt !== undefined
-    ? Math.max(0, patch.segmentStartedAt)
-    : (base.status === 'running' || base.status === 'overtime' ? base.segmentStartedAt : Date.now());
-  const resolveStartedKey = (): IsoDateKey => (patch.startedDateKey !== undefined && isValidIsoDate(patch.startedDateKey))
-    ? patch.startedDateKey
-    : (base.startedDateKey ?? resolveDefaultDateKey());
-
-  if (phase === 'focus') {
-    const mode: TimerMode = status === 'idle' ? 'standard' : (patch.mode ?? base.mode);
-    const focusFields = {
-      ...common,
-      phase: 'focus' as const,
-      activeBlockId: patch.activeBlockId !== undefined ? patch.activeBlockId : base.activeBlockId,
-      overrideFocusMin: patch.overrideFocusMin !== undefined ? patch.overrideFocusMin : base.overrideFocusMin,
-      restDone: false as const
-    };
-    switch (status) {
-      case 'idle':
-        return { ...focusFields, status: 'idle', mode: 'standard', accumulatedMs: 0, segmentStartedAt: 0, overtimeChimed: false, doneArmedUntil: 0, startedDateKey: null };
-      case 'running':
-        return { ...focusFields, status: 'running', mode, accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: false, doneArmedUntil: patch.doneArmedUntil !== undefined ? Math.max(0, patch.doneArmedUntil) : base.doneArmedUntil, startedDateKey: resolveStartedKey() };
-      case 'paused':
-        return { ...focusFields, status: 'paused', mode, accumulatedMs: accMs, segmentStartedAt: 0, overtimeChimed: otChimed, doneArmedUntil: 0, startedDateKey: resolveStartedKey() };
-      case 'overtime':
-        return { ...focusFields, status: 'overtime', mode, accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: otChimed, doneArmedUntil: 0, startedDateKey: resolveStartedKey() };
-      default:
-        return assertNever(status, 'TimerStatus');
-    }
-  }
-
-  const restFields = {
-    ...common,
-    phase: 'rest' as const,
-    mode: 'standard' as const,
-    doneArmedUntil: 0 as const,
-    activeBlockId: null,
-    overrideFocusMin: null,
-    restDone: patch.restDone !== undefined ? Boolean(patch.restDone) : base.restDone
-  };
-  switch (status) {
-    case 'idle':
-      return { ...restFields, status: 'idle', accumulatedMs: 0, segmentStartedAt: 0, overtimeChimed: false, startedDateKey: null };
-    case 'running':
-      return { ...restFields, status: 'running', accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: false, startedDateKey: resolveStartedKey() };
-    case 'paused':
-      return { ...restFields, status: 'paused', accumulatedMs: accMs, segmentStartedAt: 0, overtimeChimed: otChimed, startedDateKey: resolveStartedKey() };
-    case 'overtime':
-      return { ...restFields, status: 'overtime', accumulatedMs: accMs, segmentStartedAt: resolveSegStart(), overtimeChimed: otChimed, startedDateKey: resolveStartedKey() };
-    default:
-      return assertNever(status, 'TimerStatus');
-  }
-}
-
-function createIsolatedTimerAdapter(
+function resolveIsolatedTimer(
+  opts: CreateAppRuntimeOptions,
   readState: () => WorkspaceState,
   readActiveDateKey: () => IsoDateKey
 ): TimerRuntimeAdapter {
-  let localTimer: TimerState = createInitialTimerState(readState().config.focusMin);
-
-  return {
-    getState: () => localTimer,
-    patch: (patch) => {
-      localTimer = buildTimerState(localTimer, patch, readActiveDateKey);
-      return localTimer;
-    },
-    reset: (opts) => {
-      const resetPhase = Boolean(opts?.resetPhase);
-      const nextPhase = resetPhase ? 'focus' : localTimer.phase;
-      const targetMin = nextPhase === 'rest' ? readState().config.restMin : readState().config.focusMin;
-      localTimer = buildTimerState(localTimer, {
-        phase: nextPhase,
-        status: 'idle',
-        mode: 'standard',
-        targetSec: Math.max(1, targetMin) * 60,
-        activeBlockId: null,
-        overrideFocusMin: null,
-        ...(resetPhase ? { selectedRestIdx: 0, lastLoggedDayKey: null, restDone: false } : {}),
-        statusMsg: opts?.statusMsg ?? ''
-      }, readActiveDateKey);
-      return true;
-    },
-    detachForProfileSwitch: () => {
-      localTimer = createInitialTimerState(readState().config.focusMin);
-    },
-    isRunning: () => localTimer.status === 'running' || localTimer.status === 'overtime',
-    isIdle: () => localTimer.status === 'idle',
-    isOvertime: () => localTimer.status === 'overtime',
-    isRecovery: () => localTimer.mode === 'recovery'
-  };
+  if (opts.timer) return opts.timer;
+  const factory = opts.isolatedTimerFactory ?? isolatedTimerFactory;
+  if (!factory) {
+    throw new Error('IsolatedTimerFactory not wired — call wireAppHooks() or pass { isolatedTimerFactory }.');
+  }
+  return factory(readState, readActiveDateKey);
 }
 
 function createBoundTimerProxy(): AppRuntimeTimer {
@@ -260,7 +149,7 @@ export function createAppRuntime(
     const isolatedStorage = createStorageEngine(targetScope, storeBinding);
     const isolatedNoteRepo = isolatedStorage.notes;
     const localCaches = new Set<() => void>();
-    const isolatedTimer = opts.timer ?? createIsolatedTimerAdapter(() => isolatedState, () => isolatedDateKey);
+    const isolatedTimer = resolveIsolatedTimer(opts, () => isolatedState, () => isolatedDateKey);
     const isolatedUi = createIsolatedUiStores();
 
     const isolatedStore: AppRuntimeStore = {
@@ -277,7 +166,7 @@ export function createAppRuntime(
       },
       resetAll: () => {
         for (const fn of localCaches) {
-          try { fn(); } catch (_err) { /* isolate cache reset failure */ }
+          try { fn(); } catch (err) { recordDiagnostic('runtime', 'isolated-cache-reset-failed', err); }
         }
       }
     };

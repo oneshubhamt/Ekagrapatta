@@ -52,7 +52,7 @@ import type {
   ReadonlyWorkspaceState
 } from '../types/index';
 
-export type EffectiveNoteTarget =
+type EffectiveNoteTarget =
   | { kind: 'scratch'; key: NoteKey; goal: null; domain: null; dateKey: null; isActiveDomain: true }
   | { kind: 'diary'; key: NoteKey; goal: null; domain: null; dateKey: IsoDateKey; isActiveDomain: boolean }
   | { kind: 'domain'; key: NoteKey; goal: ReadonlyGoalRecord; domain: ReadonlyDomainRecord; dateKey: null; isActiveDomain: boolean };
@@ -136,8 +136,9 @@ export function renderNotesStatus(): void {
   const len = rec ? rec.body.length : 0;
   const statusEl = byId('notes-meta-status');
 
-  const readOnly = storage.getMode() === 'readonly';
-  const noteLoading = storage.getMode() === 'idb' && !noteRepo.isLoaded(target.key);
+  const mode = storage.getMode();
+  const readOnly = mode === 'readonly';
+  const noteLoading = mode === 'init' || (mode === 'idb' && !noteRepo.isLoaded(target.key));
   const nearCap = len >= Math.floor(NOTE_MAX_CHARS * 0.9);
   const savedAt = rec ? formatTimeFromTs(rec.updatedAt) : '';
   const savedTip = savedAt ? `Saved ${savedAt}` : 'Saved';
@@ -365,9 +366,10 @@ export function renderNotesDrawer(syncTextarea = true): void {
   }
 
   const ta = byTextArea('notes-textarea');
-  const noteLoading = storage.getMode() === 'idb' && !noteRepo.isLoaded(target.key);
+  const mode = storage.getMode();
+  const noteLoading = mode === 'init' || (mode === 'idb' && !noteRepo.isLoaded(target.key));
   ta.maxLength = NOTE_MAX_CHARS;
-  ta.readOnly = storage.getMode() === 'readonly' || noteLoading;
+  ta.readOnly = mode === 'readonly' || noteLoading;
   ta.placeholder = noteLoading
     ? 'Loading note…'
     : (target.kind === 'scratch'

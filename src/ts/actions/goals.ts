@@ -51,7 +51,7 @@ import {
 import { renderGoalManager } from '../views/goal-manager';
 import { ensureModalMounted } from '../views/modals';
 
-import { batchUiUpdates, setWorkspaceView } from '../views/shell';
+import { batchUiUpdates, requestGoalManagerInputSync, setWorkspaceView } from '../views/shell';
 
 import { ensureWritable, flushPendingDayHeadline, openModal, openNotesDrawer } from './focus';
 
@@ -302,10 +302,10 @@ export function createGoalFromModal(): boolean {
   const ok = batchUiUpdates(() => {
     if (!storage.mutateGoals((draft) => { draft.goals.push(created); }, { goalId: created.id, immediate: true })) return false;
     setGoalManagerSelection(created.id, { creating: false });
+    requestGoalManagerInputSync();
     return true;
   });
   if (!ok) return false;
-  renderGoalManager(true);
   showToast(`Created ${gm.newKind === 'track' ? 'Track' : 'Goal'} "${name}" (Planned).`);
   return true;
 }
@@ -355,7 +355,7 @@ export function setSelectedGoalKind(kind: GoalKind): boolean {
       }
     }, { workspace: true, local: true, goalIds: changedIds, immediate: true })) return false;
     resetGmSubpanels();
-    renderAfterGoalLifecycleChange(true, true);
+    syncTimerAfterGoalChange(true);
     return true;
   });
   if (!ok) return false;
@@ -383,14 +383,18 @@ export function saveSelectedGoalDetails(): boolean {
     showToast('Saved details.');
     return true;
   }
-  if (!storage.mutateGoal(goalId, (tgt) => {
-    tgt.name = name;
-    tgt.startDate = startDate;
-    tgt.targetDate = targetDate;
-    tgt.tentative = tentative;
-    tgt.updatedAt = Date.now();
-  }, { immediate: true })) return false;
-  renderGoalManager(true);
+  const saved = batchUiUpdates(() => {
+    if (!storage.mutateGoal(goalId, (tgt) => {
+      tgt.name = name;
+      tgt.startDate = startDate;
+      tgt.targetDate = targetDate;
+      tgt.tentative = tentative;
+      tgt.updatedAt = Date.now();
+    }, { immediate: true })) return false;
+    requestGoalManagerInputSync();
+    return true;
+  });
+  if (!saved) return false;
   showToast('Saved details.');
   return true;
 }
@@ -552,7 +556,7 @@ function findActiveCycleForSelectedTrack(cycleId: CycleId): { goal: DeepReadonly
   return cy ? { goal: g, cycle: cy } : null;
 }
 
-function renderAfterGoalLifecycleChange(wasContext: boolean, _forceSessionLog = false): void {
+function syncTimerAfterGoalChange(wasContext: boolean): void {
   let clearedStage = false;
   if (wasContext) {
     const ctxGoalId = state.workspace.activeGoalContextId || null;
@@ -591,7 +595,7 @@ export function pauseSelectedGoal(resumeDateOverride: IsoDateKey | null = null, 
       if (isContext && fallback) handoffActiveGoalContextInState(draft, fallback.id, now, dirtyGoalIds);
     }, { workspace: isContext, local: isContext, goalIds: dirtyGoalIds, immediate: true })) return false;
     setGoalManagerState({ pauseOpen: false });
-    renderAfterGoalLifecycleChange(isContext);
+    syncTimerAfterGoalChange(isContext);
     return true;
   });
   if (!ok) return false;
@@ -660,7 +664,7 @@ export function completeSelectedGoal(reflectionOverride: string | null = null): 
       if (isContext && fallback) handoffActiveGoalContextInState(draft, fallback.id, now, dirtyGoalIds);
     }, { workspace: isContext, local: isContext, goalIds: dirtyGoalIds, immediate: true })) return false;
     setGoalManagerState({ completeOpen: false, confirmDeleteId: null });
-    renderAfterGoalLifecycleChange(isContext);
+    syncTimerAfterGoalChange(isContext);
     return true;
   });
   if (!ok) return false;
@@ -992,10 +996,10 @@ export function deleteSelectedGoal(): boolean {
     }
     if (planUi.evtDraftGoalId === goalId) setPlanUiState({ evtDraftGoalId: null });
     setGoalManagerSelection(getActiveGoal().id);
+    requestGoalManagerInputSync();
     return true;
   });
   if (!deleted) return false;
-  renderGoalManager(true);
   showToast(`Deleted "${name}".`);
   return true;
 }

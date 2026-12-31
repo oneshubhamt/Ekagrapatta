@@ -1,5 +1,5 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva169)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva173)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
  * tests/behavioral.ts. Imports all 38 pre-bootstrap runtime modules (core..events;
@@ -209,8 +209,8 @@ import {
   getGoalPhaseHorizonMarkers
 } from '../src/ts/core/selectors';
 import { buildLedgerDays, computeInsights } from '../src/ts/core/analytics';
+import { storageScope } from '../src/ts/storage/scope';
 import {
-  storageScope,
   extractMetaClock,
   extractMetaConfig,
   extractMetaWorkspace,
@@ -326,8 +326,6 @@ import {
   applyThemeSurface,
   applyVoiceCopy,
   batchUiUpdates,
-  flushScheduledRenders,
-  getReactiveFlushMode,
   invalidateViews,
   markDependentViewsDirty,
   renderActiveViewIf,
@@ -335,7 +333,6 @@ import {
   renderHeaderControls,
   renderStorageStatus,
   renderVoiceCopy,
-  setReactiveFlushMode,
   setWorkspaceView
 } from '../src/ts/views/shell';
 import {
@@ -377,12 +374,8 @@ import {
   resetTodayFloorPin
 } from '../src/ts/actions/focus';
 import {
-  buildBackupPayload,
-  hasEkagraBackupSignature,
   openSettingsModal,
   setSettingsTab,
-  openDataModal,
-  toggleDataPasteDrawer,
   setAppVoice,
   applyFrictionPreset,
   deleteFrictionRule,
@@ -411,6 +404,15 @@ import {
   deleteRestActivity,
   resetRestActivitiesToDefault,
   toggleSettingsAccordion,
+  setRailState,
+  toggleRailExpanded,
+  setRailModule
+} from '../src/ts/actions/settings';
+import {
+  buildBackupPayload,
+  hasEkagraBackupSignature,
+  openDataModal,
+  toggleDataPasteDrawer,
   buildCsvExport,
   buildDiagnosticsPayload,
   copyDiagnostics,
@@ -418,11 +420,8 @@ import {
   exportBackup,
   applyBackupJsonText,
   profileContainer,
-  recordBackupTimestamp,
-  setRailState,
-  toggleRailExpanded,
-  setRailModule
-} from '../src/ts/actions/manage';
+  recordBackupTimestamp
+} from '../src/ts/actions/data';
 import {
   openGoalManager,
   setGoalManagerView,
@@ -856,9 +855,6 @@ export const ekagraTestBridge = {
   invalidateViews,
   markDependentViewsDirty,
   renderActiveViewIf,
-  setReactiveFlushMode,
-  getReactiveFlushMode,
-  flushScheduledRenders,
   batchUiUpdates,
   applyVoiceCopy,
   renderVoiceCopy,

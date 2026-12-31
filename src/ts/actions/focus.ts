@@ -128,7 +128,7 @@ import type {
 } from '../types/index';
 
 
-export interface CloseModalOptions {
+interface CloseModalOptions {
   skipFlush?: boolean;
   skipNavSync?: boolean;
   skipFocusRestore?: boolean;
@@ -221,7 +221,8 @@ export function closeModal(id: ModalId, opts: CloseModalOptions = {}): void {
 
 export function saveActiveNoteDraft(rawBody: string): boolean {
   const target = getEffectiveNoteTarget();
-  if (storage.getMode() === 'idb' && !noteRepo.isLoaded(target.key)) return false;
+  const mode = storage.getMode();
+  if (mode === 'init' || (mode === 'idb' && !noteRepo.isLoaded(target.key))) return false;
   const hadDiary = target.dateKey ? noteRepo.hasKey(target.key) : false;
   const ok = noteRepo.save(target.key, rawBody, false);
   renderNotesStatus();
@@ -440,7 +441,8 @@ export async function moveScratchToActiveDomain(): Promise<void> {
     showToast(`Appended to ${res.domName} Note.`);
   } finally {
     movingScratch = false;
-    ta.readOnly = storage.getMode() === 'readonly' || (storage.getMode() === 'idb' && !noteRepo.isLoaded(getEffectiveNoteTarget().key));
+    const curMode = storage.getMode();
+    ta.readOnly = curMode === 'readonly' || curMode === 'init' || (curMode === 'idb' && !noteRepo.isLoaded(getEffectiveNoteTarget().key));
     renderNotesStatus();
   }
 }
@@ -720,9 +722,16 @@ export function reconcileUiSelectionsAfterSync(): void {
 }
 
 export function ensureWritable(msg = 'Storage is read-only — changes cannot be saved in an older app version.'): boolean {
-  if (storage.getMode() !== 'readonly') return true;
-  showToast(msg);
-  return false;
+  const mode = storage.getMode();
+  if (mode === 'readonly') {
+    showToast(msg);
+    return false;
+  }
+  if (mode === 'init') {
+    showToast('Loading workspace…');
+    return false;
+  }
+  return true;
 }
 
 export function toggleTheme(): boolean {
@@ -829,7 +838,8 @@ export function scheduleDayHeadlineSave(
   rawVal: string,
   opts: { immediate?: boolean; skipPlanRender?: boolean; onCommitted?: (ok: boolean) => void } = {}
 ): boolean {
-  if (storage.getMode() === 'readonly') return false;
+  const mode = storage.getMode();
+  if (mode === 'readonly' || mode === 'init') return false;
   const cleanKey = isValidIsoDate(key) ? key : getActiveDateKey();
   const val = String(rawVal || '').trim().slice(0, 300);
   if (pendingHeadlineJob && pendingHeadlineJob.key !== cleanKey) {
@@ -861,7 +871,8 @@ export function saveDayHeadlineText(
   immediate = false,
   skipPlanRender = false
 ): boolean {
-  if (storage.getMode() === 'readonly') return false;
+  const mode = storage.getMode();
+  if (mode === 'readonly' || mode === 'init') return false;
   const cleanKey = isValidIsoDate(key) ? key : getActiveDateKey();
   const val = String(rawVal || '').trim().slice(0, 300);
   if (pendingHeadlineJob && pendingHeadlineJob.key === cleanKey) {

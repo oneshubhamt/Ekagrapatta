@@ -51,7 +51,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module tree and [docs/D
 
 - **Security & DOM:** Zero external URLs (only `http://www.w3.org/2000/svg`), zero inline `on*=` or `style=` attributes, zero `.innerHTML` / `eval()` / `document.write()`, and exactly one `localStorage.setItem(` call (inside `lsSet`).
 - **Strict TypeScript:** Zero `any`, `@ts-*`, `!`, or `as unknown as` in `src/ts/`; enforce `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `noUncheckedSideEffectImports`, `verbatimModuleSyntax`, and `erasableSyntaxOnly`.
-- **Architecture & boundaries:** `DeepReadonly<WorkspaceState>` (`state` read-only outside `storage.mutate*(draft => ...)`), centralized non-nullable hook wiring (`events/wire-hooks.ts`), cohesive concern-based modules (`39` runtime + `10` type modules under `src/ts/`), `0` circular/upward ESM DAG edges or cross-file `let` writes, and `dist/` must never depend on `tests/` or `docs/`.
+- **Architecture & boundaries:** `DeepReadonly<WorkspaceState>` (`state` read-only outside `storage.mutate*(draft => ...)`), centralized non-nullable hook wiring (`events/wire-hooks.ts`), cohesive concern-based modules (`43` runtime + `12` type modules under `src/ts/`), `0` circular/upward ESM/type DAG edges or cross-file `let` writes, and `dist/` must never depend on `tests/` or `docs/`.
 - **Branches & ask-first:** Do all work on `working`; never commit, force-push, or merge to `main` without explicit owner approval. Ask first before deleting/moving tracked files beyond scope, rewriting git history, changing `SCHEMA_VERSION` (`6`) or the `ekagrapatta_db` / `ekagrapatta.v6.*` layout, breaking backup compatibility, or adding dependencies.
 - **Privacy & honesty:** Never commit secrets, personal exports (`.json`, `.csv`, `.md`, `.ics`), `node_modules/`, `__pycache__/`, or `dist/`. Report only what was actually changed and run; state plainly if any check was skipped or failed.
 
@@ -62,10 +62,10 @@ npm run typecheck          # Strict tsc --noEmit (tsconfig.json + tsconfig.tests
 npm run audit              # Compiler-API TypeScript AST architecture & safety audit (tests/ast-audit.ts)
 python3 build.py --check   # Build dist/pwa/ + tsc --noEmit + static/PWA QA + qa_full.py + ast-audit.ts + unit-pure.ts + behavioral.ts
 npm test                   # Build dist/pwa/ + node tests/ast-audit.ts + node tests/unit-pure.ts + node tests/behavioral.ts
-node tests/unit-pure.ts    # Direct pure-module Node 24+ native TS unit tests (core/*, storage/*, runtime/container; 13 suites)
+node tests/unit-pure.ts    # Direct pure-module Node 24+ native TS unit tests (core/*, storage/*, runtime/container, timer/fsm; 14 suites)
 node tests/e2e-smoke.mjs   # Playwright real-browser smoke & computed-style QA against dist/pwa/
 npm run check:release      # Pre-release gate: --minify --check --e2e (hashed app.*.css/js + Playwright)
-node tests/behavioral.ts   # Standalone VM behavioral suite (83 tests across 8 suites; requires dist/pwa/)
+node tests/behavioral.ts   # Standalone VM behavioral suite (86 tests across 8 suites; requires dist/pwa/)
 python3 tests/qa_full.py   # Standalone full QA suite (requires dist/pwa/)
 ```
 

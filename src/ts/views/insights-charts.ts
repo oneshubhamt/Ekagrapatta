@@ -42,7 +42,7 @@ import type {
   WeekdayProfileItem
 } from '../types/index';
 
-export interface InsightsChartCache {
+interface InsightsChartCache {
   heatmapMap: Map<IsoDateKey, HeatmapDayItem>;
   baselineMap: Map<IsoDateKey, BaselineDayItem>;
   hourMap: Map<string, HourBucketItem>;

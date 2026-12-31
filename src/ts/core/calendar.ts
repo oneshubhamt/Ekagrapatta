@@ -83,7 +83,7 @@ export function addCivilMonthsClamped(iso: string | null | undefined, deltaMonth
 }
 
 function expandCalendarEventInRange(
-  evt: ReadonlyCalendarEvent | null | undefined,
+  evt: ReadonlyCalendarEvent,
   startIso: IsoDateKey,
   endIso: IsoDateKey
 ): ReadonlyCalendarOccurrence[] {

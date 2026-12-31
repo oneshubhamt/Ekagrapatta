@@ -88,6 +88,12 @@ export interface MockEventObject extends MockEventInit {
 }
 
 export type MockEventListener = (ev?: MockEventObject) => void;
+export interface MockAddEventListenerOptions {
+  capture?: boolean;
+  passive?: boolean;
+  once?: boolean;
+  signal?: AbortSignal;
+}
 
 export interface MockDomRect {
   left: number;
@@ -140,8 +146,8 @@ export interface MockElementLike {
   appendChild<T extends MockElementLike>(item: T): T;
   replaceChildren(...items: Array<MockElementLike | string | number | false | null | undefined>): void;
   remove(): void;
-  addEventListener(type: string, fn: MockEventListener, capture?: boolean): void;
-  removeEventListener(type: string, fn: MockEventListener, capture?: boolean): void;
+  addEventListener(type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions): void;
+  removeEventListener(type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions): void;
   dispatchEvent(typeOrEv: string | MockEventInit): boolean;
   click(): void;
   focus(): void;
@@ -196,8 +202,8 @@ export interface SandboxDocument {
   createElementNS(ns: string, tag: string): MockElementLike;
   querySelector(sel: string): MockElementLike | Record<string, unknown> | null;
   querySelectorAll(sel: string): MockElementLike[];
-  addEventListener(type: string, fn: MockEventListener, capture?: boolean): void;
-  removeEventListener(type: string, fn: MockEventListener, capture?: boolean): void;
+  addEventListener(type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions): void;
+  removeEventListener(type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions): void;
   dispatchEvent(typeOrEv: string | MockEventInit): boolean;
   startViewTransition?: ((cb: () => void) => { finished: Promise<void> }) | undefined;
 }
@@ -253,8 +259,10 @@ export interface SandboxContext {
   history: SandboxHistory;
   isSecureContext: boolean;
   matchMedia: (q: string) => { matches: boolean };
-  addEventListener: (type: string, fn: MockEventListener, capture?: boolean) => void;
-  removeEventListener: (type: string, fn: MockEventListener, capture?: boolean) => void;
+  AbortController: typeof AbortController;
+  AbortSignal: typeof AbortSignal;
+  addEventListener: (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions) => void;
+  removeEventListener: (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions) => void;
   dispatchEvent(typeOrEv: string | MockEventInit): boolean;
   setTimeout: (fn: (...args: unknown[]) => void, ms?: number) => number;
   clearTimeout: (id?: number) => void;

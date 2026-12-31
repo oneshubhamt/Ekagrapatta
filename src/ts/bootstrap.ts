@@ -2,6 +2,7 @@
  * 9. BOOTSTRAP
  * ========================================================================= */
 import { initBootDevicePrefs } from './core/store';
+import { recordDiagnostic } from './storage/diagnostics';
 import { readDevicePrefs } from './storage/idb';
 import { storage } from './storage/engine';
 import { checkMidnightRollover, startCalendarGuard } from './runtime/state';
@@ -19,20 +20,28 @@ const storedBootDevicePrefs = readDevicePrefs();
 initBootDevicePrefs(storedBootDevicePrefs ? { ...bootThemeHints, ...storedBootDevicePrefs } : bootThemeHints);
 const pendingLaunch = readLaunchParams();
 renderAll();
+wireEvents();
 initPwa();
 startCalendarGuard();
 storage.hydrate().then(async () => {
-  wireEvents();
   checkMidnightRollover();
   await syncOrRestoreTimerAfterHydrate();
   renderAll();
   try {
     if (pendingLaunch) applyLaunchParams(pendingLaunch);
-  } catch (_err) { /* ignore malformed launch params */ }
+  } catch (err) {
+    recordDiagnostic('platform', 'boot-launch-params', err);
+  }
   try {
     initAppNavigation();
-  } catch (_err) { /* keep app interactive if browser history API rejects */ }
-}).catch((_err) => {
-  try { wireEvents(); } catch (_wireErr) { /* best-effort recovery */ }
-  try { renderAll(); } catch (_renderErr) { /* best-effort recovery */ }
+  } catch (err) {
+    recordDiagnostic('platform', 'boot-navigation-init', err);
+  }
+}).catch((err) => {
+  recordDiagnostic('platform', 'boot-hydrate-rejected', err);
+  try {
+    renderAll();
+  } catch (renderErr) {
+    recordDiagnostic('platform', 'boot-recovery-render', renderErr);
+  }
 });

@@ -64,7 +64,7 @@ import type {
 } from '../types/index';
 
 
-export interface UpsertPlannedBlockInput {
+interface UpsertPlannedBlockInput {
   dateKey: IsoDateKey;
   kindMode?: 'anchored' | 'bead';
   bucket?: BlockBucket;
@@ -76,7 +76,7 @@ export interface UpsertPlannedBlockInput {
   durFocusId?: DomId | null;
 }
 
-export interface UpsertPlannedBlockResult {
+interface UpsertPlannedBlockResult {
   savedId: BlockId;
   isBead: boolean;
   bucket: BlockBucket | null;
@@ -375,7 +375,7 @@ export function saveDaylineSketch(): boolean {
   return true;
 }
 
-function updatePlannedBlockTiming(dateKey: IsoDateKey | null | undefined, blockId: BlockId, field: 'plannedMin' | 'plannedStartMin', rawVal: number): boolean {
+function updatePlannedBlockTiming(dateKey: IsoDateKey, blockId: BlockId, field: 'plannedMin' | 'plannedStartMin', rawVal: number): boolean {
   if (!ensureWritable()) return false;
   const key = isValidIsoDate(dateKey) ? dateKey : getActiveDateKey();
   if (key === activeDateKey && isBlockLiveActive(blockId)) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va169 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va173 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
  * Imports DOM-free pure TS modules directly (core/*, storage/*, and runtime/container)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
@@ -33,6 +33,8 @@ const schema = await import('../src/ts/core/schema.ts');
 const calendar = await import('../src/ts/core/calendar.ts');
 const selectors = await import('../src/ts/core/selectors.ts');
 const analytics = await import('../src/ts/core/analytics.ts');
+const storageDiag = await import('../src/ts/storage/diagnostics.ts');
+const storageScopeMod = await import('../src/ts/storage/scope.ts');
 const storageIdb = await import('../src/ts/storage/idb.ts');
 const storageRollback = await import('../src/ts/storage/rollback.ts');
 const storageDirtyFlush = await import('../src/ts/storage/dirty-flush.ts');
@@ -40,6 +42,7 @@ const storageHydrator = await import('../src/ts/storage/windowed-hydrator.ts');
 const coreStore = await import('../src/ts/core/store.ts');
 const storageRemoteSync = await import('../src/ts/storage/remote-sync.ts');
 const runtimeContainer = await import('../src/ts/runtime/container.ts');
+const timerFsm = await import('../src/ts/timer/fsm.ts');
 
 const tests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
 const unit = (name: string, fn: () => void | Promise<void>): void => { tests.push({ name, fn }); };
@@ -313,13 +316,13 @@ unit('8. core/analytics: Insights baselines, streaks, correlations, staleness & 
 });
 
 unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a169');
+  assert.equal(constants.APP_VERSION, 'a173');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);
   assert.equal(constants.STARTER_GOALS.length, 3);
 
-  const workScope = storageIdb.createStorageScope('prof_work-01!@#');
+  const workScope = storageScopeMod.createStorageScope('prof_work-01!@#');
   assert.equal(workScope.profileId, 'prof_work-01');
   assert.equal(workScope.dbName, 'ekagrapatta_db_prof_work-01');
   assert.equal(workScope.liveKey, 'ekagrapatta.v6.prof_work-01.live');
@@ -338,10 +341,10 @@ unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope pr
 });
 
 unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & IdbTransport.dispose()', async () => {
-  assert.equal(storageIdb.normalizeProfileId('  Work_01!@# '), 'Work_01');
-  assert.equal(storageIdb.normalizeProfileId(123), '');
+  assert.equal(storageScopeMod.normalizeProfileId('  Work_01!@# '), 'Work_01');
+  assert.equal(storageScopeMod.normalizeProfileId(123), '');
 
-  const cleanReg = storageIdb.sanitizeProfileRegistry({
+  const cleanReg = storageScopeMod.sanitizeProfileRegistry({
     activeProfileId: 'missing_id',
     profiles: [
       { id: 'work', label: 'Work Profile', email: 'USER@Example.COM', createdAt: 100, lastActiveAt: 200 },
@@ -356,23 +359,23 @@ unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & Id
   assert.equal(cleanReg.profiles[1]?.email, 'user@example.com');
 
   const overflow = Array.from({ length: constants.MAX_PROFILES + 4 }, (_, i) => ({ id: `p_${i}`, label: `P${i}` }));
-  const capped = storageIdb.sanitizeProfileRegistry({ profiles: overflow, activeProfileId: 'p_0' });
+  const capped = storageScopeMod.sanitizeProfileRegistry({ profiles: overflow, activeProfileId: 'p_0' });
   assert.equal(capped.profiles.length, constants.MAX_PROFILES);
   assert.equal(capped.profiles[0]?.id, '');
 
-  const regDefault = storageIdb.readProfileRegistry();
+  const regDefault = storageScopeMod.readProfileRegistry();
   assert.equal(regDefault.activeProfileId, '');
   assert.equal(regDefault.profiles[0]?.id, '');
-  storageIdb.writeProfileRegistry(cleanReg);
-  assert.equal(storageIdb.renameProfileEntry('!!!', 'Hacked'), false);
-  assert.equal(storageIdb.removeProfileEntry('!!!'), false);
-  assert.equal(storageIdb.resolveExplicitProfileId(''), '');
-  assert.equal(storageIdb.resolveExplicitProfileId('work'), 'work');
-  assert.equal(storageIdb.resolveExplicitProfileId('work!!!'), null);
+  storageScopeMod.writeProfileRegistry(cleanReg);
+  assert.equal(storageScopeMod.renameProfileEntry('!!!', 'Hacked'), false);
+  assert.equal(storageScopeMod.removeProfileEntry('!!!'), false);
+  assert.equal(storageScopeMod.resolveExplicitProfileId(''), '');
+  assert.equal(storageScopeMod.resolveExplicitProfileId('work'), 'work');
+  assert.equal(storageScopeMod.resolveExplicitProfileId('work!!!'), null);
   // K5: setActiveProfileId() must no-op on unknown valid-syntax ID rather than resetting activeProfileId to ''
-  const afterUnknownActive = storageIdb.setActiveProfileId('nonexistent_prof');
+  const afterUnknownActive = storageScopeMod.setActiveProfileId('nonexistent_prof');
   assert.equal(afterUnknownActive.activeProfileId, '');
-  const tr = storageIdb.createIdbTransport(storageIdb.createStorageScope('work'));
+  const tr = storageIdb.createIdbTransport(storageScopeMod.createStorageScope('work'));
   assert.equal(tr.scope.dbName, 'ekagrapatta_db_work');
   tr.dispose();
   await assert.rejects(() => tr.ensureDb(), /disposed/);
@@ -400,7 +403,7 @@ unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & Id
     }
   });
   try {
-    const trRace = storageIdb.createIdbTransport(storageIdb.createStorageScope('r1_race'));
+    const trRace = storageIdb.createIdbTransport(storageScopeMod.createStorageScope('r1_race'));
     const openOutcome = trRace.ensureDb().then(() => null, (err: unknown) => err);
     trRace.dispose();
     const req = openHolder.req;
@@ -414,16 +417,16 @@ unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & Id
     else Reflect.set(globalThis, 'indexedDB', origGlobalIdb);
   }
 
-  storageIdb.clearDiagnostics();
+  storageDiag.clearDiagnostics();
   for (let i = 0; i < constants.DIAGNOSTIC_LOG_MAX + 5; i += 1) {
-    storageIdb.recordDiagnostic('storage', `evt-${i}`, new Error(`err-${i}`));
+    storageDiag.recordDiagnostic('storage', `evt-${i}`, new Error(`err-${i}`));
   }
-  const diag = storageIdb.getDiagnostics();
+  const diag = storageDiag.getDiagnostics();
   assert.equal(diag.length, constants.DIAGNOSTIC_LOG_MAX);
   assert.equal(diag[0]?.code, 'evt-5');
   assert.ok(diag[diag.length - 1]?.detail.includes('err-34'));
-  storageIdb.clearDiagnostics();
-  assert.equal(storageIdb.getDiagnostics().length, 0);
+  storageDiag.clearDiagnostics();
+  assert.equal(storageDiag.getDiagnostics().length, 0);
 });
 
 unit('11. storage/rollback + dirty-flush: atomic slice rollback, DirtyBag helpers & buildIdbCommitBatch', () => {
@@ -567,12 +570,13 @@ unit('12. storage/windowed-hydrator + remote-sync: chunked older-day sanitizatio
 });
 
 
-unit('13. runtime/container: concurrent isolated AppRuntime instances share zero mutable state, revisions, UI, timer, or caches', () => {
+unit('13. runtime/container: concurrent isolated AppRuntime instances share zero mutable state, revisions, UI, timer, or caches', async () => {
   const prodFocusBefore = coreStore.state.config.focusMin;
-  const scopeA = storageIdb.createStorageScope('alpha');
-  const scopeB = storageIdb.createStorageScope('beta');
-  const rtA = runtimeContainer.createAppRuntime(scopeA, { isolated: true });
-  const rtB = runtimeContainer.createAppRuntime(scopeB, { isolated: true });
+  const scopeA = storageScopeMod.createStorageScope('alpha');
+  const scopeB = storageScopeMod.createStorageScope('beta');
+  assert.throws(() => runtimeContainer.createAppRuntime(scopeA, { isolated: true }), /IsolatedTimerFactory not wired/);
+  const rtA = runtimeContainer.createAppRuntime(scopeA, { isolated: true, isolatedTimerFactory: timerFsm.createIsolatedTimerAdapter });
+  const rtB = runtimeContainer.createAppRuntime(scopeB, { isolated: true, isolatedTimerFactory: timerFsm.createIsolatedTimerAdapter });
   try {
     assert.equal(rtA.isolated, true);
     assert.equal(rtB.isolated, true);
@@ -585,6 +589,19 @@ unit('13. runtime/container: concurrent isolated AppRuntime instances share zero
 
     const dayA = utils.formatIsoParts(2026, 12, 24);
     const dayB = utils.formatIsoParts(2026, 12, 25);
+
+    // Pre-hydrate 'init' mode blocks persistence mutations safely until hydrate() settles
+    assert.equal(rtA.storage.getMode(), 'init');
+    assert.equal(rtA.storage.mutateConfig((d) => { d.config.focusMin = 45; }), false);
+    assert.equal(rtA.storage.mutateDay(dayA, (day) => { day.headline = 'Blocked pre-hydrate'; }), false);
+    assert.equal(rtA.noteRepo.save('scratch', 'Blocked note'), false);
+    assert.equal(rtA.store.getState().config.focusMin, 25);
+    assert.equal(rtA.storage.getRev('config'), 0);
+
+    await rtA.storage.hydrate();
+    await rtB.storage.hydrate();
+    storageDiag.clearDiagnostics();
+    assert.equal(rtA.storage.getMode(), 'unavailable');
     assert.equal(rtA.storage.mutateConfig((d) => { d.config.focusMin = 45; }), true);
     assert.equal(rtA.storage.mutateDay(dayA, (day) => { day.headline = 'Alpha deep work'; }), true);
     assert.equal(rtA.noteRepo.save('scratch', 'Alpha scratch note'), true);
@@ -638,10 +655,135 @@ unit('13. runtime/container: concurrent isolated AppRuntime instances share zero
     assert.equal(resetsB, 0);
     assert.equal(rtA.timer.isIdle(), true);
     assert.equal(rtB.store.getState().config.focusMin, 50);
+
+    // Throwing isolated cache resetter & runtime reset hook are isolated and recorded in diagnostics
+    storageDiag.clearDiagnostics();
+    const offBadIsoCache = rtA.caches.register(() => { throw new Error('boom-iso-cache'); });
+    const offBadResetHook = runtimeContainer.registerRuntimeResetHook('test-bad-hook', () => {
+      throw new Error('boom-reset-hook');
+    }, 'profile-switch');
+    const boundRt = runtimeContainer.createAppRuntime();
+    try {
+      rtA.caches.resetAll();
+      boundRt.resetForProfileSwitch();
+      const diags = storageDiag.getDiagnostics();
+      assert.ok(diags.some((d) => d.area === 'runtime' && d.code === 'isolated-cache-reset-failed'));
+      assert.ok(diags.some((d) => d.area === 'runtime' && d.code === 'reset-hook-failed'));
+    } finally {
+      offBadIsoCache();
+      offBadResetHook();
+      storageDiag.clearDiagnostics();
+    }
   } finally {
     rtA.dispose();
     rtB.dispose();
   }
+});
+
+unit('14. timer/fsm: all 8 TimerState variants, recovery preservation, elapsed math, 10%-80% partial thresholds, tick classification & snapshot parser', () => {
+  const dayIso = utils.formatIsoParts(2026, 12, 28);
+  const s = schema.createDefaultState();
+
+  // 1) All 8 TimerState variants via buildTimerState()
+  const fIdle = timerFsm.createInitialTimerState(25, constants.getVoiceCopy('calm').timerInit);
+  assert.equal(fIdle.phase, 'focus');
+  assert.equal(fIdle.status, 'idle');
+  assert.equal(fIdle.mode, 'standard');
+  assert.equal(fIdle.targetSec, 1500);
+  assert.equal(fIdle.startedDateKey, null);
+
+  const fRun = timerFsm.buildTimerState(fIdle, {
+    status: 'running', mode: 'recovery', accumulatedMs: -100, segmentStartedAt: 1000,
+    doneArmedUntil: -50, startedDateKey: dayIso, overrideFocusMin: 10, targetSec: 600
+  });
+  assert.equal(fRun.phase, 'focus');
+  assert.equal(fRun.status, 'running');
+  assert.equal(fRun.mode, 'recovery');
+  assert.equal(fRun.accumulatedMs, 0);
+  assert.equal(fRun.doneArmedUntil, 0);
+  assert.equal(fRun.startedDateKey, dayIso);
+  assert.equal(timerFsm.isTimerStateRunning(fRun), true);
+  assert.equal(timerFsm.isTimerStateRecovery(fRun), true);
+
+  // Recovery mode preserved across running -> paused -> overtime, cleared on idle
+  const fPaused = timerFsm.buildTimerState(fRun, { status: 'paused', accumulatedMs: 120000 });
+  assert.equal(fPaused.status, 'paused');
+  assert.equal(fPaused.mode, 'recovery');
+  assert.equal(fPaused.segmentStartedAt, 0);
+  assert.equal(timerFsm.computeTimerElapsedMs(fPaused, 999999), 120000);
+
+  const fOver = timerFsm.buildTimerState(fPaused, { status: 'overtime', segmentStartedAt: 5000, overtimeChimed: true });
+  assert.equal(fOver.status, 'overtime');
+  assert.equal(fOver.mode, 'recovery');
+  assert.equal(fOver.overtimeChimed, true);
+  assert.equal(timerFsm.isTimerStateOvertime(fOver), true);
+  assert.equal(timerFsm.computeTimerElapsedMs(fOver, 15000), 130000);
+
+  const fBackIdle = timerFsm.buildTimerState(fOver, { status: 'idle' });
+  assert.equal(fBackIdle.mode, 'standard');
+  assert.equal(fBackIdle.accumulatedMs, 0);
+  assert.equal(fBackIdle.startedDateKey, null);
+
+  // Rest variants force mode='standard', activeBlockId=null, overrideFocusMin=null, doneArmedUntil=0
+  const rIdle = timerFsm.buildTimerState(fOver, { phase: 'rest', status: 'idle', targetSec: 300, restDone: false });
+  assert.equal(rIdle.phase, 'rest');
+  assert.equal(rIdle.status, 'idle');
+  assert.equal(rIdle.mode, 'standard');
+  assert.equal(rIdle.activeBlockId, null);
+  assert.equal(rIdle.overrideFocusMin, null);
+  const rRun = timerFsm.buildTimerState(rIdle, { status: 'running', segmentStartedAt: 2000, startedDateKey: dayIso });
+  assert.equal(rRun.status, 'running');
+  const rPause = timerFsm.buildTimerState(rRun, { status: 'paused', accumulatedMs: 60000 });
+  assert.equal(rPause.status, 'paused');
+  const rOver = timerFsm.buildTimerState(rPause, { status: 'overtime', segmentStartedAt: 8000, overtimeChimed: true });
+  assert.equal(rOver.status, 'overtime');
+  assert.equal(rOver.overtimeChimed, true);
+
+  // 2) 10%-80% partial-block finish thresholds
+  const evTooShort = timerFsm.evaluateFocusFinishPure(149, 1500, 25);
+  assert.equal(evTooShort.canLog, false);
+  assert.equal(evTooShort.isPartial, false);
+  assert.equal(evTooShort.minutes, 0);
+
+  const evPartial = timerFsm.evaluateFocusFinishPure(150, 1500, 25);
+  assert.equal(evPartial.canLog, true);
+  assert.equal(evPartial.isPartial, true);
+  assert.equal(evPartial.isFull, false);
+  assert.equal(evPartial.minutes, 3);
+
+  const evFull = timerFsm.evaluateFocusFinishPure(1200, 1500, 25);
+  assert.equal(evFull.canLog, true);
+  assert.equal(evFull.isPartial, false);
+  assert.equal(evFull.isFull, true);
+  assert.equal(evFull.minutes, 20);
+  assert.equal(evFull.plannedMinutes, 25);
+
+  // 3) Tick classification & pure patch builders
+  assert.equal(timerFsm.classifyTimerTick(fIdle, 5000, 'overtime'), 'idle');
+  assert.equal(timerFsm.classifyTimerTick(fRun, 1000 + 300000, 'overtime'), 'tick');
+  assert.equal(timerFsm.classifyTimerTick(fRun, 1000 + 600000, 'overtime'), 'enter-overtime');
+  assert.equal(timerFsm.classifyTimerTick(fRun, 1000 + 600000, 'auto'), 'auto-finish');
+  assert.equal(timerFsm.classifyTimerTick(fOver, 1000 + 999999, 'auto'), 'tick');
+
+  const recPatch = timerFsm.computeRecoveryLaunchPatch(15, dayIso, 'Recovery 15m');
+  assert.equal(recPatch.mode, 'recovery');
+  assert.equal(recPatch.targetSec, 900);
+  assert.equal(recPatch.startedDateKey, dayIso);
+  assert.equal(timerFsm.getRestCueTextPure('calm', 1).includes('1 quiet minute'), true);
+  assert.equal(timerFsm.getRestCueTextPure('direct', 5).includes('5 quiet minutes'), true);
+
+  // 4) Live snapshot parser rejects idle/paused/wrong-schema and accepts running/overtime
+  assert.equal(timerFsm.parseLiveTimerSnapshot({ v: 6, phase: 'focus', status: 'idle', targetSec: 1500, accumulatedMs: 0, segmentStartedAt: 1000 }, 6), null);
+  assert.equal(timerFsm.parseLiveTimerSnapshot({ v: 6, phase: 'focus', status: 'paused', targetSec: 1500, accumulatedMs: 500, segmentStartedAt: 1000 }, 6), null);
+  assert.equal(timerFsm.parseLiveTimerSnapshot({ v: 5, phase: 'focus', status: 'running', targetSec: 1500, accumulatedMs: 0, segmentStartedAt: 1000 }, 6), null);
+  const validSnap = timerFsm.parseLiveTimerSnapshot({
+    v: 6, tabId: 'tab_1', phase: 'focus', mode: 'recovery', status: 'overtime',
+    targetSec: 600, accumulatedMs: 610000, segmentStartedAt: 1000, overtimeChimed: true, startedDateKey: dayIso
+  }, 6);
+  assert.ok(validSnap !== null);
+  assert.equal(validSnap.mode, 'recovery');
+  assert.equal(validSnap.status, 'overtime');
+  assert.equal(timerFsm.resolveTimerVoiceSyncPatch(fIdle, { ...s, config: { ...s.config, voice: 'direct' } })?.statusMsg, constants.getVoiceCopy('direct').timerInit);
 });
 
 const t0 = Date.now();

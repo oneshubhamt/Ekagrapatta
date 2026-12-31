@@ -1,6 +1,6 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva169`, `SCHEMA_VERSION = 6`) is a local-first, zero-runtime-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules organized by architectural layer (`src/ts/core/`, `storage/`, `runtime/`, `timer/`, `views/`, `actions/`, `platform/`, `events/`, `types/`, bundled via `esbuild` as a standalone IIFE) compile via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva173`, `SCHEMA_VERSION = 6`) is a local-first, zero-runtime-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules organized by architectural layer (`src/ts/core/`, `storage/`, `runtime/`, `timer/`, `views/`, `actions/`, `platform/`, `events/`, `types/`, bundled via `esbuild` as a standalone IIFE) compile via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
 > **Offline & zero-dependency guarantee:** `dist/pwa/` contains zero external runtime URLs or third-party libraries. All data stays locally in IndexedDB (`ekagrapatta_db`, v6) with Persistent Storage, Web Locks, `BroadcastChannel` multi-tab sync, and a strict 3-key `localStorage` boundary for active timer reload recovery and pre-paint device preferences (see [Data & Storage](docs/DATA_AND_STORAGE.md)).
 
@@ -24,7 +24,7 @@ npm run typecheck                                 # Strict tsc --noEmit (tsconfi
 npm run audit                                     # Compiler-API TypeScript AST audit (tests/ast-audit.ts)
 python3 build.py --check                          # Build dist/pwa/ + tsc + static/PWA QA + qa_full.py + AST + all tests
 python3 build.py --minify                         # Production minified dist/pwa/ with hashed app.<hash>.css/js (`npm run build:prod`)
-npm test                                          # Build dist/pwa/ + ast-audit.ts + unit-pure.ts (12) + behavioral.ts (80)
+npm test                                          # Build dist/pwa/ + ast-audit.ts + unit-pure.ts (14) + behavioral.ts (86)
 npm run check:release                             # Pre-release gate: --minify --check --e2e (Playwright + computed CSS)
 node tests/e2e-smoke.mjs                          # Standalone Playwright real-browser smoke against dist/pwa/
 python3 build.py --pwa-dir path/to/pwa            # Optional build-only to a custom PWA output directory

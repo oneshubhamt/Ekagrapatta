@@ -35,7 +35,7 @@ import type {
   RhythmWeek
 } from './schema';
 import type { CrossMidnightSpillover } from './selectors';
-import type { LiveFocusTimelineSegment } from './storage';
+import type { LiveFocusTimelineSegment } from './timer';
 
 export interface ShellUi {
   activeView: WorkspaceViewId;
@@ -168,8 +168,9 @@ export type ReadonlySettingsUi = Readonly<Omit<SettingsUi, 'seasonDraftModes' | 
 export type ReadonlyDataUi = Readonly<DataUi>;
 export type ReadonlyMlUi = Readonly<MlUi>;
 
-export type ReactiveFlushMode = 'sync' | 'microtask';
 export type ReactiveSurfaceId =
+  | 'voice'
+  | 'design-craft'
   | 'header'
   | 'goal-manager'
   | 'settings-modal'
@@ -180,6 +181,7 @@ export type ReactiveSurfaceId =
 
 export interface ModalMountHooks {
   readonly wireModalEventsOnce: (id: ModalId) => void;
+  readonly teardownModalEvents: (id?: ModalId) => void;
   readonly applyVoiceCopy: (scope?: HTMLElement | null) => void;
 }
 

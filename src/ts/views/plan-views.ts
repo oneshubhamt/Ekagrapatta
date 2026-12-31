@@ -85,19 +85,19 @@ import type {
   TargetDayCue
 } from '../types/index';
 
-export interface MonthGridCell {
+interface MonthGridCell {
   dateKey: IsoDateKey;
   dayNum: number;
   inMonth: boolean;
   isWeekend: boolean;
 }
 
-export interface HorizonMonthEntry {
+interface HorizonMonthEntry {
   firstIso: IsoDateKey;
   label: string;
 }
 
-export interface HorizonSpanRange {
+interface HorizonSpanRange {
   startIso: IsoDateKey;
   endIso: IsoDateKey;
   months: HorizonMonthEntry[];
@@ -636,7 +636,7 @@ function horizonDateToX(iso: IsoDateKey, startDay: number, totalDays: number, la
 }
 
 function syncHorizonViewportBand(
-  svgElRef: Element | null | undefined,
+  svgElRef: Element | undefined,
   span: PlanPeriodSpan,
   startDay: number,
   totalDays: number,

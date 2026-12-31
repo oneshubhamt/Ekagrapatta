@@ -92,7 +92,7 @@ import type {
   ReadonlyWorkspaceState
 } from '../types/index';
 
-export interface RenderDaylineSvgOptions {
+interface RenderDaylineSvgOptions {
   stateRef?: ReadonlyWorkspaceState;
   dateKey?: IsoDateKey;
   density?: 'ribbon' | 'studio' | 'inspector' | 'week';
@@ -110,7 +110,7 @@ export interface RenderDaylineSvgOptions {
   pockets?: OpenPocket[];
 }
 
-export interface BlockComposerFieldIds {
+interface BlockComposerFieldIds {
   pinnedBtnId: DomButtonId;
   beadBtnId: DomButtonId;
   startFieldId: DomId;
@@ -121,16 +121,16 @@ export interface BlockComposerFieldIds {
   intentInputId: DomInputId;
 }
 
-export interface RenderTodayDaylineOptions {
+interface RenderTodayDaylineOptions {
   pulseOnly?: boolean;
   wakeNonInput?: boolean;
 }
 
-export interface RenderDaylinePulseOptions {
+interface RenderDaylinePulseOptions {
   wakeNonInput?: boolean;
 }
 
-export type PlanPulseHandler = (
+type PlanPulseHandler = (
   force: boolean,
   nextKey: string,
   lastKey: string,
@@ -818,7 +818,7 @@ export function renderDaylineSvg(opts: RenderDaylineSvgOptions = {}): SVGSVGElem
 }
 
 function buildDaylineUnscheduledStrip(
-  unscheduledBlocks: readonly ReadonlyBeadFocusBlock[] | null | undefined,
+  unscheduledBlocks: readonly ReadonlyBeadFocusBlock[],
   selectedId: BlockId | null = null,
   readOnly = false
 ): HTMLElement[] | null {
@@ -853,7 +853,7 @@ function buildDaylineUnscheduledStrip(
 }
 
 function buildDaylinePassedStrip(
-  passedBlocks: readonly DeepReadonly<AnchoredFocusBlock>[] | null | undefined,
+  passedBlocks: readonly DeepReadonly<AnchoredFocusBlock>[],
   readOnly = false
 ): HTMLElement[] | null {
   const first = passedBlocks?.[0];

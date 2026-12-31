@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va169 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va173 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Compiles src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/bootstrap.ts) into:
@@ -686,6 +686,7 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[lis
             ("status: 503", "sw.js offline fetch must catch network failures with a 503 fallback Response"),
             ("cache.put('./', copy)", "sw.js navigate cache-miss fetch must repopulate './' in CACHE_NAME"),
             ("Offline — reload once connected.", "sw.js navigate offline fallback must return explicit 503 Response (never undefined)"),
+            ("isCacheableStaticAsset(url.pathname)", "sw.js non-navigation dynamic cache.put must restrict caching to known static app paths"),
         ):
             if req_frag not in sw_txt:
                 errors.append(msg)
@@ -911,7 +912,7 @@ def run_qa(html_text: str) -> tuple[list[str], dict[str, object]]:
 
     # DOM ID references in JS/TS
     js_id_refs = set(re.findall(
-        r"""(?:byId|byIdOrNull|byIdOrNullAs|byInput|bySelect|byTextArea|byButton|onClick|onInput|onTextAreaInput|onChange|onSelectChange|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
+        r"""(?:byId|byIdOrNull|byIdOrNullAs|byInput|bySelect|byTextArea|byButton|(?:onClick|onInput|onTextAreaInput|onChange|onSelectChange)\d*|getElementById|setActiveTab|syncLivePill|syncToggleBtn|openModal|closeModal|bindDurationInput)\(\s*['"]([a-zA-Z0-9_-]+)['"]""",
         app_js
     ))
     modal_m = re.search(r"MODAL_IDS\s*=\s*\[([^\]]+)\]", app_js)
@@ -1098,7 +1099,7 @@ def run_e2e_smoke() -> tuple[list[str], str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va169 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va173 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/ for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")

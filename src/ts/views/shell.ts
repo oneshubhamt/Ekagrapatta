@@ -60,10 +60,10 @@ import { renderNotesDrawer } from './notes';
 import { renderInsightsView } from './insights';
 import { renderPlanView } from './plan-sheet';
 import type {
+  AppVoice,
   DevicePrefs,
   DomId,
   InvalidateScope,
-  ReactiveFlushMode,
   ReactiveSurfaceId,
   ReadonlyWorkspaceState,
   SliceChangeMeta,
@@ -243,10 +243,19 @@ function syncToggleBtn(id: DomId, active: boolean, label: string): void {
   btn.classList.toggle('is-on', active);
 }
 
-export function applyDesignCraft(s: ReadonlyWorkspaceState = state): void {
+function getDesignCraftKey(s: ReadonlyWorkspaceState): string {
+  const craft = getDesignCraft(s);
+  return `${craft.atmosphere ? 1 : 0}${craft.veil ? 1 : 0}`;
+}
+
+function applyDesignCraft(s: ReadonlyWorkspaceState = state): void {
   const craft = getDesignCraft(s);
   const rootEl = document.documentElement;
   for (const k of DESIGN_CRAFT_KEYS) rootEl.classList.toggle(DESIGN_CRAFT_CLASSES[k], craft[k]);
+  if (s === state) {
+    lastRenderedCraftKey = getDesignCraftKey(s);
+    lastRenderedCraftStateRef = s;
+  }
 }
 
 export function renderHeaderControls(): void {
@@ -329,6 +338,8 @@ export function applyVoiceCopy(scope: HTMLElement | null = null): void {
 
 export function renderVoiceCopy(): void {
   const vc = getVoiceCopy(state.config.voice);
+  lastRenderedVoice = state.config.voice;
+  lastRenderedVoiceStateRef = state;
   syncTimerVoiceCopy();
   applyVoiceCopy(null);
   byId('groggy-label').textContent = byId('groggy-rescue').hidden ? `${vc.drowsyShow} ▾` : 'Hide ▴';
@@ -397,7 +408,30 @@ interface ReactiveSurfaceConfig {
   readonly render: () => void;
 }
 
+let lastRenderedVoice: AppVoice | null = null;
+let lastRenderedVoiceStateRef: ReadonlyWorkspaceState | null = null;
+let lastRenderedCraftKey: string | null = null;
+let lastRenderedCraftStateRef: ReadonlyWorkspaceState | null = null;
+let gmSyncInputsOnce = false;
+
+export function requestGoalManagerInputSync(): void {
+  gmSyncInputsOnce = true;
+}
+
 const REACTIVE_SURFACES: Record<ReactiveSurfaceId, ReactiveSurfaceConfig> = {
+  voice: {
+    revDeps: ['config'],
+    isOpen: () => state.config.voice !== lastRenderedVoice || state !== lastRenderedVoiceStateRef,
+    render: renderVoiceCopy
+  },
+  'design-craft': {
+    revDeps: ['device'],
+    isOpen: () => getDesignCraftKey(state) !== lastRenderedCraftKey || state !== lastRenderedCraftStateRef,
+    render: () => {
+      applyDesignCraft();
+      renderFocusMode();
+    }
+  },
   header: {
     revDeps: ['device'],
     isOpen: () => true,
@@ -406,7 +440,11 @@ const REACTIVE_SURFACES: Record<ReactiveSurfaceId, ReactiveSurfaceConfig> = {
   'goal-manager': {
     revDeps: ['goals', 'workspace', 'days', 'config', 'device'],
     isOpen: () => !byId('goal-manager-modal').hidden,
-    render: () => renderGoalManager(false)
+    render: () => {
+      const syncInputs = gmSyncInputsOnce;
+      gmSyncInputsOnce = false;
+      renderGoalManager(syncInputs);
+    }
   },
   'settings-modal': {
     revDeps: ['config', 'device'],
@@ -435,8 +473,12 @@ const REACTIVE_SURFACES: Record<ReactiveSurfaceId, ReactiveSurfaceConfig> = {
   }
 };
 
-const REACTIVE_SURFACE_IDS: readonly ReactiveSurfaceId[] = [
-  'header',
+const SHELL_CHROME_SURFACE_IDS: readonly ReactiveSurfaceId[] = [
+  'voice',
+  'design-craft',
+  'header'
+];
+const OVERLAY_SURFACE_IDS: readonly ReactiveSurfaceId[] = [
   'goal-manager',
   'settings-modal',
   'manual-log-modal',
@@ -444,56 +486,57 @@ const REACTIVE_SURFACE_IDS: readonly ReactiveSurfaceId[] = [
   'recovery-modal',
   'notes-drawer'
 ];
+const REACTIVE_SURFACE_IDS: readonly ReactiveSurfaceId[] = [
+  ...SHELL_CHROME_SURFACE_IDS,
+  ...OVERLAY_SURFACE_IDS
+];
 
-let reactiveFlushMode: ReactiveFlushMode = 'sync';
 let reactiveBatchDepth = 0;
-let reactiveFlushQueued = false;
 const pendingReactiveViews = new Set<WorkspaceViewId>();
 const pendingReactiveSurfaces = new Set<ReactiveSurfaceId>();
 
-export function setReactiveFlushMode(mode: ReactiveFlushMode): void {
-  reactiveFlushMode = mode;
-}
-
-export function getReactiveFlushMode(): ReactiveFlushMode {
-  return reactiveFlushMode;
-}
-
 export function resetReactiveScheduler(): void {
-  reactiveFlushQueued = false;
   reactiveBatchDepth = 0;
+  lastRenderedVoice = null;
+  lastRenderedVoiceStateRef = null;
+  lastRenderedCraftKey = null;
+  lastRenderedCraftStateRef = null;
+  gmSyncInputsOnce = false;
   pendingReactiveViews.clear();
   pendingReactiveSurfaces.clear();
 }
 
-export function flushScheduledRenders(): void {
-  reactiveFlushQueued = false;
-  if (pendingReactiveViews.size === 0 && pendingReactiveSurfaces.size === 0) return;
+function flushScheduledRenders(): void {
+  if (pendingReactiveViews.size === 0 && pendingReactiveSurfaces.size === 0) {
+    gmSyncInputsOnce = false;
+    return;
+  }
   const views = Array.from(pendingReactiveViews);
-  const surfaces = Array.from(pendingReactiveSurfaces);
+  const surfaces = new Set<ReactiveSurfaceId>(pendingReactiveSurfaces);
   pendingReactiveViews.clear();
   pendingReactiveSurfaces.clear();
 
+  for (const surfaceId of SHELL_CHROME_SURFACE_IDS) {
+    if (!surfaces.has(surfaceId)) continue;
+    const cfg = REACTIVE_SURFACES[surfaceId];
+    if (cfg.isOpen()) cfg.render();
+  }
   for (const viewKey of views) {
     if (shellUi.activeView === viewKey) WORKSPACE_VIEWS[viewKey].render();
     else markViewDirty(viewKey);
   }
-  for (const surfaceId of surfaces) {
+  for (const surfaceId of OVERLAY_SURFACE_IDS) {
+    if (!surfaces.has(surfaceId)) continue;
     const cfg = REACTIVE_SURFACES[surfaceId];
     if (cfg.isOpen()) cfg.render();
   }
+  gmSyncInputsOnce = false;
 }
 
 function triggerReactiveFlush(): void {
   if (reactiveBatchDepth > 0) return;
   if (pendingReactiveViews.size === 0 && pendingReactiveSurfaces.size === 0) return;
-  if (reactiveFlushMode === 'sync') {
-    flushScheduledRenders();
-    return;
-  }
-  if (reactiveFlushQueued) return;
-  reactiveFlushQueued = true;
-  queueMicrotask(flushScheduledRenders);
+  flushScheduledRenders();
 }
 
 export function batchUiUpdates<T>(fn: () => T): T {

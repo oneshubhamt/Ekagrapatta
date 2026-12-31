@@ -13,7 +13,7 @@ import {
   sanitizeNote,
   sanitizeNotes
 } from '../core/schema';
-import { recordDiagnostic } from './idb';
+import { recordDiagnostic } from './diagnostics';
 import type {
   IdbTransport,
   NoteKey,
@@ -28,7 +28,7 @@ import type {
   SyncCommitKind
 } from '../types/index';
 
-export interface NoteRepoContext {
+interface NoteRepoContext {
   getTransport: () => IdbTransport;
   getMode: () => StorageMode;
   isHydrated: () => boolean;
@@ -375,10 +375,11 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
   function saveNote(key: NoteKey, body: string, immediate = false): boolean {
     if (!isValidNoteKey(key)) return false;
     if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+    const curMode = getMode();
+    if (curMode === 'init') return false;
     const cleanBody = String(body || '').slice(0, NOTE_MAX_CHARS);
     const hasContent = Boolean(cleanBody.trim());
     const now = Date.now();
-    const curMode = getMode();
 
     if (!hasContent && curMode === 'idb') {
       if (noteIndexHydrated) {
@@ -460,6 +461,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
 
   function deleteNotes(keys: readonly NoteKey[]): void {
     if (isReadOnlyMode()) { notifyReadOnly(); return; }
+    if (getMode() === 'init') return;
     if (getMode() === 'idb' && !noteIndexHydrated) {
       let queued = false;
       for (const k of keys) {

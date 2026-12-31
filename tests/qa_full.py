@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va169 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va173 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 ---------------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -36,49 +36,7 @@ BEHAVIORAL_TS = ROOT / "tests" / "behavioral.ts"
 UNIT_PURE_TS = ROOT / "tests" / "unit-pure.ts"
 E2E_SMOKE_MJS = ROOT / "tests" / "e2e-smoke.mjs"
 
-LAYER_RANK: dict[str, int] = {
-    "core": 1,
-    "storage": 2,
-    "runtime": 3,
-    "timer": 4,
-    "views": 5,
-    "actions": 6,
-    "platform": 7,
-    "events": 8,
-    "": 9,
-}
-
-EXPECTED_RUNTIME_MODULES = (
-    "core/constants", "core/utils", "core/dom", "core/schema", "core/store",
-    "core/calendar", "core/selectors", "core/analytics",
-    "storage/idb", "storage/note-repo", "storage/rollback", "storage/dirty-flush",
-    "storage/windowed-hydrator", "storage/remote-sync", "storage/engine",
-    "runtime/state", "runtime/container", "runtime/cues", "timer/engine",
-    "views/dayline", "views/focus", "views/goal-manager", "views/modals", "views/notes",
-    "views/insights-charts", "views/insights", "views/plan-views", "views/plan-sheet", "views/shell",
-    "actions/focus", "actions/manage", "actions/goals", "actions/dayline", "actions/plan",
-    "platform/pwa", "events/core", "events/temporal", "events/wire-hooks", "bootstrap",
-)
-
-
-def module_rel_id(path: Path) -> str:
-    return path.relative_to(TS_DIR).with_suffix("").as_posix()
-
-
-def module_layer(path: Path) -> str:
-    parts = path.relative_to(TS_DIR).parts
-    return parts[0] if len(parts) > 1 else ""
-
-
-def collect_source_modules() -> list[Path]:
-    """Collect all 39 runtime TypeScript modules under src/ts/ (excluding types/) in layer order."""
-    if not TS_DIR.is_dir():
-        return []
-    mods = [
-        p for p in TS_DIR.rglob("*.ts")
-        if p.is_file() and "types" not in p.relative_to(TS_DIR).parts
-    ]
-    return sorted(mods, key=lambda p: (LAYER_RANK.get(module_layer(p), 99), module_rel_id(p)))
+# Note: TS module inventory, layer DAG, and zero-cycle AST invariants are enforced exclusively by tests/ast-audit.ts.
 
 
 def hex_to_rgb(h: str) -> tuple[int, int, int]:
@@ -165,9 +123,9 @@ def check_node_suites(cache: SourceCache, suite_files: list[Path]) -> tuple[list
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va169" not in mjs_text
+        or "va173" not in mjs_text
     ):
-        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va169) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va173) target")
 
     if shutil.which("node"):
         parts: list[str] = []
@@ -420,7 +378,6 @@ def check_domain_invariants(
     tsc_tests = json.loads(cache.read("tsconfig.tests.json"))
     tsc_tests_opts = tsc_tests.get("compilerOptions", {})
 
-    js_files = collect_source_modules()
     css_files = sorted((SRC_DIR / "css").glob("*.css"))
     head_html = html_text.split("</head>")[0]
     dayline_card_html = html_text.split('id="today-dayline-card"')[1].split('id="session-log-list"')[0]
@@ -501,7 +458,7 @@ def check_domain_invariants(
         (
             "Toolchain, Strict TS Config, Module Layout & Test Suite Hygiene",
             [
-                ("39 runtime / 10 type / 9 CSS module layout & retired src/js/", len(js_files) == 39 and len(css_files) == 9 and not JS_DIR.exists() and not (TS_DIR / "index.ts").exists() and all((TS_DIR / f"{rel}.ts").is_file() for rel in EXPECTED_RUNTIME_MODULES) and all((TS_DIR / "types" / f"{n}.ts").is_file() for n in ("ids", "dom-ids.generated", "schema", "calendar", "selectors", "analytics", "storage", "ui", "platform", "index"))),
+                ("9 CSS modules & retired legacy src/js/ + src/ts/index.ts", len(css_files) == 9 and not JS_DIR.exists() and not (TS_DIR / "index.ts").exists()),
                 ("zero runtime dependencies & minimal devDependencies", "dependencies" not in pkg and set(pkg.get("devDependencies", {}).keys()) == {"typescript", "esbuild", "@types/node"} and "check:release" in pkg.get("scripts", {}) and "ast-audit.ts" in pkg.get("scripts", {}).get("audit", "") and "unit-pure.ts" in pkg.get("scripts", {}).get("test", "")),
                 ("strict tsconfig.json & tsconfig.tests.json flags locked", all(tsc_cfg.get(k) == v for k, v in (("target", "ES2023"), ("strict", True), ("noUncheckedIndexedAccess", True), ("noImplicitOverride", True), ("noImplicitReturns", True), ("noFallthroughCasesInSwitch", True), ("noUnusedLocals", True), ("noUnusedParameters", True), ("exactOptionalPropertyTypes", True), ("noPropertyAccessFromIndexSignature", True), ("noUncheckedSideEffectImports", True), ("isolatedModules", True), ("verbatimModuleSyntax", True), ("erasableSyntaxOnly", True), ("noEmit", True), ("types", []))) and tsc_tests.get("extends") == "./tsconfig.json" and tsc_tests_opts.get("types") == ["node"] and tsc_tests_opts.get("allowImportingTsExtensions") is True),
                 ("esbuild IIFE flag parity & external hashed assets", all(flag in cache.read("build.py") and mjs_tok in mjs_text for flag, mjs_tok in (("--format=iife", "format: 'iife'"), ("--target=es2023", "target: 'es2023'"), ("--platform=browser", "platform: 'browser'"), ("--charset=utf8", "charset: 'utf8'"), ("--legal-comments=none", "legalComments: 'none'"))) and "{{APP_CSS}}" in cache.read("src/pwa/sw.template.js") and "{{APP_JS}}" in cache.read("src/pwa/sw.template.js") and "--e2e" in cache.read("build.py") and "getComputedStyle" in cache.read(E2E_SMOKE_MJS) and ".dl-swatch.dl-swatch-tide" in cache.read(E2E_SMOKE_MJS)),

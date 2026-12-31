@@ -27,7 +27,8 @@ import {
   MODAL_IDS, closeModal, flushPendingDayHeadline, getOpenModal, openManualLogModal,
   openNotesDrawer, openRecoveryModal, setFocusMode, toggleNotesSearch
 } from '../actions/focus';
-import { openDataModal, openSettingsModal, setSettingsTab } from '../actions/manage';
+import { openSettingsModal, setSettingsTab } from '../actions/settings';
+import { openDataModal } from '../actions/data';
 import { openGoalManager, setGoalManagerView } from '../actions/goals';
 import { openCalendarEventEditor, openPlanSketchEditor } from '../actions/plan';
 import type {
@@ -36,7 +37,7 @@ import type {
   NavTransitionDecision, PlatformWindow, WorkspaceViewId
 } from '../types/index';
 
-export interface LaunchParamsResult { view: WorkspaceViewId | null; action: 'notes' | null; }
+interface LaunchParamsResult { view: WorkspaceViewId | null; action: 'notes' | null; }
 interface FallbackNavRecord { idx: number; snap: NavSnapshot; }
 interface FallbackNavHistoryState extends NavSnapshot { __epIdx: number; }
 
@@ -88,11 +89,24 @@ export function getSwScriptUrl(url: string): string | EpTrustedScriptURL {
   return swTrustedPolicy.createScriptURL(url);
 }
 
+let pwaEventsAbort: AbortController | null = null;
+
+export function teardownPwaListeners(): void {
+  if (pwaEventsAbort) {
+    pwaEventsAbort.abort();
+    pwaEventsAbort = null;
+  }
+}
+
 export function initPwa(): void {
   const installBtn = byButton('btn-install-pwa');
   const updateBtn = byButton('btn-pwa-update');
   const hasManifest = Boolean(document.querySelector?.('link[rel="manifest"]'));
   if (!hasManifest) return;
+
+  teardownPwaListeners();
+  pwaEventsAbort = new AbortController();
+  const { signal } = pwaEventsAbort;
 
   const pwin = window as PlatformWindow;
   if (pwin.launchQueue && typeof pwin.launchQueue.setConsumer === 'function') {
@@ -129,7 +143,7 @@ export function initPwa(): void {
     updateBtn.hidden = false;
     worker.addEventListener?.('statechange', () => {
       if (worker === waitingWorker && worker.state === 'redundant') clearUpdatePrompt();
-    });
+    }, { signal });
   };
 
   window.addEventListener('beforeinstallprompt', (ev) => {
@@ -137,14 +151,14 @@ export function initPwa(): void {
     promptEv.preventDefault();
     deferredPrompt = promptEv;
     if (installBtn) installBtn.hidden = false;
-  });
+  }, { signal });
 
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
     if (installBtn) installBtn.hidden = true;
     void storage.requestPersistence(true);
     showToast('Ekagra Patta installed for offline use.');
-  });
+  }, { signal });
 
   installBtn?.addEventListener('click', async () => {
     if (!deferredPrompt) return;
@@ -156,7 +170,7 @@ export function initPwa(): void {
       const choice = await promptEv.userChoice;
       if (choice?.outcome === 'accepted') showToast('Installing Ekagra Patta…');
     } catch (_err) { /* ignore prompt dismissal errors */ }
-  });
+  }, { signal });
 
   const flushAndReload = async (): Promise<void> => {
     reloadOnControl = false;
@@ -184,7 +198,7 @@ export function initPwa(): void {
     reloadOnControl = true;
     updateBtn.disabled = true;
     waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-  });
+  }, { signal });
 
   const proto = window.location?.protocol || '';
   const host = window.location?.hostname || '';
@@ -197,32 +211,34 @@ export function initPwa(): void {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!reloadOnControl) return;
     void flushAndReload();
-  });
+  }, { signal });
 
   const checkSwUpdate = (fromOnline = false): void => {
-    if (document.hidden || !swReg || navigator.onLine === false) return;
+    if (signal.aborted || document.hidden || !swReg || navigator.onLine === false) return;
     const now = Date.now();
     const minGap = fromOnline ? SW_ONLINE_COOLDOWN_MS : SW_UPDATE_CHECK_MS;
     if (now - lastUpdateCheckAt < minGap) return;
     lastUpdateCheckAt = now;
     void swReg.update().catch(() => {});
   };
-  document.addEventListener('visibilitychange', () => checkSwUpdate(false));
-  window.addEventListener('pageshow', () => checkSwUpdate(false));
-  window.addEventListener('online', () => checkSwUpdate(true));
+  document.addEventListener('visibilitychange', () => checkSwUpdate(false), { signal });
+  window.addEventListener('pageshow', () => checkSwUpdate(false), { signal });
+  window.addEventListener('online', () => checkSwUpdate(true), { signal });
 
   (navigator.serviceWorker as EpServiceWorkerContainer).register(getSwScriptUrl('./sw.js'), { updateViaCache: 'none' }).then((reg) => {
+    if (signal.aborted) return;
     swReg = reg;
     if (reg.waiting && navigator.serviceWorker.controller) showUpdate(reg.waiting);
     reg.addEventListener('updatefound', () => {
+      if (signal.aborted) return;
       const installing = reg.installing;
       if (!installing) return;
       installing.addEventListener('statechange', () => {
-        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+        if (!signal.aborted && installing.state === 'installed' && navigator.serviceWorker.controller) {
           showUpdate(reg.waiting || installing);
         }
-      });
-    });
+      }, { signal });
+    }, { signal });
   }).catch((err: unknown) => { storage.recordDiagnostic('platform', 'sw-register', err); });
 }
 
@@ -356,7 +372,8 @@ export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: 
       });
       if (snap.planEditor !== 'event' && planUi.eventFormOpen) resetPlanEventFormState();
       if (snap.planEditor !== 'sketch' && planUi.sketchFormOpen) resetPlanSketchFormState();
-      willOpenPlanEditor = storage.getMode() !== 'readonly' && (
+      const curMode = storage.getMode();
+      willOpenPlanEditor = curMode !== 'readonly' && curMode !== 'init' && (
         (snap.planEditor === 'event' && !planUi.eventFormOpen)
         || (snap.planEditor === 'sketch' && !planUi.sketchFormOpen)
       );

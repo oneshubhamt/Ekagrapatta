@@ -52,7 +52,7 @@ import type {
   ReadonlyGoalRecord
 } from '../types/index';
 
-export interface CompletionPlateOptions {
+interface CompletionPlateOptions {
   snapOverride?: DeepReadonly<PattaSnapshot> | null;
   closedAt?: number | null;
   title?: string;

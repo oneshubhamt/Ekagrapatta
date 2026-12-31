@@ -8,5 +8,7 @@ export type * from './calendar';
 export type * from './selectors';
 export type * from './analytics';
 export type * from './storage';
+export type * from './timer';
 export type * from './ui';
+export type * from './runtime';
 export type * from './platform';

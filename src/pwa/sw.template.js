@@ -13,6 +13,15 @@ const ICON_PRECACHE_URLS = [
   './icons/icon-512-maskable.png',
   './icons/apple-touch-icon.png'
 ];
+const SCOPE_PATH = new URL('./', self.registration?.scope || self.location.href).pathname;
+
+function isCacheableStaticAsset(pathname) {
+  if (!pathname.startsWith(SCOPE_PATH)) return false;
+  const rel = pathname.slice(SCOPE_PATH.length);
+  if (rel === 'manifest.webmanifest') return true;
+  if (rel.startsWith('icons/') && !rel.includes('..')) return true;
+  return /^app\.[a-f0-9]+\.(?:js|css)$/.test(rel);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -82,7 +91,7 @@ self.addEventListener('fetch', (event) => {
     caches.match(req, { cacheName: CACHE_NAME, ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
       return fetch(req).then((res) => {
-        if (res && res.ok && res.type === 'basic' && !res.redirected) {
+        if (res && res.ok && res.type === 'basic' && !res.redirected && isCacheableStaticAsset(url.pathname)) {
           const copy = res.clone();
           event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {}));
         }

@@ -413,4 +413,30 @@ export function registerSuite({ test, assert, withReadOnly, EP, ctx, getMockEl }
     EP.runtime.store.setState(EP.createDefaultState());
     EP.renderAll();
   });
+
+  test('46f. Pass 3 (va172): Goal Manager lazy <template> dispose -> re-wire -> re-mount fires tab/create handlers exactly once', () => {
+    EP.wireEvents();
+    EP.openGoalManager();
+    assert.equal(EP.isModalMounted('goal-manager-modal'), true);
+    assert.ok(ctx.document.getElementById('tpl-modal-goal-manager') !== null);
+    assert.equal(getMockEl('btn-gm-new')._listeners?.get('click')?.length, 1);
+
+    EP.runtime.dispose();
+    assert.equal(EP.isModalMounted('goal-manager-modal'), false);
+    assert.equal(ctx.document.getElementById('btn-gm-new'), null);
+    assert.ok(ctx.document.getElementById('tpl-modal-goal-manager') !== null);
+    assert.equal(getMockEl('btn-gm-new')._listeners?.get('click')?.length ?? 0, 0);
+
+    EP.wireAppHooks();
+    EP.wireEvents();
+    EP.openGoalManager();
+    assert.equal(EP.isModalMounted('goal-manager-modal'), true);
+    assert.equal(getMockEl('btn-gm-new')._listeners?.get('click')?.length, 1);
+    assert.equal(EP.runtime.ui.gm.creating, false);
+    getMockEl('btn-gm-new').click();
+    assert.equal(EP.runtime.ui.gm.creating, true, 'Re-wired #btn-gm-new must enter create mode cleanly');
+    getMockEl('btn-gm-create-cancel').click();
+    assert.equal(EP.runtime.ui.gm.creating, false, 'Re-wired #btn-gm-create-cancel must exit create mode cleanly');
+    EP.closeModal('goal-manager-modal');
+  });
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va169 — Typed Behavioral Test Harness (Node 24+)
+ * Ekagra Patta va173 — Typed Behavioral Test Harness (Node 24+)
  * -----------------------------------------------------------------------
  * Bundles tests/harness-entry.ts in memory via esbuild and runs it inside an
  * isolated vm context with a lightweight DOM tree / selector / event-bubbling
@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import type { TimerStatePatch } from '../src/ts/types/index.ts';
 import type {
+  MockAddEventListenerOptions,
   MockClassListLike,
   MockDomRect,
   MockElementLike,
@@ -59,10 +60,10 @@ interface VmSandbox {
   getMockEl: (id: string) => MockElement;
   defaultDocQuerySelector: (sel: string) => MockElement | null;
   defaultDocQuerySelectorAll: (sel: string) => MockElement[];
-  defaultWinAdd: (type: string, fn: MockEventListener) => void;
-  defaultWinRemove: (type: string, fn: MockEventListener) => void;
-  defaultDocAdd: (type: string, fn: MockEventListener) => void;
-  defaultDocRemove: (type: string, fn: MockEventListener) => void;
+  defaultWinAdd: (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions) => void;
+  defaultWinRemove: (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions) => void;
+  defaultDocAdd: (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions) => void;
+  defaultDocRemove: (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions) => void;
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -380,15 +381,27 @@ class MockElement implements MockElementLike {
     const ni = p._nodes.indexOf(this);
     if (ni >= 0) p._nodes.splice(ni, 1);
     this.parentElement = null;
+    const sb = this._sandbox || activeSandbox;
+    if (sb && this.id) {
+      const ownerTpl = HTML_ID_TEMPLATE.get(this.id);
+      if (ownerTpl && !p.children.some((c) => c.id && HTML_ID_TEMPLATE.get(c.id) === ownerTpl)) {
+        sb.mountedTemplates.delete(ownerTpl);
+      }
+    }
   }
-  addEventListener(type: string, fn: MockEventListener): void {
+  addEventListener(type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions): void {
     if (typeof fn !== 'function') return;
+    const sig = (opts && typeof opts === 'object') ? opts.signal : undefined;
+    if (sig?.aborted) return;
     if (!this._listeners) this._listeners = new Map();
     let list = this._listeners.get(type);
     if (!list) { list = []; this._listeners.set(type, list); }
     if (!list.includes(fn)) list.push(fn);
+    if (sig) {
+      sig.addEventListener('abort', () => { this.removeEventListener(type, fn); }, { once: true });
+    }
   }
-  removeEventListener(type: string, fn: MockEventListener): void {
+  removeEventListener(type: string, fn: MockEventListener, _opts?: boolean | MockAddEventListenerOptions): void {
     const list = this._listeners?.get(type);
     if (!list) return;
     const idx = list.indexOf(fn);
@@ -531,17 +544,23 @@ const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'i
 const VALID_HTML_IDS = new Set(VALID_HTML_TAGS.keys());
 const MODAL_MOCK_IDS = new Set(['notes-drawer', 'goal-manager-modal', 'manual-log-modal', 'data-modal', 'recovery-modal', 'settings-modal']);
 
-const defaultAddListener = (map: Map<string, MockEventListener[]>) => (type: string, fn: MockEventListener): void => {
-  if (typeof fn !== 'function') return;
-  let list = map.get(type);
-  if (!list) { list = []; map.set(type, list); }
-  if (!list.includes(fn)) list.push(fn);
-};
-const defaultRemoveListener = (map: Map<string, MockEventListener[]>) => (type: string, fn: MockEventListener): void => {
+const defaultRemoveListener = (map: Map<string, MockEventListener[]>) => (type: string, fn: MockEventListener, _opts?: boolean | MockAddEventListenerOptions): void => {
   const list = map.get(type);
   if (!list) return;
   const idx = list.indexOf(fn);
   if (idx >= 0) list.splice(idx, 1);
+};
+const defaultAddListener = (map: Map<string, MockEventListener[]>) => (type: string, fn: MockEventListener, opts?: boolean | MockAddEventListenerOptions): void => {
+  if (typeof fn !== 'function') return;
+  const sig = (opts && typeof opts === 'object') ? opts.signal : undefined;
+  if (sig?.aborted) return;
+  let list = map.get(type);
+  if (!list) { list = []; map.set(type, list); }
+  if (!list.includes(fn)) list.push(fn);
+  if (sig) {
+    const rem = defaultRemoveListener(map);
+    sig.addEventListener('abort', () => { rem(type, fn); }, { once: true });
+  }
 };
 const defaultLocationReload = (): void => {};
 
@@ -585,7 +604,7 @@ function createVmSandbox(): VmSandbox {
   const htmlEl = makeEl('html', 'HTML', null);
   const bodyEl = makeEl('body', 'BODY', null);
   const ctx = {
-    console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, Promise, URLSearchParams, crypto: globalThis.crypto,
+    console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, Promise, URLSearchParams, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal, crypto: globalThis.crypto,
     location: { href: 'https://ekagrapatta.web.app/', origin: 'https://ekagrapatta.web.app', search: '', pathname: '/', hash: '', protocol: 'https:', hostname: 'ekagrapatta.web.app', reload: defaultLocationReload },
     history: { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} },
     isSecureContext: true,
@@ -675,6 +694,15 @@ async function runProdBootSmokeTest(): Promise<void> {
 
     vm.runInNewContext(appScript, boot.ctx, { filename: 'dist/pwa/index.html#app' });
     assert.equal(boot.ctx.__EKAGRA__, undefined, 'Production dist/pwa/index.html must not mount __EKAGRA__');
+    // Cold-boot interactivity: events wire synchronously before storage.hydrate() settles, while writes are guarded in 'init' mode
+    assert.ok(boot.docListeners.has('keydown'), 'Production boot must wire global document keydown listeners before hydrate settles');
+    boot.getMockEl('nav-tab-plan').click();
+    assert.equal(boot.domMap.get('main-view-plan')?.hidden, false, 'Pre-hydrate Plan tab click must work immediately');
+    boot.getMockEl('nav-tab-focus').click();
+    assert.equal(boot.domMap.get('main-view-focus')?.hidden, false, 'Pre-hydrate Focus tab click must return immediately');
+    boot.getMockEl('btn-theme').click();
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Pre-hydrate write click must not mutate theme while mode === init');
+
     for (let i = 0; i < 6; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
 
     assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Production boot must preserve persisted dark theme');
@@ -683,7 +711,10 @@ async function runProdBootSmokeTest(): Promise<void> {
     assert.equal(boot.domMap.get('clock-display')?.textContent, '25:00', 'Production boot must render initial 25:00 Focus clock');
     assert.equal(boot.mountedTemplates.size, 0, 'Production cold boot must keep all 6 modal <template> bodies unmounted');
     assert.equal(boot.ctx.document.getElementById('settings-voice-note'), null, 'Unmounted modal body must not be live at cold boot');
-    assert.ok(boot.docListeners.has('keydown'), 'Production boot must wire global document keydown listeners after hydrate');
+    boot.getMockEl('btn-theme').click();
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), null, 'Post-hydrate theme toggle must clear data-theme for light mode immediately');
+    boot.getMockEl('btn-theme').click();
+    assert.equal(boot.ctx.document.documentElement.getAttribute('data-theme'), 'dark', 'Post-hydrate theme toggle must restore dark');
     assert.ok(
       String(boot.domMap.get('storage-status-text')?.textContent || '').includes('In-Memory Only'),
       'Production boot without IndexedDB must surface unavailable storage status'
@@ -768,6 +799,17 @@ async function runIsolatedBehavioralTest(item: DiscoveredTest): Promise<void> {
   assert.ok(epMounted, 'Test harness export failed to mount');
   const EP = epMounted;
   try {
+    // Settle default sandbox storage out of 'init' quietly so suites start in writable hydrated mode
+    const restoreBootStatus = EP.runtime.storage.setStatusListener(() => {});
+    const restoreBootNotice = EP.runtime.storage.setNoticeListener(() => {});
+    try {
+      await EP.runtime.storage.hydrate();
+    } finally {
+      restoreBootStatus();
+      restoreBootNotice();
+    }
+    EP.runtime.storage.clearDiagnostics();
+
     const localTests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
     const test = (name: string, fn: () => void | Promise<void>): void => { localTests.push({ name, fn }); };
     const withReadOnly = <T>(fn: () => T): T => {

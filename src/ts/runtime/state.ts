@@ -14,6 +14,7 @@ import {
   setActiveDateKey,
   state
 } from '../core/store';
+import { recordDiagnostic } from '../storage/diagnostics';
 import type {
   AppRuntimeUi,
   BlockBucket,
@@ -734,7 +735,7 @@ export function registerCacheReset(fn: () => void): Unsubscribe {
 
 export function resetRegisteredCaches(): void {
   for (const fn of runtimeCacheResetters) {
-    try { fn(); } catch (_err) { /* isolate cache reset failure */ }
+    try { fn(); } catch (err) { recordDiagnostic('runtime', 'cache-reset-failed', err); }
   }
 }
 
@@ -747,7 +748,7 @@ export function onBlockEvent(fn: BlockLifecycleListener): Unsubscribe {
 
 export function emitBlockLifecycle(...args: BlockLifecycleArgs): void {
   for (const fn of blockLifecycleListeners) {
-    try { fn(...args); } catch (_err) { /* isolate listener failure */ }
+    try { fn(...args); } catch (err) { recordDiagnostic('runtime', 'block-lifecycle-listener-failed', err); }
   }
 }
 

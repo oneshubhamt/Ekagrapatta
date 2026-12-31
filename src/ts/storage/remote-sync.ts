@@ -31,11 +31,11 @@ import {
 
 import { getActiveDomain } from '../core/selectors';
 
+import { recordDiagnostic } from './diagnostics';
 import {
   extractDevicePrefs,
   extractMetaLocal,
-  readDevicePrefs,
-  recordDiagnostic
+  readDevicePrefs
 } from './idb';
 
 import type {

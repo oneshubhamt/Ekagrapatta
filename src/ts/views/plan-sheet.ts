@@ -123,13 +123,13 @@ type PlanStreamItem =
   | { kind: 'inscribed'; sortMin?: number; order?: number; timeLbl: string; blk: ReadonlyInscribedFocusBlock; idx: number }
   | { kind: 'rest'; sortMin?: number; order?: number; timeLbl: string; rBlk: DeepReadonly<RestBlock> };
 
-export interface RenderPlanSheetOptions {
+interface RenderPlanSheetOptions {
   pulseOnly?: boolean;
   wakeNonInput?: boolean;
   proj?: DayProjection;
 }
 
-export interface PlanStudioWindowResult {
+interface PlanStudioWindowResult {
   ctx: DaylineRenderContext;
   cut: number;
   floorMin: number;

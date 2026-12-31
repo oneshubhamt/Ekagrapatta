@@ -26,6 +26,7 @@ import {
   registerTimerRuntime
 } from '../runtime/container';
 import { disposeCues } from '../runtime/cues';
+import { createIsolatedTimerAdapter } from '../timer/fsm';
 import {
   clearStagedPlannedBlock,
   detachTimerForProfileSwitch,
@@ -100,12 +101,23 @@ import {
 import {
   isAppNavVtSuppressedImpl,
   syncAppNavImpl,
-  teardownAppNavigation
+  teardownAppNavigation,
+  teardownPwaListeners
 } from '../platform/pwa';
-import { clearRemoteSyncBlurTimer, resetFocusHeadlineDirty, wireModalEventsOnce } from './core';
-import { clearTemporalUiTimers, resetPlanHeadlineDirty } from './temporal';
+import { clearRemoteSyncBlurTimer, resetFocusHeadlineDirty, teardownModalEvents, wireModalEventsOnce } from './core';
+import { clearTemporalUiTimers, resetPlanHeadlineDirty, teardownDomEvents } from './temporal';
+import type { Unsubscribe } from '../types/index';
 
 let appHooksWired = false;
+let unsubAppBlockEvent: Unsubscribe | null = null;
+
+function resetAppHooksWired(): void {
+  if (unsubAppBlockEvent) {
+    unsubAppBlockEvent();
+    unsubAppBlockEvent = null;
+  }
+  appHooksWired = false;
+}
 
 export function wireAppHooks(): void {
   if (appHooksWired) return;
@@ -176,7 +188,7 @@ export function wireAppHooks(): void {
     isRemoteSyncPending: hasPendingRemoteSync
   });
 
-  registerModalMountHooks({ wireModalEventsOnce, applyVoiceCopy });
+  registerModalMountHooks({ wireModalEventsOnce, teardownModalEvents, applyVoiceCopy });
   registerFocusListPulseHandler(() => renderSessionLog());
   registerPlanPulseHandler(pulsePlanTodayDayline);
 
@@ -197,7 +209,7 @@ export function wireAppHooks(): void {
     isIdle: isTimerIdle,
     isOvertime: isTimerOvertime,
     isRecovery: isRecoveryMode
-  });
+  }, createIsolatedTimerAdapter);
 
   registerRuntimeResetHook('modals', resetMountedModals, 'dispose');
   registerRuntimeResetHook('reactive-scheduler', resetReactiveScheduler, 'both');
@@ -210,7 +222,10 @@ export function wireAppHooks(): void {
   registerRuntimeResetHook('temporal-ui-timers', clearTemporalUiTimers, 'both');
   registerRuntimeResetHook('toast-timer', clearToastTimer, 'dispose');
   registerRuntimeResetHook('cues', disposeCues, 'dispose');
+  registerRuntimeResetHook('dom-events', teardownDomEvents, 'dispose');
+  registerRuntimeResetHook('pwa-listeners', teardownPwaListeners, 'dispose');
   registerRuntimeResetHook('navigation', teardownAppNavigation, 'dispose');
+  registerRuntimeResetHook('wire-hooks', resetAppHooksWired, 'dispose');
 
   storage.setStatusListener(renderStorageStatus);
   storage.setNoticeListener(showToast);
@@ -254,7 +269,7 @@ export function wireAppHooks(): void {
   });
   noteRepo.setCommitListener(() => { renderNotesStatus(); });
 
-  onBlockEvent((...args) => {
+  unsubAppBlockEvent = onBlockEvent((...args) => {
     const type = args[0];
     switch (type) {
       case 'workspace:replaced':

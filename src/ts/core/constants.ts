@@ -31,7 +31,7 @@ import type {
   WeekdayKey
 } from '../types/index';
 
-export const APP_VERSION = 'a169';
+export const APP_VERSION = 'a173';
 export const SCHEMA_VERSION = 6;
 export const IDB_NAME = 'ekagrapatta_db';
 export const IDB_VERSION = 6;
@@ -79,7 +79,7 @@ export const MAX_REST_ACTIVITIES = 12;
 export const DAY_MODES: readonly DayMode[] = ['standard', 'sprint', 'light', 'rest'];
 export const DAY_MODE_CYCLE: readonly DayMode[] = ['standard', 'light', 'rest', 'sprint'];
 
-export interface DayModeMetaEntry {
+interface DayModeMetaEntry {
   key: DayMode;
   short: string;
   label: string;
@@ -113,7 +113,7 @@ export const GOAL_ACCENT_TOKENS: readonly AccentToken[] = ['sage', 'slate', 'amb
 export const BLOCK_STATES: readonly BlockState[] = ['bead', 'anchored', 'inscribed'];
 export const BLOCK_BUCKETS: readonly BlockBucket[] = ['morning', 'afternoon', 'evening', 'anytime'];
 
-export interface BlockBucketMetaEntry {
+interface BlockBucketMetaEntry {
   key: BlockBucket;
   label: string;
   defaultStartMin: number | null;
@@ -133,7 +133,7 @@ export const MAX_DAY_CUTOFF_MIN = 360;
 export const MAX_DAY_END_MIN = 1800;
 export const DEFAULT_DAY_WINDOW: DayWindow = { dayStartMin: 360, dayEndMin: 1380 };
 
-export interface DayRhythmPreset {
+interface DayRhythmPreset {
   id: string;
   label: string;
   dayStartMin: number;
@@ -162,7 +162,7 @@ export const TIMER_DONE_ARM_MS = 4000;
 export const OVERTIME_RECOVER_MIN_SEC = 3600;
 export const MANUAL_DUR_PRESETS: readonly number[] = [15, 25, 45, 60, 90];
 
-export interface WeekdayEntry {
+interface WeekdayEntry {
   key: WeekdayKey;
   short: string;
   name: string;
@@ -192,7 +192,7 @@ const brandStatic = <T extends BrandedId>(raw: string): T => raw as T;
 export const DEFAULT_GOAL_ID: GoalId = brandStatic<GoalId>('goal_primary');
 export const DEFAULT_DOMAIN_ID: DomainId = brandStatic<DomainId>('dom_pri_core');
 
-export interface BuiltinRestActivity {
+interface BuiltinRestActivity {
   readonly id: RestActivityId;
   readonly title: string;
   readonly directTitle?: string;

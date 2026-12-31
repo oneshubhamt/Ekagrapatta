@@ -111,23 +111,42 @@ export function isModalMounted(id: ModalId): boolean {
   return mountedModals.has(id);
 }
 
+const MODAL_IDS_ALL: readonly ModalId[] = [
+  'goal-manager-modal',
+  'notes-drawer',
+  'manual-log-modal',
+  'data-modal',
+  'recovery-modal',
+  'settings-modal'
+];
+
 export function resetMountedModals(): void {
+  modalMountHooks?.teardownModalEvents();
+  for (const id of MODAL_IDS_ALL) {
+    const modal = byIdOrNull(id);
+    if (!modal) continue;
+    modal.hidden = true;
+    const tpl = byIdOrNullAs(MODAL_TEMPLATE_IDS[id], HTMLTemplateElement);
+    for (const child of Array.from(modal.children)) {
+      if (child !== tpl && child.tagName !== 'TEMPLATE') child.remove();
+    }
+  }
+  document.body.classList.remove('modal-open');
   mountedModals.clear();
+  wiredModals.clear();
 }
 
 export function ensureModalMounted(id: ModalId): boolean {
   if (mountedModals.has(id)) return false;
   const modal = byId(id);
   const tpl = byIdOrNullAs(MODAL_TEMPLATE_IDS[id], HTMLTemplateElement);
-  const hadTemplate = Boolean(tpl);
   if (tpl) {
     modal.append(tpl.content.cloneNode(true));
-    tpl.remove();
   }
   mountedModals.add(id);
   if (modalMountHooks) {
     modalMountHooks.applyVoiceCopy(modal);
-    if (hadTemplate || !wiredModals.has(id)) {
+    if (!wiredModals.has(id)) {
       wiredModals.add(id);
       modalMountHooks.wireModalEventsOnce(id);
     }
@@ -179,7 +198,7 @@ function buildFloorModeRows(profile: ReadonlyRhythmProfile, unit: FloorUnit, rea
   });
 }
 
-function buildWeekRhythmChips(weekMap: DeepReadonly<RhythmWeek> | null | undefined, readOnly: boolean): HTMLButtonElement[] {
+function buildWeekRhythmChips(weekMap: DeepReadonly<RhythmWeek>, readOnly: boolean): HTMLButtonElement[] {
   const modeClsMap: Record<DayMode, string> = { standard: '', light: ' is-light', sprint: ' is-sprint', rest: ' is-rest' };
   return WEEKDAYS.map((wd) => {
     const raw = weekMap?.[wd.key];

@@ -50,25 +50,25 @@ export const bySelect = (id: DomSelectId): HTMLSelectElement => byIdAs(id, HTMLS
 export const byTextArea = (id: DomTextAreaId): HTMLTextAreaElement => byIdAs(id, HTMLTextAreaElement, 'textarea');
 export const byButton = (id: DomButtonId): HTMLButtonElement => byIdAs(id, HTMLButtonElement, 'button');
 
-export const onClick = (id: DomId, fn: (ev: MouseEvent) => void): void => {
+export const onClick = (id: DomId, fn: (ev: MouseEvent) => void, signal?: AbortSignal): void => {
   const node: HTMLElement = byId(id);
-  node.addEventListener('click', fn);
+  node.addEventListener('click', fn, signal ? { signal } : undefined);
 };
-export const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => {
+export const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = byInput(id);
-  node.addEventListener('input', (ev) => fn(node, ev));
+  node.addEventListener('input', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
-export const onTextAreaInput = (id: DomTextAreaId, fn: (node: HTMLTextAreaElement, ev: Event) => void): void => {
+export const onTextAreaInput = (id: DomTextAreaId, fn: (node: HTMLTextAreaElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = byTextArea(id);
-  node.addEventListener('input', (ev) => fn(node, ev));
+  node.addEventListener('input', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
-export const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => {
+export const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = byInput(id);
-  node.addEventListener('change', (ev) => fn(node, ev));
+  node.addEventListener('change', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
-export const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void): void => {
+export const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = bySelect(id);
-  node.addEventListener('change', (ev) => fn(node, ev));
+  node.addEventListener('change', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
 
 function asDomElement(node: Element | null | undefined): DomElement | null {

@@ -647,7 +647,7 @@ export function getCrossMidnightSpillover(
 }
 
 function getCalendarEventDaySpan(
-  evt: ReadonlyCalendarEvent | null | undefined,
+  evt: ReadonlyCalendarEvent,
   dateKey: IsoDateKey
 ): { startMin: number; endMin: number } | null {
   if (!evt || evt.timeMode !== 'interval' || !Number.isInteger(evt.startMin) || !Number.isInteger(evt.endMin)) return null;
@@ -783,7 +783,7 @@ export function getGoalStatusMeta(status: GoalStatus): GoalStatusMetaEntry {
   return GOAL_STATUS_META[status] || GOAL_STATUS_META.planned;
 }
 
-function createBlockAgg(domains: readonly ReadonlyDomainRecord[] | null | undefined): BlockAggregator {
+function createBlockAgg(domains: readonly ReadonlyDomainRecord[]): BlockAggregator {
   return {
     domNames: new Map<DomainId, string>((domains || []).map((d) => [d.id, d.name])),
     domMins: new Map<DomainId, number>(),

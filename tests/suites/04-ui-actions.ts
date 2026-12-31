@@ -1766,7 +1766,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const lastMlBlk = mlBlocks[mlBlocks.length - 1];
     assert.ok(lastMlBlk && lastMlBlk.kind === 'focus' && lastMlBlk.goalId === activeFallbackGoalId);
 
-    // Pass 3 (A.1 + A.2): Coalesced Reactive Render Scheduler, batchUiUpdates, microtask mode, skipActiveViewRender & UI store reducer invariants
+    // Pass 2 (va171): Synchronous + batchUiUpdates() reactive render contract, promoted shell surfaces (voice + design-craft), skipActiveViewRender & single-render action parity
     EP.setWorkspaceView('focus');
     EP.runtime.ui.clearAllDirtyViews();
     let focusRenderSpy = 0;
@@ -1789,16 +1789,59 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
       assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('insights'), true);
 
+      // setAppVoice() promotes voice into REACTIVE_SURFACES and renders Focus workspace exactly once (no renderAll double-render)
       focusRenderSpy = 0;
-      EP.setReactiveFlushMode('microtask');
-      assert.equal(EP.getReactiveFlushMode(), 'microtask');
-      EP.runtime.storage.mutateDay(atomDayKey, (d) => { d.headline = 'Async 1'; });
-      EP.runtime.storage.mutateDay(atomDayKey, (d) => { d.headline = 'Async 2'; });
-      assert.equal(focusRenderSpy, 0);
-      EP.flushScheduledRenders();
+      EP.runtime.ui.clearAllDirtyViews();
+      const origVoice = EP.runtime.store.getState().config.voice;
+      const nextVoice = origVoice === 'direct' ? 'calm' : 'direct';
+      EP.setAppVoice(nextVoice);
       assert.equal(focusRenderSpy, 1);
-      EP.setReactiveFlushMode('sync');
-      assert.equal(EP.getReactiveFlushMode(), 'sync');
+      assert.equal(getMockEl('rail-title').textContent, EP.getVoiceCopy(nextVoice).railTitle);
+      assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true);
+      assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('insights'), true);
+      EP.setAppVoice(origVoice);
+
+      // setDesignCraft() updates html.fx-* classes via REACTIVE_SURFACES and renders Focus workspace exactly once
+      focusRenderSpy = 0;
+      const origAtm = EP.getDesignCraft(EP.runtime.store.getState()).atmosphere;
+      assert.equal(EP.setDesignCraft('atmosphere', !origAtm), true);
+      assert.equal(focusRenderSpy, 1);
+      assert.equal(ctx.document.documentElement.classList.contains('fx-atmosphere'), !origAtm);
+      assert.equal(EP.setDesignCraft('atmosphere', origAtm), true);
+
+      // Goal Manager createGoalFromModal() + deleteSelectedGoal() render Focus & GM cleanly in one coalesced pass with synced inputs
+      EP.openGoalManager();
+      let gmListReplaces = 0;
+      const gmListEl = getMockEl('gm-goal-list');
+      const origGmReplace = gmListEl.replaceChildren.bind(gmListEl);
+      gmListEl.replaceChildren = (...nodes) => { gmListReplaces += 1; origGmReplace(...nodes); };
+      try {
+        EP.runtime.ui.setGoalManagerState({ creating: true, newKind: 'goal' });
+        getMockEl('gm-new-name').value = 'Reactive Once Goal';
+        getMockEl('gm-new-date').value = '';
+        getMockEl('gm-new-domain').value = 'Deep Work';
+        getMockEl('gm-new-tentative').value = '';
+        focusRenderSpy = 0;
+        gmListReplaces = 0;
+        assert.equal(EP.createGoalFromModal(), true);
+        assert.equal(focusRenderSpy, 1, 'createGoalFromModal must render active Focus view exactly once');
+        assert.equal(gmListReplaces, 1, 'createGoalFromModal must render open Goal Manager exactly once');
+        assert.equal(getMockEl('gm-edit-name').value, 'Reactive Once Goal', 'createGoalFromModal must sync edit inputs on the single reactive pass');
+
+        assert.equal(EP.archiveSelectedGoal(), true);
+        assert.equal(EP.deleteSelectedGoal(), false); // arm delete
+        focusRenderSpy = 0;
+        gmListReplaces = 0;
+        assert.equal(EP.deleteSelectedGoal(), true);
+        assert.equal(focusRenderSpy, 1, 'deleteSelectedGoal must render active Focus view exactly once');
+        assert.equal(gmListReplaces, 1, 'deleteSelectedGoal must render open Goal Manager exactly once');
+        const curStateAfterDel = EP.runtime.store.getState();
+        const activeAfterDel = curStateAfterDel.goals.find((g) => g.id === curStateAfterDel.workspace.activeGoalContextId) || curStateAfterDel.goals[0];
+        assert.equal(getMockEl('gm-edit-name').value, must(activeAfterDel).name, 'deleteSelectedGoal must sync active goal name into inputs on the single reactive pass');
+      } finally {
+        gmListEl.replaceChildren = origGmReplace;
+        EP.closeModal('goal-manager-modal');
+      }
 
       focusRenderSpy = 0;
       EP.runtime.ui.clearAllDirtyViews();
@@ -1806,7 +1849,6 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       assert.equal(focusRenderSpy, 0);
       assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('insights'), false);
     } finally {
-      EP.setReactiveFlushMode('sync');
       EP.WORKSPACE_VIEWS.focus.render = origFocusRender;
     }
 

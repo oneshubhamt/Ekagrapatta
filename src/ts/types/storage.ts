@@ -1,28 +1,17 @@
 /* =========================================================================
- * STORAGE SCOPE, NOTE REPO, STORAGE ENGINE, TIMER & HOOK CONTRACTS
+ * STORAGE SCOPE, NOTE REPO, STORAGE ENGINE & INTERNAL STORAGE CONTRACTS
  * ========================================================================= */
 import type {
-  BlockId,
-  DomainId,
   EventId,
   GoalId,
-  InvalidateScope,
   IsoDateKey,
-  ModalId,
   NoteKey,
-  StoreRevName,
-  WorkspaceViewId
+  StoreRevName
 } from './ids';
 import type {
-  AccentToken,
-  Block,
-  BlockRating,
   CalendarEvent,
   DayRecord,
-  GoalKind,
   GoalRecord,
-  GoalStatus,
-  InscribedFocusBlock,
   NoteRecord,
   NotesMap,
   PersistedDayRecord,
@@ -30,32 +19,10 @@ import type {
   PersistedMetaConfig,
   PersistedMetaLocal,
   PersistedMetaWorkspace,
-  Posture,
-  ReadonlyGoalRecord,
   ReadonlyWorkspaceState,
   ScopedDraft,
   WorkspaceState
 } from './schema';
-import type {
-  DataUi,
-  FocusUi,
-  GmUi,
-  InsightsUi,
-  MlUi,
-  NotesUi,
-  PlanUi,
-  ReadonlyDataUi,
-  ReadonlyFocusUi,
-  ReadonlyGmUi,
-  ReadonlyInsightsUi,
-  ReadonlyMlUi,
-  ReadonlyNotesUi,
-  ReadonlyPlanUi,
-  ReadonlySettingsUi,
-  ReadonlyShellUi,
-  SettingsUi,
-  ShellUi
-} from './ui';
 
 export interface StorageScope {
   readonly profileId: string;
@@ -98,7 +65,7 @@ export interface StorageStatus {
   warn: boolean;
 }
 
-export type DiagnosticArea = 'storage' | 'idb' | 'notes' | 'platform';
+export type DiagnosticArea = 'storage' | 'idb' | 'notes' | 'runtime' | 'platform';
 
 export interface DiagnosticEntry {
   readonly ts: number;
@@ -468,304 +435,7 @@ export interface StorageEngine {
   setTimerActiveProvider(fn: (() => boolean) | null): Unsubscribe;
 }
 
-/* --- Timer & Live Snapshot Contracts --- */
-
-export type TimerPhase = 'focus' | 'rest';
-export type TimerStatus = 'idle' | 'running' | 'paused' | 'overtime';
-export type TimerMode = 'standard' | 'recovery';
-export type TimerAction =
-  | 'START'
-  | 'PAUSE'
-  | 'TOGGLE'
-  | 'RESET'
-  | 'FINISH'
-  | 'TAKE_REST'
-  | 'RETURN_TO_FOCUS'
-  | 'TICK'
-  | 'LAUNCH_RECOVERY';
-
-interface TimerStateCommon {
-  readonly targetSec: number;
-  readonly selectedRestIdx: number;
-  readonly lastLoggedDayKey: IsoDateKey | null;
-  readonly statusMsg: string;
-}
-
-export interface FocusIdleTimerState extends TimerStateCommon {
-  readonly phase: 'focus';
-  readonly status: 'idle';
-  readonly mode: 'standard';
-  readonly accumulatedMs: 0;
-  readonly segmentStartedAt: 0;
-  readonly overtimeChimed: false;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: null;
-  readonly activeBlockId: BlockId | null;
-  readonly overrideFocusMin: number | null;
-  readonly restDone: false;
-}
-
-export interface FocusRunningTimerState extends TimerStateCommon {
-  readonly phase: 'focus';
-  readonly status: 'running';
-  readonly mode: TimerMode;
-  readonly accumulatedMs: number;
-  readonly segmentStartedAt: number;
-  readonly overtimeChimed: false;
-  readonly doneArmedUntil: number;
-  readonly startedDateKey: IsoDateKey;
-  readonly activeBlockId: BlockId | null;
-  readonly overrideFocusMin: number | null;
-  readonly restDone: false;
-}
-
-interface FocusPausedTimerState extends TimerStateCommon {
-  readonly phase: 'focus';
-  readonly status: 'paused';
-  readonly mode: TimerMode;
-  readonly accumulatedMs: number;
-  readonly segmentStartedAt: 0;
-  readonly overtimeChimed: boolean;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: IsoDateKey;
-  readonly activeBlockId: BlockId | null;
-  readonly overrideFocusMin: number | null;
-  readonly restDone: false;
-}
-
-interface FocusOvertimeTimerState extends TimerStateCommon {
-  readonly phase: 'focus';
-  readonly status: 'overtime';
-  readonly mode: TimerMode;
-  readonly accumulatedMs: number;
-  readonly segmentStartedAt: number;
-  readonly overtimeChimed: boolean;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: IsoDateKey;
-  readonly activeBlockId: BlockId | null;
-  readonly overrideFocusMin: number | null;
-  readonly restDone: false;
-}
-
-interface RestIdleTimerState extends TimerStateCommon {
-  readonly phase: 'rest';
-  readonly status: 'idle';
-  readonly mode: 'standard';
-  readonly accumulatedMs: 0;
-  readonly segmentStartedAt: 0;
-  readonly overtimeChimed: false;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: null;
-  readonly activeBlockId: null;
-  readonly overrideFocusMin: null;
-  readonly restDone: boolean;
-}
-
-interface RestRunningTimerState extends TimerStateCommon {
-  readonly phase: 'rest';
-  readonly status: 'running';
-  readonly mode: 'standard';
-  readonly accumulatedMs: number;
-  readonly segmentStartedAt: number;
-  readonly overtimeChimed: false;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: IsoDateKey;
-  readonly activeBlockId: null;
-  readonly overrideFocusMin: null;
-  readonly restDone: boolean;
-}
-
-interface RestPausedTimerState extends TimerStateCommon {
-  readonly phase: 'rest';
-  readonly status: 'paused';
-  readonly mode: 'standard';
-  readonly accumulatedMs: number;
-  readonly segmentStartedAt: 0;
-  readonly overtimeChimed: boolean;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: IsoDateKey;
-  readonly activeBlockId: null;
-  readonly overrideFocusMin: null;
-  readonly restDone: boolean;
-}
-
-interface RestOvertimeTimerState extends TimerStateCommon {
-  readonly phase: 'rest';
-  readonly status: 'overtime';
-  readonly mode: 'standard';
-  readonly accumulatedMs: number;
-  readonly segmentStartedAt: number;
-  readonly overtimeChimed: boolean;
-  readonly doneArmedUntil: 0;
-  readonly startedDateKey: IsoDateKey;
-  readonly activeBlockId: null;
-  readonly overrideFocusMin: null;
-  readonly restDone: boolean;
-}
-
-export type FocusTimerState =
-  | FocusIdleTimerState
-  | FocusRunningTimerState
-  | FocusPausedTimerState
-  | FocusOvertimeTimerState;
-
-export type RestTimerState =
-  | RestIdleTimerState
-  | RestRunningTimerState
-  | RestPausedTimerState
-  | RestOvertimeTimerState;
-
-export type TimerState = FocusTimerState | RestTimerState;
-
-export interface TimerStatePatch {
-  phase?: TimerPhase;
-  status?: TimerStatus;
-  mode?: TimerMode;
-  targetSec?: number;
-  accumulatedMs?: number;
-  segmentStartedAt?: number;
-  overtimeChimed?: boolean;
-  doneArmedUntil?: number;
-  startedDateKey?: IsoDateKey | null;
-  lastLoggedDayKey?: IsoDateKey | null;
-  activeBlockId?: BlockId | null;
-  overrideFocusMin?: number | null;
-  selectedRestIdx?: number;
-  restDone?: boolean;
-  statusMsg?: string;
-}
-
-export interface LiveFocusTimelineSegment {
-  blockId: BlockId | null;
-  startMin: number;
-  endMin: number;
-  elapsedMin: number;
-  goalId: GoalId;
-  domainId: DomainId;
-  accentToken: AccentToken;
-  intent: string;
-  posture: Posture;
-  isRecovery: boolean;
-  isOvertime: boolean;
-  isPaused: boolean;
-}
-
-export interface LiveTimerSnapshot {
-  v: number;
-  tabId: string;
-  phase: TimerPhase;
-  mode: TimerMode;
-  status: TimerStatus;
-  targetSec: number;
-  accumulatedMs: number;
-  segmentStartedAt: number;
-  endsAt: number;
-  overtimeChimed: boolean;
-  overrideFocusMin: number | null;
-  startedDateKey: IsoDateKey | null;
-  activeBlockId: BlockId | null;
-  goalId: GoalId | null;
-  domainId: DomainId | null;
-  posture?: Posture;
-  intent?: string;
-  restTitle?: string;
-}
-
-export interface SetDurationsOptions {
-  preserveStaged?: boolean;
-}
-
-/* --- Block & Workspace Lifecycle Events --- */
-
-interface BlockInscribedPayload {
-  dateKey: IsoDateKey;
-  block: InscribedFocusBlock;
-  isPartial: boolean;
-}
-
-interface BlockRatedPayload {
-  dateKey: IsoDateKey;
-  blockId: BlockId;
-  rating: BlockRating | null;
-}
-
-interface BlockDeletedPayload {
-  dateKey: IsoDateKey;
-  block: Block;
-}
-
-export type BlockLifecycleEvent =
-  | { type: 'block:inscribed'; payload: BlockInscribedPayload }
-  | { type: 'block:rated'; payload: BlockRatedPayload }
-  | { type: 'block:deleted'; payload: BlockDeletedPayload }
-  | { type: 'workspace:replaced'; payload: WorkspaceReplacedPayload };
-
-export type BlockLifecycleEventType = BlockLifecycleEvent['type'];
-
-export type BlockLifecycleArgs = {
-  [K in BlockLifecycleEventType]: [
-    type: K,
-    payload: Extract<BlockLifecycleEvent, { type: K }>['payload']
-  ];
-}[BlockLifecycleEventType];
-
-export type BlockLifecycleListener = (...args: BlockLifecycleArgs) => void;
-
-/* --- Inversion-of-Control Hook Registries --- */
-
-export interface StoreHooks {
-  getRev: (storeName: StoreRevName) => number;
-  listNoteKeys: () => NoteKey[];
-  hasNoteKey: (key: NoteKey) => boolean;
-}
-
-export interface RuntimeHooks {
-  onMidnightResetTimer: () => void;
-  onCalendarGuardTick: (isResume: boolean) => void;
-  onResetNotesSearch: () => void;
-  onMidnightInvalidate: () => void;
-  onInlineEditorClosed: () => void;
-  showToast: (msg: string) => void;
-  getActiveFocusedDiaryNoteKey: () => string;
-  syncNav: (intent?: 'push' | 'replace' | 'pop-if-match') => void;
-  isNavVtSuppressed: () => boolean;
-}
-
-export interface TimerHooks {
-  renderDaylinePulse: (force?: boolean) => void;
-  renderTodayDayline: () => void;
-  renderTodayDaylineIfStream: () => void;
-  onStageTransition: (usedVt: boolean) => void;
-  onFloorBlockIgnited: (blockIdx: number) => void;
-  onTimerStartVeil: (phase: TimerPhase, fullRender: boolean) => void;
-  renderClockTick: () => void;
-  renderDomainAndIntent: () => void;
-  renderDurations: () => void;
-  renderGuardrails: () => void;
-  renderRestDoneState: () => void;
-  renderRestView: () => void;
-  renderStageChrome: () => void;
-  renderStatusLine: () => void;
-  syncFocusDoneButton: (force?: boolean) => void;
-  syncIntentPin: () => void;
-  invalidateViews: (scopes?: InvalidateScope[]) => void;
-  syncFocusIfActive: (renderFn?: (() => void) | null) => void;
-  runViewTransition: (updateFn: (withVt: boolean) => void, vtType?: string, onSettled?: (() => void) | null) => boolean;
-  setWorkspaceView: (nextView: WorkspaceViewId, onAfterDom?: (() => void) | null) => void;
-  closeModal: (id: ModalId, opts?: { skipNavSync?: boolean; skipFocusRestore?: boolean }) => void;
-  ensureWritable: () => boolean;
-  maybeApplyRemoteSync: (hint?: SyncHint | null) => void;
-  isRemoteSyncPending: () => boolean;
-}
-
-export interface GoalLookupResult {
-  liveGoal: ReadonlyGoalRecord | null;
-  goalName: string;
-  goalKind: GoalKind;
-  goalStatus: GoalStatus;
-  accentToken: AccentToken;
-  domainName: string;
-}
+/* --- Internal Storage Sub-Controller Contracts --- */
 
 export interface DirtyBag {
   config: boolean;
@@ -893,78 +563,4 @@ export interface RemoteSyncCoordinator {
   enterReadOnlyFromSnapshot: (opened: IDBDatabase | null, snap: IdbCoreSnapshot, loadedNotes?: Record<string, unknown>) => void;
   enterReadOnlyFromCoreSnapshot: (opened: IDBDatabase | null, snap: IdbCoreSnapshot, epoch: number, opTransport: IdbTransport) => Promise<void>;
   syncFromRemote: (hint?: SyncHint | null) => Promise<boolean>;
-}
-
-/* --- App Runtime Container Contracts (L3 Runtime, DOM-Free) --- */
-
-export type RuntimeResetPhase = 'profile-switch' | 'dispose' | 'both';
-
-export interface TimerRuntimeAdapter {
-  readonly getState: () => TimerState;
-  readonly patch: (patch: TimerStatePatch) => TimerState;
-  readonly reset: (opts?: { resetPhase?: boolean; statusMsg?: string }) => boolean;
-  readonly detachForProfileSwitch: () => void;
-  readonly isRunning: () => boolean;
-  readonly isIdle: () => boolean;
-  readonly isOvertime: () => boolean;
-  readonly isRecovery: () => boolean;
-}
-
-export interface AppRuntimeStore {
-  readonly getState: () => ReadonlyWorkspaceState;
-  readonly getMutableState: () => WorkspaceState;
-  readonly setState: (next: WorkspaceState) => void;
-  readonly getActiveDateKey: () => IsoDateKey;
-  readonly setActiveDateKey: (next: IsoDateKey) => void;
-}
-
-export interface AppRuntimeUi {
-  readonly shellUi: ReadonlyShellUi;
-  readonly focusUi: ReadonlyFocusUi;
-  readonly insightsUi: ReadonlyInsightsUi;
-  readonly planUi: ReadonlyPlanUi;
-  readonly gm: ReadonlyGmUi;
-  readonly notesUi: ReadonlyNotesUi;
-  readonly settingsUi: ReadonlySettingsUi;
-  readonly dataUi: ReadonlyDataUi;
-  readonly mlUi: ReadonlyMlUi;
-  readonly setShellState: (patch: Partial<Pick<ShellUi, 'activeView' | 'focusMode'>>) => void;
-  readonly setFocusUiState: (patch: Partial<Omit<FocusUi, 'confirmDeleteSessionKey'>>) => void;
-  readonly setPlanUiState: (patch: Partial<PlanUi>) => void;
-  readonly setGoalManagerState: (patch: Partial<GmUi>) => void;
-  readonly setNotesDrawerState: (patch: Partial<NotesUi>) => void;
-  readonly setSettingsUiState: (patch: Partial<SettingsUi>) => void;
-  readonly setInsightsFilters: (patch: Partial<InsightsUi>) => void;
-  readonly setManualLogTarget: (patch: Partial<MlUi>) => void;
-  readonly setDataUiState: (patch: Partial<DataUi>) => void;
-  readonly clearAllDirtyViews: () => void;
-  readonly resetEphemeralForBackup: () => void;
-  readonly resetAll: () => void;
-}
-
-export type AppRuntimeTimer = TimerRuntimeAdapter;
-
-export interface AppRuntimeCaches {
-  readonly register: (fn: () => void) => Unsubscribe;
-  readonly resetAll: () => void;
-}
-
-export interface CreateAppRuntimeOptions {
-  readonly isolated?: boolean;
-  readonly initialState?: WorkspaceState;
-  readonly activeDateKey?: IsoDateKey;
-  readonly timer?: TimerRuntimeAdapter;
-}
-
-export interface AppRuntime {
-  readonly scope: StorageScope;
-  readonly isolated: boolean;
-  readonly store: AppRuntimeStore;
-  readonly storage: StorageEngine;
-  readonly noteRepo: NoteRepo;
-  readonly timer: AppRuntimeTimer;
-  readonly ui: AppRuntimeUi;
-  readonly caches: AppRuntimeCaches;
-  readonly resetForProfileSwitch: () => void;
-  readonly dispose: () => void;
 }

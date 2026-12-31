@@ -1053,7 +1053,7 @@ export function compareCalendarEventPriority(
     || a.id.localeCompare(b.id);
 }
 
-function sanitizeCalendar(rawCalendar: unknown, cutoffMin: number | null | undefined = 0): CalendarMap {
+function sanitizeCalendar(rawCalendar: unknown, cutoffMin = 0): CalendarMap {
   const out: CalendarMap = {};
   const items: unknown[] = Array.isArray(rawCalendar)
     ? rawCalendar

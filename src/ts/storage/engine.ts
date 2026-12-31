@@ -29,15 +29,19 @@ import { isDayRecordPristine } from '../core/selectors';
 
 import {
   clearDiagnostics,
-  createIdbTransport,
+  getDiagnostics,
+  recordDiagnostic
+} from './diagnostics';
+import {
   createStorageScope,
+  readProfileRegistry,
+  storageScope
+} from './scope';
+import {
+  createIdbTransport,
   extractDevicePrefs,
   extractNotesList,
-  getDiagnostics,
   readDevicePrefs,
-  readProfileRegistry,
-  recordDiagnostic,
-  storageScope,
   writeDevicePrefs
 } from './idb';
 
@@ -164,13 +168,13 @@ export function createStorageEngine(
   const writeIdleListeners = new Map<string | (() => void), () => void>();
   const sliceChangeListeners = new Map<string | SliceChangeListener, SliceChangeListener>();
 
-  const emitVoidListeners = (map: Map<string | (() => void), () => void>): void => {
+  const emitVoidListeners = (map: Map<string | (() => void), () => void>, diagCode: string): void => {
     for (const fn of map.values()) {
-      try { fn(); } catch (_err) { /* isolate listener failure */ }
+      try { fn(); } catch (err) { recordDiagnostic('storage', diagCode, err); }
     }
   };
-  const emitStateCommitted = (): void => emitVoidListeners(stateCommitListeners);
-  const emitWriteIdle = (): void => emitVoidListeners(writeIdleListeners);
+  const emitStateCommitted = (): void => emitVoidListeners(stateCommitListeners, 'commit-listener-failed');
+  const emitWriteIdle = (): void => emitVoidListeners(writeIdleListeners, 'write-idle-listener-failed');
   const emitSliceChange = (
     slices: readonly StoreRevName[],
     source: SliceChangeSource,
@@ -178,7 +182,7 @@ export function createStorageEngine(
   ): void => {
     if (slices.length === 0 || sliceChangeListeners.size === 0) return;
     for (const fn of sliceChangeListeners.values()) {
-      try { fn(slices, source, meta); } catch (_err) { /* isolate listener failure */ }
+      try { fn(slices, source, meta); } catch (err) { recordDiagnostic('storage', 'slice-listener-failed', err); }
     }
   };
 
@@ -187,23 +191,27 @@ export function createStorageEngine(
   function setStatus(label: string, warn: boolean): void {
     lastStatus = { label: String(label || ''), warn: Boolean(warn) };
     if (onStatusChange) {
-      try { onStatusChange(lastStatus.label, lastStatus.warn); } catch (_err) { /* isolate listener failure */ }
+      try { onStatusChange(lastStatus.label, lastStatus.warn); } catch (err) { recordDiagnostic('storage', 'status-listener-failed', err); }
     }
   }
 
   function emitNotice(msg: string): void {
     if (onNotice && msg) {
-      try { onNotice(String(msg)); } catch (_err) { /* isolate listener failure */ }
+      try { onNotice(String(msg)); } catch (err) { recordDiagnostic('storage', 'notice-listener-failed', err); }
     }
   }
 
   function emitWorkspaceReplaced(payload: WorkspaceReplacedPayload): void {
     if (!onWorkspaceReplaced) return;
-    try { onWorkspaceReplaced(payload); } catch (_err) { /* isolate listener failure */ }
+    try { onWorkspaceReplaced(payload); } catch (err) { recordDiagnostic('storage', 'workspace-replaced-listener-failed', err); }
   }
 
   function isReadOnlyMode(): boolean {
     return mode === 'readonly' || api.getMode() === 'readonly';
+  }
+
+  function isInitMode(): boolean {
+    return mode === 'init' || api.getMode() === 'init';
   }
 
   function notifyReadOnly(): void {
@@ -233,7 +241,7 @@ export function createStorageEngine(
 
   const { api: notesApi, internal: notesInt } = createNoteRepo({
     getTransport: () => transport,
-    getMode: () => mode,
+    getMode: () => api.getMode(),
     isHydrated: () => hydrated,
     isReadOnlyMode,
     notifyReadOnly,
@@ -288,6 +296,7 @@ export function createStorageEngine(
     opts: MutateDeviceOptions = {}
   ): MutateResult<R> {
     if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
+    if (isInitMode()) return { mutated: false, value: undefined };
     const draft = readMutableState();
     const prevDevice = extractDevicePrefs(draft);
     let value: R;
@@ -311,6 +320,7 @@ export function createStorageEngine(
 
   function mutateLocalWith<R>(fn: (draft: ScopedDraft<'local'>) => R, opts: MutateLocalOptions = {}): MutateResult<R> {
     if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
+    if (isInitMode()) return { mutated: false, value: undefined };
     const draft = readMutableState();
     const prevLocal: MetaLocal = { ...draft.local };
     let value: R;
@@ -331,6 +341,7 @@ export function createStorageEngine(
 
   function commitSyncMutation<R>(fn: (draft: WorkspaceState) => R, spec: SyncMutationSpec = {}): MutateResult<R> {
     if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
+    if (isInitMode()) return { mutated: false, value: undefined };
     const dayKey = spec.dayKey || null;
     const cutoff = daysHydrator.getCutoff();
     if (mode === 'idb' && !daysHydrator.isAllHydrated() && cutoff && dayKey && dayKey < cutoff) {
@@ -569,6 +580,7 @@ export function createStorageEngine(
 
   async function replaceAll(nextState: WorkspaceState = readMutableState(), nextNotes: unknown = undefined): Promise<boolean> {
     if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+    if (isInitMode()) return false;
     const applySwap = (diskNotesUpdatedAt = 0): void => {
       const prevSeq = Number(readMutableState()?.clock?.seq) || 0;
       const prevNotesUpdatedAt = Number(readMutableState()?.clock?.notesUpdatedAt) || 0;
@@ -602,6 +614,7 @@ export function createStorageEngine(
     let swapped = false;
     const committed = await transport.withStorageLock(async () => {
       if (isReadOnlyMode()) { notifyReadOnly(); return false; }
+      if (isInitMode()) return false;
       let diskNotesUpdatedAt = 0;
       if (hydrated) {
         try {

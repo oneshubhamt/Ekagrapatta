@@ -10,13 +10,13 @@ import { cloneCalendarEvent, cloneGoal } from '../core/schema';
 
 import { getMutableState } from '../core/store';
 
+import { recordDiagnostic } from './diagnostics';
 import {
   extractDay,
   extractMetaClock,
   extractMetaConfig,
   extractMetaLocal,
-  extractMetaWorkspace,
-  recordDiagnostic
+  extractMetaWorkspace
 } from './idb';
 import type {
   CalendarEvent,
