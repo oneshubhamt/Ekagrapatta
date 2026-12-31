@@ -138,6 +138,7 @@ export function createStorageEngine(
 
   let mode: StorageMode = 'init';
   let hydrated = false;
+  let rebindInFlight = false;
   let unavailableNotified = false;
   let storagePersisted = false;
   let persistAttempted = false;
@@ -709,47 +710,56 @@ export function createStorageEngine(
 
   function dispose(): void {
     scopeEpoch += 1;
-    flushCtrl.clearTimersOnly();
-    notesInt.clearDebounceTimer();
+    flushCtrl.clearInFlightForDispose();
+    notesInt.clearInFlightForDispose();
     daysHydrator.reset(true, null);
     transport.dispose();
   }
 
-  async function rebindScope(nextScope: StorageScope): Promise<boolean> {
-    if (hydrated && mode === 'idb') {
-      const hadPendingWrites = flushCtrl.hasUncommitted() || flushCtrl.isLocalBusyOrPending() || notesInt.hasUncommitted();
-      let flushed = true;
-      try {
-        flushed = await flushCtrl.flushPending();
-      } catch (err) {
-        recordDiagnostic('storage', 'rebind-flush-failed', err);
-        flushed = false;
+  async function rebindScope(
+    nextScope: StorageScope,
+    opts?: { onBeforeSwap?: () => void }
+  ): Promise<boolean> {
+    if (rebindInFlight) return false;
+    rebindInFlight = true;
+    try {
+      if (hydrated && mode === 'idb') {
+        let flushed = true;
+        try {
+          flushed = await flushCtrl.flushPending();
+        } catch (err) {
+          recordDiagnostic('storage', 'rebind-flush-failed', err);
+          flushed = false;
+        }
+        const stillDirty = flushCtrl.hasUncommitted() || flushCtrl.isLocalBusyOrPending() || notesInt.hasUncommitted();
+        if (!flushed || stillDirty) return false;
       }
-      const stillDirty = flushCtrl.hasUncommitted() || flushCtrl.isLocalBusyOrPending() || notesInt.hasUncommitted();
-      if (hadPendingWrites && (!flushed || stillDirty)) return false;
+      if (typeof opts?.onBeforeSwap === 'function') opts.onBeforeSwap();
+      const preservedDevice = readDevicePrefs() || extractDevicePrefs(readMutableState());
+      dispose();
+      flushCtrl.resetForScopeSwitch();
+      unavailableNotified = false;
+      storagePersisted = false;
+      persistAttempted = false;
+      lastReadOnlyNotifyAt = 0;
+      lastBroadcastSeq = 0;
+      mode = 'init';
+      hydrated = false;
+
+      activeScope = nextScope;
+      transport = createIdbTransport(activeScope, engineTabId);
+      attachTransportListeners(transport);
+      notesInt.resetForScopeSwitch();
+      writeState(createDefaultState(preservedDevice));
+      bumpAllRevs(true);
+
+      await hydrate();
+      const ok = api.getMode() === 'idb';
+      emitWorkspaceReplaced({ source: 'profile-switch', committed: ok, hasNotes: true });
+      return ok;
+    } finally {
+      rebindInFlight = false;
     }
-    const preservedDevice = readDevicePrefs() || extractDevicePrefs(readMutableState());
-    dispose();
-    flushCtrl.resetForScopeSwitch();
-    unavailableNotified = false;
-    storagePersisted = false;
-    persistAttempted = false;
-    lastReadOnlyNotifyAt = 0;
-    lastBroadcastSeq = 0;
-    mode = 'init';
-    hydrated = false;
-
-    activeScope = nextScope;
-    transport = createIdbTransport(activeScope, engineTabId);
-    attachTransportListeners(transport);
-    notesInt.resetForScopeSwitch();
-    writeState(createDefaultState(preservedDevice));
-    bumpAllRevs(true);
-
-    await hydrate();
-    const ok = api.getMode() === 'idb';
-    emitWorkspaceReplaced({ source: 'profile-switch', committed: ok, hasNotes: true });
-    return ok;
   }
 
   const api: StorageEngine = {

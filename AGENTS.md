@@ -65,7 +65,7 @@ npm test                   # Build dist/pwa/ + node tests/ast-audit.ts + node te
 node tests/unit-pure.ts    # Direct pure-module Node 24+ native TS unit tests (core/*, storage/*, runtime/container; 13 suites)
 node tests/e2e-smoke.mjs   # Playwright real-browser smoke & computed-style QA against dist/pwa/
 npm run check:release      # Pre-release gate: --minify --check --e2e (hashed app.*.css/js + Playwright)
-node tests/behavioral.ts   # Standalone VM behavioral suite (82 tests across 8 suites; requires dist/pwa/)
+node tests/behavioral.ts   # Standalone VM behavioral suite (83 tests across 8 suites; requires dist/pwa/)
 python3 tests/qa_full.py   # Standalone full QA suite (requires dist/pwa/)
 ```
 

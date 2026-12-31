@@ -777,6 +777,7 @@ export function openDataModal(openPaste = false): void {
 export function toggleDataPasteDrawer(forceState: boolean | null = null): boolean {
   const next = typeof forceState === 'boolean' ? forceState : !dataUi.pasteOpen;
   if (next && !ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return false;
+  if (next) ensureModalMounted('data-modal');
   setDataUiState({ pasteOpen: next });
   if (next) byTextArea('input-paste-backup').value = '';
   renderDataModal();
@@ -1038,27 +1039,27 @@ async function switchProfile(profileId: string): Promise<boolean> {
     const activeEl = document.activeElement;
     if (activeEl instanceof HTMLElement && typeof activeEl.blur === 'function') activeEl.blur();
     flushPendingDayHeadline(true);
-    if (storage.getMode() === 'idb' && storage.isSyncBusyOrDirty()) {
-      let preFlushed = false;
-      try {
-        preFlushed = await storage.flushPending();
-      } catch (_err) {
-        preFlushed = false;
-      }
-      if (!preFlushed || storage.isSyncBusyOrDirty()) {
-        showToast('Could not save pending changes — stayed on current profile.');
-        return false;
-      }
-    }
-    MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: false, skipNavSync: true, skipFocusRestore: true }));
-    getAppRuntime().resetForProfileSwitch();
+    const prevMode = storage.getMode();
     const nextScope = targetId ? createStorageScope(targetId) : storageScope;
-    const ok = await storage.rebindScope(nextScope);
-    const switchedScope = storage.getScope().profileId === targetId;
-    if (ok || switchedScope) {
+    let swapped = false;
+    const ok = await storage.rebindScope(nextScope, {
+      onBeforeSwap: () => {
+        swapped = true;
+        MODAL_IDS.forEach((id) => closeModal(id, { skipFlush: true, skipNavSync: true, skipFocusRestore: true }));
+        getAppRuntime().resetForProfileSwitch();
+      }
+    });
+    if (!swapped) {
+      showToast('Could not save pending changes — stayed on current profile.');
+      return false;
+    }
+    if (ok) {
       setActiveProfileId(targetId);
+      if (prevMode === 'unavailable') {
+        showToast('Switched profile — previous session-only changes were not saved without IndexedDB.');
+      }
     } else {
-      showToast('Could not switch profile — stayed on current profile.');
+      showToast('Profile storage unavailable or read-only — active profile selection was not updated.');
     }
     checkMidnightRollover();
     await syncOrRestoreTimerAfterHydrate();

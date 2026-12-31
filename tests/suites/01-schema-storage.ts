@@ -49,8 +49,8 @@ interface MockIdbEnv {
  * Ekagra Patta — Behavioral Suite: Schema v6, Pure IDB, noteRepo (LRU + Cursor), Backups, CSV & Notes Caps
  */
 export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, EP, ctx, lsStore, getMockEl }: SuiteContext): void {
-  test("1. Version lock: APP_VERSION='a167', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
-    assert.equal(EP.APP_VERSION, 'a167');
+  test("1. Version lock: APP_VERSION='a169', SCHEMA_VERSION=6, NOTE_CACHE_MAX=32, MAX_NOTES=5000, DAYS_BOOT_WINDOW_DAYS=90, ENERGY_TIDE_WINDOW_DAYS=90, OLDER_DAYS_CHUNK_SIZE=60, MAX_CALENDAR_EVENTS=2000", () => {
+    assert.equal(EP.APP_VERSION, 'a169');
     assert.equal(EP.MAX_NOTES, 5000);
     assert.equal(EP.SCHEMA_VERSION, 6);
     assert.equal(EP.NOTE_CACHE_MAX, 32);
@@ -2633,5 +2633,288 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     } finally {
       EP.runtime.storage.probeRemoteActiveTimer = origProbe;
     }
+  });
+
+  test('58. Regression Hardening (R2-R6, K3, K11, M5, M12): rebindScope microtask/abort atomicity, Plan/Focus reactive DOM parity, midnight reset cancellation, lazy paste guard & live-timer validation', async () => {
+    const todayKey = EP.localDateKey();
+    const yestKey = EP.dateKeyOffset(todayKey, -1);
+
+    // 1) R2: rebindScope() aborts on microtask write during flush & switchProfile() preserves modals + paused timer on abort + never sticks activeProfileId on unavailable target
+    const origIdb = ctx.indexedDB;
+    const origWinIdb = ctx.window.indexedDB;
+    const origBc = ctx.BroadcastChannel;
+    type T58Buckets = {
+      meta: Map<string, unknown>;
+      goals: Map<string, unknown>;
+      days: Map<string, unknown>;
+      calendar: Map<string, unknown>;
+      notes: Map<string, unknown>;
+    };
+    const dbMap = new Map<string, T58Buckets>();
+    const getStores = (name: string): T58Buckets => {
+      let s = dbMap.get(name);
+      if (!s) {
+        s = { meta: new Map(), goals: new Map(), days: new Map(), calendar: new Map(), notes: new Map() };
+        dbMap.set(name, s);
+      }
+      return s;
+    };
+    let failWrites = false;
+    let failOpenDbName = '';
+    const readKey = (rec: unknown, field: string): string | null => {
+      if (!rec || typeof rec !== 'object') return null;
+      const v = Reflect.get(rec, field);
+      return typeof v === 'string' ? v : null;
+    };
+    const fakeIdb = {
+      deleteDatabase(name: string) { dbMap.delete(name); return {}; },
+      open(name: string) {
+        const req: { result: unknown; error?: Error; onupgradeneeded?: () => void; onsuccess?: () => void; onerror?: () => void } = { result: null };
+        if (failOpenDbName && name === failOpenDbName) {
+          req.error = new Error('Simulated unavailable profile DB');
+          setImmediate(() => { req.onerror?.(); });
+          return req;
+        }
+        const stores = getStores(name);
+        const fakeDb = {
+          objectStoreNames: { contains: () => true },
+          close() {},
+          transaction(_storeNames: keyof T58Buckets | Array<keyof T58Buckets>, mode?: string) {
+            const shouldFail = mode === 'readwrite' && failWrites;
+            const pendingReqs: Array<{ result: unknown; onsuccess?: (ev: { target: unknown }) => void }> = [];
+            const mkReq = (res: unknown) => {
+              const r: { result: unknown; onsuccess?: (ev: { target: unknown }) => void } = { result: res };
+              pendingReqs.push(r);
+              return r;
+            };
+            const keyFields: Record<keyof T58Buckets, string> = {
+              meta: 'key', goals: 'id', days: 'date', calendar: 'id', notes: 'key'
+            };
+            const tx: { oncomplete?: () => void; onerror?: () => void; error?: Error; objectStore: (s: keyof T58Buckets) => unknown } = {
+              objectStore(storeName: keyof T58Buckets) {
+                const map = stores[storeName];
+                const kf = keyFields[storeName];
+                return {
+                  get: (k: string) => mkReq(map.has(k) ? structuredClone(map.get(k)) : undefined),
+                  getAll: () => mkReq([...map.values()].map((v) => structuredClone(v))),
+                  getAllKeys: () => mkReq([...map.keys()]),
+                  put: (rec: unknown) => {
+                    if (!shouldFail) {
+                      const k = readKey(rec, kf);
+                      if (k !== null) map.set(k, structuredClone(rec));
+                    }
+                    return mkReq(null);
+                  },
+                  delete: (k: string) => { if (!shouldFail) map.delete(k); return mkReq(undefined); },
+                  clear: () => { if (!shouldFail) map.clear(); return mkReq(undefined); }
+                };
+              }
+            };
+            setImmediate(() => {
+              if (shouldFail) {
+                tx.error = new Error('Simulated IDB write failure');
+                tx.onerror?.();
+                return;
+              }
+              for (const r of pendingReqs) r.onsuccess?.({ target: r });
+              tx.oncomplete?.();
+            });
+            return tx;
+          }
+        };
+        req.result = fakeDb;
+        setImmediate(() => { req.onsuccess?.(); });
+        return req;
+      }
+    };
+    ctx.indexedDB = fakeIdb;
+    ctx.window.indexedDB = fakeIdb;
+    ctx.BroadcastChannel = undefined;
+
+    try {
+      assert.equal(await EP.runtime.storage.rebindScope(EP.profileContainer.getScope()), true);
+      const p2 = must(EP.profileContainer.createProfile('Broken', null, 'broken_p2'));
+      assert.equal(p2.id, 'broken_p2');
+
+      // 1a) Microtask write injected while clean rebindScope() awaits flushPending() must abort (never drop write)
+      const pRebind = EP.runtime.storage.rebindScope({ ...EP.storageScope, profileId: 'broken_p2', dbName: 'ekagrapatta_db_broken_p2' });
+      EP.runtime.storage.mutateDay(todayKey, (d) => { d.headline = 'Microtask race edit'; }, { immediate: false });
+      assert.equal(await pRebind, false);
+      assert.equal(EP.profileContainer.getActiveProfileId(), '');
+      assert.equal(EP.runtime.store.getState().days[todayKey]?.headline, 'Microtask race edit');
+
+      // 1b) switchProfile() abort on failed flush preserves open modal AND paused timer
+      EP.openSettingsModal('prefs');
+      assert.equal(getMockEl('settings-modal').hidden, false);
+      EP.dispatchTimer('START');
+      EP.pauseTimer();
+      assert.equal(EP.runtime.timer.getState().status, 'paused');
+      failWrites = true;
+      const abortedSwitch = await EP.profileContainer.switchProfile('broken_p2');
+      failWrites = false;
+      assert.equal(abortedSwitch, false);
+      assert.equal(getMockEl('settings-modal').hidden, false, 'Aborted switchProfile must not close modals');
+      assert.equal(EP.runtime.timer.getState().status, 'paused', 'Aborted switchProfile must not discard paused timer');
+
+      // 1c) K3 + K9: Pre-index note commit failure returns false; failed flushPending preserves exponential backoff (not 180ms) & new user edits reset exhausted retry budget
+      assert.equal(await EP.runtime.storage.flushPending(), true);
+      const origSetTimeout = ctx.setTimeout;
+      const origClearTimeout = ctx.clearTimeout;
+      const scheduledDelays: number[] = [];
+      let nextTimerId = 100;
+      ctx.setTimeout = (_fn: (...args: unknown[]) => void, ms?: number) => {
+        scheduledDelays.push(typeof ms === 'number' ? ms : 0);
+        return ++nextTimerId;
+      };
+      ctx.clearTimeout = () => {};
+      try {
+        failWrites = true;
+        // Core backoff: 3 failed flushPending() calls schedule 1500 -> 3000 -> 6000ms (never overwritten by 180ms), 4th caps out cleanly
+        EP.runtime.storage.mutateDay(todayKey, (d) => { d.headline = 'Retry budget check 1'; }, { immediate: false });
+        scheduledDelays.length = 0;
+        assert.equal(await EP.runtime.storage.flushPending(), false);
+        assert.equal(await EP.runtime.storage.flushPending(), false);
+        assert.equal(await EP.runtime.storage.flushPending(), false);
+        assert.equal(await EP.runtime.storage.flushPending(), false);
+        deepEq(scheduledDelays, [1500, 3000, 6000]);
+
+        // Subsequent user edit resets exhausted retry budget so next failure arms a fresh 1500ms backoff
+        EP.runtime.storage.mutateDay(todayKey, (d) => { d.headline = 'Retry budget check 2'; }, { immediate: false });
+        scheduledDelays.length = 0;
+        assert.equal(await EP.runtime.storage.flushPending(), false);
+        deepEq(scheduledDelays, [1500]);
+
+        // K3 + note backoff parity
+        assert.equal(EP.runtime.noteRepo.save('scratch', 'Pre-index fail note', false), true);
+        scheduledDelays.length = 0;
+        assert.equal(await EP.runtime.storage.flushPending(), false, 'K3: failed pre-index note commit must return false');
+        assert.equal(EP.runtime.noteRepo.isPending('scratch'), true);
+        assert.equal(scheduledDelays.includes(1500), true, 'K9: failed note flush must schedule 1500ms backoff');
+        assert.equal(scheduledDelays.includes(180), false, 'K9: flushPending must not clobber exponential backoff with 180ms');
+      } finally {
+        ctx.setTimeout = origSetTimeout;
+        ctx.clearTimeout = origClearTimeout;
+        failWrites = false;
+      }
+      assert.equal(await EP.runtime.storage.flushPending(), true);
+
+      // 1d) Target profile DB unavailable -> switchProfile returns false and does NOT stick activeProfileId to broken_p2
+      failOpenDbName = 'ekagrapatta_db_broken_p2';
+      const failedHydrateSwitch = await EP.profileContainer.switchProfile('broken_p2');
+      failOpenDbName = '';
+      assert.equal(failedHydrateSwitch, false);
+      const savedRegRaw = lsStore.get('ekagrapatta.v6.profiles');
+      assert.ok(savedRegRaw && !savedRegRaw.includes('"activeProfileId":"broken_p2"'), 'Failed unavailable profile switch must not persist activeProfileId');
+      assert.equal(await EP.profileContainer.switchProfile(''), true);
+      assert.equal(EP.profileContainer.deleteProfile('broken_p2'), true);
+    } finally {
+      ctx.indexedDB = origIdb;
+      ctx.window.indexedDB = origWinIdb;
+      ctx.BroadcastChannel = origBc;
+    }
+
+    // 2) R3: importIcsText & removeIcsFeed keep Plan Tools drawer & Event Editor DOM in sync with planUi
+    EP.runtime.store.setState(EP.createDefaultState());
+    EP.runtime.store.setActiveDateKey(todayKey);
+    EP.setWorkspaceView('plan');
+    EP.runtime.ui.setPlanUiState({ toolsOpen: false });
+    const icsCompact = todayKey.replace(/-/g, '');
+    const sampleIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:uid-r3-1',
+      `DTSTART:${icsCompact}T090000`,
+      `DTEND:${icsCompact}T100000`,
+      'SUMMARY:R3 Feed Event',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+    const imp = EP.importIcsText(sampleIcs, 'r3.ics');
+    assert.equal(imp.added, 1);
+    assert.equal(EP.runtime.ui.planUi.toolsOpen, true);
+    assert.equal(getMockEl('plan-tools-drawer').hidden, false, 'R3: importIcsText must reveal #plan-tools-drawer');
+    const importedEvtId = must(Object.keys(EP.runtime.store.getState().calendar)[0]);
+    assert.equal(EP.openCalendarEventEditor(evtId(importedEvtId), todayKey), true);
+    assert.equal(getMockEl('plan-event-editor').hidden, false);
+    assert.equal(EP.removeIcsFeed('r3.ics'), 1);
+    assert.equal(EP.runtime.ui.planUi.eventFormOpen, false);
+    assert.equal(getMockEl('plan-event-editor').hidden, true, 'R3: removeIcsFeed must hide #plan-event-editor');
+
+    // 3) R4: removePlanDateBlock hides #plan-sketch-editor synchronously when deleting the edited block
+    EP.runtime.storage.mutateDay(todayKey, (day) => {
+      day.blocks.push({
+        id: blkId('blk_r4_del'), kind: 'focus', state: 'anchored',
+        goalId: at(EP.runtime.store.getState().goals, 0).id,
+        domainId: at(at(EP.runtime.store.getState().goals, 0).domains, 0).id,
+        intent: 'Delete me in Plan', posture: 'seated', bucket: null,
+        plannedStartMin: 600, plannedMin: 25, startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
+      });
+    }, { immediate: true });
+    assert.equal(EP.openPlanSketchEditor(null, todayKey, blkId('blk_r4_del')), true);
+    assert.equal(getMockEl('plan-sketch-editor').hidden, false);
+    assert.equal(EP.removePlanDateBlock(todayKey, blkId('blk_r4_del')), true);
+    assert.equal(EP.runtime.ui.planUi.sketchFormOpen, false);
+    assert.equal(getMockEl('plan-sketch-editor').hidden, true, 'R4: removePlanDateBlock must hide #plan-sketch-editor');
+
+    // 4) R5: resizePlannedBlock, archiveDomain & activateGoal update Focus stage chrome (nudge labels & horizon ticks)
+    EP.setWorkspaceView('focus');
+    const g0 = at(EP.runtime.store.getState().goals, 0);
+    const g1 = at(EP.runtime.store.getState().goals, 1);
+    const extraDomId = EP.makeId('dom');
+    EP.runtime.storage.mutateGoal(g0.id, (tgt) => {
+      tgt.domains.push({ id: extraDomId, name: 'Temp Domain', defaultPosture: 'seated', archived: false });
+    }, { immediate: true });
+    EP.runtime.storage.mutateDay(todayKey, (day) => {
+      day.blocks.push({
+        id: blkId('blk_r5_stage'), kind: 'focus', state: 'anchored',
+        goalId: g0.id, domainId: extraDomId,
+        intent: 'Stage chrome parity', posture: 'seated', bucket: null,
+        plannedStartMin: 660, plannedMin: 25, startAt: null, endAt: null, actualMin: null, source: null, rating: null, ref: null
+      });
+    }, { immediate: true });
+    assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_r5_stage')), true);
+    assert.equal(EP.resizePlannedBlock(blkId('blk_r5_stage'), 5), true);
+    assert.equal(getMockEl('btn-nudge-minus').textContent, '−1m', 'R5: resizePlannedBlock must update #btn-nudge-minus');
+    assert.equal(EP.getData(EP.byId('focus-horizon-ticks'), 'mins'), '5', 'R5: resizePlannedBlock must update #focus-horizon-ticks');
+
+    assert.equal(EP.archiveDomain(g0.id, extraDomId), true);
+    assert.equal(getMockEl('btn-nudge-minus').textContent, '−5m', 'R5: archiveDomain must restore default stage chrome');
+    assert.equal(EP.getData(EP.byId('focus-horizon-ticks'), 'mins'), '25', 'R5: archiveDomain must restore #focus-horizon-ticks');
+
+    assert.equal(EP.loadPlannedBlockIntoFocus(blkId('blk_r5_stage')), true);
+    assert.equal(EP.getData(EP.byId('focus-horizon-ticks'), 'mins'), '5');
+    assert.equal(EP.activateGoal(g1.id, false), true);
+    assert.equal(getMockEl('btn-nudge-minus').textContent, '−5m', 'R5: activateGoal must restore default stage chrome');
+    assert.equal(EP.getData(EP.byId('focus-horizon-ticks'), 'mins'), '25', 'R5: activateGoal must restore #focus-horizon-ticks');
+
+    // 5) R6: resetForProfileSwitch() cancels pending deferred midnight invalidation microtask
+    EP.runtime.store.setActiveDateKey(yestKey);
+    assert.equal(EP.runtime.store.getActiveDateKey(), todayKey); // queues deferred midnightInvalidateQueued
+    EP.runtime.resetForProfileSwitch();
+    EP.runtime.ui.clearAllDirtyViews();
+    await Promise.resolve();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), false, 'R6: resetForProfileSwitch must cancel queued midnight invalidate');
+
+    // 6) K11 + M5: resetAll() re-seeds dirtyViews ('plan', 'insights') & toggleDataPasteDrawer(true) mounts lazy data-modal safely
+    EP.runtime.ui.resetAll();
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('plan'), true, 'K11: resetAll must re-seed plan dirtyView');
+    assert.equal(EP.runtime.ui.shellUi.dirtyViews.has('insights'), true, 'K11: resetAll must re-seed insights dirtyView');
+    EP.resetMountedModals();
+    assert.equal(EP.toggleDataPasteDrawer(true), true, 'M5: toggleDataPasteDrawer(true) must mount lazy data-modal before accessing textarea');
+
+    // 7) M12: readLiveTimer() rejects crafted idle/paused snapshots while accepting running/overtime
+    const liveKey = EP.profileContainer.getScope().liveKey;
+    lsStore.set(liveKey, JSON.stringify({
+      v: EP.SCHEMA_VERSION, phase: 'focus', mode: 'standard', status: 'idle',
+      targetSec: 1500, accumulatedMs: 0, segmentStartedAt: Date.now(), endsAt: Date.now() + 1500000, startedDateKey: todayKey
+    }));
+    assert.equal(EP.readLiveTimer(), null, 'M12: readLiveTimer must reject crafted idle snapshot');
+    lsStore.set(liveKey, JSON.stringify({
+      v: EP.SCHEMA_VERSION, phase: 'focus', mode: 'standard', status: 'paused',
+      targetSec: 1500, accumulatedMs: 1000, segmentStartedAt: Date.now(), endsAt: Date.now() + 1499000, startedDateKey: todayKey
+    }));
+    assert.equal(EP.readLiveTimer(), null, 'M12: readLiveTimer must reject crafted paused snapshot');
+    lsStore.delete(liveKey);
   });
 }

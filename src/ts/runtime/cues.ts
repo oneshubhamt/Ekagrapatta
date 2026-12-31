@@ -93,3 +93,15 @@ export function playChime(kind: ChimeKind): void {
     scheduleChimeTones(ctx, kind);
   } catch (_err) { /* ignore */ }
 }
+
+export function disposeCues(): void {
+  releaseWakeLock();
+  if (audioCtx) {
+    const ref = audioCtx;
+    audioCtx = null;
+    try {
+      const p = ref.close?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_err) { /* ignore */ }
+  }
+}

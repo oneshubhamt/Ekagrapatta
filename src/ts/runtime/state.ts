@@ -125,6 +125,7 @@ function scheduleInlineEditorRemoteFlush(): void {
   if (inlineEditorFlushQueued) return;
   inlineEditorFlushQueued = true;
   Promise.resolve().then(() => {
+    if (!inlineEditorFlushQueued) return;
     inlineEditorFlushQueued = false;
     requireRuntimeHooks().onInlineEditorClosed();
   });
@@ -133,6 +134,7 @@ function scheduleInlineEditorRemoteFlush(): void {
 function createUiStoreSet(opts: {
   onInlineEditorClosed?: () => void;
   onClearSessionDeleteArm?: () => void;
+  onResetEphemeralBackup?: () => void;
   getPinnedDiaryKey?: () => string;
 } = {}): UiStoreInternal {
   const _gm: GmUi = {
@@ -330,6 +332,7 @@ function createUiStoreSet(opts: {
     _notesUi.pinnedDomainId = null;
     _notesUi.searchOpen = false;
     _notesUi.searchQuery = '';
+    opts.onResetEphemeralBackup?.();
     _insightsUi.rhythmTab = 'hour';
     _focusUi.frictionExpanded = false;
     _focusUi.intervalsOpen = false;
@@ -358,6 +361,8 @@ function createUiStoreSet(opts: {
   const resetAllLocal = (): void => {
     resetEphemeralForBackupLocal();
     _shellUi.activeView = 'focus';
+    _shellUi.dirtyViews.add('plan');
+    _shellUi.dirtyViews.add('insights');
     _focusUi.skipMorphOnce = false;
     _insightsUi.range = '30d';
     _insightsUi.domainScope = 'active';
@@ -677,6 +682,11 @@ export function createIsolatedUiStores(): AppRuntimeUi {
 const defaultUi = createUiStoreSet({
   onInlineEditorClosed: scheduleInlineEditorRemoteFlush,
   onClearSessionDeleteArm: () => clearSessionDeleteArm(),
+  onResetEphemeralBackup: () => {
+    clearPendingMidnightInvalidate();
+    inlineEditorFlushQueued = false;
+    if (runtimeHooks) runtimeHooks.onResetNotesSearch();
+  },
   getPinnedDiaryKey: () => requireRuntimeHooks().getActiveFocusedDiaryNoteKey()
 });
 

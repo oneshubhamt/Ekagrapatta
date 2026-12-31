@@ -179,9 +179,13 @@ export function resumeGoalFromPlan(goalId: GoalId): boolean {
   if (!ensureWritable()) return false;
   const g = findGoalById(goalId);
   if (!g || isGoalTerminal(g)) return false;
-  if (!activateGoal(g.id, true)) return false;
   flushPendingDayHeadline(true);
-  setWorkspaceView('focus');
+  const ok = batchUiUpdates(() => {
+    if (!activateGoal(g.id, true)) return false;
+    setWorkspaceView('focus');
+    return true;
+  });
+  if (!ok) return false;
   showToast(`Resumed "${g.name}".`);
   return true;
 }
@@ -1025,19 +1029,23 @@ export function archiveDomain(goalId: GoalId, domId: DomainId): boolean {
   if (!dom) return false;
   const domName = dom.name;
   const wasActiveDom = goalId === state.workspace.activeGoalContextId && domId === state.workspace.activeDomainId;
-  if (!storage.mutateGoals((draft) => {
-    const tgtGoal = findGoalById(goalId, draft);
-    const tgtDom = tgtGoal ? tgtGoal.domains.find((d) => d.id === domId) : null;
-    if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
-    tgtDom.archived = true;
-    tgtGoal.updatedAt = Date.now();
-    syncActiveDomainPosture(draft, tgtGoal);
-  }, { workspace: wasActiveDom, local: wasActiveDom, goalId, immediate: true })) return false;
   let clearedStage = false;
-  if (wasActiveDom) {
-    clearedStage = clearStagedPlannedBlock(goalId, state.workspace.activeDomainId || null);
-    syncActiveFocusContext();
-  }
+  const ok = batchUiUpdates(() => {
+    if (!storage.mutateGoals((draft) => {
+      const tgtGoal = findGoalById(goalId, draft);
+      const tgtDom = tgtGoal ? tgtGoal.domains.find((d) => d.id === domId) : null;
+      if (!tgtGoal || !tgtDom || getActiveDomains(tgtGoal).length <= 1) return;
+      tgtDom.archived = true;
+      tgtGoal.updatedAt = Date.now();
+      syncActiveDomainPosture(draft, tgtGoal);
+    }, { workspace: wasActiveDom, local: wasActiveDom, goalId, immediate: true })) return false;
+    if (wasActiveDom) {
+      clearedStage = clearStagedPlannedBlock(goalId, state.workspace.activeDomainId || null);
+      syncActiveFocusContext();
+    }
+    return true;
+  });
+  if (!ok) return false;
   if (clearedStage && shellUi.activeView === 'focus') renderClockTick();
   showToast(`Archived domain "${domName}".`);
   return true;
@@ -1063,16 +1071,21 @@ export function activateGoal(goalId: GoalId, scrollIntoView = false): boolean {
   const openDomains = getActiveDomains(target);
   const nextDom = openDomains[0];
   const dirtyGoalIds: GoalId[] = [target.id];
-  if (!storage.mutateWorkspace((draft) => {
-    const mutTarget = findGoalById(target.id, draft);
-    if (!mutTarget) return;
-    applyGoalActivationInState(draft, mutTarget, Date.now(), dirtyGoalIds);
-    draft.workspace.activeGoalContextId = mutTarget.id;
-    if (nextDom) { draft.workspace.activeDomainId = nextDom.id; draft.local.posture = nextDom.defaultPosture; }
-  }, { local: true, goalIds: dirtyGoalIds, immediate: true })) return false;
-  const clearedStage = clearStagedPlannedBlock(target.id, nextDom?.id || null);
-  detachActiveBlockIfGoalMismatch(target.id);
-  syncActiveFocusContext();
+  let clearedStage = false;
+  const ok = batchUiUpdates(() => {
+    if (!storage.mutateWorkspace((draft) => {
+      const mutTarget = findGoalById(target.id, draft);
+      if (!mutTarget) return;
+      applyGoalActivationInState(draft, mutTarget, Date.now(), dirtyGoalIds);
+      draft.workspace.activeGoalContextId = mutTarget.id;
+      if (nextDom) { draft.workspace.activeDomainId = nextDom.id; draft.local.posture = nextDom.defaultPosture; }
+    }, { local: true, goalIds: dirtyGoalIds, immediate: true })) return false;
+    clearedStage = clearStagedPlannedBlock(target.id, nextDom?.id || null);
+    detachActiveBlockIfGoalMismatch(target.id);
+    syncActiveFocusContext();
+    return true;
+  });
+  if (!ok) return false;
   if (shellUi.activeView === 'focus') {
     if (scrollIntoView) renderGoalStrip(true);
     if (clearedStage) renderClockTick();

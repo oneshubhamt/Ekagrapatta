@@ -399,24 +399,29 @@ function updatePlannedBlockTiming(dateKey: IsoDateKey | null | undefined, blockI
   const preBlk = state.days[key]?.blocks?.find((b) => b.kind === 'focus' && b.id === blockId && b.state === 'anchored');
   if (!preBlk || preBlk.kind !== 'focus' || preBlk.state !== 'anchored') return false;
   if (field === 'plannedMin' ? preBlk.plannedMin === cleanVal : preBlk.plannedStartMin === cleanVal) return false;
-  const res = storage.mutateDayWith(key, (day) => {
-    const blk = day.blocks.find(
-      (b): b is AnchoredFocusBlock => b.kind === 'focus' && b.id === blockId && b.state === 'anchored'
-    );
-    if (!blk) return false;
-    if (field === 'plannedMin') {
-      if (blk.plannedMin === cleanVal) return false;
-      blk.plannedMin = cleanVal;
-    } else {
-      if (blk.plannedStartMin === cleanVal) return false;
-      blk.plannedStartMin = cleanVal;
+  let syncedStaged = false;
+  const changed = batchUiUpdates(() => {
+    const res = storage.mutateDayWith(key, (day) => {
+      const blk = day.blocks.find(
+        (b): b is AnchoredFocusBlock => b.kind === 'focus' && b.id === blockId && b.state === 'anchored'
+      );
+      if (!blk) return false;
+      if (field === 'plannedMin') {
+        if (blk.plannedMin === cleanVal) return false;
+        blk.plannedMin = cleanVal;
+      } else {
+        if (blk.plannedStartMin === cleanVal) return false;
+        blk.plannedStartMin = cleanVal;
+      }
+      return true;
+    }, { immediate: true });
+    if (!res.mutated || !res.value) return false;
+    if (field === 'plannedMin' && key === activeDateKey) {
+      syncedStaged = syncStagedPlannedBlockDuration(blockId, cleanVal);
     }
     return true;
-  }, { immediate: true });
-  const changed = Boolean(res.mutated && res.value);
-  if (changed && field === 'plannedMin' && key === activeDateKey && syncStagedPlannedBlockDuration(blockId, cleanVal)) {
-    if (shellUi.activeView === 'focus') renderClockTick();
-  }
+  });
+  if (changed && syncedStaged && shellUi.activeView === 'focus') renderClockTick();
   return changed;
 }
 
@@ -486,6 +491,8 @@ export function loadPlannedBlockIntoFocus(blockId: BlockId, opts: { switchToFocu
   const rawDom = blk.domainId ? findDomainById(goal.id, blk.domainId) : null;
   const dom = (rawDom && !rawDom.archived) ? rawDom : (getActiveDomains(goal)[0] || getActiveDomain());
   const dirtyGoalIds: GoalId[] = [];
+  const willSwitchToFocus = Boolean(opts?.switchToFocus && shellUi.activeView !== 'focus');
+  if (willSwitchToFocus) flushPendingDayHeadline(true);
   const ok = batchUiUpdates(() => {
     const mutated = storage.mutateWorkspace((draft) => {
       const mutGoal = findGoalById(goal.id, draft);
@@ -497,15 +504,11 @@ export function loadPlannedBlockIntoFocus(blockId: BlockId, opts: { switchToFocu
     }, { local: true, goalIds: dirtyGoalIds, immediate: goal.status !== 'active' });
     if (!mutated) return false;
     stageTimerForBlock(blk.id, blk.plannedMin);
+    if (willSwitchToFocus) setWorkspaceView('focus');
     return true;
   });
   if (!ok) return false;
-  if (opts?.switchToFocus && shellUi.activeView !== 'focus') {
-    flushPendingDayHeadline(true);
-    setWorkspaceView('focus');
-  } else if (shellUi.activeView === 'focus') {
-    renderClockTick();
-  }
+  if (!willSwitchToFocus && shellUi.activeView === 'focus') renderClockTick();
   showToast(`Loaded ${blk.plannedMin}m planned block into Focus.`);
   return true;
 }

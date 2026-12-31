@@ -273,7 +273,13 @@ export function removeProfileEntry(profileId: string): boolean {
     const idb = (typeof globalThis !== 'undefined' && globalThis.indexedDB)
       ? globalThis.indexedDB
       : (typeof window !== 'undefined' ? window.indexedDB : null);
-    if (idb && typeof idb.deleteDatabase === 'function') idb.deleteDatabase(removedScope.dbName);
+    if (idb && typeof idb.deleteDatabase === 'function') {
+      const delReq = idb.deleteDatabase(removedScope.dbName);
+      if (delReq && typeof delReq === 'object') {
+        delReq.onerror = () => { recordDiagnostic('idb', 'profile-delete-db-err', delReq.error); };
+        delReq.onblocked = () => { recordDiagnostic('idb', 'profile-delete-db-blocked'); };
+      }
+    }
   } catch (err) { recordDiagnostic('idb', 'profile-delete-db', err); }
   return true;
 }
@@ -283,12 +289,9 @@ export function setActiveProfileId(profileId: string): ProfileRegistry {
   const reg = readProfileRegistry();
   if (cleanId === null) return reg;
   const target = reg.profiles.find((p) => p.id === cleanId);
-  if (target) {
-    reg.activeProfileId = cleanId;
-    target.lastActiveAt = Date.now();
-  } else {
-    reg.activeProfileId = '';
-  }
+  if (!target) return reg;
+  reg.activeProfileId = cleanId;
+  target.lastActiveAt = Date.now();
   if (!writeProfileRegistry(reg)) return readProfileRegistry();
   return reg;
 }
@@ -722,8 +725,18 @@ function createIdbConnectionManager(scope: StorageScope): {
       if (!idb) { reject(new Error('No IndexedDB')); return; }
       let req: IDBOpenDBRequest;
       try { req = idb.open(scope.dbName, scope.dbVersion); } catch (e) { reject(e); return; }
+      let settled = false;
+      const failOpen = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
       req.onupgradeneeded = () => {
-        if (disposed) return;
+        if (disposed) {
+          try { req.transaction?.abort(); } catch (_err) { /* ignore abort failure */ }
+          failOpen(new Error('IDB transport disposed'));
+          return;
+        }
         const d = req.result;
         if (!d.objectStoreNames.contains(STORE_META)) d.createObjectStore(STORE_META, { keyPath: 'key' });
         if (!d.objectStoreNames.contains(STORE_GOALS)) d.createObjectStore(STORE_GOALS, { keyPath: 'id' });
@@ -733,17 +746,18 @@ function createIdbConnectionManager(scope: StorageScope): {
       };
       req.onsuccess = () => {
         const d = req.result;
-        if (disposed) {
+        if (disposed || settled) {
           closeDbSafe(d);
-          reject(new Error('IDB transport disposed'));
+          failOpen(new Error('IDB transport disposed'));
           return;
         }
+        settled = true;
         d.onversionchange = () => { closeDbSafe(d); };
         d.onclose = () => { if (db === d) db = null; };
         resolve(d);
       };
-      req.onerror = () => reject(req.error || new Error('IDB open failed'));
-      req.onblocked = () => reject(new Error('IDB open blocked'));
+      req.onerror = () => failOpen(disposed ? new Error('IDB transport disposed') : (req.error || new Error('IDB open failed')));
+      req.onblocked = () => failOpen(new Error('IDB open blocked'));
     });
   }
 

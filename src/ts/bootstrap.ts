@@ -14,7 +14,9 @@ import { wireAppHooks } from './events/wire-hooks';
 
 wireAppHooks();
 bindAppRuntime(createAppRuntime(storage.getScope()));
-initBootDevicePrefs(readDevicePrefs() ?? readBootThemeHints());
+const bootThemeHints = readBootThemeHints();
+const storedBootDevicePrefs = readDevicePrefs();
+initBootDevicePrefs(storedBootDevicePrefs ? { ...bootThemeHints, ...storedBootDevicePrefs } : bootThemeHints);
 const pendingLaunch = readLaunchParams();
 renderAll();
 initPwa();

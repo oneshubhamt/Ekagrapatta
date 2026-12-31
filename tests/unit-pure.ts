@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va167 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va169 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
  * Imports DOM-free pure TS modules directly (core/*, storage/*, and runtime/container)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
@@ -313,7 +313,7 @@ unit('8. core/analytics: Insights baselines, streaks, correlations, staleness & 
 });
 
 unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a167');
+  assert.equal(constants.APP_VERSION, 'a169');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);
@@ -369,10 +369,50 @@ unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & Id
   assert.equal(storageIdb.resolveExplicitProfileId(''), '');
   assert.equal(storageIdb.resolveExplicitProfileId('work'), 'work');
   assert.equal(storageIdb.resolveExplicitProfileId('work!!!'), null);
+  // K5: setActiveProfileId() must no-op on unknown valid-syntax ID rather than resetting activeProfileId to ''
+  const afterUnknownActive = storageIdb.setActiveProfileId('nonexistent_prof');
+  assert.equal(afterUnknownActive.activeProfileId, '');
   const tr = storageIdb.createIdbTransport(storageIdb.createStorageScope('work'));
   assert.equal(tr.scope.dbName, 'ekagrapatta_db_work');
   tr.dispose();
   await assert.rejects(() => tr.ensureDb(), /disposed/);
+
+  // R1: openDb() onupgradeneeded aborts versionchange tx when transport is disposed mid-open (no empty v6 DB brick)
+  const origGlobalIdb = Reflect.get(globalThis, 'indexedDB');
+  interface FakeOpenReq {
+    result?: unknown;
+    transaction?: { abort(): void };
+    onupgradeneeded?: () => void;
+    onsuccess?: () => void;
+    onerror?: () => void;
+    error?: Error;
+  }
+  let txAborted = false;
+  const openHolder: { req: FakeOpenReq | null } = { req: null };
+  Reflect.set(globalThis, 'indexedDB', {
+    open() {
+      const req: FakeOpenReq = {
+        result: { objectStoreNames: { contains: () => false }, close() {} },
+        transaction: { abort() { txAborted = true; } }
+      };
+      openHolder.req = req;
+      return req;
+    }
+  });
+  try {
+    const trRace = storageIdb.createIdbTransport(storageIdb.createStorageScope('r1_race'));
+    const openOutcome = trRace.ensureDb().then(() => null, (err: unknown) => err);
+    trRace.dispose();
+    const req = openHolder.req;
+    assert.ok(req !== null);
+    req.onupgradeneeded?.();
+    assert.equal(txAborted, true, 'disposed onupgradeneeded must abort versionchange transaction');
+    const openErr = await openOutcome;
+    assert.ok(openErr instanceof Error && /disposed/.test(openErr.message));
+  } finally {
+    if (origGlobalIdb === undefined) Reflect.deleteProperty(globalThis, 'indexedDB');
+    else Reflect.set(globalThis, 'indexedDB', origGlobalIdb);
+  }
 
   storageIdb.clearDiagnostics();
   for (let i = 0; i < constants.DIAGNOSTIC_LOG_MAX + 5; i += 1) {
@@ -584,6 +624,15 @@ unit('13. runtime/container: concurrent isolated AppRuntime instances share zero
     let resetsB = 0;
     rtA.caches.register(() => { resetsA += 1; });
     rtB.caches.register(() => { resetsB += 1; });
+    // K12: isolated timer shares buildTimerState() clamping/validation & resetPhase invariants
+    rtA.timer.patch({ phase: 'focus', status: 'running', accumulatedMs: -500, startedDateKey: utils.formatIsoParts(2026, 12, 24), lastLoggedDayKey: dayA, selectedRestIdx: 2 });
+    assert.equal(rtA.timer.getState().accumulatedMs, 0);
+    assert.equal(rtA.timer.getState().startedDateKey, dayA);
+    rtA.timer.reset({ resetPhase: true });
+    assert.equal(rtA.timer.getState().lastLoggedDayKey, null);
+    assert.equal(rtA.timer.getState().selectedRestIdx, 0);
+    assert.throws(() => runtimeContainer.createAppRuntime(scopeA), /isolated: true/);
+
     rtA.resetForProfileSwitch();
     assert.equal(resetsA, 1);
     assert.equal(resetsB, 0);

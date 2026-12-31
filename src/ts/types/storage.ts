@@ -287,6 +287,7 @@ export interface NoteRepoInternal {
   getEpoch: () => number;
   isWriteFailed: () => boolean;
   clearDebounceTimer: () => void;
+  clearInFlightForDispose: () => void;
   scheduleRetryFlush: () => void;
   markUnavailable: () => void;
   stageReplaceNotes: (list: NoteRecord[] | null) => void;
@@ -389,7 +390,7 @@ export type GoalsMutateOpts<W extends boolean = false, L extends boolean = false
 
 export interface StorageEngine {
   hydrate(): Promise<void>;
-  rebindScope(nextScope: StorageScope): Promise<boolean>;
+  rebindScope(nextScope: StorageScope, opts?: { onBeforeSwap?: () => void }): Promise<boolean>;
   dispose(): void;
   ensureAllDaysHydrated(opts?: { urgent?: boolean }): Promise<boolean>;
   mutateDevice(fn: (draft: ScopedDraft<'device'>) => void, opts?: MutateDeviceOptions): boolean;
@@ -831,6 +832,7 @@ export interface DirtyFlushController {
   markLocalDirtyAndSchedule: (immediate: boolean) => void;
   clearPendingAndTimers: () => void;
   clearTimersOnly: () => void;
+  clearInFlightForDispose: () => void;
   resetForScopeSwitch: () => void;
   flushNowUnlocked: () => Promise<boolean>;
   flushNow: () => Promise<boolean>;

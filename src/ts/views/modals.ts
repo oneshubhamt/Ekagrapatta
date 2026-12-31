@@ -100,6 +100,7 @@ const MODAL_TEMPLATE_IDS: Record<ModalId, DomTemplateId> = {
 };
 
 const mountedModals = new Set<ModalId>();
+const wiredModals = new Set<ModalId>();
 let modalMountHooks: ModalMountHooks | null = null;
 
 export function registerModalMountHooks(hooks: ModalMountHooks): void {
@@ -118,6 +119,7 @@ export function ensureModalMounted(id: ModalId): boolean {
   if (mountedModals.has(id)) return false;
   const modal = byId(id);
   const tpl = byIdOrNullAs(MODAL_TEMPLATE_IDS[id], HTMLTemplateElement);
+  const hadTemplate = Boolean(tpl);
   if (tpl) {
     modal.append(tpl.content.cloneNode(true));
     tpl.remove();
@@ -125,7 +127,10 @@ export function ensureModalMounted(id: ModalId): boolean {
   mountedModals.add(id);
   if (modalMountHooks) {
     modalMountHooks.applyVoiceCopy(modal);
-    modalMountHooks.wireModalEventsOnce(id);
+    if (hadTemplate || !wiredModals.has(id)) {
+      wiredModals.add(id);
+      modalMountHooks.wireModalEventsOnce(id);
+    }
   }
   return true;
 }

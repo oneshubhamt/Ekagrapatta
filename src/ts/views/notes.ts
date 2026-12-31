@@ -125,7 +125,7 @@ function resetNotesSearchState(): void {
 
 export function cancelNotesSearchPending(): void {
   resetNotesSearchState();
-  byInput('notes-search-input').value = '';
+  if (isModalMounted('notes-drawer')) byInput('notes-search-input').value = '';
 }
 
 export function renderNotesStatus(): void {

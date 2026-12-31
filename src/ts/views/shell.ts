@@ -404,7 +404,7 @@ const REACTIVE_SURFACES: Record<ReactiveSurfaceId, ReactiveSurfaceConfig> = {
     render: renderHeaderControls
   },
   'goal-manager': {
-    revDeps: ['goals', 'workspace', 'days', 'device'],
+    revDeps: ['goals', 'workspace', 'days', 'config', 'device'],
     isOpen: () => !byId('goal-manager-modal').hidden,
     render: () => renderGoalManager(false)
   },
@@ -429,7 +429,7 @@ const REACTIVE_SURFACES: Record<ReactiveSurfaceId, ReactiveSurfaceConfig> = {
     render: syncRecoveryModalReadOnly
   },
   'notes-drawer': {
-    revDeps: ['goals', 'workspace'],
+    revDeps: ['goals', 'workspace', 'config'],
     isOpen: () => !byId('notes-drawer').hidden,
     render: () => renderNotesDrawer(true)
   }
@@ -541,12 +541,22 @@ export function renderAll(): void {
 }
 
 let toastTimerId: ReturnType<typeof setTimeout> | null = null;
+export function clearToastTimer(): void {
+  if (toastTimerId !== null) {
+    clearTimeout(toastTimerId);
+    toastTimerId = null;
+  }
+}
+
 export function showToastImpl(msg: string): void {
   const t = byId('toast');
   t.textContent = msg;
   t.hidden = false;
-  if (toastTimerId !== null) clearTimeout(toastTimerId);
-  toastTimerId = setTimeout(() => { t.hidden = true; }, 3200);
+  clearToastTimer();
+  toastTimerId = setTimeout(() => {
+    toastTimerId = null;
+    t.hidden = true;
+  }, 3200);
 }
 
 export function renderStorageStatus(label: string, warn: boolean): void {

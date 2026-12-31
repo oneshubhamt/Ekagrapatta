@@ -31,7 +31,7 @@ import type {
   WeekdayKey
 } from '../types/index';
 
-export const APP_VERSION = 'a167';
+export const APP_VERSION = 'a169';
 export const SCHEMA_VERSION = 6;
 export const IDB_NAME = 'ekagrapatta_db';
 export const IDB_VERSION = 6;

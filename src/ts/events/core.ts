@@ -138,9 +138,16 @@ function wireHeaderAndModalEvents(): void {
 
 }
 
+let remoteSyncBlurTimerId: ReturnType<typeof setTimeout> | null = null;
+export function clearRemoteSyncBlurTimer(): void {
+  if (remoteSyncBlurTimerId !== null) {
+    clearTimeout(remoteSyncBlurTimerId);
+    remoteSyncBlurTimerId = null;
+  }
+}
+
 function wireSyncAndNotesEvents(): void {
   // Deferred remote-sync flush on focusout + Notes Drawer DOM events (engine/repo listeners live in events/wire-hooks.ts)
-  let remoteSyncBlurTimerId: ReturnType<typeof setTimeout> | null = null;
   document.addEventListener('focusout', () => {
     if (!hasPendingRemoteSync() || remoteSyncBlurTimerId !== null) return;
     remoteSyncBlurTimerId = setTimeout(() => {
@@ -252,7 +259,6 @@ function wireGoalManagerEvents(): void {
     if (!ensureWritable()) return;
     const g = getSelectedGoal();
     if (!g || !activateGoal(g.id, false)) return;
-    renderGoalManager(false);
     showToast(`"${g.name}" is now your Active Focus.`);
   });
   onClick('btn-gm-pause', toggleGoalPausePanel);

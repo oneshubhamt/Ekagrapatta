@@ -681,6 +681,19 @@ function wireDaylineEvents(): void {
 }
 
 let deferredDaylinePulseId: ReturnType<typeof setTimeout> | null = null;
+let weekScrollRafId: number | null = null;
+
+export function clearTemporalUiTimers(): void {
+  if (deferredDaylinePulseId !== null) {
+    clearTimeout(deferredDaylinePulseId);
+    deferredDaylinePulseId = null;
+  }
+  if (weekScrollRafId !== null) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(weekScrollRafId);
+    weekScrollRafId = null;
+  }
+}
+
 function scheduleDeferredDaylinePulse(): void {
   if (deferredDaylinePulseId !== null) return;
   deferredDaylinePulseId = setTimeout(() => { deferredDaylinePulseId = null; renderDaylinePulse(false); }, 0);
@@ -810,7 +823,6 @@ function wirePlanCanvasEvents(): void {
   });
 
   const weekLedgerEl = byId('plan-week-ledger');
-  let weekScrollRafId: number | null = null;
   let lastWeekScrollLeft = -1;
   const applyWeekScrollSync = (): void => {
     weekScrollRafId = null;

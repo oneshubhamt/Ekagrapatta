@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va167 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va169 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Compiles src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/bootstrap.ts) into:
@@ -141,12 +141,15 @@ def generate_dom_ids_ts(template_text: str) -> str:
     )
 
 
-def sync_dom_ids_types(template_text: str) -> None:
+def sync_dom_ids_types(template_text: str, *, check_only: bool = False) -> list[str]:
     if not DOM_IDS_TYPES_PATH.parent.is_dir():
-        return
+        return []
     expected = generate_dom_ids_ts(template_text)
     if not DOM_IDS_TYPES_PATH.is_file() or DOM_IDS_TYPES_PATH.read_text(encoding="utf-8") != expected:
+        if check_only:
+            return [f"Stale {DOM_IDS_TYPES_PATH.relative_to(ROOT)} — run `python3 build.py` to regenerate"]
         write_utf8_lf(DOM_IDS_TYPES_PATH, expected)
+    return []
 
 
 def minify_css_with_esbuild(css_text: str) -> str:
@@ -303,14 +306,15 @@ def extract_app_version(js_text: str) -> str:
 
 
 def assemble(
-    *, minify: bool = False, include_qa: bool = False
+    *, minify: bool = False, include_qa: bool = False, write_repo_files: bool = True
 ) -> tuple[str, list[Path], list[Path], str, dict[str, str], str]:
     """Assemble canonical PWA index.html + content-hashed app.<hash>.css/js (+ optional unminified QA HTML)."""
     if not TEMPLATE_PATH.is_file():
         raise FileNotFoundError(f"Missing template: {TEMPLATE_PATH}")
 
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
-    sync_dom_ids_types(template)
+    if write_repo_files:
+        sync_dom_ids_types(template)
     for marker in ("{{CSS}}", "{{JS}}"):
         if template.count(marker) != 1:
             raise ValueError(f"Template must contain exactly one {marker} marker")
@@ -391,10 +395,10 @@ def write_utf8_lf(path: Path, text: str) -> None:
         out_file.write(text)
 
 
-def sync_firebase_csp(pwa_html: str) -> None:
+def sync_firebase_csp(pwa_html: str, *, check_only: bool = False) -> list[str]:
     fb_path = ROOT / "firebase.json"
     if not fb_path.is_file():
-        return
+        return []
     fb = json.loads(fb_path.read_text(encoding="utf-8"))
     expected_csp = compute_csp_header(pwa_html)
     changed = False
@@ -405,7 +409,10 @@ def sync_firebase_csp(pwa_html: str) -> None:
                     hdr["value"] = expected_csp
                     changed = True
     if changed:
+        if check_only:
+            return ["Stale firebase.json Content-Security-Policy hash — run `python3 build.py` to sync"]
         write_utf8_lf(fb_path, json.dumps(fb, indent=2) + "\n")
+    return []
 
 
 def build_pwa_bundle(
@@ -413,6 +420,8 @@ def build_pwa_bundle(
     pwa_dir: Path,
     app_version: str,
     extra_assets: dict[str, str] | None = None,
+    *,
+    write_repo_files: bool = True,
 ) -> tuple[str, list[Path]]:
     manifest_src = PWA_SRC_DIR / "manifest.webmanifest"
     sw_tpl_src = PWA_SRC_DIR / "sw.template.js"
@@ -467,7 +476,8 @@ def build_pwa_bundle(
     )
     sw_out = pwa_dir / "sw.js"
     write_utf8_lf(sw_out, sw_text)
-    sync_firebase_csp(pwa_html)
+    if write_repo_files:
+        sync_firebase_csp(pwa_html)
     return cache_name, [index_out, *extra_out_files, manifest_out, sw_out, *icon_files]
 
 
@@ -694,8 +704,87 @@ _JS_COMMENT_OR_STRING_RE = re.compile(
 
 
 def check_js_delimiters(js_code: str) -> list[str]:
-    """Verify balanced (), [], {} in standalone JS assets (e.g. sw.js) while ignoring comments and string literals."""
-    cleaned = _JS_COMMENT_OR_STRING_RE.sub(lambda m: "\n" * m.group(0).count("\n"), js_code)
+    """Verify balanced (), [], {} in JS/TS assets while ignoring comments, strings, templates, and regex literals."""
+    out: list[str] = []
+    n = len(js_code)
+    regex_prev_kw = re.compile(r"(?:^|[^A-Za-z0-9_$])(return|case|throw|in|of|typeof|void|delete|new|await|yield)$")
+
+    def scan_segment(i: int, stop_on_rbrace: bool) -> int:
+        brace_depth = 0
+        while i < n:
+            ch = js_code[i]
+            nxt = js_code[i + 1] if i + 1 < n else ""
+            if ch == "/" and nxt == "/":
+                while i < n and js_code[i] != "\n":
+                    i += 1
+                continue
+            if ch == "/" and nxt == "*":
+                i += 2
+                while i + 1 < n and not (js_code[i] == "*" and js_code[i + 1] == "/"):
+                    if js_code[i] == "\n":
+                        out.append("\n")
+                    i += 1
+                i += 2
+                continue
+            if ch in ("'", '"'):
+                q = ch
+                i += 1
+                while i < n and js_code[i] != q:
+                    i += 2 if js_code[i] == "\\" else 1
+                i += 1
+                out.append("''")
+                continue
+            if ch == "`":
+                i += 1
+                while i < n and js_code[i] != "`":
+                    if js_code[i] == "\\":
+                        i += 2
+                    elif js_code[i] == "$" and i + 1 < n and js_code[i + 1] == "{":
+                        out.append(" ")
+                        i = scan_segment(i + 2, stop_on_rbrace=True)
+                    else:
+                        if js_code[i] == "\n":
+                            out.append("\n")
+                        i += 1
+                i += 1
+                out.append("''")
+                continue
+            if ch == "/" and nxt not in ("/", "*"):
+                prev = "".join(out).rstrip()
+                if not prev or prev[-1] in "(=[,;:!&|?{}+-*%^~<>" or regex_prev_kw.search(prev):
+                    j = i + 1
+                    in_cls = False
+                    while j < n and (js_code[j] != "/" or in_cls):
+                        if js_code[j] == "\\":
+                            j += 2
+                            continue
+                        if js_code[j] == "[":
+                            in_cls = True
+                        elif js_code[j] == "]":
+                            in_cls = False
+                        elif js_code[j] == "\n":
+                            break
+                        j += 1
+                    if j < n and js_code[j] == "/":
+                        j += 1
+                        while j < n and js_code[j].isalpha():
+                            j += 1
+                        out.append("/re/")
+                        i = j
+                        continue
+            if stop_on_rbrace:
+                if ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    if brace_depth == 0:
+                        return i + 1
+                    brace_depth -= 1
+            out.append(ch)
+            i += 1
+        return i
+
+    scan_segment(0, stop_on_rbrace=False)
+    cleaned = "".join(out)
     pairs = {"(": ")", "[": "]", "{": "}"}
     closing = {v: k for k, v in pairs.items()}
     stack: list[tuple[str, int]] = []
@@ -974,7 +1063,8 @@ def verify_shipped_artifacts(pwa_html: str, extra_assets: dict[str, str]) -> lis
     app_js = ext_js_blobs[0] if ext_js_blobs else (inline_scripts[-1] if len(inline_scripts) == 2 else "")
     if not app_js:
         errs.append("Shipped bundle missing compiled app JS payload")
-    if "__EKAGRA__" in app_js:
+    combined_scripts = "\n".join(all_scripts)
+    if "__EKAGRA__" in combined_scripts:
         errs.append("Shipped bundle contains forbidden __EKAGRA__ hook")
     for pat, label in (
         (r"\.innerHTML\b", "innerHTML"),
@@ -983,8 +1073,10 @@ def verify_shipped_artifacts(pwa_html: str, extra_assets: dict[str, str]) -> lis
         (r"\beval\s*\(", "eval()"),
         (r"\bnew\s+Function\b", "new Function()"),
         (r"document\.write\s*\(", "document.write()"),
+        (r"\bimportScripts\s*\(", "importScripts()"),
+        (r"\b(?:setTimeout|setInterval)\s*\(\s*['\"`]", "string-argument setTimeout/setInterval()"),
     ):
-        if re.search(pat, app_js):
+        if re.search(pat, combined_scripts):
             errs.append(f"Shipped bundle forbidden JS pattern found: {label}")
     ls_writes = re.findall(r"localStorage\s*(?:\.\s*setItem\s*\(|\[['\"]setItem['\"]\])", "\n".join(all_scripts))
     if len(ls_writes) != 1:
@@ -1006,7 +1098,7 @@ def run_e2e_smoke() -> tuple[list[str], str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va167 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va169 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/ for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
@@ -1014,9 +1106,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     pwa_html, css_files, js_files, app_version, extra_assets, qa_html = assemble(
-        minify=args.minify, include_qa=args.check
+        minify=args.minify, include_qa=args.check, write_repo_files=not args.check
     )
-    cache_name, pwa_files = build_pwa_bundle(pwa_html, args.pwa_dir, app_version, extra_assets)
+    cache_name, pwa_files = build_pwa_bundle(
+        pwa_html, args.pwa_dir, app_version, extra_assets, write_repo_files=not args.check
+    )
 
     mode_tag = " [minified]" if args.minify else ""
     extra_info = ", ".join(f"{k} {len(v.encode('utf-8')):,} B" for k, v in sorted(extra_assets.items()))
@@ -1029,6 +1123,8 @@ def main(argv: list[str] | None = None) -> int:
 
     errors: list[str] = []
     if args.check:
+        errors.extend(sync_dom_ids_types(TEMPLATE_PATH.read_text(encoding="utf-8"), check_only=True))
+        errors.extend(sync_firebase_csp(pwa_html, check_only=True))
         tsc_errs, tsc_status = run_tsc_check()
         qa_errs, stats = run_qa(qa_html)
         errors.extend(qa_errs)

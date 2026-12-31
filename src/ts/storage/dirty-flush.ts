@@ -156,11 +156,14 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
   const readMutableState = ctx.store?.getMutableState ?? getMutableState;
   const pending = createEmptyDirtyBag();
   const inFlight = createEmptyDirtyBag();
+  const MAX_AUTO_RETRIES = 3;
   let debounceId: ReturnType<typeof setTimeout> | null = null;
   let inFlightBusy = false;
+  let coreRetryCount = 0;
   let localDebounceId: ReturnType<typeof setTimeout> | null = null;
   let localPending = false;
   let localInFlightBusy = false;
+  let localRetryCount = 0;
 
   const hasUncommitted = (): boolean => hasDirtyBag(pending) || hasDirtyBag(inFlight);
   const isLocalBusyOrPending = (): boolean => Boolean(localInFlightBusy || localPending);
@@ -174,6 +177,17 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
     clearTimersOnly();
     clearDirtyBag(pending);
     localPending = false;
+    coreRetryCount = 0;
+    localRetryCount = 0;
+  }
+
+  function clearInFlightForDispose(): void {
+    clearTimersOnly();
+    clearDirtyBag(inFlight);
+    inFlightBusy = false;
+    localInFlightBusy = false;
+    coreRetryCount = 0;
+    localRetryCount = 0;
   }
 
   function resetForScopeSwitch(): void {
@@ -181,6 +195,26 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
     clearDirtyBag(inFlight);
     inFlightBusy = false;
     localInFlightBusy = false;
+  }
+
+  function scheduleBoundedCoreRetry(): void {
+    if (debounceId !== null || coreRetryCount >= MAX_AUTO_RETRIES || !ctx.isHydrated() || ctx.getMode() !== 'idb' || ctx.isReadOnlyMode()) return;
+    const delayMs = 1500 * (2 ** coreRetryCount);
+    coreRetryCount += 1;
+    debounceId = setTimeout(() => {
+      debounceId = null;
+      if (ctx.isHydrated() && ctx.getMode() === 'idb' && !ctx.isReadOnlyMode() && hasDirtyBag(pending)) void flushNow();
+    }, delayMs);
+  }
+
+  function scheduleBoundedLocalRetry(): void {
+    if (localDebounceId !== null || localRetryCount >= MAX_AUTO_RETRIES || !ctx.isHydrated() || ctx.getMode() !== 'idb' || ctx.isReadOnlyMode()) return;
+    const delayMs = 1500 * (2 ** localRetryCount);
+    localRetryCount += 1;
+    localDebounceId = setTimeout(() => {
+      localDebounceId = null;
+      if (ctx.isHydrated() && ctx.getMode() === 'idb' && !ctx.isReadOnlyMode() && localPending) void flushLocalNow();
+    }, delayMs);
   }
 
   async function flushNowUnlocked(): Promise<boolean> {
@@ -202,6 +236,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
       recordDiagnostic('storage', 'flush-ensure-db', err);
       inFlightBusy = false;
       ctx.setStatus('Storage: IndexedDB Reopen Queued', true);
+      scheduleBoundedCoreRetry();
       return false;
     }
 
@@ -233,6 +268,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
       const committedReplaceAll = inFlight.replaceAll;
       clearDirtyBag(inFlight);
       inFlightBusy = false;
+      coreRetryCount = 0;
 
       if (targetNoteEpoch === notesInt.getEpoch() && Number.isFinite(committedNotesTs)) {
         readMutableState().clock.notesUpdatedAt = Math.max(Number(readMutableState().clock.notesUpdatedAt) || 0, committedNotesTs);
@@ -264,6 +300,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
       clearDirtyBag(inFlight);
       inFlightBusy = false;
       ctx.setStatus('Storage: IndexedDB Retry Queued', true);
+      scheduleBoundedCoreRetry();
       return false;
     }
   }
@@ -284,6 +321,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
       await opTransport.runWithDbRetry((conn) => opTransport.commitLocalIdb(conn, localRec));
       if (epoch !== ctx.getScopeEpoch()) return false;
       localInFlightBusy = false;
+      localRetryCount = 0;
       const seq = ctx.getLastBroadcastSeq();
       opTransport.broadcastCommit('local', { local: true }, seq, seq);
       if (localPending) return flushLocalNowUnlocked();
@@ -294,6 +332,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
       recordDiagnostic('storage', 'flush-local-failed', err);
       localPending = true;
       localInFlightBusy = false;
+      scheduleBoundedLocalRetry();
       return false;
     }
   }
@@ -304,6 +343,8 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
     pending.config = true;
     pending.workspace = true;
     pending.local = true;
+    coreRetryCount = 0;
+    localRetryCount = 0;
   }
 
   function markMutationDirty(
@@ -311,11 +352,13 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
     prunedDays: readonly IsoDateKey[],
     keptDays: readonly IsoDateKey[]
   ): void {
+    coreRetryCount = 0;
     if (spec.config) pending.config = true;
     if (spec.workspace) pending.workspace = true;
     if (spec.local) {
       pending.local = true;
       localPending = false;
+      localRetryCount = 0;
       if (localDebounceId !== null) { clearTimeout(localDebounceId); localDebounceId = null; }
     }
     addKeysToSet(pending.goals, pending.deletedGoals, spec.goalIds, spec.goalId);
@@ -340,6 +383,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
 
   function markLocalDirtyAndSchedule(immediate: boolean): void {
     localPending = true;
+    localRetryCount = 0;
     if (immediate) {
       if (ctx.isHydrated()) void flushLocalNow();
       return;
@@ -366,8 +410,8 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
     return Promise.all(jobs).then((res) => {
       const ok = res.every(Boolean);
       if (!ok && startEpoch === ctx.getScopeEpoch() && ctx.isHydrated() && ctx.getMode() === 'idb' && !ctx.isReadOnlyMode()) {
-        if (hasUncommitted() && !inFlightBusy) scheduleCoreFlush(false);
-        if (localPending && !localInFlightBusy) markLocalDirtyAndSchedule(false);
+        if (hasUncommitted() && !inFlightBusy && debounceId === null) scheduleBoundedCoreRetry();
+        if (localPending && !localInFlightBusy && localDebounceId === null) scheduleBoundedLocalRetry();
         if (notesInt.hasUncommitted() && !notesInt.isBusy()) notesInt.scheduleRetryFlush();
       }
       return ok;
@@ -389,6 +433,7 @@ export function createDirtyFlushController(ctx: DirtyFlushContext): DirtyFlushCo
     markLocalDirtyAndSchedule,
     clearPendingAndTimers,
     clearTimersOnly,
+    clearInFlightForDispose,
     resetForScopeSwitch,
     flushNowUnlocked,
     flushNow,

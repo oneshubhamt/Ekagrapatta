@@ -1,6 +1,6 @@
 # Ekagra Patta
 
-**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva167`, `SCHEMA_VERSION = 6`) is a local-first, zero-runtime-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules organized by architectural layer (`src/ts/core/`, `storage/`, `runtime/`, `timer/`, `views/`, `actions/`, `platform/`, `events/`, `types/`, bundled via `esbuild` as a standalone IIFE) compile via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
+**Ekagra Patta** (*ekāgra-paṭṭa*, "slate of one-pointed focus" — `epva169`, `SCHEMA_VERSION = 6`) is a local-first, zero-runtime-dependency workspace to cultivate steady habits, deep focus, and long-term orientation. Strict TypeScript ES modules organized by architectural layer (`src/ts/core/`, `storage/`, `runtime/`, `timer/`, `views/`, `actions/`, `platform/`, `events/`, `types/`, bundled via `esbuild` as a standalone IIFE) compile via `build.py` into a 100% offline, Firebase-ready Progressive Web App (`dist/pwa/`).
 
 > **Offline & zero-dependency guarantee:** `dist/pwa/` contains zero external runtime URLs or third-party libraries. All data stays locally in IndexedDB (`ekagrapatta_db`, v6) with Persistent Storage, Web Locks, `BroadcastChannel` multi-tab sync, and a strict 3-key `localStorage` boundary for active timer reload recovery and pre-paint device preferences (see [Data & Storage](docs/DATA_AND_STORAGE.md)).
 

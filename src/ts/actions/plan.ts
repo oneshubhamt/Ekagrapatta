@@ -344,21 +344,25 @@ export function importIcsText(rawText: string, fileName = 'import.ics'): ImportI
   const removedIds = Array.from(removedIdSet);
   const added = newIds.size;
   const updated = updatedIds.size;
+  const closedEditor = Boolean(planUi.editingEventId && removedIds.includes(planUi.editingEventId));
   if (touchedIds.length > 0 || removedIds.length > 0) {
-    const ok = storage.mutateCalendar((draft) => {
-      draft.calendar ||= {};
-      for (const id of removedIds) delete draft.calendar[id];
-      for (const evt of plannedWrites) draft.calendar[evt.id] = evt;
-    }, {
-      ...(touchedIds.length > 0 ? { calendarIds: touchedIds } : {}),
-      ...(removedIds.length > 0 ? { deletedCalendarIds: removedIds } : {}),
-      immediate: true
+    const ok = batchUiUpdates(() => {
+      const mutated = storage.mutateCalendar((draft) => {
+        draft.calendar ||= {};
+        for (const id of removedIds) delete draft.calendar[id];
+        for (const evt of plannedWrites) draft.calendar[evt.id] = evt;
+      }, {
+        ...(touchedIds.length > 0 ? { calendarIds: touchedIds } : {}),
+        ...(removedIds.length > 0 ? { deletedCalendarIds: removedIds } : {}),
+        immediate: true
+      });
+      if (!mutated) return false;
+      if (closedEditor) resetPlanEventFormState();
+      setPlanUiState({ toolsOpen: true });
+      return true;
     });
     if (!ok) return { added: 0, updated: 0, removed: 0, skipped };
   }
-  const closedEditor = Boolean(planUi.editingEventId && removedIds.includes(planUi.editingEventId));
-  if (closedEditor) resetPlanEventFormState();
-  if (added > 0 || updated > 0 || removedIds.length > 0) setPlanUiState({ toolsOpen: true });
   if (closedEditor) syncAppNav('pop-if-match');
   const removed = removedIds.length;
   showToast(`Imported .ics: ${added} added${updated ? `, ${updated} updated` : ''}${removed ? `, ${removed} removed` : ''}${skipped ? `, ${skipped} skipped` : ''}.`);
@@ -373,9 +377,13 @@ export function removeIcsFeed(sourceTag: string): number {
     .filter((evt) => evt.source === 'ics' && (evt.sourceTag || 'import.ics') === tag)
     .map((evt) => evt.id);
   if (toRemove.length === 0) return 0;
-  if (!storage.mutateCalendar((draft) => { for (const id of toRemove) delete draft.calendar[id]; }, { deletedCalendarIds: toRemove, immediate: true })) return 0;
   const closedEditor = Boolean(planUi.editingEventId && toRemove.includes(planUi.editingEventId));
-  if (closedEditor) resetPlanEventFormState();
+  const removedOk = batchUiUpdates(() => {
+    if (!storage.mutateCalendar((draft) => { for (const id of toRemove) delete draft.calendar[id]; }, { deletedCalendarIds: toRemove, immediate: true })) return false;
+    if (closedEditor) resetPlanEventFormState();
+    return true;
+  });
+  if (!removedOk) return 0;
   if (closedEditor) syncAppNav('pop-if-match');
   showToast(`Removed ${toRemove.length} ${toRemove.length === 1 ? 'event' : 'events'} from ${tag}.`);
   return toRemove.length;
@@ -789,10 +797,14 @@ export function savePlanSketch(): boolean {
 export function removePlanDateBlock(dateKey: IsoDateKey | null | undefined, blockId: BlockId): boolean {
   if (!ensureWritable()) return false;
   const key = isValidIsoDate(dateKey) ? dateKey : getPlanSelectedKey();
-  if (!deletePlannedBlock(key, blockId)) return false;
   const closedEditor = planUi.editingBlockId === blockId;
-  if (closedEditor) resetPlanSketchFormState();
-  if (planUi.selectedBlockId === blockId) setPlanUiState({ selectedBlockId: null });
+  const removed = batchUiUpdates(() => {
+    if (!deletePlannedBlock(key, blockId)) return false;
+    if (closedEditor) resetPlanSketchFormState();
+    if (planUi.selectedBlockId === blockId) setPlanUiState({ selectedBlockId: null });
+    return true;
+  });
+  if (!removed) return false;
   if (closedEditor) syncAppNav('pop-if-match');
   showToast('Removed planned sketch.');
   return true;

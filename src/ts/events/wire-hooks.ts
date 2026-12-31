@@ -25,6 +25,7 @@ import {
   registerRuntimeResetHook,
   registerTimerRuntime
 } from '../runtime/container';
+import { disposeCues } from '../runtime/cues';
 import {
   clearStagedPlannedBlock,
   detachTimerForProfileSwitch,
@@ -72,6 +73,7 @@ import { resetPlanViewCaches } from '../views/plan-views';
 import { pulsePlanTodayDayline } from '../views/plan-sheet';
 import {
   applyVoiceCopy,
+  clearToastTimer,
   invalidateViews,
   markDependentViewsDirty,
   renderActiveViewIf,
@@ -100,8 +102,8 @@ import {
   syncAppNavImpl,
   teardownAppNavigation
 } from '../platform/pwa';
-import { resetFocusHeadlineDirty, wireModalEventsOnce } from './core';
-import { resetPlanHeadlineDirty } from './temporal';
+import { clearRemoteSyncBlurTimer, resetFocusHeadlineDirty, wireModalEventsOnce } from './core';
+import { clearTemporalUiTimers, resetPlanHeadlineDirty } from './temporal';
 
 let appHooksWired = false;
 
@@ -204,6 +206,10 @@ export function wireAppHooks(): void {
   registerRuntimeResetHook('modal-trigger', clearLastFocusedModalTrigger, 'both');
   registerRuntimeResetHook('focus-headline-dirty', resetFocusHeadlineDirty, 'both');
   registerRuntimeResetHook('plan-headline-dirty', resetPlanHeadlineDirty, 'both');
+  registerRuntimeResetHook('remote-sync-blur-timer', clearRemoteSyncBlurTimer, 'both');
+  registerRuntimeResetHook('temporal-ui-timers', clearTemporalUiTimers, 'both');
+  registerRuntimeResetHook('toast-timer', clearToastTimer, 'dispose');
+  registerRuntimeResetHook('cues', disposeCues, 'dispose');
   registerRuntimeResetHook('navigation', teardownAppNavigation, 'dispose');
 
   storage.setStatusListener(renderStorageStatus);
@@ -255,6 +261,7 @@ export function wireAppHooks(): void {
         setInsightsFilters({ selectedHeatKey: null, pinnedBaseKey: null, pinnedRhythmKey: null });
         setFocusUiState({ daylineSelectedId: null, igniteFloorIdx: null });
         setPlanUiState({ selectedBlockId: null });
+        clearPendingRemoteSync();
         clearPendingDayHeadline();
         reconcileUiSelectionsAfterSync();
         resetFocusHeadlineDirty();

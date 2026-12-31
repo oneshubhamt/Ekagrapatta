@@ -75,8 +75,10 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
   let pendingReplaceNotes: NoteRecord[] | null = null;
   let inFlightReplaceNotes: NoteRecord[] | null = null;
 
+  const MAX_NOTE_AUTO_RETRIES = 3;
   let noteDebounceId: ReturnType<typeof setTimeout> | null = null;
   let noteInFlightBusy = false;
+  let noteRetryCount = 0;
   let nextFlushToken = 0;
   let activeFlushToken = 0;
   let noteEpoch = 0;
@@ -130,6 +132,8 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     noteEpoch += 1;
     noteDataRev += 1;
     noteWriteFailed = false;
+    noteRetryCount = 0;
+    noteIndexPromise = null;
     noteInFlight.clear();
     noteInFlightBusy = false;
     activeFlushToken = 0;
@@ -199,6 +203,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       noteWriteFailed = true;
       setStatus('Storage: IndexedDB Note Save Retry Queued', true);
       if (onNoteCommitted) onNoteCommitted(Array.from(notePending), false);
+      scheduleBoundedNoteRetry();
       return false;
     }
 
@@ -228,6 +233,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       noteInFlight.clear();
       noteInFlightBusy = false;
       activeFlushToken = 0;
+      noteRetryCount = 0;
 
       setNotesUpdatedAt(Math.max(Number(getNotesUpdatedAt()) || 0, committedNotesTs));
       noteWriteFailed = false;
@@ -253,10 +259,23 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
       noteWriteFailed = true;
       setStatus('Storage: IndexedDB Note Save Retry Queued', true);
       if (onNoteCommitted) onNoteCommitted(keys, false);
+      scheduleBoundedNoteRetry();
       return false;
     }
   }
   const flushNotesNow = (): Promise<boolean> => getTransport().withStorageLock(() => flushNotesNowUnlocked());
+
+  function scheduleBoundedNoteRetry(): void {
+    if (noteDebounceId !== null || noteInFlightBusy || noteRetryCount >= MAX_NOTE_AUTO_RETRIES || !isHydrated() || getMode() !== 'idb' || isReadOnlyMode() || !hasUncommittedNotes()) return;
+    const delayMs = 1500 * (2 ** noteRetryCount);
+    noteRetryCount += 1;
+    noteDebounceId = setTimeout(() => {
+      noteDebounceId = null;
+      if (!isHydrated() || getMode() !== 'idb' || isReadOnlyMode() || !hasUncommittedNotes()) return;
+      if (noteIndexHydrated) void flushNotesNow();
+      else void ensureNoteIndex();
+    }, delayMs);
+  }
 
   async function hydrateNoteIndexUnlocked(): Promise<boolean> {
     if (noteIndexHydrated || getMode() !== 'idb') {
@@ -327,12 +346,13 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
         if (onNoteCommitted) onNoteCommitted(droppedOverCap, false);
       }
 
-      if (notePending.size > 0) await flushNotesNowUnlocked();
+      let flushOk = true;
+      if (notePending.size > 0) flushOk = await flushNotesNowUnlocked();
       else if ((absentPreIndexDeletes.length > 0 || droppedOverCap.length > 0) && !hasUncommittedNotes() && onNotesWriteIdle) {
         onNotesWriteIdle();
       }
       if (onNoteIndexChange) onNoteIndexChange();
-      return true;
+      return flushOk;
     } catch (err) {
       recordDiagnostic('notes', 'note-index-hydrate', err);
       return false;
@@ -368,6 +388,7 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
         }
       } else if (!noteCache.has(key) && !notePending.has(key) && !noteInFlight.has(key)) {
         pendingPreIndexDeletes.add(key);
+        noteRetryCount = 0;
         noteDataRev += 1;
         if (isHydrated()) void ensureNoteIndex();
         return true;
@@ -380,7 +401,10 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     }
 
     pendingPreIndexDeletes.delete(key);
-    if (curMode === 'idb') notePending.add(key);
+    if (curMode === 'idb') {
+      notePending.add(key);
+      noteRetryCount = 0;
+    }
     setCachedNote(key, hasContent ? { key, body: cleanBody, updatedAt: now } : null);
     noteDataRev += 1;
 
@@ -718,15 +742,14 @@ export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal:
     getEpoch: () => noteEpoch,
     isWriteFailed: () => noteWriteFailed,
     clearDebounceTimer: () => { if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; } },
-    scheduleRetryFlush: () => {
-      if (noteDebounceId !== null || noteInFlightBusy || !hasUncommittedNotes() || !isHydrated() || getMode() !== 'idb') return;
-      noteDebounceId = setTimeout(() => {
-        noteDebounceId = null;
-        if (!isHydrated() || getMode() !== 'idb' || !hasUncommittedNotes()) return;
-        if (noteIndexHydrated) void flushNotesNow();
-        else void ensureNoteIndex();
-      }, 350);
+    clearInFlightForDispose: () => {
+      if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
+      noteInFlight.clear();
+      noteInFlightBusy = false;
+      activeFlushToken = 0;
+      noteRetryCount = 0;
     },
+    scheduleRetryFlush: scheduleBoundedNoteRetry,
     markUnavailable: () => { notePending.clear(); pendingPreIndexDeletes.clear(); noteIndexHydrated = true; },
     stageReplaceNotes: (list) => { pendingReplaceNotes = list; },
     takeInFlightReplaceNotes: (isReplaceAll) => {
