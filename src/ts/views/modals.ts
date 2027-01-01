@@ -33,15 +33,12 @@ import {
 } from '../core/utils';
 import {
   buildRatingPills,
-  byButton,
   byId,
   byIdOrNull,
   byIdOrNullAs,
-  byInput,
-  bySelect,
   el,
   getData,
-  setActiveTab,
+  modalDom,
   setData
 } from '../core/dom';
 import {
@@ -89,6 +86,10 @@ import type {
   ReadonlyRhythmProfile,
   RhythmWeek
 } from '../types/index';
+
+const settingsDom = modalDom('settings-modal');
+const dataDom = modalDom('data-modal');
+const mlDom = modalDom('manual-log-modal');
 
 const MODAL_TEMPLATE_IDS: Record<ModalId, DomTemplateId> = {
   'goal-manager-modal': 'tpl-modal-goal-manager',
@@ -255,42 +256,42 @@ function renderSettingsFloorAndSeasons(readOnly: boolean): void {
   const isMins = unit === 'minutes';
   const isRel = prof.modeCalc === 'relative';
 
-  byId('settings-floor-unit-pill').textContent = `${isMins ? 'Minutes' : 'Blocks'} · ${isRel ? 'Relative' : 'Explicit'}`;
-  setActiveTab('btn-floor-unit-blocks', !isMins, 'aria-pressed');
-  setActiveTab('btn-floor-unit-minutes', isMins, 'aria-pressed');
-  setActiveTab('btn-mode-calc-explicit', !isRel, 'aria-pressed');
-  setActiveTab('btn-mode-calc-relative', isRel, 'aria-pressed');
-  byButton('btn-floor-unit-blocks').disabled = readOnly;
-  byButton('btn-floor-unit-minutes').disabled = readOnly;
-  byButton('btn-mode-calc-explicit').disabled = readOnly;
-  byButton('btn-mode-calc-relative').disabled = readOnly;
+  settingsDom.byId('settings-floor-unit-pill').textContent = `${isMins ? 'Minutes' : 'Blocks'} · ${isRel ? 'Relative' : 'Explicit'}`;
+  settingsDom.setActiveTab('btn-floor-unit-blocks', !isMins, 'aria-pressed');
+  settingsDom.setActiveTab('btn-floor-unit-minutes', isMins, 'aria-pressed');
+  settingsDom.setActiveTab('btn-mode-calc-explicit', !isRel, 'aria-pressed');
+  settingsDom.setActiveTab('btn-mode-calc-relative', isRel, 'aria-pressed');
+  settingsDom.byButton('btn-floor-unit-blocks').disabled = readOnly;
+  settingsDom.byButton('btn-floor-unit-minutes').disabled = readOnly;
+  settingsDom.byButton('btn-mode-calc-explicit').disabled = readOnly;
+  settingsDom.byButton('btn-mode-calc-relative').disabled = readOnly;
 
-  replaceRhythmGridPreservingFocus(byId('settings-floor-modes-grid'), buildFloorModeRows(prof, unit, readOnly));
+  replaceRhythmGridPreservingFocus(settingsDom.byId('settings-floor-modes-grid'), buildFloorModeRows(prof, unit, readOnly));
 
   const week = prof.week || DEFAULT_RHYTHM_WEEK;
   const hasCustomWeek = WEEKDAYS.some((wd) => week[wd.key] !== 'standard');
-  const resetWkBtn = byButton('btn-reset-week-rhythm');
+  const resetWkBtn = settingsDom.byButton('btn-reset-week-rhythm');
   resetWkBtn.hidden = !hasCustomWeek;
   resetWkBtn.disabled = readOnly;
-  replaceRhythmGridPreservingFocus(byId('settings-week-rhythm-grid'), buildWeekRhythmChips(week, readOnly));
+  replaceRhythmGridPreservingFocus(settingsDom.byId('settings-week-rhythm-grid'), buildWeekRhythmChips(week, readOnly));
 
   const activeSeason = findRhythmSeasonForDate(state, activeDateKey);
-  byId('settings-floor-summary').textContent = activeSeason
+  settingsDom.byId('settings-floor-summary').textContent = activeSeason
     ? `Active season "${activeSeason.name}" (${formatDateNice(activeSeason.startDate, false)}–${formatDateNice(activeSeason.endDate, false)}) overrides this default. Past logged days keep their locked floor.`
     : 'Tap any weekday to cycle Standard, Light, Rest, or Sprint. Past logged days keep their locked floor.';
 
   const seasons = Array.isArray(state.config.seasons) ? state.config.seasons : [];
-  byId('settings-seasons-count').textContent = activeSeason
+  settingsDom.byId('settings-seasons-count').textContent = activeSeason
     ? `${seasons.length} · Active: ${activeSeason.name}`
     : `${seasons.length} ${seasons.length === 1 ? 'season' : 'seasons'}`;
   const seasonsOpen = Boolean(settingsUi.seasonsOpen);
-  byId('btn-toggle-settings-seasons').setAttribute('aria-expanded', String(seasonsOpen));
-  byId('settings-seasons-caret').textContent = seasonsOpen ? '▾' : '▸';
-  byId('settings-seasons-body').hidden = !seasonsOpen;
+  settingsDom.byId('btn-toggle-settings-seasons').setAttribute('aria-expanded', String(seasonsOpen));
+  settingsDom.byId('settings-seasons-caret').textContent = seasonsOpen ? '▾' : '▸';
+  settingsDom.byId('settings-seasons-body').hidden = !seasonsOpen;
   if (!seasonsOpen) return;
 
-  byButton('btn-season-add').disabled = readOnly || seasons.length >= MAX_RHYTHM_SEASONS;
-  const listHost = byId('settings-seasons-list');
+  settingsDom.byButton('btn-season-add').disabled = readOnly || seasons.length >= MAX_RHYTHM_SEASONS;
+  const listHost = settingsDom.byId('settings-seasons-list');
   if (seasons.length === 0) {
     listHost.replaceChildren(el('p', { className: 'muted txt-xs m-0' }, 'No dated rhythm seasons yet. Add a season to shift your baseline for exam sprints or lighter recovery months.'));
   } else {
@@ -321,39 +322,39 @@ function renderSettingsFloorAndSeasons(readOnly: boolean): void {
     }));
   }
 
-  const form = byId('settings-season-form');
+  const form = settingsDom.byId('settings-season-form');
   form.hidden = !settingsUi.seasonFormOpen;
   if (!settingsUi.seasonFormOpen) return;
 
   const isEdit = Boolean(settingsUi.editingSeasonId);
-  byId('settings-season-form-title').textContent = isEdit ? 'Edit Rhythm Season' : 'New Rhythm Season';
-  const saveSeasonBtn = byButton('btn-season-save');
+  settingsDom.byId('settings-season-form-title').textContent = isEdit ? 'Edit Rhythm Season' : 'New Rhythm Season';
+  const saveSeasonBtn = settingsDom.byButton('btn-season-save');
   saveSeasonBtn.textContent = isEdit ? 'Save Season' : 'Add Season';
   saveSeasonBtn.disabled = readOnly;
-  byButton('btn-season-clone').disabled = readOnly;
-  byInput('season-name-input').readOnly = readOnly;
-  byInput('season-start-input').disabled = readOnly;
-  byInput('season-end-input').disabled = readOnly;
-  byInput('season-note-input').readOnly = readOnly;
+  settingsDom.byButton('btn-season-clone').disabled = readOnly;
+  settingsDom.byInput('season-name-input').readOnly = readOnly;
+  settingsDom.byInput('season-start-input').disabled = readOnly;
+  settingsDom.byInput('season-end-input').disabled = readOnly;
+  settingsDom.byInput('season-note-input').readOnly = readOnly;
 
   const sUnit = sanitizeFloorUnit(settingsUi.seasonDraftUnit);
   const sCalc = sanitizeModeCalc(settingsUi.seasonDraftModeCalc);
-  setActiveTab('btn-season-unit-blocks', sUnit === 'blocks', 'aria-pressed');
-  setActiveTab('btn-season-unit-minutes', sUnit === 'minutes', 'aria-pressed');
-  setActiveTab('btn-season-calc-explicit', sCalc === 'explicit', 'aria-pressed');
-  setActiveTab('btn-season-calc-relative', sCalc === 'relative', 'aria-pressed');
-  byButton('btn-season-unit-blocks').disabled = readOnly;
-  byButton('btn-season-unit-minutes').disabled = readOnly;
-  byButton('btn-season-calc-explicit').disabled = readOnly;
-  byButton('btn-season-calc-relative').disabled = readOnly;
+  settingsDom.setActiveTab('btn-season-unit-blocks', sUnit === 'blocks', 'aria-pressed');
+  settingsDom.setActiveTab('btn-season-unit-minutes', sUnit === 'minutes', 'aria-pressed');
+  settingsDom.setActiveTab('btn-season-calc-explicit', sCalc === 'explicit', 'aria-pressed');
+  settingsDom.setActiveTab('btn-season-calc-relative', sCalc === 'relative', 'aria-pressed');
+  settingsDom.byButton('btn-season-unit-blocks').disabled = readOnly;
+  settingsDom.byButton('btn-season-unit-minutes').disabled = readOnly;
+  settingsDom.byButton('btn-season-calc-explicit').disabled = readOnly;
+  settingsDom.byButton('btn-season-calc-relative').disabled = readOnly;
 
   const draftProf = getSeasonDraftProfile(sUnit);
-  replaceRhythmGridPreservingFocus(byId('season-modes-grid'), buildFloorModeRows(draftProf, sUnit, readOnly));
+  replaceRhythmGridPreservingFocus(settingsDom.byId('season-modes-grid'), buildFloorModeRows(draftProf, sUnit, readOnly));
 
-  const wkChk = byInput('chk-season-custom-week');
+  const wkChk = settingsDom.byInput('chk-season-custom-week');
   wkChk.checked = Boolean(settingsUi.seasonDraftCustomWeek);
   wkChk.disabled = readOnly;
-  const wkGrid = byId('season-week-grid');
+  const wkGrid = settingsDom.byId('season-week-grid');
   wkGrid.hidden = !settingsUi.seasonDraftCustomWeek;
   if (settingsUi.seasonDraftCustomWeek) {
     replaceRhythmGridPreservingFocus(wkGrid, buildWeekRhythmChips(settingsUi.seasonDraftWeek || DEFAULT_RHYTHM_WEEK, readOnly));
@@ -366,16 +367,16 @@ function renderSettingsDayWindow(readOnly: boolean): void {
   const matchedRhythm = DAY_RHYTHM_PRESETS.find((p) => (
     p.dayStartMin === win.dayStartMin && p.dayEndMin === win.dayEndMin && p.dayCutoffMin === cut
   ));
-  byId('settings-day-span-pill').textContent = formatDayWindowSpan(win.dayStartMin, win.dayEndMin);
-  byId('settings-day-presets').querySelectorAll<HTMLButtonElement>('[data-day-rhythm-preset]').forEach((btn) => {
+  settingsDom.byId('settings-day-span-pill').textContent = formatDayWindowSpan(win.dayStartMin, win.dayEndMin);
+  settingsDom.byId('settings-day-presets').querySelectorAll<HTMLButtonElement>('[data-day-rhythm-preset]').forEach((btn) => {
     const act = Boolean(matchedRhythm && matchedRhythm.id === getData(btn, 'dayRhythmPreset'));
     btn.classList.toggle('is-active', act);
     btn.setAttribute('aria-pressed', String(act));
     btn.disabled = readOnly;
   });
-  const startSel = bySelect('settings-day-start');
-  const endSel = bySelect('settings-day-end');
-  const cutSel = bySelect('settings-day-cutoff');
+  const startSel = settingsDom.bySelect('settings-day-start');
+  const endSel = settingsDom.bySelect('settings-day-end');
+  const cutSel = settingsDom.bySelect('settings-day-cutoff');
   const startHrMin = Math.floor(win.dayStartMin / 60) * 60;
   const maxAllowedEnd = 1440 + Math.min(MAX_DAY_CUTOFF_MIN, startHrMin);
   const endRangeKey = `${startHrMin}:${maxAllowedEnd}`;
@@ -393,7 +394,7 @@ function renderSettingsDayWindow(readOnly: boolean): void {
   startSel.disabled = readOnly;
   endSel.disabled = readOnly;
   cutSel.disabled = readOnly;
-  byId('settings-day-summary').textContent = cut > 0
+  settingsDom.byId('settings-day-summary').textContent = cut > 0
     ? `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)}. Sessions before ${formatMinAsClock(cut)} count toward the previous day.`
     : `Dayline shows ${formatDayWindowSpan(win.dayStartMin, win.dayEndMin)} (auto-expands if you log outside). New day starts at midnight.`;
 }
@@ -401,9 +402,9 @@ function renderSettingsDayWindow(readOnly: boolean): void {
 function renderSettingsTypographyAndCraft(readOnly: boolean): void {
   const scale = sanitizeTextScale(state.device.textScale);
   const scaleIdx = TEXT_SCALES.indexOf(scale);
-  byButton('btn-text-scale-dec').disabled = readOnly || scaleIdx <= 0;
-  byButton('btn-text-scale-inc').disabled = readOnly || scaleIdx >= TEXT_SCALES.length - 1;
-  const resetScaleBtn = byButton('btn-text-scale-reset');
+  settingsDom.byButton('btn-text-scale-dec').disabled = readOnly || scaleIdx <= 0;
+  settingsDom.byButton('btn-text-scale-inc').disabled = readOnly || scaleIdx >= TEXT_SCALES.length - 1;
+  const resetScaleBtn = settingsDom.byButton('btn-text-scale-reset');
   resetScaleBtn.textContent = `${scale}%`;
   resetScaleBtn.disabled = readOnly || scale === 100;
   resetScaleBtn.classList.toggle('is-custom', scale !== 100);
@@ -424,25 +425,25 @@ function renderSettingsRitualsSection(readOnly: boolean): void {
   const rituals = getRestActivities(state);
   const ritualsCustom = Array.isArray(state.config.restActivities) && state.config.restActivities.length > 0;
   const ritualsAtCap = rituals.length >= MAX_REST_ACTIVITIES;
-  byId('settings-rituals-count').textContent = `${rituals.length}/${MAX_REST_ACTIVITIES}${ritualsCustom ? ' · Custom' : ' · Default'}`;
+  settingsDom.byId('settings-rituals-count').textContent = `${rituals.length}/${MAX_REST_ACTIVITIES}${ritualsCustom ? ' · Custom' : ' · Default'}`;
   const ritualsOpen = Boolean(settingsUi.ritualsOpen);
-  byId('btn-toggle-settings-rituals').setAttribute('aria-expanded', String(ritualsOpen));
-  byId('settings-rituals-caret').textContent = ritualsOpen ? '▾' : '▸';
-  byId('settings-rituals-body').hidden = !ritualsOpen;
+  settingsDom.byId('btn-toggle-settings-rituals').setAttribute('aria-expanded', String(ritualsOpen));
+  settingsDom.byId('settings-rituals-caret').textContent = ritualsOpen ? '▾' : '▸';
+  settingsDom.byId('settings-rituals-body').hidden = !ritualsOpen;
   if (!ritualsOpen) return;
 
-  const ritResetBtn = byButton('btn-rituals-reset-default');
+  const ritResetBtn = settingsDom.byButton('btn-rituals-reset-default');
   ritResetBtn.hidden = !ritualsCustom;
   ritResetBtn.disabled = readOnly;
-  byButton('btn-rituals-add').disabled = readOnly || ritualsAtCap;
-  const ritTitleInp = byInput('settings-ritual-add-title');
-  const ritDescInp = byInput('settings-ritual-add-desc');
+  settingsDom.byButton('btn-rituals-add').disabled = readOnly || ritualsAtCap;
+  const ritTitleInp = settingsDom.byInput('settings-ritual-add-title');
+  const ritDescInp = settingsDom.byInput('settings-ritual-add-desc');
   ritTitleInp.disabled = ritualsAtCap;
   ritDescInp.disabled = ritualsAtCap;
   ritTitleInp.readOnly = readOnly;
   ritDescInp.readOnly = readOnly;
 
-  byId('settings-rituals-list').replaceChildren(...rituals.map((r, idx) => {
+  settingsDom.byId('settings-rituals-list').replaceChildren(...rituals.map((r, idx) => {
     const editing = settingsUi.editingRestId === r.id;
     return el('div', { className: 'settings-list-row cue-row between' },
       editing
@@ -488,27 +489,27 @@ function renderSettingsCuesSection(mods: RailModules, readOnly: boolean): void {
   const rules = getFrictionRules(state);
   const isCustom = Array.isArray(state.config.frictionRules) && state.config.frictionRules.length > 0;
   const cuesAtCap = rules.length >= MAX_FRICTION_RULES;
-  byId('settings-cues-count').textContent = `${rules.length}/${MAX_FRICTION_RULES}${isCustom ? ' · Custom' : ' · Default'}`;
-  byId('settings-cues-hidden-note').hidden = mods.cues;
+  settingsDom.byId('settings-cues-count').textContent = `${rules.length}/${MAX_FRICTION_RULES}${isCustom ? ' · Custom' : ' · Default'}`;
+  settingsDom.byId('settings-cues-hidden-note').hidden = mods.cues;
   const cuesOpen = mods.cues && Boolean(settingsUi.cuesOpen);
-  const cuesToggleBtn = byButton('btn-toggle-settings-cues');
+  const cuesToggleBtn = settingsDom.byButton('btn-toggle-settings-cues');
   cuesToggleBtn.disabled = !mods.cues;
   cuesToggleBtn.setAttribute('aria-expanded', String(cuesOpen));
-  byId('settings-cues-caret').textContent = cuesOpen ? '▾' : '▸';
-  byId('settings-cues-body').hidden = !cuesOpen;
+  settingsDom.byId('settings-cues-caret').textContent = cuesOpen ? '▾' : '▸';
+  settingsDom.byId('settings-cues-body').hidden = !cuesOpen;
   if (!cuesOpen) return;
 
-  byButton('btn-cues-preset-calm').disabled = readOnly;
-  byButton('btn-cues-preset-direct').disabled = readOnly;
-  const cuesResetBtn = byButton('btn-cues-reset-default');
+  settingsDom.byButton('btn-cues-preset-calm').disabled = readOnly;
+  settingsDom.byButton('btn-cues-preset-direct').disabled = readOnly;
+  const cuesResetBtn = settingsDom.byButton('btn-cues-reset-default');
   cuesResetBtn.hidden = !isCustom;
   cuesResetBtn.disabled = readOnly;
-  byButton('btn-cues-add').disabled = readOnly || cuesAtCap;
-  const cueAddInp = byInput('settings-cue-add-input');
+  settingsDom.byButton('btn-cues-add').disabled = readOnly || cuesAtCap;
+  const cueAddInp = settingsDom.byInput('settings-cue-add-input');
   cueAddInp.disabled = cuesAtCap;
   cueAddInp.readOnly = readOnly;
 
-  byId('settings-cues-list').replaceChildren(...rules.map((r, idx) => {
+  settingsDom.byId('settings-cues-list').replaceChildren(...rules.map((r, idx) => {
     const editing = settingsUi.editingRuleId === r.id;
     return el('div', { className: 'settings-list-row cue-row between' },
       editing
@@ -547,30 +548,30 @@ export function renderSettingsModal(): void {
   ensureModalMounted('settings-modal');
 
   const isPrefs = settingsUi.tab !== 'guide';
-  setActiveTab('tab-settings-prefs', isPrefs);
-  setActiveTab('tab-settings-guide', !isPrefs);
-  byId('settings-panel-prefs').hidden = !isPrefs;
-  byId('settings-panel-guide').hidden = isPrefs;
+  settingsDom.setActiveTab('tab-settings-prefs', isPrefs);
+  settingsDom.setActiveTab('tab-settings-guide', !isPrefs);
+  settingsDom.byId('settings-panel-prefs').hidden = !isPrefs;
+  settingsDom.byId('settings-panel-guide').hidden = isPrefs;
   if (!isPrefs) return;
 
   const readOnly = storage.getMode() === 'readonly';
   const isDirect = state.config.voice === 'direct';
-  setActiveTab('btn-voice-calm', !isDirect, 'aria-pressed');
-  setActiveTab('btn-voice-direct', isDirect, 'aria-pressed');
-  byButton('btn-voice-calm').disabled = readOnly;
-  byButton('btn-voice-direct').disabled = readOnly;
-  byId('settings-voice-note').textContent = getVoiceCopy(state.config.voice).voiceNote;
+  settingsDom.setActiveTab('btn-voice-calm', !isDirect, 'aria-pressed');
+  settingsDom.setActiveTab('btn-voice-direct', isDirect, 'aria-pressed');
+  settingsDom.byButton('btn-voice-calm').disabled = readOnly;
+  settingsDom.byButton('btn-voice-direct').disabled = readOnly;
+  settingsDom.byId('settings-voice-note').textContent = getVoiceCopy(state.config.voice).voiceNote;
 
   const mods = getRailModules(state);
   const anyMod = mods.posture || mods.cues || mods.sleep;
   const rs = sanitizeRailState(state.device.railState);
-  setActiveTab('btn-rail-auto', rs === 'auto', 'aria-pressed');
-  setActiveTab('btn-rail-open', rs === 'open', 'aria-pressed');
-  setActiveTab('btn-rail-collapsed', rs === 'collapsed', 'aria-pressed');
-  byButton('btn-rail-auto').disabled = readOnly || !anyMod;
-  byButton('btn-rail-open').disabled = readOnly || !anyMod;
-  byButton('btn-rail-collapsed').disabled = readOnly || !anyMod;
-  byId('settings-rail-note').textContent = !anyMod
+  settingsDom.setActiveTab('btn-rail-auto', rs === 'auto', 'aria-pressed');
+  settingsDom.setActiveTab('btn-rail-open', rs === 'open', 'aria-pressed');
+  settingsDom.setActiveTab('btn-rail-collapsed', rs === 'collapsed', 'aria-pressed');
+  settingsDom.byButton('btn-rail-auto').disabled = readOnly || !anyMod;
+  settingsDom.byButton('btn-rail-open').disabled = readOnly || !anyMod;
+  settingsDom.byButton('btn-rail-collapsed').disabled = readOnly || !anyMod;
+  settingsDom.byId('settings-rail-note').textContent = !anyMod
     ? 'All optional modules are off — only the compact restart bar is shown.'
     : (rs === 'auto'
         ? 'Auto: collapsed in Calm mode, open in Direct mode. Clicking Hide / Expand persists your choice.'
@@ -578,10 +579,10 @@ export function renderSettingsModal(): void {
             ? 'Panel stays open across reloads until collapsed.'
             : 'Panel stays collapsed beneath the centered stage until expanded.'));
 
-  const chkPosture = byInput('chk-mod-posture');
-  const chkCues = byInput('chk-mod-cues');
-  const chkSleep = byInput('chk-mod-sleep');
-  const chkRating = byInput('chk-rest-rating-prompt');
+  const chkPosture = settingsDom.byInput('chk-mod-posture');
+  const chkCues = settingsDom.byInput('chk-mod-cues');
+  const chkSleep = settingsDom.byInput('chk-mod-sleep');
+  const chkRating = settingsDom.byInput('chk-rest-rating-prompt');
   chkPosture.checked = mods.posture;
   chkCues.checked = mods.cues;
   chkSleep.checked = mods.sleep;
@@ -608,7 +609,7 @@ export function renderDataModal(): void {
   const rowEl = byIdOrNull('data-status-row');
   if (statusEl) statusEl.textContent = st.label;
   if (rowEl) rowEl.classList.toggle('is-warn', Boolean(st.warn));
-  byId('data-backup-freshness').textContent = formatBackupFreshness(state.local.lastBackupAt, activeDateKey, state.config.dayCutoffMin);
+  dataDom.byId('data-backup-freshness').textContent = formatBackupFreshness(state.local.lastBackupAt, activeDateKey, state.config.dayCutoffMin);
   const gCnt = state.goals.length;
   const dCnt = Object.keys(state.days || {}).length;
   const nCnt = noteRepo.listKeys().length;
@@ -616,22 +617,22 @@ export function renderDataModal(): void {
   const notesHydrated = storage.getMode() !== 'idb' || noteRepo.isIndexHydrated();
   const parts = [`${gCnt} ${gCnt === 1 ? 'goal' : 'goals'}`, `${dCnt}${storage.isAllDaysHydrated() ? '' : '+'} ${dCnt === 1 ? 'day' : 'days'}`, `${nCnt}${notesHydrated ? '' : '+'} ${nCnt === 1 ? 'note' : 'notes'}`];
   if (cCnt > 0) parts.push(`${cCnt} ${cCnt === 1 ? 'event' : 'events'}`);
-  byId('data-vault-summary').textContent = parts.join(' · ');
+  dataDom.byId('data-vault-summary').textContent = parts.join(' · ');
 
-  byButton('btn-import').disabled = readOnly;
-  const pasteToggle = byButton('btn-paste-json');
-  const pasteDrawer = byId('data-paste-drawer');
+  dataDom.byButton('btn-import').disabled = readOnly;
+  const pasteToggle = dataDom.byButton('btn-paste-json');
+  const pasteDrawer = dataDom.byId('data-paste-drawer');
   const pasteOpen = Boolean(dataUi.pasteOpen) && !readOnly;
   pasteToggle.disabled = readOnly;
   pasteToggle.setAttribute('aria-expanded', String(pasteOpen));
   pasteToggle.textContent = pasteOpen ? 'Paste JSON ▴' : 'Paste JSON ▾';
   pasteDrawer.hidden = !pasteOpen;
-  byButton('btn-paste-backup-apply').disabled = readOnly;
+  dataDom.byButton('btn-paste-backup-apply').disabled = readOnly;
 }
 
 export function syncManualLogControls(readOnly = storage.getMode() === 'readonly'): void {
   if (!isModalMounted('manual-log-modal')) return;
-  const presetsHost = byId('ml-dur-presets');
+  const presetsHost = mlDom.byId('ml-dur-presets');
   if (presetsHost.childElementCount !== MANUAL_DUR_PRESETS.length) {
     presetsHost.replaceChildren(...MANUAL_DUR_PRESETS.map((m) =>
       el('button', { type: 'button', className: 'preset-btn', disabled: readOnly, dataset: { mlPresetMin: String(m) } }, `${m}m`)
@@ -642,21 +643,21 @@ export function syncManualLogControls(readOnly = storage.getMode() === 'readonly
     btn.disabled = readOnly;
   });
 
-  const minInp = byInput('ml-minutes');
+  const minInp = mlDom.byInput('ml-minutes');
   minInp.readOnly = readOnly;
   if (document.activeElement !== minInp) minInp.value = String(mlUi.minutes);
-  byInput('ml-intent').readOnly = readOnly;
-  byInput('ml-time').disabled = readOnly;
-  byButton('btn-ml-save').disabled = readOnly;
+  mlDom.byInput('ml-intent').readOnly = readOnly;
+  mlDom.byInput('ml-time').disabled = readOnly;
+  mlDom.byButton('btn-ml-save').disabled = readOnly;
 
-  byId('ml-posture-group').hidden = !getRailModules(state).posture;
+  mlDom.byId('ml-posture-group').hidden = !getRailModules(state).posture;
   const seated = mlUi.posture === 'seated';
-  setActiveTab('ml-posture-seated', seated, 'aria-pressed');
-  setActiveTab('ml-posture-standing', !seated, 'aria-pressed');
-  byButton('ml-posture-seated').disabled = readOnly;
-  byButton('ml-posture-standing').disabled = readOnly;
+  mlDom.setActiveTab('ml-posture-seated', seated, 'aria-pressed');
+  mlDom.setActiveTab('ml-posture-standing', !seated, 'aria-pressed');
+  mlDom.byButton('ml-posture-seated').disabled = readOnly;
+  mlDom.byButton('ml-posture-standing').disabled = readOnly;
 
-  const ratingHost = byId('ml-rating-pills');
+  const ratingHost = mlDom.byId('ml-rating-pills');
   if (ratingHost.childElementCount !== 5) {
     ratingHost.replaceChildren(...buildRatingPills(mlUi.rating, 'mlRating', {}, readOnly));
   } else {
@@ -676,7 +677,7 @@ export function renderManualLogModal(): void {
   ensureModalMounted('manual-log-modal');
   const readOnly = storage.getMode() === 'readonly';
   const targetDate = isValidIsoDate(mlUi.dateKey) ? mlUi.dateKey : activeDateKey;
-  byId('manual-log-modal-title').textContent = targetDate === activeDateKey
+  mlDom.byId('manual-log-modal-title').textContent = targetDate === activeDateKey
     ? 'Manual Quick-Log'
     : `Manual Quick-Log · ${formatDateNice(targetDate, true)}`;
 
@@ -688,7 +689,7 @@ export function renderManualLogModal(): void {
   const openDomains = getActiveDomains(chosenGoal);
   const chosenDom = openDomains.find((d) => d.id === mlUi.domainId) || openDomains[0];
 
-  const sel = bySelect('ml-goal-select');
+  const sel = mlDom.bySelect('ml-goal-select');
   sel.disabled = readOnly;
   const goalOpts = selectableGoals.map((g) => ({
     id: g.id,
@@ -701,7 +702,7 @@ export function renderManualLogModal(): void {
   }
   if (sel.value !== chosenGoal.id) sel.value = chosenGoal.id;
 
-  const domHost = byId('ml-domain-chips');
+  const domHost = mlDom.byId('ml-domain-chips');
   const domSig = openDomains.map((d) => `${d.id}:${d.name}`).join('|');
   if (domHost.childElementCount === 0 || getData(domHost, 'mlDomSig') !== domSig) {
     domHost.replaceChildren(...openDomains.map((d) =>

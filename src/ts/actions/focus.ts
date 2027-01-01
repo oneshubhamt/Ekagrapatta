@@ -13,10 +13,10 @@ import {
   byIdOrNull,
   byIdOrNullAs,
   byInput,
-  byTextArea,
   delData,
   downloadFile,
-  getVisibleFocusables
+  getVisibleFocusables,
+  modalDom
 } from '../core/dom';
 
 import { getFrictionRules, getRailModules, getRestActivities, isGoalTerminal, sanitizeDayCutoff } from '../core/schema';
@@ -128,6 +128,10 @@ import type {
   SyncHint
 } from '../types/index';
 
+const notesDom = modalDom('notes-drawer');
+const mlDom = modalDom('manual-log-modal');
+const recoveryDom = modalDom('recovery-modal');
+
 
 interface CloseModalOptions {
   skipFlush?: boolean;
@@ -200,7 +204,7 @@ export function closeModal(id: ModalId, opts: CloseModalOptions = {}): void {
   if (id === 'manual-log-modal') { setManualLogTarget({ dateKey: null }); }
   if (id === 'data-modal') { setDataUiState({ pasteOpen: false }); }
   if (id === 'notes-drawer') {
-    if (isModalMounted('notes-drawer')) delData(byTextArea('notes-textarea'), 'noteKey');
+    if (isModalMounted('notes-drawer')) delData(notesDom.byTextArea('notes-textarea'), 'noteKey');
     resetNotesSearch();
     renderNotesSearch();
     const btn = byId('btn-open-notes');
@@ -247,7 +251,6 @@ export function openNotesDrawer(
     pinnedDomainId: (nextTab === 'domain' && pinnedDomainId) ? pinnedDomainId : null
   });
   if (!byId('notes-drawer').hidden) {
-    renderNotesDrawer(true);
     byIdOrNull('notes-textarea')?.focus();
     syncAppNav('replace');
   } else {
@@ -263,7 +266,6 @@ export function setNotesTab(nextTab: NotesUi['tab']): boolean {
   if (notesUi.tab === clean) return false;
   void noteRepo.flush();
   setNotesDrawerState({ tab: clean });
-  renderNotesDrawer(true);
   byIdOrNull('notes-textarea')?.focus();
   syncAppNav('replace');
   return true;
@@ -272,26 +274,25 @@ export function setNotesTab(nextTab: NotesUi['tab']): boolean {
 export function selectNotesDomain(pickedId: DomainId | null): void {
   void noteRepo.flush();
   setNotesDrawerState({ pinnedDomainId: (!pickedId || pickedId === getActiveDomain().id) ? null : pickedId });
-  renderNotesDrawer(true);
   syncAppNav('replace');
 }
 
 export function jumpNotesToActiveDomain(): void {
   void noteRepo.flush();
   setNotesDrawerState({ pinnedDomainId: null });
-  renderNotesDrawer(true);
-  byId('notes-textarea').focus();
+  notesDom.byId('notes-textarea').focus();
   syncAppNav('replace');
 }
 
 export function openNotesSearchHit(key: NoteKey, domainId: DomainId | null, diaryDate: string): void {
   void noteRepo.flush();
+  let patch: Partial<NotesUi>;
   if (key === SCRATCH_KEY) {
-    setNotesDrawerState({ tab: 'scratch' });
+    patch = { tab: 'scratch' };
   } else if (key.startsWith('diary:')) {
     const dk = diaryDate || key.slice(6);
     if (!isValidIsoDate(dk)) return;
-    setNotesDrawerState({ tab: 'diary', diaryDateKey: dk === getActiveDateKey() ? null : dk });
+    patch = { tab: 'diary', diaryDateKey: dk === getActiveDateKey() ? null : dk };
   } else if (key.startsWith('goal:')) {
     showToast('Goal strategy notes open in a future update — included in backups & exports.');
     return;
@@ -300,11 +301,17 @@ export function openNotesSearchHit(key: NoteKey, domainId: DomainId | null, diar
       showToast('That domain was removed — note is kept for export only.');
       return;
     }
-    setNotesDrawerState({ tab: 'domain', pinnedDomainId: domainId === getActiveDomain().id ? null : domainId });
+    patch = { tab: 'domain', pinnedDomainId: domainId === getActiveDomain().id ? null : domainId };
   }
-  resetNotesSearch();
-  renderNotesDrawer(true);
-  byId('notes-textarea').focus();
+  const willAutoRender = (patch.tab !== undefined && patch.tab !== notesUi.tab)
+    || (patch.pinnedDomainId !== undefined && patch.pinnedDomainId !== notesUi.pinnedDomainId)
+    || (patch.diaryDateKey !== undefined && patch.diaryDateKey !== notesUi.diaryDateKey);
+  batchUiUpdates(() => {
+    setNotesDrawerState(patch);
+    resetNotesSearch();
+  });
+  if (!willAutoRender) renderNotesDrawer(true);
+  notesDom.byId('notes-textarea').focus();
   syncAppNav('pop-if-match');
 }
 
@@ -317,7 +324,7 @@ export function toggleNotesSearch(force: boolean | null = null): boolean {
   const next = typeof force === 'boolean' ? force : !notesUi.searchOpen;
   if (notesUi.searchOpen === next) return false;
   setNotesDrawerState({ searchOpen: next, ...(next ? {} : { searchQuery: '' }) });
-  if (!next && isModalMounted('notes-drawer')) byInput('notes-search-input').value = '';
+  if (!next && isModalMounted('notes-drawer')) notesDom.byInput('notes-search-input').value = '';
   renderNotesSearch();
   if (next) byIdOrNull('notes-search-input')?.focus();
   else byIdOrNull('notes-textarea')?.focus();
@@ -329,7 +336,6 @@ export function setDiaryDate(dateKey: IsoDateKey): boolean {
   if (!isValidIsoDate(dateKey)) return false;
   void noteRepo.flush();
   setNotesDrawerState({ tab: 'diary', diaryDateKey: dateKey === activeDateKey ? null : dateKey });
-  renderNotesDrawer(true);
   syncAppNav('replace');
   return true;
 }
@@ -381,7 +387,7 @@ export function insertScratchStamp(): void {
   if (notesUi.tab !== 'scratch' && notesUi.tab !== 'diary') return;
   if (!ensureWritable()) return;
   if (storage.getMode() === 'idb' && !noteRepo.isLoaded(getEffectiveNoteTarget().key)) return;
-  const ta = byTextArea('notes-textarea');
+  const ta = notesDom.byTextArea('notes-textarea');
   const val = ta.value;
   const start = typeof ta.selectionStart === 'number' ? ta.selectionStart : val.length;
   const end = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : val.length;
@@ -404,7 +410,7 @@ export async function moveScratchToActiveDomain(): Promise<void> {
   if (movingScratch || notesUi.tab !== 'scratch') return;
   if (!ensureWritable()) return;
   if (storage.getMode() === 'idb' && !noteRepo.isLoaded(SCRATCH_KEY)) return;
-  const ta = byTextArea('notes-textarea');
+  const ta = notesDom.byTextArea('notes-textarea');
   const fullText = noteRepo.getCached(SCRATCH_KEY)?.body || '';
   if (!fullText.trim()) return;
 
@@ -610,6 +616,7 @@ export async function maybeApplyRemoteSync(hint: SyncHint | null = null): Promis
 }
 
 export function reconcileUiSelectionsAfterSync(): void {
+  batchUiUpdates(() => {
   const todayBlocks = state.days[activeDateKey]?.blocks || [];
   if (focusUi.daylineSelectedId && !todayBlocks.some((b) => b.id === focusUi.daylineSelectedId)) {
     setFocusUiState({ daylineSelectedId: null });
@@ -720,6 +727,7 @@ export function reconcileUiSelectionsAfterSync(): void {
       }
     }
   }
+  });
 }
 
 export function ensureWritable(msg = 'Storage is read-only — changes cannot be saved in an older app version.'): boolean {
@@ -887,7 +895,7 @@ export function saveDayHeadlineText(
 export function openRecoveryModal(): void {
   ensureModalMounted('recovery-modal');
   document.querySelectorAll<HTMLInputElement>('.recovery-check').forEach((cb) => { cb.checked = false; });
-  byInput('input-recovery-intent').value = '';
+  recoveryDom.byInput('input-recovery-intent').value = '';
   syncRecoveryModalReadOnly();
   openModal('recovery-modal');
 }
@@ -949,8 +957,8 @@ export function openManualLogModal(dateKey: IsoDateKey | null = null): void {
     rating: null
   });
   ensureModalMounted('manual-log-modal');
-  byInput('ml-intent').value = '';
-  byInput('ml-time').value = targetDate === todayKey ? formatTimeNow() : '12:00';
+  mlDom.byInput('ml-intent').value = '';
+  mlDom.byInput('ml-time').value = targetDate === todayKey ? formatTimeNow() : '12:00';
   openModal('manual-log-modal', '#ml-intent', renderManualLogModal);
 }
 
@@ -958,7 +966,7 @@ export function saveManualLog(): void {
   if (!ensureWritable()) return;
   const todayKey = getActiveDateKey();
   const targetKey = (mlUi.dateKey && isValidIsoDate(mlUi.dateKey) && mlUi.dateKey <= todayKey) ? mlUi.dateKey : todayKey;
-  const minInp = byInput('ml-minutes');
+  const minInp = mlDom.byInput('ml-minutes');
   const rawMin = minInp.value.trim();
   const parsedMin = Number(rawMin);
   if (!rawMin || !Number.isInteger(parsedMin) || parsedMin < 1 || parsedMin > 180) {
@@ -967,8 +975,8 @@ export function saveManualLog(): void {
     return;
   }
   const mins = parsedMin;
-  const intent = byInput('ml-intent').value.trim().slice(0, 100);
-  const timeInp = byInput('ml-time');
+  const intent = mlDom.byInput('ml-intent').value.trim().slice(0, 100);
+  const timeInp = mlDom.byInput('ml-time');
   const timeStr = timeInp.value.trim();
   const nowMs = Date.now();
   if ((state.days[targetKey]?.blocks?.length || 0) >= MAX_BLOCKS_PER_DAY) {

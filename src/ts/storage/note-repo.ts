@@ -47,761 +47,768 @@ interface NoteRepoContext {
 }
 
 
-export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal: NoteRepoInternal } {
-  const {
-    getTransport,
-    getMode,
-    isHydrated,
-    isReadOnlyMode,
-    notifyReadOnly,
-    flushCorePendingUnlocked,
-    getIdleStatus,
-    setStatus,
-    emitNotice,
-    hasUncommittedCore,
-    getLastBroadcastSeq,
-    broadcastCommit,
-    getNotesUpdatedAt,
-    setNotesUpdatedAt,
-    onNotesWriteIdle
-  } = ctx;
+const MAX_NOTE_AUTO_RETRIES = 3;
 
-  let noteIndexHydrated = false;
-  let noteIndexPromise: Promise<boolean> | null = null;
-  const noteCache = new Map<NoteKey, NoteRecord>();
-  const noteKeysIndex = new Set<NoteKey>();
-  const loadedNoteKeys = new Set<NoteKey>();
-  const noteLoadPromises = new Map<NoteKey, Promise<NoteRecord | null>>();
-  let pendingReplaceNotes: NoteRecord[] | null = null;
-  let inFlightReplaceNotes: NoteRecord[] | null = null;
+interface NoteRepoState {
+  readonly ctx: NoteRepoContext;
+  noteIndexHydrated: boolean;
+  noteIndexPromise: Promise<boolean> | null;
+  readonly noteCache: Map<NoteKey, NoteRecord>;
+  readonly noteKeysIndex: Set<NoteKey>;
+  readonly loadedNoteKeys: Set<NoteKey>;
+  readonly noteLoadPromises: Map<NoteKey, Promise<NoteRecord | null>>;
+  pendingReplaceNotes: NoteRecord[] | null;
+  inFlightReplaceNotes: NoteRecord[] | null;
+  noteDebounceId: ReturnType<typeof setTimeout> | null;
+  noteInFlightBusy: boolean;
+  noteRetryCount: number;
+  nextFlushToken: number;
+  activeFlushToken: number;
+  noteEpoch: number;
+  noteDataRev: number;
+  noteWriteFailed: boolean;
+  readonly notePending: Set<NoteKey>;
+  readonly noteInFlight: Set<NoteKey>;
+  readonly pendingPreIndexDeletes: Set<NoteKey>;
+  onNoteIndexChange: (() => void) | null;
+  onNoteCommitted: ((keys: NoteKey[], ok: boolean) => void) | null;
+}
 
-  const MAX_NOTE_AUTO_RETRIES = 3;
-  let noteDebounceId: ReturnType<typeof setTimeout> | null = null;
-  let noteInFlightBusy = false;
-  let noteRetryCount = 0;
-  let nextFlushToken = 0;
-  let activeFlushToken = 0;
-  let noteEpoch = 0;
-  let noteDataRev = 0;
-  let noteWriteFailed = false;
-  const notePending = new Set<NoteKey>();
-  const noteInFlight = new Set<NoteKey>();
-  const pendingPreIndexDeletes = new Set<NoteKey>();
-  let onNoteIndexChange: (() => void) | null = null;
-  let onNoteCommitted: ((keys: NoteKey[], ok: boolean) => void) | null = null;
+function createInitialNoteRepoState(ctx: NoteRepoContext): NoteRepoState {
+  return {
+    ctx,
+    noteIndexHydrated: false,
+    noteIndexPromise: null,
+    noteCache: new Map<NoteKey, NoteRecord>(),
+    noteKeysIndex: new Set<NoteKey>(),
+    loadedNoteKeys: new Set<NoteKey>(),
+    noteLoadPromises: new Map<NoteKey, Promise<NoteRecord | null>>(),
+    pendingReplaceNotes: null,
+    inFlightReplaceNotes: null,
+    noteDebounceId: null,
+    noteInFlightBusy: false,
+    noteRetryCount: 0,
+    nextFlushToken: 0,
+    activeFlushToken: 0,
+    noteEpoch: 0,
+    noteDataRev: 0,
+    noteWriteFailed: false,
+    notePending: new Set<NoteKey>(),
+    noteInFlight: new Set<NoteKey>(),
+    pendingPreIndexDeletes: new Set<NoteKey>(),
+    onNoteIndexChange: null,
+    onNoteCommitted: null
+  };
+}
 
-  const hasUncommittedNotes = (): boolean =>
-    notePending.size > 0 || noteInFlight.size > 0 || pendingPreIndexDeletes.size > 0;
+function hasUncommittedNotes(st: NoteRepoState): boolean {
+  return st.notePending.size > 0 || st.noteInFlight.size > 0 || st.pendingPreIndexDeletes.size > 0;
+}
 
-  function evictNoteCacheIfNeeded(): void {
-    if (getMode() !== 'idb' || noteCache.size <= NOTE_CACHE_MAX) return;
-    for (const k of noteCache.keys()) {
-      if (noteCache.size <= NOTE_CACHE_MAX) break;
-      if (notePending.has(k) || noteInFlight.has(k)) continue;
-      noteCache.delete(k);
-      loadedNoteKeys.delete(k);
+function evictNoteCacheIfNeeded(st: NoteRepoState): void {
+  if (st.ctx.getMode() !== 'idb' || st.noteCache.size <= NOTE_CACHE_MAX) return;
+  for (const k of st.noteCache.keys()) {
+    if (st.noteCache.size <= NOTE_CACHE_MAX) break;
+    if (st.notePending.has(k) || st.noteInFlight.has(k)) continue;
+    st.noteCache.delete(k);
+    st.loadedNoteKeys.delete(k);
+  }
+}
+
+function setCachedNote(st: NoteRepoState, key: NoteKey, rec: NoteRecord | null): void {
+  if (rec && rec.body && rec.body.trim()) {
+    st.noteCache.delete(key);
+    st.noteCache.set(key, rec);
+    st.noteKeysIndex.add(key);
+    st.loadedNoteKeys.add(key);
+    evictNoteCacheIfNeeded(st);
+  } else {
+    st.noteCache.delete(key);
+    st.noteKeysIndex.delete(key);
+    if (st.notePending.has(key) || st.noteInFlight.has(key) || !st.noteIndexHydrated) st.loadedNoteKeys.add(key);
+    else st.loadedNoteKeys.delete(key);
+  }
+}
+
+function getCachedNote(st: NoteRepoState, key: NoteKey): NoteRecord | null {
+  if (!isValidNoteKey(key)) return null;
+  const rec = st.noteCache.get(key);
+  if (!rec) return null;
+  st.noteCache.delete(key);
+  st.noteCache.set(key, rec);
+  return rec;
+}
+
+function hasNoteKeyInState(st: NoteRepoState, key: NoteKey): boolean {
+  if (!isValidNoteKey(key)) return false;
+  if (st.noteCache.get(key)?.body?.trim()) return true;
+  return st.ctx.getMode() === 'idb' && st.noteIndexHydrated && st.noteKeysIndex.has(key) && !st.loadedNoteKeys.has(key);
+}
+
+function getKnownNoteKeysInState(st: NoteRepoState): NoteKey[] {
+  const out = new Set<NoteKey>();
+  for (const [k, rec] of st.noteCache.entries()) {
+    if (rec && rec.body && rec.body.trim()) out.add(k);
+  }
+  if (st.ctx.getMode() === 'idb' && st.noteIndexHydrated) {
+    for (const k of st.noteKeysIndex) {
+      if (!st.loadedNoteKeys.has(k)) out.add(k);
     }
   }
+  return Array.from(out);
+}
 
-  function setCachedNote(key: NoteKey, rec: NoteRecord | null): void {
-    if (rec && rec.body && rec.body.trim()) {
-      noteCache.delete(key);
-      noteCache.set(key, rec);
-      noteKeysIndex.add(key);
-      loadedNoteKeys.add(key);
-      evictNoteCacheIfNeeded();
-    } else {
-      noteCache.delete(key);
-      noteKeysIndex.delete(key);
-      if (notePending.has(key) || noteInFlight.has(key) || !noteIndexHydrated) loadedNoteKeys.add(key);
-      else loadedNoteKeys.delete(key);
+function isNoteLoadedInState(st: NoteRepoState, key: NoteKey): boolean {
+  if (!isValidNoteKey(key)) return true;
+  if (st.ctx.getMode() !== 'idb') return true;
+  if (st.loadedNoteKeys.has(key) || st.notePending.has(key) || st.noteInFlight.has(key)) return true;
+  if (st.noteCache.get(key)?.body?.trim()) return true;
+  return st.noteIndexHydrated && !st.noteKeysIndex.has(key);
+}
+
+function resetNotesStoreState(st: NoteRepoState, rawNotes: unknown = null, markIndexHydrated = true): NotesMap {
+  if (st.noteDebounceId !== null) { clearTimeout(st.noteDebounceId); st.noteDebounceId = null; }
+  st.noteEpoch += 1;
+  st.noteDataRev += 1;
+  st.noteWriteFailed = false;
+  st.noteRetryCount = 0;
+  st.noteIndexPromise = null;
+  st.noteInFlight.clear();
+  st.noteInFlightBusy = false;
+  st.activeFlushToken = 0;
+  st.noteCache.clear();
+  st.noteKeysIndex.clear();
+  st.loadedNoteKeys.clear();
+  st.noteLoadPromises.clear();
+  st.notePending.clear();
+  st.pendingPreIndexDeletes.clear();
+  st.pendingReplaceNotes = null;
+  st.noteIndexHydrated = Boolean(markIndexHydrated);
+  if (rawNotes && typeof rawNotes === 'object') {
+    const cleanMap = sanitizeNotes(rawNotes);
+    const entries = typedValues(cleanMap);
+    for (const rec of entries) st.noteKeysIndex.add(rec.key);
+    const toCache = st.ctx.getMode() === 'idb'
+      ? entries.slice().sort((a, b) => (b.updatedAt - a.updatedAt)).slice(0, NOTE_CACHE_MAX)
+      : entries;
+    for (const rec of toCache) {
+      st.noteCache.set(rec.key, rec);
+      st.loadedNoteKeys.add(rec.key);
     }
+    return cleanMap;
   }
+  return {};
+}
 
-  function getCachedNote(key: NoteKey): NoteRecord | null {
-    if (!isValidNoteKey(key)) return null;
-    const rec = noteCache.get(key);
-    if (!rec) return null;
-    noteCache.delete(key);
-    noteCache.set(key, rec);
-    return rec;
-  }
+function scheduleBoundedNoteRetryInState(st: NoteRepoState): void {
+  if (st.noteDebounceId !== null || st.noteInFlightBusy || st.noteRetryCount >= MAX_NOTE_AUTO_RETRIES
+    || !st.ctx.isHydrated() || st.ctx.getMode() !== 'idb' || st.ctx.isReadOnlyMode() || !hasUncommittedNotes(st)) return;
+  const delayMs = 1500 * (2 ** st.noteRetryCount);
+  st.noteRetryCount += 1;
+  st.noteDebounceId = setTimeout(() => {
+    st.noteDebounceId = null;
+    if (!st.ctx.isHydrated() || st.ctx.getMode() !== 'idb' || st.ctx.isReadOnlyMode() || !hasUncommittedNotes(st)) return;
+    if (st.noteIndexHydrated) void st.ctx.getTransport().withStorageLock(() => flushNotesNowUnlockedInState(st));
+    else void ensureNoteIndexInState(st);
+  }, delayMs);
+}
 
-  function resetNotesStore(rawNotes: unknown = null, markIndexHydrated = true): NotesMap {
-    if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
-    noteEpoch += 1;
-    noteDataRev += 1;
-    noteWriteFailed = false;
-    noteRetryCount = 0;
-    noteIndexPromise = null;
-    noteInFlight.clear();
-    noteInFlightBusy = false;
-    activeFlushToken = 0;
-    noteCache.clear();
-    noteKeysIndex.clear();
-    loadedNoteKeys.clear();
-    noteLoadPromises.clear();
-    notePending.clear();
-    pendingPreIndexDeletes.clear();
-    pendingReplaceNotes = null;
-    noteIndexHydrated = Boolean(markIndexHydrated);
-    if (rawNotes && typeof rawNotes === 'object') {
-      const cleanMap = sanitizeNotes(rawNotes);
-      const entries = typedValues(cleanMap);
-      for (const rec of entries) noteKeysIndex.add(rec.key);
-      const toCache = getMode() === 'idb'
-        ? entries.slice().sort((a, b) => (b.updatedAt - a.updatedAt)).slice(0, NOTE_CACHE_MAX)
-        : entries;
-      for (const rec of toCache) {
-        noteCache.set(rec.key, rec);
-        loadedNoteKeys.add(rec.key);
-      }
-      return cleanMap;
-    }
-    return {};
-  }
+async function flushNotesNowUnlockedInState(st: NoteRepoState): Promise<boolean> {
+  if (st.noteDebounceId !== null) { clearTimeout(st.noteDebounceId); st.noteDebounceId = null; }
+  if (!st.ctx.isHydrated() || st.ctx.getMode() !== 'idb' || !st.noteIndexHydrated) return false;
+  if (st.notePending.size === 0) return true;
+  if (st.noteInFlightBusy) return false;
 
-  async function flushNotesNowUnlocked(): Promise<boolean> {
-    if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
-    if (!isHydrated() || getMode() !== 'idb' || !noteIndexHydrated) return false;
-    if (notePending.size === 0) return true;
-    if (noteInFlightBusy) return false;
-
-    const startEpoch = noteEpoch;
-    if (pendingReplaceNotes !== null) {
-      const coreOk = await flushCorePendingUnlocked();
-      if (startEpoch !== noteEpoch) return false;
-      if (!coreOk || pendingReplaceNotes !== null) {
-        noteWriteFailed = true;
-        setStatus('Storage: IndexedDB Note Save Retry Queued', true);
-        if (onNoteCommitted) onNoteCommitted(Array.from(notePending), false);
-        scheduleBoundedNoteRetry();
-        return false;
-      }
-      if (!isHydrated() || getMode() !== 'idb' || !noteIndexHydrated || notePending.size === 0) return true;
-    }
-
-    const startTransport = getTransport();
-    const myFlushToken = ++nextFlushToken;
-    const releaseStaleFlush = (): false => {
-      if (getTransport() === startTransport && activeFlushToken === myFlushToken) {
-        noteInFlight.clear();
-        noteInFlightBusy = false;
-        activeFlushToken = 0;
-      }
+  const startEpoch = st.noteEpoch;
+  if (st.pendingReplaceNotes !== null) {
+    const coreOk = await st.ctx.flushCorePendingUnlocked();
+    if (startEpoch !== st.noteEpoch) return false;
+    if (!coreOk || st.pendingReplaceNotes !== null) {
+      st.noteWriteFailed = true;
+      st.ctx.setStatus('Storage: IndexedDB Note Save Retry Queued', true);
+      if (st.onNoteCommitted) st.onNoteCommitted(Array.from(st.notePending), false);
+      scheduleBoundedNoteRetryInState(st);
       return false;
-    };
-    noteInFlightBusy = true;
-    activeFlushToken = myFlushToken;
-    let activeDb: IDBDatabase | null = null;
-    try {
-      activeDb = await startTransport.ensureDb();
-    } catch (err) {
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return releaseStaleFlush();
-      recordDiagnostic('notes', 'note-ensure-db', err);
-      noteInFlightBusy = false;
-      activeFlushToken = 0;
-      noteWriteFailed = true;
-      setStatus('Storage: IndexedDB Note Save Retry Queued', true);
-      if (onNoteCommitted) onNoteCommitted(Array.from(notePending), false);
-      scheduleBoundedNoteRetry();
-      return false;
     }
+    if (!st.ctx.isHydrated() || st.ctx.getMode() !== 'idb' || !st.noteIndexHydrated || st.notePending.size === 0) return true;
+  }
 
-    if (startEpoch !== noteEpoch || getTransport() !== startTransport) {
+  const startTransport = st.ctx.getTransport();
+  const myFlushToken = ++st.nextFlushToken;
+  const releaseStaleFlush = (): false => {
+    if (st.ctx.getTransport() === startTransport && st.activeFlushToken === myFlushToken) {
+      st.noteInFlight.clear();
+      st.noteInFlightBusy = false;
+      st.activeFlushToken = 0;
+    }
+    return false;
+  };
+  st.noteInFlightBusy = true;
+  st.activeFlushToken = myFlushToken;
+  let activeDb: IDBDatabase | null = null;
+  try {
+    activeDb = await startTransport.ensureDb();
+  } catch (err) {
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return releaseStaleFlush();
+    recordDiagnostic('notes', 'note-ensure-db', err);
+    st.noteInFlightBusy = false;
+    st.activeFlushToken = 0;
+    st.noteWriteFailed = true;
+    st.ctx.setStatus('Storage: IndexedDB Note Save Retry Queued', true);
+    if (st.onNoteCommitted) st.onNoteCommitted(Array.from(st.notePending), false);
+    scheduleBoundedNoteRetryInState(st);
+    return false;
+  }
+
+  if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) {
+    return releaseStaleFlush();
+  }
+
+  const keys = Array.from(st.notePending);
+  keys.forEach((k) => st.noteInFlight.add(k));
+  st.notePending.clear();
+
+  const ops: NoteWriteOp[] = keys.map((k) => {
+    const rec = st.noteCache.get(k);
+    return { key: k, rec: (rec && rec.body && rec.body.trim()) ? { key: rec.key, body: rec.body, updatedAt: rec.updatedAt } : null };
+  });
+
+  const maxOpTs = ops.reduce((m, op) => Math.max(m, Number(op.rec?.updatedAt) || 0), 0);
+  const minNotesUpdatedAt = Math.max(Date.now(), maxOpTs, (Number(st.ctx.getNotesUpdatedAt()) || 0) + 1);
+  try {
+    const committedNotesTs = await startTransport.runWithDbRetry(
+      (conn) => startTransport.commitNotesIdb(conn, ops, minNotesUpdatedAt, st.ctx.getLastBroadcastSeq()),
+      activeDb
+    );
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) {
       return releaseStaleFlush();
     }
+    st.noteInFlight.clear();
+    st.noteInFlightBusy = false;
+    st.activeFlushToken = 0;
+    st.noteRetryCount = 0;
 
-    const keys = Array.from(notePending);
-    keys.forEach((k) => noteInFlight.add(k));
-    notePending.clear();
+    st.ctx.setNotesUpdatedAt(Math.max(Number(st.ctx.getNotesUpdatedAt()) || 0, committedNotesTs));
+    st.noteWriteFailed = false;
+    for (const k of keys) {
+      if (!st.noteCache.has(k) && !st.notePending.has(k) && st.noteIndexHydrated) st.loadedNoteKeys.delete(k);
+    }
+    evictNoteCacheIfNeeded(st);
+    const seq = st.ctx.getLastBroadcastSeq();
+    st.ctx.broadcastCommit('notes', { replaceAll: false, config: false, workspace: false, local: false, notes: keys }, seq, seq);
+    if (st.onNoteCommitted) st.onNoteCommitted(keys, true);
+    if (st.notePending.size > 0) return flushNotesNowUnlockedInState(st);
+    if (!st.ctx.hasUncommittedCore()) st.ctx.setStatus(st.ctx.getIdleStatus(), false);
+    if (st.ctx.onNotesWriteIdle) st.ctx.onNotesWriteIdle();
+    return true;
+  } catch (err) {
+    startTransport.resetDbIfClosed(activeDb, err);
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return releaseStaleFlush();
+    recordDiagnostic('notes', 'note-commit-failed', err);
+    st.noteInFlight.clear();
+    st.noteInFlightBusy = false;
+    st.activeFlushToken = 0;
+    keys.forEach((k) => st.notePending.add(k));
+    st.noteWriteFailed = true;
+    st.ctx.setStatus('Storage: IndexedDB Note Save Retry Queued', true);
+    if (st.onNoteCommitted) st.onNoteCommitted(keys, false);
+    scheduleBoundedNoteRetryInState(st);
+    return false;
+  }
+}
 
-    const ops: NoteWriteOp[] = keys.map((k) => {
-      const rec = noteCache.get(k);
-      return { key: k, rec: (rec && rec.body && rec.body.trim()) ? { key: rec.key, body: rec.body, updatedAt: rec.updatedAt } : null };
+async function hydrateNoteIndexUnlockedInState(st: NoteRepoState): Promise<boolean> {
+  if (st.noteIndexHydrated || st.ctx.getMode() !== 'idb') {
+    if (st.ctx.getMode() !== 'init') st.noteIndexHydrated = true;
+    return true;
+  }
+  const startEpoch = st.noteEpoch;
+  const startTransport = st.ctx.getTransport();
+  try {
+    const keys = await startTransport.runWithDbRetry((conn) => startTransport.readNoteKeysIdb(conn));
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport || st.noteIndexHydrated) return true;
+
+    const diskKeySet = new Set<NoteKey>(keys);
+    st.noteKeysIndex.clear();
+    for (const k of keys) {
+      if (!st.notePending.has(k) && !st.noteInFlight.has(k)) st.noteKeysIndex.add(k);
+    }
+    const absentPreIndexDeletes: NoteKey[] = [];
+    if (st.pendingPreIndexDeletes.size > 0) {
+      for (const k of st.pendingPreIndexDeletes) {
+        if (diskKeySet.has(k)) {
+          st.noteKeysIndex.delete(k);
+          st.noteCache.delete(k);
+          st.loadedNoteKeys.add(k);
+          st.notePending.add(k);
+        } else {
+          absentPreIndexDeletes.push(k);
+        }
+      }
+      st.pendingPreIndexDeletes.clear();
+    }
+    const droppedOverCap: NoteKey[] = [];
+    const pendingKeys = Array.from(new Set<NoteKey>([...st.notePending, ...st.noteInFlight]));
+    let liveCount = st.noteKeysIndex.size;
+    for (const k of pendingKeys) {
+      if (!diskKeySet.has(k)) continue;
+      if (st.noteCache.get(k)?.body?.trim()) {
+        if (!st.noteKeysIndex.has(k)) liveCount += 1;
+        st.noteKeysIndex.add(k);
+      } else if (st.noteKeysIndex.delete(k)) {
+        liveCount = Math.max(0, liveCount - 1);
+      }
+    }
+    for (const k of pendingKeys) {
+      if (diskKeySet.has(k)) continue;
+      if (st.noteCache.get(k)?.body?.trim()) {
+        if (!st.noteKeysIndex.has(k) && liveCount >= MAX_NOTES && st.notePending.has(k) && !st.noteInFlight.has(k)) {
+          st.notePending.delete(k);
+          st.noteCache.delete(k);
+          st.loadedNoteKeys.delete(k);
+          droppedOverCap.push(k);
+        } else {
+          if (!st.noteKeysIndex.has(k)) liveCount += 1;
+          st.noteKeysIndex.add(k);
+        }
+      } else if (st.noteKeysIndex.delete(k)) {
+        liveCount = Math.max(0, liveCount - 1);
+      }
+    }
+    st.noteIndexHydrated = true;
+    if (absentPreIndexDeletes.length > 0 && st.onNoteCommitted) {
+      st.onNoteCommitted(absentPreIndexDeletes, true);
+    }
+    if (droppedOverCap.length > 0) {
+      st.noteDataRev += 1;
+      if (st.ctx.emitNotice) st.ctx.emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
+      if (st.onNoteCommitted) st.onNoteCommitted(droppedOverCap, false);
+    }
+
+    let flushOk = true;
+    if (st.notePending.size > 0) flushOk = await flushNotesNowUnlockedInState(st);
+    else if ((absentPreIndexDeletes.length > 0 || droppedOverCap.length > 0) && !hasUncommittedNotes(st) && st.ctx.onNotesWriteIdle) {
+      st.ctx.onNotesWriteIdle();
+    }
+    if (st.onNoteIndexChange) st.onNoteIndexChange();
+    return flushOk;
+  } catch (err) {
+    if (startEpoch === st.noteEpoch && st.ctx.getTransport() === startTransport) {
+      recordDiagnostic('notes', 'note-index-hydrate', err);
+      if (st.notePending.size > 0 || st.pendingPreIndexDeletes.size > 0) {
+        st.noteWriteFailed = true;
+        st.ctx.setStatus('Storage: IndexedDB Note Save Retry Queued', true);
+        if (st.onNoteCommitted && st.notePending.size > 0) st.onNoteCommitted(Array.from(st.notePending), false);
+        scheduleBoundedNoteRetryInState(st);
+      }
+    }
+    return false;
+  }
+}
+
+function ensureNoteIndexInState(st: NoteRepoState): Promise<boolean> {
+  if (st.noteIndexHydrated || st.ctx.getMode() !== 'idb') {
+    if (st.ctx.getMode() !== 'init') st.noteIndexHydrated = true;
+    return Promise.resolve(true);
+  }
+  if (!st.noteIndexPromise) {
+    const created = st.ctx.getTransport().withStorageLock(() => hydrateNoteIndexUnlockedInState(st)).finally(() => {
+      if (st.noteIndexPromise === created) st.noteIndexPromise = null;
     });
-
-    const maxOpTs = ops.reduce((m, op) => Math.max(m, Number(op.rec?.updatedAt) || 0), 0);
-    const minNotesUpdatedAt = Math.max(Date.now(), maxOpTs, (Number(getNotesUpdatedAt()) || 0) + 1);
-    try {
-      const committedNotesTs = await startTransport.runWithDbRetry(
-        (conn) => startTransport.commitNotesIdb(conn, ops, minNotesUpdatedAt, getLastBroadcastSeq()),
-        activeDb
-      );
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) {
-        return releaseStaleFlush();
-      }
-      noteInFlight.clear();
-      noteInFlightBusy = false;
-      activeFlushToken = 0;
-      noteRetryCount = 0;
-
-      setNotesUpdatedAt(Math.max(Number(getNotesUpdatedAt()) || 0, committedNotesTs));
-      noteWriteFailed = false;
-      for (const k of keys) {
-        if (!noteCache.has(k) && !notePending.has(k) && noteIndexHydrated) loadedNoteKeys.delete(k);
-      }
-      evictNoteCacheIfNeeded();
-      const seq = getLastBroadcastSeq();
-      broadcastCommit('notes', { replaceAll: false, config: false, workspace: false, local: false, notes: keys }, seq, seq);
-      if (onNoteCommitted) onNoteCommitted(keys, true);
-      if (notePending.size > 0) return flushNotesNowUnlocked();
-      if (!hasUncommittedCore()) setStatus(getIdleStatus(), false);
-      if (onNotesWriteIdle) onNotesWriteIdle();
-      return true;
-    } catch (err) {
-      startTransport.resetDbIfClosed(activeDb, err);
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return releaseStaleFlush();
-      recordDiagnostic('notes', 'note-commit-failed', err);
-      noteInFlight.clear();
-      noteInFlightBusy = false;
-      activeFlushToken = 0;
-      keys.forEach((k) => notePending.add(k));
-      noteWriteFailed = true;
-      setStatus('Storage: IndexedDB Note Save Retry Queued', true);
-      if (onNoteCommitted) onNoteCommitted(keys, false);
-      scheduleBoundedNoteRetry();
-      return false;
-    }
+    st.noteIndexPromise = created;
   }
-  const flushNotesNow = (): Promise<boolean> => getTransport().withStorageLock(() => flushNotesNowUnlocked());
+  return st.noteIndexPromise;
+}
 
-  function scheduleBoundedNoteRetry(): void {
-    if (noteDebounceId !== null || noteInFlightBusy || noteRetryCount >= MAX_NOTE_AUTO_RETRIES || !isHydrated() || getMode() !== 'idb' || isReadOnlyMode() || !hasUncommittedNotes()) return;
-    const delayMs = 1500 * (2 ** noteRetryCount);
-    noteRetryCount += 1;
-    noteDebounceId = setTimeout(() => {
-      noteDebounceId = null;
-      if (!isHydrated() || getMode() !== 'idb' || isReadOnlyMode() || !hasUncommittedNotes()) return;
-      if (noteIndexHydrated) void flushNotesNow();
-      else void ensureNoteIndex();
-    }, delayMs);
-  }
+function saveNoteInState(st: NoteRepoState, key: NoteKey, body: string, immediate = false): boolean {
+  if (!isValidNoteKey(key)) return false;
+  if (st.ctx.isReadOnlyMode()) { st.ctx.notifyReadOnly(); return false; }
+  const curMode = st.ctx.getMode();
+  if (curMode === 'init') return false;
+  const cleanBody = String(body || '').slice(0, NOTE_MAX_CHARS);
+  const hasContent = Boolean(cleanBody.trim());
+  const now = Date.now();
 
-  async function hydrateNoteIndexUnlocked(): Promise<boolean> {
-    if (noteIndexHydrated || getMode() !== 'idb') {
-      if (getMode() !== 'init') noteIndexHydrated = true;
-      return true;
-    }
-    const startEpoch = noteEpoch;
-    const startTransport = getTransport();
-    try {
-      const keys = await startTransport.runWithDbRetry((conn) => startTransport.readNoteKeysIdb(conn));
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport || noteIndexHydrated) return true;
-
-      const diskKeySet = new Set<NoteKey>(keys);
-      noteKeysIndex.clear();
-      for (const k of keys) {
-        if (!notePending.has(k) && !noteInFlight.has(k)) noteKeysIndex.add(k);
-      }
-      const absentPreIndexDeletes: NoteKey[] = [];
-      if (pendingPreIndexDeletes.size > 0) {
-        for (const k of pendingPreIndexDeletes) {
-          if (diskKeySet.has(k)) {
-            noteKeysIndex.delete(k);
-            noteCache.delete(k);
-            loadedNoteKeys.add(k);
-            notePending.add(k);
-          } else {
-            absentPreIndexDeletes.push(k);
-          }
-        }
-        pendingPreIndexDeletes.clear();
-      }
-      const droppedOverCap: NoteKey[] = [];
-      const pendingKeys = Array.from(new Set<NoteKey>([...notePending, ...noteInFlight]));
-      let liveCount = noteKeysIndex.size;
-      // Reserve slots for edits/deletes of keys that already exist on disk before admitting brand-new keys.
-      for (const k of pendingKeys) {
-        if (!diskKeySet.has(k)) continue;
-        if (noteCache.get(k)?.body?.trim()) {
-          if (!noteKeysIndex.has(k)) liveCount += 1;
-          noteKeysIndex.add(k);
-        } else if (noteKeysIndex.delete(k)) {
-          liveCount = Math.max(0, liveCount - 1);
-        }
-      }
-      for (const k of pendingKeys) {
-        if (diskKeySet.has(k)) continue;
-        if (noteCache.get(k)?.body?.trim()) {
-          if (!noteKeysIndex.has(k) && liveCount >= MAX_NOTES && notePending.has(k) && !noteInFlight.has(k)) {
-            notePending.delete(k);
-            noteCache.delete(k);
-            loadedNoteKeys.delete(k);
-            droppedOverCap.push(k);
-          } else {
-            if (!noteKeysIndex.has(k)) liveCount += 1;
-            noteKeysIndex.add(k);
-          }
-        } else if (noteKeysIndex.delete(k)) {
-          liveCount = Math.max(0, liveCount - 1);
-        }
-      }
-      noteIndexHydrated = true;
-      if (absentPreIndexDeletes.length > 0 && onNoteCommitted) {
-        onNoteCommitted(absentPreIndexDeletes, true);
-      }
-      if (droppedOverCap.length > 0) {
-        noteDataRev += 1;
-        if (emitNotice) emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
-        if (onNoteCommitted) onNoteCommitted(droppedOverCap, false);
-      }
-
-      let flushOk = true;
-      if (notePending.size > 0) flushOk = await flushNotesNowUnlocked();
-      else if ((absentPreIndexDeletes.length > 0 || droppedOverCap.length > 0) && !hasUncommittedNotes() && onNotesWriteIdle) {
-        onNotesWriteIdle();
-      }
-      if (onNoteIndexChange) onNoteIndexChange();
-      return flushOk;
-    } catch (err) {
-      if (startEpoch === noteEpoch && getTransport() === startTransport) {
-        recordDiagnostic('notes', 'note-index-hydrate', err);
-        if (notePending.size > 0 || pendingPreIndexDeletes.size > 0) {
-          noteWriteFailed = true;
-          setStatus('Storage: IndexedDB Note Save Retry Queued', true);
-          if (onNoteCommitted && notePending.size > 0) onNoteCommitted(Array.from(notePending), false);
-          scheduleBoundedNoteRetry();
-        }
-      }
-      return false;
-    }
-  }
-
-  function ensureNoteIndex(): Promise<boolean> {
-    if (noteIndexHydrated || getMode() !== 'idb') {
-      if (getMode() !== 'init') noteIndexHydrated = true;
-      return Promise.resolve(true);
-    }
-    if (!noteIndexPromise) {
-      const created = getTransport().withStorageLock(hydrateNoteIndexUnlocked).finally(() => {
-        if (noteIndexPromise === created) noteIndexPromise = null;
-      });
-      noteIndexPromise = created;
-    }
-    return noteIndexPromise;
-  }
-
-  function saveNote(key: NoteKey, body: string, immediate = false): boolean {
-    if (!isValidNoteKey(key)) return false;
-    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
-    const curMode = getMode();
-    if (curMode === 'init') return false;
-    const cleanBody = String(body || '').slice(0, NOTE_MAX_CHARS);
-    const hasContent = Boolean(cleanBody.trim());
-    const now = Date.now();
-
-    if (!hasContent && curMode === 'idb') {
-      if (noteIndexHydrated) {
-        if (!noteKeysIndex.has(key) && !noteCache.has(key) && !notePending.has(key) && !noteInFlight.has(key)) {
-          if (onNoteCommitted) onNoteCommitted([key], true);
-          return true;
-        }
-      } else if (!noteCache.has(key) && !notePending.has(key) && !noteInFlight.has(key)) {
-        pendingPreIndexDeletes.add(key);
-        noteRetryCount = 0;
-        noteDataRev += 1;
-        if (isHydrated()) void ensureNoteIndex();
+  if (!hasContent && curMode === 'idb') {
+    if (st.noteIndexHydrated) {
+      if (!st.noteKeysIndex.has(key) && !st.noteCache.has(key) && !st.notePending.has(key) && !st.noteInFlight.has(key)) {
+        if (st.onNoteCommitted) st.onNoteCommitted([key], true);
         return true;
       }
-    }
-
-    if (hasContent && !hasNoteKey(key) && (noteIndexHydrated || curMode !== 'idb') && noteKeysIndex.size >= MAX_NOTES) {
-      if (emitNotice) emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
-      return false;
-    }
-
-    pendingPreIndexDeletes.delete(key);
-    if (curMode === 'idb') {
-      notePending.add(key);
-      noteRetryCount = 0;
-    }
-    setCachedNote(key, hasContent ? { key, body: cleanBody, updatedAt: now } : null);
-    noteDataRev += 1;
-
-    if (curMode !== 'idb') {
-      setNotesUpdatedAt(Math.max(now, (Number(getNotesUpdatedAt()) || 0) + 1));
-      if (onNoteCommitted) onNoteCommitted([key], true);
+    } else if (!st.noteCache.has(key) && !st.notePending.has(key) && !st.noteInFlight.has(key)) {
+      st.pendingPreIndexDeletes.add(key);
+      st.noteRetryCount = 0;
+      st.noteDataRev += 1;
+      if (st.ctx.isHydrated()) void ensureNoteIndexInState(st);
       return true;
     }
+  }
 
-    const kickNotesFlush = (): void => {
-      if (!isHydrated() || getMode() !== 'idb') return;
-      if (noteIndexHydrated) void flushNotesNow();
-      else void ensureNoteIndex();
-    };
-    if (immediate) {
-      kickNotesFlush();
-    } else {
-      if (noteDebounceId !== null) clearTimeout(noteDebounceId);
-      noteDebounceId = setTimeout(() => {
-        noteDebounceId = null;
-        if (notePending.size > 0) kickNotesFlush();
-      }, NOTE_DEBOUNCE_MS);
-    }
+  if (hasContent && !hasNoteKeyInState(st, key) && (st.noteIndexHydrated || curMode !== 'idb') && st.noteKeysIndex.size >= MAX_NOTES) {
+    if (st.ctx.emitNotice) st.ctx.emitNotice(`Note limit of ${MAX_NOTES} reached — delete an older note before creating a new one.`);
+    return false;
+  }
+
+  st.pendingPreIndexDeletes.delete(key);
+  if (curMode === 'idb') {
+    st.notePending.add(key);
+    st.noteRetryCount = 0;
+  }
+  setCachedNote(st, key, hasContent ? { key, body: cleanBody, updatedAt: now } : null);
+  st.noteDataRev += 1;
+
+  if (curMode !== 'idb') {
+    st.ctx.setNotesUpdatedAt(Math.max(now, (Number(st.ctx.getNotesUpdatedAt()) || 0) + 1));
+    if (st.onNoteCommitted) st.onNoteCommitted([key], true);
     return true;
   }
 
-  function hasNoteKey(key: NoteKey): boolean {
-    if (!isValidNoteKey(key)) return false;
-    if (noteCache.get(key)?.body?.trim()) return true;
-    return getMode() === 'idb' && noteIndexHydrated && noteKeysIndex.has(key) && !loadedNoteKeys.has(key);
+  const kickNotesFlush = (): void => {
+    if (!st.ctx.isHydrated() || st.ctx.getMode() !== 'idb') return;
+    if (st.noteIndexHydrated) void st.ctx.getTransport().withStorageLock(() => flushNotesNowUnlockedInState(st));
+    else void ensureNoteIndexInState(st);
+  };
+  if (immediate) {
+    kickNotesFlush();
+  } else {
+    if (st.noteDebounceId !== null) clearTimeout(st.noteDebounceId);
+    st.noteDebounceId = setTimeout(() => {
+      st.noteDebounceId = null;
+      if (st.notePending.size > 0) kickNotesFlush();
+    }, NOTE_DEBOUNCE_MS);
   }
+  return true;
+}
 
-  function getKnownNoteKeys(): NoteKey[] {
-    const out = new Set<NoteKey>();
-    for (const [k, rec] of noteCache.entries()) {
-      if (rec && rec.body && rec.body.trim()) out.add(k);
-    }
-    if (getMode() === 'idb' && noteIndexHydrated) {
-      for (const k of noteKeysIndex) {
-        if (!loadedNoteKeys.has(k)) out.add(k);
-      }
-    }
-    return Array.from(out);
-  }
-
-  function isNoteLoaded(key: NoteKey): boolean {
-    if (!isValidNoteKey(key)) return true;
-    if (getMode() !== 'idb') return true;
-    if (loadedNoteKeys.has(key) || notePending.has(key) || noteInFlight.has(key)) return true;
-    if (noteCache.get(key)?.body?.trim()) return true;
-    return noteIndexHydrated && !noteKeysIndex.has(key);
-  }
-
-  function deleteNotes(keys: readonly NoteKey[]): void {
-    if (isReadOnlyMode()) { notifyReadOnly(); return; }
-    if (getMode() === 'init') return;
-    if (getMode() === 'idb' && !noteIndexHydrated) {
-      let queued = false;
-      for (const k of keys) {
-        if (!isValidNoteKey(k)) continue;
-        if (noteCache.has(k) || notePending.has(k) || noteInFlight.has(k)) {
-          saveNote(k, '', true);
-        } else {
-          pendingPreIndexDeletes.add(k);
-          queued = true;
-        }
-      }
-      if (queued) {
-        noteDataRev += 1;
-        if (isHydrated()) void ensureNoteIndex();
-      }
-      return;
-    }
+function deleteNotesInState(st: NoteRepoState, keys: readonly NoteKey[]): void {
+  if (st.ctx.isReadOnlyMode()) { st.ctx.notifyReadOnly(); return; }
+  if (st.ctx.getMode() === 'init') return;
+  if (st.ctx.getMode() === 'idb' && !st.noteIndexHydrated) {
+    let queued = false;
     for (const k of keys) {
-      if (isValidNoteKey(k) && hasNoteKey(k)) saveNote(k, '', true);
-    }
-  }
-
-  async function loadSingleNoteUnlocked(key: NoteKey): Promise<NoteRecord | null> {
-    if (isNoteLoaded(key)) return getCachedNote(key);
-    const startEpoch = noteEpoch;
-    const startTransport = getTransport();
-    if (pendingReplaceNotes !== null) {
-      await flushCorePendingUnlocked();
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return null;
-      if (isNoteLoaded(key)) return getCachedNote(key);
-      if (pendingReplaceNotes !== null) {
-        const queued = pendingReplaceNotes.find((r) => r && r.key === key) || null;
-        const cleanQueued = queued ? sanitizeNote(key, queued) : null;
-        setCachedNote(key, cleanQueued);
-        if (onNoteIndexChange) onNoteIndexChange();
-        return cleanQueued;
+      if (!isValidNoteKey(k)) continue;
+      if (st.noteCache.has(k) || st.notePending.has(k) || st.noteInFlight.has(k)) {
+        saveNoteInState(st, k, '', true);
+      } else {
+        st.pendingPreIndexDeletes.add(k);
+        queued = true;
       }
     }
-    if (!noteIndexHydrated) {
-      await hydrateNoteIndexUnlocked();
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return null;
-      if (isNoteLoaded(key)) return getCachedNote(key);
+    if (queued) {
+      st.noteDataRev += 1;
+      if (st.ctx.isHydrated()) void ensureNoteIndexInState(st);
     }
-    try {
-      const raw = await startTransport.runWithDbRetry((conn) => startTransport.readNoteIdb(conn, key));
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return null;
-      if (isNoteLoaded(key)) return getCachedNote(key);
-      const clean = raw ? sanitizeNote(key, raw) : null;
-      setCachedNote(key, clean);
-      if (onNoteIndexChange) onNoteIndexChange();
-      return clean;
-    } catch (err) {
-      if (startEpoch === noteEpoch && getTransport() === startTransport) {
-        recordDiagnostic('notes', 'note-load-failed', err);
-      }
-      return null;
+    return;
+  }
+  for (const k of keys) {
+    if (isValidNoteKey(k) && hasNoteKeyInState(st, k)) saveNoteInState(st, k, '', true);
+  }
+}
+
+async function loadSingleNoteUnlockedInState(st: NoteRepoState, key: NoteKey): Promise<NoteRecord | null> {
+  if (isNoteLoadedInState(st, key)) return getCachedNote(st, key);
+  const startEpoch = st.noteEpoch;
+  const startTransport = st.ctx.getTransport();
+  if (st.pendingReplaceNotes !== null) {
+    await st.ctx.flushCorePendingUnlocked();
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return null;
+    if (isNoteLoadedInState(st, key)) return getCachedNote(st, key);
+    if (st.pendingReplaceNotes !== null) {
+      const queued = st.pendingReplaceNotes.find((r) => r && r.key === key) || null;
+      const cleanQueued = queued ? sanitizeNote(key, queued) : null;
+      setCachedNote(st, key, cleanQueued);
+      if (st.onNoteIndexChange) st.onNoteIndexChange();
+      return cleanQueued;
     }
   }
+  if (!st.noteIndexHydrated) {
+    await hydrateNoteIndexUnlockedInState(st);
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return null;
+    if (isNoteLoadedInState(st, key)) return getCachedNote(st, key);
+  }
+  try {
+    const raw = await startTransport.runWithDbRetry((conn) => startTransport.readNoteIdb(conn, key));
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return null;
+    if (isNoteLoadedInState(st, key)) return getCachedNote(st, key);
+    const clean = raw ? sanitizeNote(key, raw) : null;
+    setCachedNote(st, key, clean);
+    if (st.onNoteIndexChange) st.onNoteIndexChange();
+    return clean;
+  } catch (err) {
+    if (startEpoch === st.noteEpoch && st.ctx.getTransport() === startTransport) {
+      recordDiagnostic('notes', 'note-load-failed', err);
+    }
+    return null;
+  }
+}
 
-  function ensureNoteLoaded(key: NoteKey): Promise<NoteRecord | null> {
-    if (!isValidNoteKey(key)) return Promise.resolve(null);
-    if (isNoteLoaded(key)) return Promise.resolve(getCachedNote(key));
-    let p = noteLoadPromises.get(key);
-    if (!p) {
-      const created = getTransport().withStorageLock(() => loadSingleNoteUnlocked(key)).finally(() => {
-        if (noteLoadPromises.get(key) === created) noteLoadPromises.delete(key);
+async function searchNotesUnlockedInState(
+  st: NoteRepoState,
+  rawQuery: string,
+  limit = 12,
+  shouldContinue: (() => boolean) | null = null
+): Promise<NoteSearchHit[]> {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q || (shouldContinue && !shouldContinue())) return [];
+  const maxHits = clampInt(limit, 1, 100, 12);
+  const hits: NoteSearchHit[] = [];
+  const pushIfMatch = (key: string, rawRec: unknown): void => {
+    const rec = sanitizeNote(key, rawRec);
+    if (!rec || !rec.body) return;
+    const idx = rec.body.toLowerCase().indexOf(q);
+    if (idx === -1) return;
+    const start = Math.max(0, idx - 24);
+    const rawSnip = rec.body.slice(start, start + 96).replace(/\s+/g, ' ').trim();
+    const snip = `${start > 0 ? '…' : ''}${rawSnip}${start + 96 < rec.body.length ? '…' : ''}`;
+    hits.push({ key: rec.key, snip, updatedAt: Number(rec.updatedAt) || 0 });
+  };
+
+  const startEpoch = st.noteEpoch;
+  const startTransport = st.ctx.getTransport();
+  const isStale = (): boolean =>
+    startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport || Boolean(shouldContinue && !shouldContinue());
+
+  if (st.ctx.getMode() !== 'idb') {
+    for (const [k, rec] of st.noteCache.entries()) {
+      if (isStale()) return [];
+      pushIfMatch(k, rec);
+    }
+  } else {
+    if (st.pendingReplaceNotes !== null) await st.ctx.flushCorePendingUnlocked();
+    if (isStale()) return [];
+    if (!st.noteIndexHydrated && st.pendingPreIndexDeletes.size > 0) await hydrateNoteIndexUnlockedInState(st);
+    if (isStale()) return [];
+    const dirtyKeys = new Set<string>([...st.notePending, ...st.noteInFlight]);
+    for (const k of dirtyKeys) {
+      if (isStale()) return [];
+      const rec = isValidNoteKey(k) ? st.noteCache.get(k) : undefined;
+      if (rec) pushIfMatch(k, rec);
+    }
+    if (st.pendingReplaceNotes !== null) {
+      for (const row of st.pendingReplaceNotes) {
+        if (isStale()) return [];
+        if (!dirtyKeys.has(row.key) && !st.pendingPreIndexDeletes.has(row.key)) pushIfMatch(row.key, row);
+      }
+    } else {
+      const baseHitsLen = hits.length;
+      await startTransport.runWithDbRetry(async (conn) => {
+        hits.length = baseHitsLen;
+        if (isStale()) return;
+        await startTransport.iterateNotesIdb(conn, (row) => {
+          if (!isValidNoteKey(row.key) || dirtyKeys.has(row.key) || st.pendingPreIndexDeletes.has(row.key)) return;
+          pushIfMatch(row.key, row);
+        }, () => !isStale());
       });
-      noteLoadPromises.set(key, created);
+    }
+  }
+  if (isStale()) return [];
+  hits.sort((a, b) => b.updatedAt - a.updatedAt);
+  return hits.slice(0, maxHits);
+}
+
+async function exportAllNotesUnlockedInState(st: NoteRepoState): Promise<NotesMap> {
+  const startEpoch = st.noteEpoch;
+  const startTransport = st.ctx.getTransport();
+  const isStale = (): boolean => startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport;
+  if (st.ctx.getMode() === 'idb') {
+    if (st.pendingReplaceNotes !== null) await st.ctx.flushCorePendingUnlocked();
+    if (isStale()) return {};
+    if (!st.noteIndexHydrated && st.pendingPreIndexDeletes.size > 0) await hydrateNoteIndexUnlockedInState(st);
+    if (isStale()) return {};
+    if (st.notePending.size > 0) await flushNotesNowUnlockedInState(st);
+    if (isStale()) return {};
+  }
+  const out: NotesMap = {};
+  if (st.ctx.getMode() !== 'idb') {
+    for (const [k, rec] of st.noteCache.entries()) {
+      const clean = sanitizeNote(k, rec);
+      if (clean) out[clean.key] = clean;
+    }
+    return out;
+  }
+  const dirtyKeys = new Set<NoteKey>([...st.notePending, ...st.noteInFlight]);
+  if (st.pendingReplaceNotes !== null) {
+    for (const row of st.pendingReplaceNotes) {
+      if (dirtyKeys.has(row.key) || st.pendingPreIndexDeletes.has(row.key)) continue;
+      const clean = sanitizeNote(row.key, row);
+      if (clean) out[clean.key] = clean;
+    }
+  } else {
+    await startTransport.runWithDbRetry(async (conn) => {
+      for (const k of typedKeys(out)) delete out[k];
+      if (isStale()) return;
+      await startTransport.iterateNotesIdb(conn, (row) => {
+        if (!isValidNoteKey(row.key) || dirtyKeys.has(row.key) || st.pendingPreIndexDeletes.has(row.key)) return;
+        const clean = sanitizeNote(row.key, row);
+        if (clean) out[clean.key] = clean;
+      }, () => !isStale());
+    });
+    if (isStale()) return {};
+  }
+  for (const k of dirtyKeys) {
+    const rec = st.noteCache.get(k);
+    const clean = rec ? sanitizeNote(k, rec) : null;
+    if (clean) out[clean.key] = clean;
+    else delete out[k];
+  }
+  for (const k of st.pendingPreIndexDeletes) delete out[k];
+  return out;
+}
+
+async function reconcileRemoteFullNotesInState(st: NoteRepoState, opened: IDBDatabase | null): Promise<boolean> {
+  const startEpoch = st.noteEpoch;
+  const startTransport = st.ctx.getTransport();
+  let notesChanged = false;
+  let activeDb: IDBDatabase | null = opened || null;
+  if (st.noteIndexHydrated) {
+    try {
+      const freshKeys = await startTransport.runWithDbRetry((conn) => {
+        activeDb = conn;
+        return startTransport.readNoteKeysIdb(conn);
+      }, activeDb);
+      if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return false;
+      if (freshKeys) {
+        if (freshKeys.length !== st.noteKeysIndex.size || freshKeys.some((k) => !st.noteKeysIndex.has(k))) notesChanged = true;
+        st.noteKeysIndex.clear();
+        for (const k of freshKeys) st.noteKeysIndex.add(k);
+      }
+    } catch (_err) {
+      if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return false;
+    }
+  }
+  for (const k of Array.from(st.noteCache.keys())) {
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return false;
+    const prev = st.noteCache.get(k);
+    let raw: unknown;
+    try {
+      raw = await startTransport.runWithDbRetry((conn) => {
+        activeDb = conn;
+        return startTransport.readNoteIdb(conn, k);
+      }, activeDb);
+    } catch (_err) {
+      if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return false;
+      continue;
+    }
+    if (startEpoch !== st.noteEpoch || st.ctx.getTransport() !== startTransport) return false;
+    const clean = raw ? sanitizeNote(k, raw) : null;
+    if (clean) {
+      if (!prev || prev.updatedAt !== clean.updatedAt || prev.body !== clean.body) {
+        st.noteCache.set(k, clean);
+        notesChanged = true;
+      }
+    } else {
+      st.noteCache.delete(k);
+      st.noteKeysIndex.delete(k);
+      notesChanged = true;
+    }
+  }
+  st.loadedNoteKeys.clear();
+  for (const k of st.noteCache.keys()) st.loadedNoteKeys.add(k);
+  if (notesChanged) st.noteDataRev += 1;
+  return notesChanged;
+}
+
+export function createNoteRepo(ctx: NoteRepoContext): { api: NoteRepo; internal: NoteRepoInternal } {
+  const st = createInitialNoteRepoState(ctx);
+  const ensureNoteLoaded = (key: NoteKey): Promise<NoteRecord | null> => {
+    if (!isValidNoteKey(key)) return Promise.resolve(null);
+    if (isNoteLoadedInState(st, key)) return Promise.resolve(getCachedNote(st, key));
+    let p = st.noteLoadPromises.get(key);
+    if (!p) {
+      const created = ctx.getTransport().withStorageLock(() => loadSingleNoteUnlockedInState(st, key)).finally(() => {
+        if (st.noteLoadPromises.get(key) === created) st.noteLoadPromises.delete(key);
+      });
+      st.noteLoadPromises.set(key, created);
       p = created;
     }
     return p;
-  }
-
-  async function searchNotesUnlocked(
-    rawQuery: string,
-    limit = 12,
-    shouldContinue: (() => boolean) | null = null
-  ): Promise<NoteSearchHit[]> {
-    const q = String(rawQuery || '').trim().toLowerCase();
-    if (!q || (shouldContinue && !shouldContinue())) return [];
-    const maxHits = clampInt(limit, 1, 100, 12);
-    const hits: NoteSearchHit[] = [];
-    const pushIfMatch = (key: string, rawRec: unknown): void => {
-      const rec = sanitizeNote(key, rawRec);
-      if (!rec || !rec.body) return;
-      const idx = rec.body.toLowerCase().indexOf(q);
-      if (idx === -1) return;
-      const start = Math.max(0, idx - 24);
-      const rawSnip = rec.body.slice(start, start + 96).replace(/\s+/g, ' ').trim();
-      const snip = `${start > 0 ? '…' : ''}${rawSnip}${start + 96 < rec.body.length ? '…' : ''}`;
-      hits.push({ key: rec.key, snip, updatedAt: Number(rec.updatedAt) || 0 });
-    };
-
-    const startEpoch = noteEpoch;
-    const startTransport = getTransport();
-    const isStale = (): boolean =>
-      startEpoch !== noteEpoch || getTransport() !== startTransport || Boolean(shouldContinue && !shouldContinue());
-
-    if (getMode() !== 'idb') {
-      for (const [k, rec] of noteCache.entries()) {
-        if (isStale()) return [];
-        pushIfMatch(k, rec);
-      }
-    } else {
-      if (pendingReplaceNotes !== null) await flushCorePendingUnlocked();
-      if (isStale()) return [];
-      if (!noteIndexHydrated && pendingPreIndexDeletes.size > 0) await hydrateNoteIndexUnlocked();
-      if (isStale()) return [];
-      const dirtyKeys = new Set<string>([...notePending, ...noteInFlight]);
-      for (const k of dirtyKeys) {
-        if (isStale()) return [];
-        const rec = isValidNoteKey(k) ? noteCache.get(k) : undefined;
-        if (rec) pushIfMatch(k, rec);
-      }
-      if (pendingReplaceNotes !== null) {
-        for (const row of pendingReplaceNotes) {
-          if (isStale()) return [];
-          if (!dirtyKeys.has(row.key) && !pendingPreIndexDeletes.has(row.key)) pushIfMatch(row.key, row);
-        }
-      } else {
-        const baseHitsLen = hits.length;
-        await startTransport.runWithDbRetry(async (conn) => {
-          hits.length = baseHitsLen;
-          if (isStale()) return;
-          await startTransport.iterateNotesIdb(conn, (row) => {
-            if (!isValidNoteKey(row.key) || dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) return;
-            pushIfMatch(row.key, row);
-          }, () => !isStale());
-        });
-      }
-    }
-    if (isStale()) return [];
-    hits.sort((a, b) => b.updatedAt - a.updatedAt);
-    return hits.slice(0, maxHits);
-  }
-  const searchNotes = (
-    rawQuery: string,
-    limit = 12,
-    shouldContinue: (() => boolean) | null = null
-  ): Promise<NoteSearchHit[]> => getTransport().withStorageLock(() => searchNotesUnlocked(rawQuery, limit, shouldContinue));
-
-  async function exportAllNotesUnlocked(): Promise<NotesMap> {
-    const startEpoch = noteEpoch;
-    const startTransport = getTransport();
-    const isStale = (): boolean => startEpoch !== noteEpoch || getTransport() !== startTransport;
-    if (getMode() === 'idb') {
-      if (pendingReplaceNotes !== null) await flushCorePendingUnlocked();
-      if (isStale()) return {};
-      if (!noteIndexHydrated && pendingPreIndexDeletes.size > 0) await hydrateNoteIndexUnlocked();
-      if (isStale()) return {};
-      if (notePending.size > 0) await flushNotesNowUnlocked();
-      if (isStale()) return {};
-    }
-    const out: NotesMap = {};
-    if (getMode() !== 'idb') {
-      for (const [k, rec] of noteCache.entries()) {
-        const clean = sanitizeNote(k, rec);
-        if (clean) out[clean.key] = clean;
-      }
-      return out;
-    }
-    const dirtyKeys = new Set<NoteKey>([...notePending, ...noteInFlight]);
-    if (pendingReplaceNotes !== null) {
-      for (const row of pendingReplaceNotes) {
-        if (dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) continue;
-        const clean = sanitizeNote(row.key, row);
-        if (clean) out[clean.key] = clean;
-      }
-    } else {
-      await startTransport.runWithDbRetry(async (conn) => {
-        for (const k of typedKeys(out)) delete out[k];
-        if (isStale()) return;
-        await startTransport.iterateNotesIdb(conn, (row) => {
-          if (!isValidNoteKey(row.key) || dirtyKeys.has(row.key) || pendingPreIndexDeletes.has(row.key)) return;
-          const clean = sanitizeNote(row.key, row);
-          if (clean) out[clean.key] = clean;
-        }, () => !isStale());
-      });
-      if (isStale()) return {};
-    }
-    for (const k of dirtyKeys) {
-      const rec = noteCache.get(k);
-      const clean = rec ? sanitizeNote(k, rec) : null;
-      if (clean) out[clean.key] = clean;
-      else delete out[k];
-    }
-    for (const k of pendingPreIndexDeletes) delete out[k];
-    return out;
-  }
-  const exportAllNotes = (): Promise<NotesMap> =>
-    getTransport().withStorageLock(() => exportAllNotesUnlocked());
-
-  async function reconcileRemoteFullNotes(opened: IDBDatabase | null): Promise<boolean> {
-    const startEpoch = noteEpoch;
-    const startTransport = getTransport();
-    let notesChanged = false;
-    let activeDb: IDBDatabase | null = opened || null;
-    if (noteIndexHydrated) {
-      try {
-        const freshKeys = await startTransport.runWithDbRetry((conn) => {
-          activeDb = conn;
-          return startTransport.readNoteKeysIdb(conn);
-        }, activeDb);
-        if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
-        if (freshKeys) {
-          if (freshKeys.length !== noteKeysIndex.size || freshKeys.some((k) => !noteKeysIndex.has(k))) notesChanged = true;
-          noteKeysIndex.clear();
-          for (const k of freshKeys) noteKeysIndex.add(k);
-        }
-      } catch (_err) {
-        if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
-      }
-    }
-    for (const k of Array.from(noteCache.keys())) {
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
-      const prev = noteCache.get(k);
-      let raw: unknown;
-      try {
-        raw = await startTransport.runWithDbRetry((conn) => {
-          activeDb = conn;
-          return startTransport.readNoteIdb(conn, k);
-        }, activeDb);
-      } catch (_err) {
-        if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
-        continue;
-      }
-      if (startEpoch !== noteEpoch || getTransport() !== startTransport) return false;
-      const clean = raw ? sanitizeNote(k, raw) : null;
-      if (clean) {
-        if (!prev || prev.updatedAt !== clean.updatedAt || prev.body !== clean.body) {
-          noteCache.set(k, clean);
-          notesChanged = true;
-        }
-      } else {
-        noteCache.delete(k);
-        noteKeysIndex.delete(k);
-        notesChanged = true;
-      }
-    }
-    loadedNoteKeys.clear();
-    for (const k of noteCache.keys()) loadedNoteKeys.add(k);
-    if (notesChanged) noteDataRev += 1;
-    return notesChanged;
-  }
+  };
 
   const api: NoteRepo = {
-    hasKey: hasNoteKey,
-    listKeys: getKnownNoteKeys,
-    isIndexHydrated: () => noteIndexHydrated,
-    isLoaded: isNoteLoaded,
-    getCached: getCachedNote,
-    getCacheSize: () => noteCache.size,
-    getRev: () => noteDataRev,
-    ensureIndex: ensureNoteIndex,
+    hasKey: (key) => hasNoteKeyInState(st, key),
+    listKeys: () => getKnownNoteKeysInState(st),
+    isIndexHydrated: () => st.noteIndexHydrated,
+    isLoaded: (key) => isNoteLoadedInState(st, key),
+    getCached: (key) => getCachedNote(st, key),
+    getCacheSize: () => st.noteCache.size,
+    getRev: () => st.noteDataRev,
+    ensureIndex: () => ensureNoteIndexInState(st),
     load: ensureNoteLoaded,
-    save: saveNote,
-    deleteMany: deleteNotes,
-    flush: flushNotesNow,
-    search: searchNotes,
-    exportAll: exportAllNotes,
-    reset: resetNotesStore,
-    isPending: (k) => isValidNoteKey(k) && (notePending.has(k) || noteInFlight.has(k) || pendingPreIndexDeletes.has(k)),
-    isWriteFailed: () => noteWriteFailed,
+    save: (key, body, immediate = false) => saveNoteInState(st, key, body, immediate),
+    deleteMany: (keys) => deleteNotesInState(st, keys),
+    flush: () => ctx.getTransport().withStorageLock(() => flushNotesNowUnlockedInState(st)),
+    search: (rawQuery, limit = 12, shouldContinue = null) =>
+      ctx.getTransport().withStorageLock(() => searchNotesUnlockedInState(st, rawQuery, limit, shouldContinue)),
+    exportAll: () => ctx.getTransport().withStorageLock(() => exportAllNotesUnlockedInState(st)),
+    reset: (rawNotes = null, markIndexHydrated = true) => resetNotesStoreState(st, rawNotes, markIndexHydrated),
+    isPending: (k) => isValidNoteKey(k) && (st.notePending.has(k) || st.noteInFlight.has(k) || st.pendingPreIndexDeletes.has(k)),
+    isWriteFailed: () => st.noteWriteFailed,
     setCommitListener: (fn) => {
-      const prev = onNoteCommitted;
+      const prev = st.onNoteCommitted;
       const next = typeof fn === 'function' ? fn : null;
-      onNoteCommitted = next;
-      return () => { if (onNoteCommitted === next) onNoteCommitted = prev; };
+      st.onNoteCommitted = next;
+      return () => { if (st.onNoteCommitted === next) st.onNoteCommitted = prev; };
     },
     setChangeListener: (fn) => {
-      const prev = onNoteIndexChange;
+      const prev = st.onNoteIndexChange;
       const next = typeof fn === 'function' ? fn : null;
-      onNoteIndexChange = next;
-      return () => { if (onNoteIndexChange === next) onNoteIndexChange = prev; };
+      st.onNoteIndexChange = next;
+      return () => { if (st.onNoteIndexChange === next) st.onNoteIndexChange = prev; };
     }
   };
 
   const internal: NoteRepoInternal = {
-    hasUncommitted: hasUncommittedNotes,
-    isBusy: () => noteInFlightBusy,
-    getEpoch: () => noteEpoch,
-    isWriteFailed: () => noteWriteFailed,
-    clearDebounceTimer: () => { if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; } },
+    hasUncommitted: () => hasUncommittedNotes(st),
+    isBusy: () => st.noteInFlightBusy,
+    getEpoch: () => st.noteEpoch,
+    isWriteFailed: () => st.noteWriteFailed,
+    clearDebounceTimer: () => { if (st.noteDebounceId !== null) { clearTimeout(st.noteDebounceId); st.noteDebounceId = null; } },
     clearInFlightForDispose: () => {
-      if (noteDebounceId !== null) { clearTimeout(noteDebounceId); noteDebounceId = null; }
-      noteEpoch += 1;
-      noteIndexPromise = null;
-      noteLoadPromises.clear();
-      noteInFlight.clear();
-      noteInFlightBusy = false;
-      activeFlushToken = 0;
-      noteRetryCount = 0;
+      if (st.noteDebounceId !== null) { clearTimeout(st.noteDebounceId); st.noteDebounceId = null; }
+      st.noteEpoch += 1;
+      st.noteIndexPromise = null;
+      st.noteLoadPromises.clear();
+      st.noteInFlight.clear();
+      st.noteInFlightBusy = false;
+      st.activeFlushToken = 0;
+      st.noteRetryCount = 0;
     },
-    scheduleRetryFlush: scheduleBoundedNoteRetry,
-    markUnavailable: () => { notePending.clear(); pendingPreIndexDeletes.clear(); noteIndexHydrated = true; },
-    stageReplaceNotes: (list) => { pendingReplaceNotes = list; },
+    scheduleRetryFlush: () => scheduleBoundedNoteRetryInState(st),
+    markUnavailable: () => { st.notePending.clear(); st.pendingPreIndexDeletes.clear(); st.noteIndexHydrated = true; },
+    stageReplaceNotes: (list) => { st.pendingReplaceNotes = list; },
     takeInFlightReplaceNotes: (isReplaceAll) => {
-      inFlightReplaceNotes = isReplaceAll ? pendingReplaceNotes : null;
-      if (isReplaceAll) pendingReplaceNotes = null;
-      return inFlightReplaceNotes;
+      st.inFlightReplaceNotes = isReplaceAll ? st.pendingReplaceNotes : null;
+      if (isReplaceAll) st.pendingReplaceNotes = null;
+      return st.inFlightReplaceNotes;
     },
     completeInFlightReplaceNotes: (committedReplaceAll, targetNoteEpoch) => {
-      const committedWithNotes = committedReplaceAll && inFlightReplaceNotes !== null;
-      inFlightReplaceNotes = null;
-      if (committedWithNotes && targetNoteEpoch === noteEpoch && !hasUncommittedNotes()) {
-        noteWriteFailed = false;
+      const committedWithNotes = committedReplaceAll && st.inFlightReplaceNotes !== null;
+      st.inFlightReplaceNotes = null;
+      if (committedWithNotes && targetNoteEpoch === st.noteEpoch && !hasUncommittedNotes(st)) {
+        st.noteWriteFailed = false;
       }
     },
     failInFlightReplaceNotes: (failedReplaceAll) => {
-      if (failedReplaceAll && inFlightReplaceNotes !== null && pendingReplaceNotes === null) {
-        pendingReplaceNotes = inFlightReplaceNotes;
+      if (failedReplaceAll && st.inFlightReplaceNotes !== null && st.pendingReplaceNotes === null) {
+        st.pendingReplaceNotes = st.inFlightReplaceNotes;
       }
-      inFlightReplaceNotes = null;
+      st.inFlightReplaceNotes = null;
     },
     applyRemoteNotePatch: (notePairs) => {
-      if (notePairs.length > 0) noteDataRev += 1;
+      if (notePairs.length > 0) st.noteDataRev += 1;
       for (const [k, rec] of notePairs) {
         if (!isValidNoteKey(k)) continue;
-        const cleanNote = rec ? sanitizeNote(k, rec) : null;
-        setCachedNote(k, cleanNote);
+        setCachedNote(st, k, rec ? sanitizeNote(k, rec) : null);
       }
     },
-    reconcileRemoteFullNotes,
+    reconcileRemoteFullNotes: (opened) => reconcileRemoteFullNotesInState(st, opened),
     resetForScopeSwitch: () => {
-      noteInFlight.clear();
-      inFlightReplaceNotes = null;
-      noteIndexPromise = null;
-      noteInFlightBusy = false;
-      activeFlushToken = 0;
-      resetNotesStore(null, false);
+      st.noteInFlight.clear();
+      st.inFlightReplaceNotes = null;
+      st.noteIndexPromise = null;
+      st.noteInFlightBusy = false;
+      st.activeFlushToken = 0;
+      resetNotesStoreState(st, null, false);
     }
   };
 

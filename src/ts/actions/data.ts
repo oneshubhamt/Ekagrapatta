@@ -15,9 +15,9 @@ import {
 import {
   byId,
   byIdOrNull,
-  byTextArea,
   copyTextToClipboard,
-  downloadFile
+  downloadFile,
+  modalDom
 } from '../core/dom';
 import {
   cloneCalendarEvent,
@@ -62,7 +62,7 @@ import {
 import { getAppRuntime } from '../runtime/container';
 import { clearLiveTimer, resetTimer, syncOrRestoreTimerAfterHydrate } from '../timer/engine';
 import { ensureModalMounted, renderDataModal } from '../views/modals';
-import { renderAll } from '../views/shell';
+import { batchUiUpdates, renderAll } from '../views/shell';
 import {
   MODAL_IDS,
   clearPendingDayHeadline,
@@ -82,11 +82,13 @@ import type {
   ReadonlyWorkspaceState
 } from '../types/index';
 
+const dataDom = modalDom('data-modal');
+
 export function openDataModal(openPaste = false): void {
   ensureModalMounted('data-modal');
   const curMode = storage.getMode();
   setDataUiState({ pasteOpen: Boolean(openPaste) && curMode !== 'readonly' && curMode !== 'init' });
-  byTextArea('input-paste-backup').value = '';
+  dataDom.byTextArea('input-paste-backup').value = '';
   openModal('data-modal', dataUi.pasteOpen ? '#input-paste-backup' : '#btn-export', renderDataModal);
   if (storage.getMode() === 'idb' && !noteRepo.isIndexHydrated()) void noteRepo.ensureIndex();
 }
@@ -95,9 +97,10 @@ export function toggleDataPasteDrawer(forceState: boolean | null = null): boolea
   const next = typeof forceState === 'boolean' ? forceState : !dataUi.pasteOpen;
   if (next && !ensureWritable('Storage is read-only — cannot import backup into an older app version.')) return false;
   if (next) ensureModalMounted('data-modal');
-  setDataUiState({ pasteOpen: next });
-  if (next) byTextArea('input-paste-backup').value = '';
-  if (next || !byId('data-modal').hidden) renderDataModal();
+  batchUiUpdates(() => {
+    setDataUiState({ pasteOpen: next });
+    if (next) dataDom.byTextArea('input-paste-backup').value = '';
+  });
   if (next) byIdOrNull('input-paste-backup')?.focus();
   else if (!byId('data-modal').hidden) byIdOrNull('btn-paste-json')?.focus();
   return next;
@@ -158,9 +161,7 @@ export function recordBackupTimestamp(ts = Date.now()): boolean {
   const mode = storage.getMode();
   if (mode === 'readonly' || mode === 'init') return false;
   const cleanTs = clampInt(ts, 0, Number.MAX_SAFE_INTEGER, Date.now());
-  if (!storage.mutateLocal((draft) => { draft.local.lastBackupAt = cleanTs; })) return false;
-  renderDataModal();
-  return true;
+  return storage.mutateLocal((draft) => { draft.local.lastBackupAt = cleanTs; });
 }
 
 export function buildBackupPayload(

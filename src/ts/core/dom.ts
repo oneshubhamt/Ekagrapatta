@@ -5,18 +5,27 @@ import { isValidIsoDate, parseEntityId } from './utils';
 import type {
   BrandedId,
   BtnProps,
-  DomButtonId,
   DomChild,
   DomDatasetKey,
   DomElement,
   DomElementMap,
-  DomHtmlId,
   DomId,
-  DomInputId,
-  DomSelectId,
-  DomTextAreaId,
+  EagerDomButtonId,
+  EagerDomHtmlId,
+  EagerDomId,
+  EagerDomInputId,
+  EagerDomSelectId,
   ElProps,
   IsoDateKey,
+  LazyModalId,
+  ModalDomAccessor,
+  ModalDomButtonId,
+  ModalDomHtmlId,
+  ModalDomId,
+  ModalDomInputId,
+  ModalDomSelectId,
+  ModalDomTextAreaId,
+  ModalEventBinder,
   ScopedListenFn
 } from '../types/index';
 
@@ -33,47 +42,96 @@ export function byIdOrNullAs<T extends Element>(
   const node = document.getElementById(id);
   return node instanceof ctor ? node : null;
 }
-export function byId<K extends DomId>(id: K): DomElementMap[K] {
+function requireDom<K extends DomId>(id: K, modalId?: LazyModalId): DomElementMap[K] {
   const node = byIdOrNull(id);
-  if (!node) throw new Error(`Missing required DOM element: #${id}`);
+  if (!node) {
+    throw new Error(modalId
+      ? `Missing lazy DOM element: #${id} (modal #${modalId} not mounted)`
+      : `Missing required DOM element: #${id}`);
+  }
   return node;
 }
-function byIdAs<T extends HTMLElement>(
+function requireDomAs<T extends HTMLElement>(
   id: DomId,
   ctor: abstract new () => T,
-  expectedTag: string
+  expectedTag: string,
+  modalId?: LazyModalId
 ): T {
-  const node = byId(id);
+  const node = requireDom(id, modalId);
   if (!(node instanceof ctor)) {
     throw new TypeError(`DOM element #${id} expected <${expectedTag}>, got <${node.tagName.toLowerCase()}>`);
   }
   return node;
 }
-export const byInput = (id: DomInputId): HTMLInputElement => byIdAs(id, HTMLInputElement, 'input');
-export const bySelect = (id: DomSelectId): HTMLSelectElement => byIdAs(id, HTMLSelectElement, 'select');
-export const byTextArea = (id: DomTextAreaId): HTMLTextAreaElement => byIdAs(id, HTMLTextAreaElement, 'textarea');
-export const byButton = (id: DomButtonId): HTMLButtonElement => byIdAs(id, HTMLButtonElement, 'button');
+export function byId<K extends EagerDomId>(id: K): DomElementMap[K] {
+  return requireDom(id);
+}
+export const byInput = (id: EagerDomInputId): HTMLInputElement => requireDomAs(id, HTMLInputElement, 'input');
+export const bySelect = (id: EagerDomSelectId): HTMLSelectElement => requireDomAs(id, HTMLSelectElement, 'select');
+export const byButton = (id: EagerDomButtonId): HTMLButtonElement => requireDomAs(id, HTMLButtonElement, 'button');
 
-export const onClick = (id: DomHtmlId, fn: (ev: MouseEvent) => void, signal?: AbortSignal): void => {
+export function modalDom<M extends LazyModalId>(modalId: M): ModalDomAccessor<M> {
+  return {
+    byId: <K extends ModalDomId<M>>(id: K): DomElementMap[K] => requireDom(id, modalId),
+    byInput: (id: ModalDomInputId<M>): HTMLInputElement => requireDomAs(id, HTMLInputElement, 'input', modalId),
+    bySelect: (id: ModalDomSelectId<M>): HTMLSelectElement => requireDomAs(id, HTMLSelectElement, 'select', modalId),
+    byTextArea: (id: ModalDomTextAreaId<M>): HTMLTextAreaElement => requireDomAs(id, HTMLTextAreaElement, 'textarea', modalId),
+    byButton: (id: ModalDomButtonId<M>): HTMLButtonElement => requireDomAs(id, HTMLButtonElement, 'button', modalId),
+    setActiveTab: (id: ModalDomHtmlId<M>, active: boolean, ariaAttr = 'aria-selected'): void => {
+      setActiveTab(requireDomAs(id, HTMLElement, 'element', modalId), active, ariaAttr);
+    }
+  };
+}
+
+export const onClick = (id: EagerDomHtmlId, fn: (ev: MouseEvent) => void, signal?: AbortSignal): void => {
   const node: HTMLElement = byId(id);
   node.addEventListener('click', fn, signal ? { signal } : undefined);
 };
-export const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void, signal?: AbortSignal): void => {
+export const onInput = (id: EagerDomInputId, fn: (node: HTMLInputElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = byInput(id);
   node.addEventListener('input', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
-export const onTextAreaInput = (id: DomTextAreaId, fn: (node: HTMLTextAreaElement, ev: Event) => void, signal?: AbortSignal): void => {
-  const node = byTextArea(id);
-  node.addEventListener('input', (ev) => fn(node, ev), signal ? { signal } : undefined);
-};
-export const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void, signal?: AbortSignal): void => {
+export const onChange = (id: EagerDomInputId, fn: (node: HTMLInputElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = byInput(id);
   node.addEventListener('change', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
-export const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void, signal?: AbortSignal): void => {
+export const onSelectChange = (id: EagerDomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void, signal?: AbortSignal): void => {
   const node = bySelect(id);
   node.addEventListener('change', (ev) => fn(node, ev), signal ? { signal } : undefined);
 };
+
+export function createModalBinder<M extends LazyModalId>(
+  modalId: M,
+  getSignal: () => AbortSignal | undefined
+): ModalEventBinder<M> {
+  const dom = modalDom(modalId);
+  const sigOpts = (): AddEventListenerOptions | undefined => {
+    const signal = getSignal();
+    return signal ? { signal } : undefined;
+  };
+  return {
+    ...dom,
+    onClick: (id, fn) => {
+      requireDomAs(id, HTMLElement, 'element', modalId).addEventListener('click', fn, sigOpts());
+    },
+    onInput: (id, fn) => {
+      const node = dom.byInput(id);
+      node.addEventListener('input', (ev) => fn(node, ev), sigOpts());
+    },
+    onTextAreaInput: (id, fn) => {
+      const node = dom.byTextArea(id);
+      node.addEventListener('input', (ev) => fn(node, ev), sigOpts());
+    },
+    onChange: (id, fn) => {
+      const node = dom.byInput(id);
+      node.addEventListener('change', (ev) => fn(node, ev), sigOpts());
+    },
+    onSelectChange: (id, fn) => {
+      const node = dom.bySelect(id);
+      node.addEventListener('change', (ev) => fn(node, ev), sigOpts());
+    }
+  };
+}
 
 export function createScopedListener(getSignal: () => AbortSignal | undefined): ScopedListenFn {
   function listen<K extends keyof WindowEventMap>(
@@ -217,7 +275,7 @@ export function getVisibleFocusables(root: ParentNode | null | undefined): HTMLE
 }
 
 export function setActiveTab(
-  elOrId: HTMLElement | DomId | null | undefined,
+  elOrId: HTMLElement | EagerDomId | null | undefined,
   active: boolean,
   ariaAttr = 'aria-selected'
 ): void {

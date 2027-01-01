@@ -30,7 +30,7 @@ import {
   makeId,
   typedKeys
 } from '../core/utils';
-import { byId, byIdOrNull, byInput } from '../core/dom';
+import { byId, byIdOrNull, modalDom } from '../core/dom';
 import {
   cloneFrictionRules,
   cloneRestActivities,
@@ -80,10 +80,10 @@ import type {
   DayMode,
   DeepReadonly,
   DesignCraft,
-  DomHtmlId,
   FloorUnit,
   FrictionRule,
   IsoDateKey,
+  ModalDomHtmlId,
   ModeCalcType,
   RailModules,
   RailState,
@@ -99,6 +99,8 @@ import type {
   TextScale,
   WeekdayKey
 } from '../types/index';
+
+const settingsDom = modalDom('settings-modal');
 
 interface SetDayRhythmOptions {
   dayStartMin?: number | null;
@@ -135,7 +137,6 @@ export function setSettingsTab(nextTab: SettingsUi['tab']): boolean {
     seasonFormOpen: false,
     editingSeasonId: null
   });
-  renderSettingsModal();
   syncAppNav('replace');
   return true;
 }
@@ -328,28 +329,29 @@ export function openRhythmSeasonForm(editId: SeasonId | null = null): boolean {
     return false;
   }
   ensureModalMounted('settings-modal');
-  setSettingsUiState({ seasonsOpen: true, seasonFormOpen: true, editingSeasonId: existing ? existing.id : null });
-  if (existing) {
-    byInput('season-name-input').value = existing.name;
-    byInput('season-start-input').value = existing.startDate;
-    byInput('season-end-input').value = existing.endDate;
-    byInput('season-note-input').value = existing.note || '';
-    loadSeasonDraftFromProfile(existing.unit, existing);
-  } else {
-    let defaultStart = getActiveDateKey();
-    for (const sn of (state.config.seasons || [])) {
-      const candidateEnd = dateKeyOffset(defaultStart, 29);
-      if (sn && sn.startDate <= candidateEnd && sn.endDate >= defaultStart) {
-        defaultStart = dateKeyOffset(sn.endDate, 1);
+  batchUiUpdates(() => {
+    setSettingsUiState({ seasonsOpen: true, seasonFormOpen: true, editingSeasonId: existing ? existing.id : null });
+    if (existing) {
+      settingsDom.byInput('season-name-input').value = existing.name;
+      settingsDom.byInput('season-start-input').value = existing.startDate;
+      settingsDom.byInput('season-end-input').value = existing.endDate;
+      settingsDom.byInput('season-note-input').value = existing.note || '';
+      loadSeasonDraftFromProfile(existing.unit, existing);
+    } else {
+      let defaultStart = getActiveDateKey();
+      for (const sn of (state.config.seasons || [])) {
+        const candidateEnd = dateKeyOffset(defaultStart, 29);
+        if (sn && sn.startDate <= candidateEnd && sn.endDate >= defaultStart) {
+          defaultStart = dateKeyOffset(sn.endDate, 1);
+        }
       }
+      settingsDom.byInput('season-name-input').value = '';
+      settingsDom.byInput('season-start-input').value = defaultStart;
+      settingsDom.byInput('season-end-input').value = dateKeyOffset(defaultStart, 29);
+      settingsDom.byInput('season-note-input').value = '';
+      loadSeasonDraftFromProfile(state.config.floorUnit, { ...state.config.defaultRhythm, week: null });
     }
-    byInput('season-name-input').value = '';
-    byInput('season-start-input').value = defaultStart;
-    byInput('season-end-input').value = dateKeyOffset(defaultStart, 29);
-    byInput('season-note-input').value = '';
-    loadSeasonDraftFromProfile(state.config.floorUnit, { ...state.config.defaultRhythm, week: null });
-  }
-  renderSettingsModal();
+  });
   byIdOrNull('season-name-input')?.focus();
   return true;
 }
@@ -360,14 +362,12 @@ export function cloneCurrentRhythmIntoSeasonForm(): boolean {
     ...state.config.defaultRhythm,
     week: settingsUi.seasonDraftCustomWeek ? state.config.defaultRhythm.week : null
   });
-  renderSettingsModal();
   showToast('Pre-filled season floors from your current rhythm.');
   return true;
 }
 
 export function closeRhythmSeasonForm(): void {
   setSettingsUiState({ seasonFormOpen: false, editingSeasonId: null });
-  renderSettingsModal();
 }
 
 export function setSeasonDraftUnit(nextUnit: FloorUnit): boolean {
@@ -377,7 +377,6 @@ export function setSeasonDraftUnit(nextUnit: FloorUnit): boolean {
   const curProf = getSeasonDraftProfile();
   const conv = convertRhythmProfileUnit(curProf, settingsUi.seasonDraftUnit, clean, state.config.focusMin);
   setSettingsUiState({ seasonDraftUnit: clean, seasonDraftModes: { ...conv.modes }, seasonDraftOffsets: { ...conv.offsets } });
-  renderSettingsModal();
   return true;
 }
 
@@ -387,7 +386,6 @@ export function setSeasonDraftModeCalc(nextCalc: ModeCalcType): boolean {
   if (settingsUi.seasonDraftModeCalc === clean) return false;
   const switched = switchProfileModeCalc(getSeasonDraftProfile(), settingsUi.seasonDraftUnit, clean);
   setSettingsUiState({ seasonDraftModeCalc: switched.modeCalc, seasonDraftModes: { ...switched.modes }, seasonDraftOffsets: { ...switched.offsets } });
-  renderSettingsModal();
   return true;
 }
 
@@ -396,7 +394,6 @@ export function stepSeasonDraftMode(modeKey: DayMode, delta: number): boolean {
   const nextProf = stepProfileModeValue(getSeasonDraftProfile(), settingsUi.seasonDraftUnit, modeKey, delta);
   if (!nextProf) return false;
   setSettingsUiState({ seasonDraftModes: { ...nextProf.modes }, seasonDraftOffsets: { ...nextProf.offsets } });
-  renderSettingsModal();
   return true;
 }
 
@@ -407,7 +404,6 @@ export function setSeasonDraftCustomWeek(enabled: boolean): boolean {
     seasonDraftCustomWeek: nextCustom,
     ...(nextCustom && !settingsUi.seasonDraftWeek ? { seasonDraftWeek: { ...(state.config.defaultRhythm?.week || DEFAULT_RHYTHM_WEEK) } } : {})
   });
-  renderSettingsModal();
   return true;
 }
 
@@ -419,19 +415,18 @@ export function cycleSeasonDraftWeekday(dowKey: WeekdayKey): boolean {
   const cur = wk[match.key] || 'standard';
   wk[match.key] = DAY_MODE_CYCLE[(DAY_MODE_CYCLE.indexOf(cur) + 1) % DAY_MODE_CYCLE.length] || 'standard';
   setSettingsUiState({ seasonDraftWeek: wk });
-  renderSettingsModal();
   return true;
 }
 
 export function saveRhythmSeason(): boolean {
   if (!ensureWritable()) return false;
-  const name = byInput('season-name-input').value.trim().slice(0, 48);
-  const startDate = byInput('season-start-input').value;
-  const endDate = byInput('season-end-input').value;
-  const note = byInput('season-note-input').value.trim().slice(0, 160);
+  const name = settingsDom.byInput('season-name-input').value.trim().slice(0, 48);
+  const startDate = settingsDom.byInput('season-start-input').value;
+  const endDate = settingsDom.byInput('season-end-input').value;
+  const note = settingsDom.byInput('season-note-input').value.trim().slice(0, 160);
   if (!name) {
     showToast('Enter a season name.');
-    byId('season-name-input').focus();
+    settingsDom.byId('season-name-input').focus();
     return false;
   }
   if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
@@ -440,7 +435,7 @@ export function saveRhythmSeason(): boolean {
   }
   if (endDate < startDate) {
     showToast('End date must be on or after start date.');
-    byId('season-end-input').focus();
+    settingsDom.byId('season-end-input').focus();
     return false;
   }
 
@@ -574,41 +569,38 @@ export function toggleSettingsAccordion(section: 'rituals' | 'cues' | 'seasons')
   } else if (section === 'seasons') {
     setSettingsUiState({ seasonsOpen: !settingsUi.seasonsOpen });
   } else return false;
-  renderSettingsModal();
   return true;
 }
 
 export function startSettingsRowEdit(
   edit: { uiKey: 'editingRuleId'; id: RuleId } | { uiKey: 'editingRestId'; id: RestActivityId },
-  listId: DomHtmlId,
+  listId: ModalDomHtmlId<'settings-modal'>,
   inputAttr: string
 ): void {
   if (edit.uiKey === 'editingRuleId') setSettingsUiState({ editingRuleId: edit.id });
   else setSettingsUiState({ editingRestId: edit.id });
-  renderSettingsModal();
-  const inp = byId(listId).querySelector<HTMLInputElement>(`[${inputAttr}="${edit.id}"]`);
+  const inp = settingsDom.byId(listId).querySelector<HTMLInputElement>(`[${inputAttr}="${edit.id}"]`);
   if (inp) { inp.focus(); inp.select(); }
 }
 
-export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: RuleId | RestActivityId, listId: DomHtmlId, editAttr: string): void {
+export function cancelSettingsRowEdit(uiKey: 'editingRuleId' | 'editingRestId', id: RuleId | RestActivityId, listId: ModalDomHtmlId<'settings-modal'>, editAttr: string): void {
   setSettingsUiState(uiKey === 'editingRuleId' ? { editingRuleId: null } : { editingRestId: null });
-  renderSettingsModal();
-  byId(listId).querySelector<HTMLElement>(`[${editAttr}="${id}"]`)?.focus();
+  settingsDom.byId(listId).querySelector<HTMLElement>(`[${editAttr}="${id}"]`)?.focus();
 }
 
 export function deleteSettingsRowAndFocus<Id extends string, T extends { id: Id }>(
   id: Id, getListFn: () => readonly T[], deleteFn: (targetId: Id) => boolean,
-  listId: DomHtmlId, editAttr: string, fallbackId: DomHtmlId
+  listId: ModalDomHtmlId<'settings-modal'>, editAttr: string, fallbackId: ModalDomHtmlId<'settings-modal'>
 ): void {
   const delIdx = getListFn().findIndex((r) => r.id === id);
   if (!deleteFn(id)) return;
   const next = getListFn();
   const row = next[Math.min(Math.max(0, delIdx), next.length - 1)];
-  (row ? byId(listId).querySelector<HTMLElement>(`[${editAttr}="${row.id}"]`) : byIdOrNull(fallbackId))?.focus();
+  (row ? settingsDom.byId(listId).querySelector<HTMLElement>(`[${editAttr}="${row.id}"]`) : byIdOrNull(fallbackId))?.focus();
 }
 
-export function focusMovedRowControl(listId: DomHtmlId, moveAttr: string, dirAttr: string, editAttr: string, id: string, dir: number): void {
-  const listEl = byId(listId);
+export function focusMovedRowControl(listId: ModalDomHtmlId<'settings-modal'>, moveAttr: string, dirAttr: string, editAttr: string, id: string, dir: number): void {
+  const listEl = settingsDom.byId(listId);
   const sameBtn = listEl.querySelector<HTMLButtonElement>(`[${moveAttr}="${id}"][${dirAttr}="${dir}"]`);
   const oppBtn = listEl.querySelector<HTMLButtonElement>(`[${moveAttr}="${id}"][${dirAttr}="${-dir}"]`);
   const tgt = (sameBtn && !sameBtn.disabled) ? sameBtn : ((oppBtn && !oppBtn.disabled) ? oppBtn : null);
@@ -642,8 +634,8 @@ export function mutateRestActivities(updater: (list: RestActivity[]) => RestActi
 }
 
 export function addRestRitualFromSettings(): void {
-  const titleInp = byInput('settings-ritual-add-title');
-  const descInp = byInput('settings-ritual-add-desc');
+  const titleInp = settingsDom.byInput('settings-ritual-add-title');
+  const descInp = settingsDom.byInput('settings-ritual-add-desc');
   const title = titleInp.value.trim().slice(0, 64);
   const desc = descInp.value.trim().slice(0, 160);
   if (!title) {
@@ -662,20 +654,20 @@ export function addRestRitualFromSettings(): void {
 }
 
 export function saveRestRitualEdit(id: RestActivityId): void {
-  const listEl = byId('settings-rituals-list');
+  const listEl = settingsDom.byId('settings-rituals-list');
   const tInp = listEl.querySelector<HTMLInputElement>(`[data-ritual-title-input="${id}"]`);
   const dInp = listEl.querySelector<HTMLInputElement>(`[data-ritual-desc-input="${id}"]`);
   const nextTitle = tInp ? tInp.value.trim().slice(0, 64) : '';
   const nextDesc = dInp ? dInp.value.trim().slice(0, 160) : '';
-  setSettingsUiState({ editingRestId: null });
+  batchUiUpdates(() => {
+    setSettingsUiState({ editingRestId: null });
+    if (!nextTitle) return;
+    mutateRestActivities((list) => list.map((r) => (r.id === id ? { ...r, title: nextTitle, desc: nextDesc } : r)), 'Updated rest ritual.');
+  });
   if (!nextTitle) {
-    renderSettingsModal();
     listEl.querySelector<HTMLElement>(`[data-ritual-edit="${id}"]`)?.focus();
     showToast('Rest ritual title cannot be empty.');
     return;
-  }
-  if (!mutateRestActivities((list) => list.map((r) => (r.id === id ? { ...r, title: nextTitle, desc: nextDesc } : r)), 'Updated rest ritual.')) {
-    renderSettingsModal();
   }
   listEl.querySelector<HTMLElement>(`[data-ritual-edit="${id}"]`)?.focus();
 }
@@ -685,15 +677,19 @@ export function deleteRestActivity(id: RestActivityId): boolean {
   const curList = getRestActivities(state);
   if (curList.length <= 1) return false;
   const activeId = curList[clampInt(getTimer().selectedRestIdx, 0, Math.max(0, curList.length - 1), 0)]?.id || null;
-  if (settingsUi.editingRestId === id) setSettingsUiState({ editingRestId: null });
   const next = sanitizeRestActivities(cloneRestActivities(curList).filter((r) => r.id !== id));
-  return commitRestActivitiesUpdate(next, activeId === id ? null : activeId, 'Removed rest ritual.');
+  return batchUiUpdates(() => {
+    if (settingsUi.editingRestId === id) setSettingsUiState({ editingRestId: null });
+    return commitRestActivitiesUpdate(next, activeId === id ? null : activeId, 'Removed rest ritual.');
+  });
 }
 
 export function resetRestActivitiesToDefault(): boolean {
   if (!ensureWritable()) return false;
-  setSettingsUiState({ editingRestId: null });
-  return commitRestActivitiesUpdate(null, null, 'Rest rituals linked to active voice default.');
+  return batchUiUpdates(() => {
+    setSettingsUiState({ editingRestId: null });
+    return commitRestActivitiesUpdate(null, null, 'Rest rituals linked to active voice default.');
+  });
 }
 
 function commitFrictionRulesUpdate(nextRules: FrictionRule[] | null, effectiveRules: readonly DeepReadonly<FrictionRule>[] | null, toastMsg?: string): boolean {
@@ -716,7 +712,7 @@ export function mutateFrictionRules(updater: (list: FrictionRule[]) => FrictionR
 }
 
 export function addCueItemFromSettings(): void {
-  const inp = byInput('settings-cue-add-input');
+  const inp = settingsDom.byInput('settings-cue-add-input');
   const text = inp.value.trim().slice(0, 96);
   if (!text) {
     showToast('Enter a checklist cue first.');
@@ -731,18 +727,18 @@ export function addCueItemFromSettings(): void {
 }
 
 export function saveCueEdit(id: RuleId): void {
-  const listEl = byId('settings-cues-list');
+  const listEl = settingsDom.byId('settings-cues-list');
   const inp = listEl.querySelector<HTMLInputElement>(`[data-cue-input="${id}"]`);
   const nextText = inp ? inp.value.trim().slice(0, 96) : '';
-  setSettingsUiState({ editingRuleId: null });
+  batchUiUpdates(() => {
+    setSettingsUiState({ editingRuleId: null });
+    if (!nextText) return;
+    mutateFrictionRules((list) => list.map((r) => (r.id === id ? { ...r, text: nextText } : r)), 'Updated checklist item.');
+  });
   if (!nextText) {
-    renderSettingsModal();
     listEl.querySelector<HTMLElement>(`[data-cue-edit="${id}"]`)?.focus();
     showToast('Checklist text cannot be empty.');
     return;
-  }
-  if (!mutateFrictionRules((list) => list.map((r) => (r.id === id ? { ...r, text: nextText } : r)), 'Updated checklist item.')) {
-    renderSettingsModal();
   }
   listEl.querySelector<HTMLElement>(`[data-cue-edit="${id}"]`)?.focus();
 }
@@ -751,19 +747,23 @@ export function deleteFrictionRule(id: RuleId): boolean {
   if (!ensureWritable()) return false;
   const cur = getFrictionRules(state);
   if (cur.length <= 1) return false;
-  if (settingsUi.editingRuleId === id) setSettingsUiState({ editingRuleId: null });
   const next = cloneFrictionRules(cur).filter((r) => r.id !== id);
-  return commitFrictionRulesUpdate(sanitizeFrictionRules(next), next, 'Removed checklist item.');
+  return batchUiUpdates(() => {
+    if (settingsUi.editingRuleId === id) setSettingsUiState({ editingRuleId: null });
+    return commitFrictionRulesUpdate(sanitizeFrictionRules(next), next, 'Removed checklist item.');
+  });
 }
 
 export function applyFrictionPreset(preset: 'calm' | 'direct' | 'default'): boolean {
   if (!ensureWritable()) return false;
-  setSettingsUiState({ editingRuleId: null });
   const linkToVoice = preset === 'default' || preset === state.config.voice;
   const nextRules = linkToVoice ? null : cloneFrictionRules(preset === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES);
   const effectiveRules = nextRules || (state.config.voice === 'direct' ? DIRECT_FRICTION_RULES : CALM_FRICTION_RULES);
   const msg = preset === 'default'
     ? 'Checklist linked to active voice default.'
     : (preset === 'direct' ? 'Loaded Bed-Rule Guardrails (7).' : 'Loaded Calm Workspace Cues (7).');
-  return commitFrictionRulesUpdate(nextRules, effectiveRules, msg);
+  return batchUiUpdates(() => {
+    setSettingsUiState({ editingRuleId: null });
+    return commitFrictionRulesUpdate(nextRules, effectiveRules, msg);
+  });
 }

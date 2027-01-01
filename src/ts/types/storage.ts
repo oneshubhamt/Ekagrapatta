@@ -310,7 +310,7 @@ export interface MutateCalendarOptions {
   immediate?: boolean;
 }
 
-export interface MutateLocalOptions {
+export interface MutateLocalOptions extends SliceChangeMeta {
   immediate?: boolean;
 }
 

@@ -105,8 +105,8 @@ import type {
   DaylineRenderContext,
   DaylineWindow,
   DeepReadonly,
-  DomButtonId,
   DomChild,
+  EagerDomButtonId,
   ElProps,
   GoalId,
   IsoDateKey,
@@ -817,7 +817,7 @@ export function renderPlanEditors(selectedKey: IsoDateKey): void {
     const isInt = tm === 'interval';
     const isPt = tm === 'point';
     const isAll = tm === 'allDay';
-    const modeBtns: ReadonlyArray<readonly [DomButtonId, boolean]> = [
+    const modeBtns: ReadonlyArray<readonly [EagerDomButtonId, boolean]> = [
       ['btn-plan-evt-mode-interval', isInt],
       ['btn-plan-evt-mode-point', isPt],
       ['btn-plan-evt-mode-allday', isAll]

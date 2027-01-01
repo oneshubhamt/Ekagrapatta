@@ -16,7 +16,7 @@ Execute these five steps in order on every pass:
 1. **Audit:** Inspect current source modules, call sites, styles, DOM IDs, data attributes, and tests before editing.
 2. **Plan & Objectives:** Map every objective to concrete files and invariants.
 3. **Implement:** Edit cleanly within assigned file ownership without regressing runtime behavior.
-4. **Verify:** Check every objective explicitly (`npm run typecheck` and `python3 build.py --check`, which runs static/PWA QA, `tests/qa_full.py`, `tests/unit-pure.ts`, and `tests/behavioral.ts`).
+4. **Verify:** Check every objective explicitly (`npm run typecheck` and `python3 build.py --check`, which runs static/PWA QA, `tests/qa_full.py`, `tests/ast-audit.ts`, `tests/unit-pure.ts`, and `tests/behavioral.ts`).
 5. **Targeted QA:** Exercise affected UI surfaces across Day, Night, and Grayscale themes and mobile (`360px`) / desktop widths; report actual observed results.
 
 ## Zero dead code & zero duplication
@@ -51,7 +51,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module tree and [docs/D
 
 - **Security & DOM:** Zero external URLs (only `http://www.w3.org/2000/svg`), zero inline `on*=` or `style=` attributes, zero `.innerHTML` / `eval()` / `document.write(ln)()` / protocol-relative URLs, and exactly one `localStorage.setItem(` call (inside `lsSet`).
 - **Strict TypeScript:** Zero `any`, `@ts-*`, `!`, or `as unknown as` in `src/ts/`; enforce `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `noUncheckedSideEffectImports`, `verbatimModuleSyntax`, and `erasableSyntaxOnly`.
-- **Architecture & boundaries:** `DeepReadonly<WorkspaceState>` (`state` read-only outside `storage.mutate*(draft => ...)`), centralized non-nullable hook wiring (`events/wire-hooks.ts`), cohesive concern-based modules (`43` runtime + `12` type modules under `src/ts/`), `0` circular/upward ESM/type DAG edges or cross-file `let` writes, and `dist/` must never depend on `tests/` or `docs/`.
+- **Architecture & boundaries:** `DeepReadonly<WorkspaceState>` (`state` read-only outside `storage.mutate*(draft => ...)`), eager-only `byId`/`byInput`/`bySelect`/`byButton`/`setActiveTab` + modal-scoped `modalDom<M>()`/`createModalBinder<M>()` for lazy modals, centralized non-nullable hook wiring (`events/wire-hooks.ts`), phase-aware AST timer-teardown governance (`dispose` + `profile-switch`), cohesive concern-based modules across the 8 canonical runtime layers + `bootstrap.ts` and flat `src/ts/types/` (enforced via directory/layer-prefix governance), `0` circular/upward ESM/type DAG edges or cross-file `let` writes, and `dist/` must never depend on `tests/` or `docs/`.
 - **Branches & ask-first:** Do all work on `working`; never commit, force-push, or merge to `main` without explicit owner approval. Ask first before deleting/moving tracked files beyond scope, rewriting git history, changing `SCHEMA_VERSION` (`6`) or the `ekagrapatta_db` / `ekagrapatta.v6.*` layout, breaking backup compatibility, or adding dependencies.
 - **Privacy & honesty:** Never commit secrets, personal exports (`.json`, `.csv`, `.md`, `.ics`), `node_modules/`, `__pycache__/`, or `dist/`. Report only what was actually changed and run; state plainly if any check was skipped or failed.
 

@@ -102,7 +102,28 @@ import type {
   WorkspaceState
 } from '../types/index';
 
-const ALL_SYNC_REVS: readonly StoreRevName[] = ['days', 'goals', 'calendar', 'config', 'workspace'];
+const ALL_SYNC_REVS: readonly StoreRevName[] = ['days', 'goals', 'calendar', 'config', 'workspace', 'local'];
+
+interface SingleListenerSlot<F> {
+  current: F | null;
+}
+
+function setSingleListener<F>(
+  slot: SingleListenerSlot<F>,
+  fn: F | null | undefined,
+  onChange?: (next: F | null) => void
+): Unsubscribe {
+  const prev = slot.current;
+  const next = typeof fn === 'function' ? fn : null;
+  slot.current = next;
+  onChange?.(next);
+  return () => {
+    if (slot.current === next) {
+      slot.current = prev;
+      onChange?.(prev);
+    }
+  };
+}
 
 function registerKeyedListener<F>(
   map: Map<string | F, F>,
@@ -121,184 +142,283 @@ function registerKeyedListener<F>(
   return () => { if (map.get(slotKey) === fn) map.delete(slotKey); };
 }
 
-export function createStorageEngine(
-  initialScope: StorageScope = storageScope,
-  storeBinding?: StorageStoreBinding
-): StorageEngine {
-  const readMutableState = storeBinding?.getMutableState ?? getMutableState;
-  const writeState = storeBinding?.setState ?? setState;
-  const boundStore: StorageStoreBinding = { getMutableState: readMutableState, setState: writeState };
-  let scopeEpoch = 0;
-  const engineTabId = makeId('tab');
-  let activeScope: StorageScope = initialScope;
-  let transport: IdbTransport = createIdbTransport(activeScope, engineTabId);
-  let remoteSyncCb: ((hint: SyncHint) => void) | null = null;
-  let remoteTimerCb: ((msg: TimerStartedMessage) => void) | null = null;
-  let timerActiveProviderCb: (() => boolean) | null = null;
-  const attachTransportListeners = (tr: IdbTransport): void => {
-    if (remoteSyncCb) tr.setRemoteSyncListener(remoteSyncCb);
-    if (remoteTimerCb) tr.setRemoteTimerListener(remoteTimerCb);
-    if (timerActiveProviderCb) tr.setTimerActiveProvider(timerActiveProviderCb);
-  };
+interface EngineMutableState {
+  readonly boundStore: StorageStoreBinding;
+  readonly engineTabId: string;
+  scopeEpoch: number;
+  activeScope: StorageScope;
+  transport: IdbTransport;
+  mode: StorageMode;
+  hydrated: boolean;
+  rebindInFlight: boolean;
+  unavailableNotified: boolean;
+  storagePersisted: boolean;
+  persistAttempted: boolean;
+  lastStatus: StorageStatus;
+  lastReadOnlyNotifyAt: number;
+  lastBroadcastSeq: number;
+  readonly revs: Record<StoreRevName, number>;
+}
 
-  let mode: StorageMode = 'init';
-  let hydrated = false;
-  let rebindInFlight = false;
-  let unavailableNotified = false;
-  let storagePersisted = false;
-  let persistAttempted = false;
-  let lastStatus: StorageStatus = { label: 'Storage: Connecting IndexedDB…', warn: false };
-  let lastReadOnlyNotifyAt = 0;
-  let lastBroadcastSeq = 0;
+interface EngineLifecycleDeps {
+  readonly st: EngineMutableState;
+  readonly flushCtrl: ReturnType<typeof createDirtyFlushController>;
+  readonly notesApi: NoteRepo;
+  readonly notesInt: ReturnType<typeof createNoteRepo>['internal'];
+  readonly daysHydrator: ReturnType<typeof createWindowedDaysHydrator>;
+  readonly remoteSync: ReturnType<typeof createRemoteSyncCoordinator>;
+  readonly apiMode: () => StorageMode;
+  readonly setStatus: (label: string, warn: boolean) => void;
+  readonly emitNotice: (msg: string) => void;
+  readonly emitWorkspaceReplaced: (payload: WorkspaceReplacedPayload) => void;
+  readonly emitStateCommitted: () => void;
+  readonly emitSliceChange: (slices: readonly StoreRevName[], source: SliceChangeSource, meta?: SliceChangeMeta) => void;
+  readonly bumpAllRevs: (includeDevice?: boolean) => void;
+  readonly isReadOnlyMode: () => boolean;
+  readonly isInitMode: () => boolean;
+  readonly notifyReadOnly: () => void;
+  readonly idleIdbStatus: () => string;
+  readonly attachTransportListeners: (tr: IdbTransport) => void;
+}
 
-  const revs: Record<StoreRevName, number> = { days: 0, goals: 0, calendar: 0, config: 0, workspace: 0, device: 0 };
-  const bumpAllRevs = (includeDevice = false): void => {
-    revs.days += 1;
-    revs.goals += 1;
-    revs.calendar += 1;
-    revs.config += 1;
-    revs.workspace += 1;
-    if (includeDevice) revs.device += 1;
-  };
-
-  let onReadOnlyBlocked: (() => void) | null = null;
-  let onStatusChange: ((label: string, warn: boolean) => void) | null = null;
-  let onNotice: ((msg: string) => void) | null = null;
-  let onWorkspaceReplaced: ((payload: WorkspaceReplacedPayload) => void) | null = null;
-  const stateCommitListeners = new Map<string | (() => void), () => void>();
-  const writeIdleListeners = new Map<string | (() => void), () => void>();
-  const sliceChangeListeners = new Map<string | SliceChangeListener, SliceChangeListener>();
-
-  const emitVoidListeners = (map: Map<string | (() => void), () => void>, diagCode: string): void => {
-    for (const fn of map.values()) {
-      try { fn(); } catch (err) { recordDiagnostic('storage', diagCode, err); }
+function applyReplaceAllSwap(
+  d: EngineLifecycleDeps,
+  nextState: WorkspaceState,
+  nextNotes: unknown,
+  diskNotesUpdatedAt = 0
+): void {
+  const readMutableState = d.st.boundStore.getMutableState;
+  const prevSeq = Number(readMutableState()?.clock?.seq) || 0;
+  const prevNotesUpdatedAt = Number(readMutableState()?.clock?.notesUpdatedAt) || 0;
+  if (nextState && nextState !== readMutableState()) d.st.boundStore.setState(nextState);
+  const baseNotesTs = Math.max(prevNotesUpdatedAt, Number(readMutableState().clock.notesUpdatedAt) || 0, clampInt(diskNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0));
+  readMutableState().clock.seq = Math.max(prevSeq, Number(readMutableState().clock.seq) || 0) + 1;
+  readMutableState().clock.updatedAt = Date.now();
+  d.bumpAllRevs(false);
+  d.daysHydrator.reset(true);
+  d.flushCtrl.clearPendingAndTimers();
+  if (nextNotes !== undefined) {
+    const cleanNotes = d.notesApi.reset(nextNotes, true);
+    let maxNoteTs = 0;
+    for (const rec of typedValues(cleanNotes)) {
+      if (rec && rec.body) maxNoteTs = Math.max(maxNoteTs, Number(rec.updatedAt) || 0);
     }
-  };
-  const emitStateCommitted = (): void => emitVoidListeners(stateCommitListeners, 'commit-listener-failed');
-  const emitWriteIdle = (): void => emitVoidListeners(writeIdleListeners, 'write-idle-listener-failed');
-  const emitSliceChange = (
-    slices: readonly StoreRevName[],
-    source: SliceChangeSource,
-    meta?: SliceChangeMeta
-  ): void => {
-    if (slices.length === 0 || sliceChangeListeners.size === 0) return;
-    for (const fn of sliceChangeListeners.values()) {
-      try { fn(slices, source, meta); } catch (err) { recordDiagnostic('storage', 'slice-listener-failed', err); }
+    readMutableState().clock.notesUpdatedAt = Math.max(baseNotesTs + 1, maxNoteTs, readMutableState().clock.updatedAt);
+    if (d.st.mode === 'idb') d.notesInt.stageReplaceNotes(extractNotesList(cleanNotes));
+  } else {
+    readMutableState().clock.notesUpdatedAt = baseNotesTs;
+  }
+  if (d.st.mode === 'idb') d.flushCtrl.markReplaceAllDirty();
+}
+
+async function executeReplaceAll(
+  d: EngineLifecycleDeps,
+  nextState: WorkspaceState,
+  nextNotes: unknown,
+  opts?: ReplaceAllOptions
+): Promise<boolean> {
+  if (d.isReadOnlyMode()) { d.notifyReadOnly(); return false; }
+  if (d.isInitMode()) return false;
+  const sliceMeta = opts?.skipReactiveRender ? { skipReactiveRender: true } : undefined;
+  if (d.st.mode !== 'idb') {
+    applyReplaceAllSwap(d, nextState, nextNotes, 0);
+    d.emitStateCommitted();
+    d.emitSliceChange(ALL_SYNC_REVS, 'replaceAll', sliceMeta);
+    d.emitWorkspaceReplaced({ source: 'replaceAll', committed: true, hasNotes: nextNotes !== undefined });
+    return true;
+  }
+  const startEpoch = d.st.scopeEpoch;
+  const opTransport = d.st.transport;
+  let swapped = false;
+  const committed = await opTransport.withStorageLock(async () => {
+    if (startEpoch !== d.st.scopeEpoch || opTransport !== d.st.transport) return false;
+    if (d.isReadOnlyMode()) { d.notifyReadOnly(); return false; }
+    if (d.isInitMode()) return false;
+    let diskNotesUpdatedAt = 0;
+    if (d.st.hydrated) {
+      try {
+        const diskClock = await opTransport.runWithDbRetry((conn) => opTransport.readClockMetaIdb(conn));
+        diskNotesUpdatedAt = clampInt(diskClock?.['notesUpdatedAt'], 0, Number.MAX_SAFE_INTEGER, 0);
+      } catch (err) {
+        recordDiagnostic('storage', 'replaceall-clock-read', err);
+      }
     }
-  };
-
-  const idleIdbStatus = (): string => storagePersisted ? 'Storage: IndexedDB (Persistent)' : 'Storage: IndexedDB';
-
-  function setStatus(label: string, warn: boolean): void {
-    lastStatus = { label: String(label || ''), warn: Boolean(warn) };
-    if (onStatusChange) {
-      try { onStatusChange(lastStatus.label, lastStatus.warn); } catch (err) { recordDiagnostic('storage', 'status-listener-failed', err); }
-    }
-  }
-
-  function emitNotice(msg: string): void {
-    if (onNotice && msg) {
-      try { onNotice(String(msg)); } catch (err) { recordDiagnostic('storage', 'notice-listener-failed', err); }
-    }
-  }
-
-  function emitWorkspaceReplaced(payload: WorkspaceReplacedPayload): void {
-    if (!onWorkspaceReplaced) return;
-    try { onWorkspaceReplaced(payload); } catch (err) { recordDiagnostic('storage', 'workspace-replaced-listener-failed', err); }
-  }
-
-  function isReadOnlyMode(): boolean {
-    return mode === 'readonly' || api.getMode() === 'readonly';
-  }
-
-  function isInitMode(): boolean {
-    return mode === 'init' || api.getMode() === 'init';
-  }
-
-  function notifyReadOnly(): void {
-    const now = Date.now();
-    if (onReadOnlyBlocked && now - lastReadOnlyNotifyAt >= 1200) {
-      lastReadOnlyNotifyAt = now;
-      onReadOnlyBlocked();
-    }
-  }
-
-  const flushCtrl = createDirtyFlushController({
-    store: boundStore,
-    getScopeEpoch: () => scopeEpoch,
-    getTransport: () => transport,
-    getMode: () => mode,
-    isHydrated: () => hydrated,
-    isReadOnlyMode,
-    getIdleStatus: idleIdbStatus,
-    setStatus,
-    getLastBroadcastSeq: () => lastBroadcastSeq,
-    setLastBroadcastSeq: (seq) => { lastBroadcastSeq = seq; },
-    getNotesApi: () => notesApi,
-    getNotesInt: () => notesInt,
-    emitStateCommitted,
-    emitWriteIdle
+    if (startEpoch !== d.st.scopeEpoch || opTransport !== d.st.transport) return false;
+    applyReplaceAllSwap(d, nextState, nextNotes, diskNotesUpdatedAt);
+    swapped = true;
+    return d.st.hydrated ? d.flushCtrl.flushNowUnlocked() : true;
   });
+  if (swapped && startEpoch === d.st.scopeEpoch && opTransport === d.st.transport) {
+    d.emitSliceChange(ALL_SYNC_REVS, 'replaceAll', sliceMeta);
+    d.emitWorkspaceReplaced({ source: 'replaceAll', committed: Boolean(committed), hasNotes: nextNotes !== undefined });
+  }
+  return committed;
+}
 
-  const { api: notesApi, internal: notesInt } = createNoteRepo({
-    getTransport: () => transport,
-    getMode: () => api.getMode(),
-    isHydrated: () => hydrated,
-    isReadOnlyMode,
-    notifyReadOnly,
-    flushCorePendingUnlocked: () => flushCtrl.flushNowUnlocked(),
-    getIdleStatus: idleIdbStatus,
-    setStatus,
-    emitNotice,
-    hasUncommittedCore: flushCtrl.hasUncommitted,
-    getLastBroadcastSeq: () => lastBroadcastSeq,
-    broadcastCommit: (kind, changed, prevSeq, seq) => transport.broadcastCommit(kind, changed, prevSeq, seq),
-    getNotesUpdatedAt: () => readMutableState().clock.notesUpdatedAt,
-    setNotesUpdatedAt: (ts) => { readMutableState().clock.notesUpdatedAt = ts; },
-    onNotesWriteIdle: emitWriteIdle
-  });
-
-  const daysHydrator = createWindowedDaysHydrator({
-    store: boundStore,
-    getScopeEpoch: () => scopeEpoch,
-    getTransport: () => transport,
-    getMode: () => mode,
-    isDayDirty: flushCtrl.isDayDirty,
-    getNotesApi: () => notesApi,
-    onOlderDaysMerged: () => {
-      revs.days += 1;
-      emitSliceChange(['days'], 'hydrate-older');
+async function requestStoragePersistence(d: EngineLifecycleDeps, force = false): Promise<boolean> {
+  const sm = typeof navigator !== 'undefined' ? navigator.storage : null;
+  if (!sm || typeof sm.persist !== 'function') return false;
+  if (d.st.storagePersisted) return true;
+  if (d.st.persistAttempted && !force) return false;
+  d.st.persistAttempted = true;
+  try {
+    const already = typeof sm.persisted === 'function' ? Boolean(await sm.persisted()) : false;
+    const granted = already || Boolean(await sm.persist());
+    d.st.storagePersisted = granted;
+    if (granted && d.st.mode === 'idb' && d.st.hydrated && !d.flushCtrl.isCoreBusy() && !d.flushCtrl.hasUncommitted() && !d.notesInt.hasUncommitted() && !d.notesInt.isWriteFailed()) {
+      d.setStatus(d.idleIdbStatus(), false);
     }
-  });
+    return granted;
+  } catch (err) {
+    recordDiagnostic('storage', 'persist-request-failed', err);
+    return false;
+  }
+}
 
-  const remoteSync = createRemoteSyncCoordinator({
-    store: boundStore,
-    getScopeEpoch: () => scopeEpoch,
-    getTransport: () => transport,
-    getMode: () => mode,
-    setMode: (next) => { mode = next; },
-    isHydrated: () => hydrated,
-    setHydrated: (next) => { hydrated = next; },
-    revs,
-    bumpAllRevs,
-    emitSliceChange,
-    setLastBroadcastSeq: (seq) => { lastBroadcastSeq = seq; },
-    flushCtrl,
-    daysHydrator,
-    getNotesApi: () => notesApi,
-    getNotesInt: () => notesInt,
-    setStatus,
-    emitNotice,
-    emitWorkspaceReplaced
-  });
+async function executeHydrateUnlocked(d: EngineLifecycleDeps, epoch: number, opTransport: IdbTransport): Promise<void> {
+  if (epoch !== d.st.scopeEpoch) return;
+  const localDev = readDevicePrefs();
+  try {
+    const bootCutoff = dateKeyOffset(localDateKey(), -(DAYS_BOOT_WINDOW_DAYS + 1));
+    const { conn: opened, value: snap } = await opTransport.runWithDbRetry(
+      async (conn) => ({ conn, value: await opTransport.readIdbCore(conn, bootCutoff) }),
+      null
+    );
+    if (epoch !== d.st.scopeEpoch) { opTransport.closeDbSafe(opened); return; }
 
+    if (snap.clock && typeof snap.clock['version'] === 'number' && snap.clock['version'] > SCHEMA_VERSION) {
+      await d.remoteSync.enterReadOnlyFromCoreSnapshot(opened, snap, epoch, opTransport);
+      return;
+    }
+
+    d.st.mode = 'idb';
+    d.flushCtrl.clearPendingAndTimers();
+    d.notesApi.reset(null, false);
+
+    const hasStore = Boolean(snap.clock && snap.clock['version'] === SCHEMA_VERSION);
+    const baseDev = extractDevicePrefs(d.st.boundStore.getMutableState());
+    const effectiveDev = localDev ? sanitizeDevicePrefs(localDev, baseDev) : baseDev;
+    d.st.boundStore.setState(hasStore
+      ? sanitizeState(assembleSnapshotRaw(snap, effectiveDev))
+      : sanitizeState({ ...createDefaultState(), device: effectiveDev }));
+    d.bumpAllRevs(true);
+    d.st.hydrated = true;
+    const hydratedAllNow = !hasStore || !snap.windowedDays;
+    d.daysHydrator.reset(hydratedAllNow, (!hydratedAllNow && snap.daysCutoff) ? snap.daysCutoff : null);
+    d.st.lastBroadcastSeq = hasStore ? (Number(snap.clock?.['seq']) || 0) : 0;
+
+    let committed = true;
+    if (!hasStore) {
+      d.flushCtrl.markReplaceAllDirty();
+      committed = await d.flushCtrl.flushNowUnlocked();
+    } else {
+      d.st.lastBroadcastSeq = d.st.boundStore.getMutableState().clock.seq;
+    }
+
+    if (epoch !== d.st.scopeEpoch) return;
+    if (committed) d.setStatus(d.idleIdbStatus(), false);
+    opTransport.ensureSyncChannel();
+    void requestStoragePersistence(d);
+    d.daysHydrator.scheduleDeferredHydration();
+    d.emitSliceChange(ALL_STORE_REVS, 'hydrate');
+  } catch (err) {
+    opTransport.closeDbSafe();
+    if (epoch !== d.st.scopeEpoch) return;
+    recordDiagnostic('storage', 'hydrate-unavailable', err);
+    if (localDev) d.st.boundStore.getMutableState().device = sanitizeDevicePrefs(localDev, d.st.boundStore.getMutableState().device);
+    d.flushCtrl.clearPendingAndTimers();
+    d.notesInt.markUnavailable();
+    d.st.hydrated = true;
+    d.daysHydrator.reset(true);
+    d.st.mode = 'unavailable';
+    d.setStatus('Storage: In-Memory Only (IndexedDB unavailable)', true);
+    if (!d.st.unavailableNotified) {
+      d.st.unavailableNotified = true;
+      d.emitNotice('IndexedDB unavailable — session is in-memory only. Export JSON backups to save your data.');
+    }
+    d.emitSliceChange(ALL_STORE_REVS, 'hydrate');
+  }
+}
+
+function disposeEngineDeps(d: EngineLifecycleDeps): void {
+  d.st.scopeEpoch += 1;
+  d.flushCtrl.clearInFlightForDispose();
+  d.notesInt.clearInFlightForDispose();
+  d.daysHydrator.reset(true, null);
+  d.st.transport.dispose();
+}
+
+async function executeRebindScope(
+  d: EngineLifecycleDeps,
+  nextScope: StorageScope,
+  hydrateFn: () => Promise<void>,
+  opts?: { onBeforeSwap?: () => void }
+): Promise<boolean> {
+  if (d.st.rebindInFlight) return false;
+  d.st.rebindInFlight = true;
+  try {
+    if (d.st.hydrated && d.st.mode === 'idb') {
+      let flushed = true;
+      try {
+        flushed = await d.flushCtrl.flushPending();
+      } catch (err) {
+        recordDiagnostic('storage', 'rebind-flush-failed', err);
+        flushed = false;
+      }
+      const stillDirty = d.flushCtrl.hasUncommitted() || d.flushCtrl.isLocalBusyOrPending() || d.notesInt.hasUncommitted();
+      if (!flushed || stillDirty) return false;
+    }
+    if (typeof opts?.onBeforeSwap === 'function') opts.onBeforeSwap();
+    if (d.st.hydrated && d.st.mode === 'idb' && (d.flushCtrl.hasUncommitted() || d.flushCtrl.isLocalBusyOrPending() || d.notesInt.hasUncommitted())) {
+      try { await d.flushCtrl.flushPending(); } catch (err) { recordDiagnostic('storage', 'rebind-post-hook-flush-failed', err); }
+    }
+    const curDev = extractDevicePrefs(d.st.boundStore.getMutableState());
+    const storedDev = readDevicePrefs();
+    const preservedDevice = storedDev ? sanitizeDevicePrefs(storedDev, curDev) : curDev;
+    disposeEngineDeps(d);
+    d.flushCtrl.resetForScopeSwitch();
+    d.st.unavailableNotified = false;
+    d.st.storagePersisted = false;
+    d.st.persistAttempted = false;
+    d.st.lastReadOnlyNotifyAt = 0;
+    d.st.lastBroadcastSeq = 0;
+    d.st.mode = 'init';
+    d.st.hydrated = false;
+
+    d.st.activeScope = nextScope;
+    d.st.transport = createIdbTransport(d.st.activeScope, d.st.engineTabId);
+    d.attachTransportListeners(d.st.transport);
+    d.notesInt.resetForScopeSwitch();
+    d.st.boundStore.setState(createDefaultState(preservedDevice));
+    d.bumpAllRevs(true);
+
+    await hydrateFn();
+    const ok = d.apiMode() === 'idb';
+    d.emitWorkspaceReplaced({ source: 'profile-switch', committed: ok, hasNotes: true });
+    return ok;
+  } finally {
+    d.st.rebindInFlight = false;
+  }
+}
+
+function createStorageMutations(d: EngineLifecycleDeps): Pick<
+  StorageEngine,
+  | 'mutateDevice' | 'mutateDeviceWith'
+  | 'mutateLocal' | 'mutateLocalWith'
+  | 'mutateConfig' | 'mutateConfigWith'
+  | 'mutateWorkspace' | 'mutateWorkspaceWith'
+  | 'mutateDay' | 'mutateDayWith'
+  | 'mutateGoal' | 'mutateGoalWith'
+  | 'mutateGoals' | 'mutateGoalsWith'
+  | 'mutateCalendarEvent' | 'mutateCalendar' | 'mutateCalendarWith'
+> {
   function mutateDeviceWith<R>(
     fn: (draft: ScopedDraft<'device'>) => R,
     opts: MutateDeviceOptions = {}
   ): MutateResult<R> {
-    if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
-    if (isInitMode()) return { mutated: false, value: undefined };
-    const draft = readMutableState();
+    if (d.isReadOnlyMode()) { d.notifyReadOnly(); return { mutated: false, value: undefined }; }
+    if (d.isInitMode()) return { mutated: false, value: undefined };
+    const draft = d.st.boundStore.getMutableState();
     const prevDevice = extractDevicePrefs(draft);
     let value: R;
     try {
@@ -307,13 +427,13 @@ export function createStorageEngine(
       draft.device = prevDevice;
       throw err;
     }
-    revs.device += 1;
+    d.st.revs.device += 1;
     if (!opts.fromStorageEvent) {
       writeDevicePrefs(extractDevicePrefs(draft));
-      transport.broadcastCommit('device', { device: true }, lastBroadcastSeq, lastBroadcastSeq);
+      d.st.transport.broadcastCommit('device', { device: true }, d.st.lastBroadcastSeq, d.st.lastBroadcastSeq);
     }
-    if (opts.affectsViews === false) emitSliceChange(['device'], 'mutate', { affectsViews: false });
-    else emitSliceChange(['device'], 'mutate');
+    if (opts.affectsViews === false) d.emitSliceChange(['device'], 'mutate', { affectsViews: false });
+    else d.emitSliceChange(['device'], 'mutate');
     return { mutated: true, value };
   }
 
@@ -322,9 +442,9 @@ export function createStorageEngine(
   }
 
   function mutateLocalWith<R>(fn: (draft: ScopedDraft<'local'>) => R, opts: MutateLocalOptions = {}): MutateResult<R> {
-    if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
-    if (isInitMode()) return { mutated: false, value: undefined };
-    const draft = readMutableState();
+    if (d.isReadOnlyMode()) { d.notifyReadOnly(); return { mutated: false, value: undefined }; }
+    if (d.isInitMode()) return { mutated: false, value: undefined };
+    const draft = d.st.boundStore.getMutableState();
     const prevLocal: MetaLocal = { ...draft.local };
     let value: R;
     try {
@@ -333,8 +453,9 @@ export function createStorageEngine(
       draft.local = prevLocal;
       throw err;
     }
-    if (mode !== 'idb') return { mutated: true, value };
-    flushCtrl.markLocalDirtyAndSchedule(Boolean(opts.immediate));
+    d.st.revs.local += 1;
+    if (d.st.mode === 'idb') d.flushCtrl.markLocalDirtyAndSchedule(Boolean(opts.immediate));
+    d.emitSliceChange(['local'], 'mutate', opts);
     return { mutated: true, value };
   }
 
@@ -343,17 +464,17 @@ export function createStorageEngine(
   }
 
   function commitSyncMutation<R>(fn: (draft: WorkspaceState) => R, spec: SyncMutationSpec = {}): MutateResult<R> {
-    if (isReadOnlyMode()) { notifyReadOnly(); return { mutated: false, value: undefined }; }
-    if (isInitMode()) return { mutated: false, value: undefined };
+    if (d.isReadOnlyMode()) { d.notifyReadOnly(); return { mutated: false, value: undefined }; }
+    if (d.isInitMode()) return { mutated: false, value: undefined };
     const dayKey = spec.dayKey || null;
-    const cutoff = daysHydrator.getCutoff();
-    if (mode === 'idb' && !daysHydrator.isAllHydrated() && cutoff && dayKey && dayKey < cutoff) {
-      void daysHydrator.ensureAllDaysHydrated();
-      emitNotice('Loading full history for older dates — try again in a moment.');
+    const cutoff = d.daysHydrator.getCutoff();
+    if (d.st.mode === 'idb' && !d.daysHydrator.isAllHydrated() && cutoff && dayKey && dayKey < cutoff) {
+      void d.daysHydrator.ensureAllDaysHydrated();
+      d.emitNotice('Loading full history for older dates — try again in a moment.');
       return { mutated: false, value: undefined };
     }
 
-    const draft = readMutableState();
+    const draft = d.st.boundStore.getMutableState();
     const hadPrevDay = Boolean(dayKey && Object.prototype.hasOwnProperty.call(draft.days, dayKey));
     const rollbackDraft = createSliceRollback(draft, spec, dayKey);
 
@@ -376,40 +497,42 @@ export function createStorageEngine(
       return { mutated: false, value: undefined };
     }
 
-    readMutableState().clock.seq += 1;
-    readMutableState().clock.updatedAt = Date.now();
+    d.st.boundStore.getMutableState().clock.seq += 1;
+    d.st.boundStore.getMutableState().clock.updatedAt = Date.now();
     const changedSlices: StoreRevName[] = [];
-    if (spec.config) { revs.config += 1; changedSlices.push('config'); }
-    if (spec.workspace) { revs.workspace += 1; changedSlices.push('workspace'); }
-    if (dayKey) { revs.days += 1; changedSlices.push('days'); }
-    if (hasGoalOps) { revs.goals += 1; changedSlices.push('goals'); }
-    if (hasCalOps) { revs.calendar += 1; changedSlices.push('calendar'); }
+    if (spec.config) { d.st.revs.config += 1; changedSlices.push('config'); }
+    if (spec.workspace) { d.st.revs.workspace += 1; changedSlices.push('workspace'); }
+    if (dayKey) { d.st.revs.days += 1; changedSlices.push('days'); }
+    if (hasGoalOps) { d.st.revs.goals += 1; changedSlices.push('goals'); }
+    if (hasCalOps) { d.st.revs.calendar += 1; changedSlices.push('calendar'); }
+    if (spec.local) { d.st.revs.local += 1; changedSlices.push('local'); }
 
     const prunedDays: IsoDateKey[] = [];
     const keptDays: IsoDateKey[] = [];
     if (dayKey) {
-      const rec = readMutableState().days[dayKey];
+      const rec = d.st.boundStore.getMutableState().days[dayKey];
       if (!rec || isDayRecordPristine(rec)) {
-        delete readMutableState().days[dayKey];
+        delete d.st.boundStore.getMutableState().days[dayKey];
         if (hadPrevDay) prunedDays.push(dayKey);
       } else {
-        rec.updatedAt = readMutableState().clock.updatedAt;
+        rec.updatedAt = d.st.boundStore.getMutableState().clock.updatedAt;
         keptDays.push(dayKey);
       }
     }
 
-    if (mode === 'idb') {
-      flushCtrl.markMutationDirty(spec, prunedDays, keptDays);
-      flushCtrl.scheduleCoreFlush(Boolean(spec.immediate));
+    if (d.st.mode === 'idb') {
+      d.flushCtrl.markMutationDirty(spec, prunedDays, keptDays);
+      d.flushCtrl.scheduleCoreFlush(Boolean(spec.immediate));
     } else {
-      emitStateCommitted();
+      d.emitStateCommitted();
     }
     if (changedSlices.length > 0) {
-      if (spec.skipActiveViewRender) emitSliceChange(changedSlices, 'mutate', { skipActiveViewRender: true });
-      else emitSliceChange(changedSlices, 'mutate');
+      if (spec.skipActiveViewRender) d.emitSliceChange(changedSlices, 'mutate', { skipActiveViewRender: true });
+      else d.emitSliceChange(changedSlices, 'mutate');
     }
     return { mutated: true, value };
   }
+
 
   function runConfigMutation<R>(fn: (draft: WorkspaceState) => R, opts: MutateConfigOptions = {}): MutateResult<R> {
     return commitSyncMutation(fn, {
@@ -491,7 +614,7 @@ export function createStorageEngine(
     opts: MutateGoalOptions = {}
   ): MutateResult<R> {
     if (!goalId) return { mutated: false, value: undefined };
-    const idx = readMutableState().goals.findIndex((g) => g.id === goalId);
+    const idx = d.st.boundStore.getMutableState().goals.findIndex((g) => g.id === goalId);
     if (idx < 0) return { mutated: false, value: undefined };
     return commitSyncMutation((draft) => {
       const tgt = draft.goals.find((g) => g.id === goalId);
@@ -550,10 +673,10 @@ export function createStorageEngine(
     opts: MutateCalendarEventOptions = {}
   ): boolean {
     if (!evtId) return false;
-    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
-    if (isInitMode()) return false;
-    const cur = readMutableState().calendar[evtId];
-    const next = fn(cur ? cloneCalendarEvent(cur) : null, readMutableState());
+    if (d.isReadOnlyMode()) { d.notifyReadOnly(); return false; }
+    if (d.isInitMode()) return false;
+    const cur = d.st.boundStore.getMutableState().calendar[evtId];
+    const next = fn(cur ? cloneCalendarEvent(cur) : null, d.st.boundStore.getMutableState());
     if (next === undefined) return false;
     if (next === null) {
       if (!cur) return false;
@@ -582,288 +705,230 @@ export function createStorageEngine(
     return mutateCalendarWith(fn, opts).mutated;
   }
 
-  async function replaceAll(nextState: WorkspaceState = readMutableState(), nextNotes: unknown = undefined, opts?: ReplaceAllOptions): Promise<boolean> {
-    if (isReadOnlyMode()) { notifyReadOnly(); return false; }
-    if (isInitMode()) return false;
-    const applySwap = (diskNotesUpdatedAt = 0): void => {
-      const prevSeq = Number(readMutableState()?.clock?.seq) || 0;
-      const prevNotesUpdatedAt = Number(readMutableState()?.clock?.notesUpdatedAt) || 0;
-      if (nextState && nextState !== readMutableState()) writeState(nextState);
-      const baseNotesTs = Math.max(prevNotesUpdatedAt, Number(readMutableState().clock.notesUpdatedAt) || 0, clampInt(diskNotesUpdatedAt, 0, Number.MAX_SAFE_INTEGER, 0));
-      readMutableState().clock.seq = Math.max(prevSeq, Number(readMutableState().clock.seq) || 0) + 1;
-      readMutableState().clock.updatedAt = Date.now();
-      bumpAllRevs(false);
-      daysHydrator.reset(true);
-      flushCtrl.clearPendingAndTimers();
-      if (nextNotes !== undefined) {
-        const cleanNotes = notesApi.reset(nextNotes, true);
-        let maxNoteTs = 0;
-        for (const rec of typedValues(cleanNotes)) {
-          if (rec && rec.body) maxNoteTs = Math.max(maxNoteTs, Number(rec.updatedAt) || 0);
-        }
-        readMutableState().clock.notesUpdatedAt = Math.max(baseNotesTs + 1, maxNoteTs, readMutableState().clock.updatedAt);
-        if (mode === 'idb') notesInt.stageReplaceNotes(extractNotesList(cleanNotes));
-      } else {
-        readMutableState().clock.notesUpdatedAt = baseNotesTs;
-      }
-      if (mode === 'idb') flushCtrl.markReplaceAllDirty();
-    };
-    const sliceMeta = opts?.skipReactiveRender ? { skipReactiveRender: true } : undefined;
-    if (mode !== 'idb') {
-      applySwap(0);
-      emitStateCommitted();
-      emitSliceChange(ALL_SYNC_REVS, 'replaceAll', sliceMeta);
-      emitWorkspaceReplaced({ source: 'replaceAll', committed: true, hasNotes: nextNotes !== undefined });
-      return true;
-    }
-    const startEpoch = scopeEpoch;
-    const opTransport = transport;
-    let swapped = false;
-    const committed = await opTransport.withStorageLock(async () => {
-      if (startEpoch !== scopeEpoch || opTransport !== transport) return false;
-      if (isReadOnlyMode()) { notifyReadOnly(); return false; }
-      if (isInitMode()) return false;
-      let diskNotesUpdatedAt = 0;
-      if (hydrated) {
-        try {
-          const diskClock = await opTransport.runWithDbRetry((conn) => opTransport.readClockMetaIdb(conn));
-          diskNotesUpdatedAt = clampInt(diskClock?.['notesUpdatedAt'], 0, Number.MAX_SAFE_INTEGER, 0);
-        } catch (_err) { /* ignore — flushNowUnlocked handles DB reopen */ }
-      }
-      if (startEpoch !== scopeEpoch || opTransport !== transport) return false;
-      applySwap(diskNotesUpdatedAt);
-      swapped = true;
-      return hydrated ? flushCtrl.flushNowUnlocked() : true;
-    });
-    if (swapped && startEpoch === scopeEpoch && opTransport === transport) {
-      emitSliceChange(ALL_SYNC_REVS, 'replaceAll', sliceMeta);
-      emitWorkspaceReplaced({ source: 'replaceAll', committed: Boolean(committed), hasNotes: nextNotes !== undefined });
-    }
-    return committed;
-  }
-
-  async function hydrateUnlocked(epoch: number, opTransport: IdbTransport): Promise<void> {
-    if (epoch !== scopeEpoch) return;
-    const localDev = readDevicePrefs();
-    try {
-      const bootCutoff = dateKeyOffset(localDateKey(), -(DAYS_BOOT_WINDOW_DAYS + 1));
-      const { conn: opened, value: snap } = await opTransport.runWithDbRetry(
-        async (conn) => ({ conn, value: await opTransport.readIdbCore(conn, bootCutoff) }),
-        null
-      );
-      if (epoch !== scopeEpoch) { opTransport.closeDbSafe(opened); return; }
-
-      if (snap.clock && typeof snap.clock['version'] === 'number' && snap.clock['version'] > SCHEMA_VERSION) {
-        await remoteSync.enterReadOnlyFromCoreSnapshot(opened, snap, epoch, opTransport);
-        return;
-      }
-
-      mode = 'idb';
-      flushCtrl.clearPendingAndTimers();
-      notesApi.reset(null, false);
-
-      const hasStore = Boolean(snap.clock && snap.clock['version'] === SCHEMA_VERSION);
-      const baseDev = extractDevicePrefs(readMutableState());
-      const effectiveDev = localDev ? sanitizeDevicePrefs(localDev, baseDev) : baseDev;
-      writeState(hasStore
-        ? sanitizeState(assembleSnapshotRaw(snap, effectiveDev))
-        : sanitizeState({ ...createDefaultState(), device: effectiveDev }));
-      bumpAllRevs(true);
-      hydrated = true;
-      const hydratedAllNow = !hasStore || !snap.windowedDays;
-      daysHydrator.reset(hydratedAllNow, (!hydratedAllNow && snap.daysCutoff) ? snap.daysCutoff : null);
-      lastBroadcastSeq = hasStore ? (Number(snap.clock?.['seq']) || 0) : 0;
-
-      let committed = true;
-      if (!hasStore) {
-        flushCtrl.markReplaceAllDirty();
-        committed = await flushCtrl.flushNowUnlocked();
-      } else {
-        lastBroadcastSeq = readMutableState().clock.seq;
-      }
-
-      if (epoch !== scopeEpoch) return;
-      if (committed) setStatus(idleIdbStatus(), false);
-      opTransport.ensureSyncChannel();
-      void requestPersistence();
-      daysHydrator.scheduleDeferredHydration();
-      emitSliceChange(ALL_STORE_REVS, 'hydrate');
-    } catch (err) {
-      opTransport.closeDbSafe();
-      if (epoch !== scopeEpoch) return;
-      recordDiagnostic('storage', 'hydrate-unavailable', err);
-      if (localDev) readMutableState().device = sanitizeDevicePrefs(localDev, readMutableState().device);
-      flushCtrl.clearPendingAndTimers();
-      notesInt.markUnavailable();
-      hydrated = true;
-      daysHydrator.reset(true);
-      mode = 'unavailable';
-      setStatus('Storage: In-Memory Only (IndexedDB unavailable)', true);
-      if (!unavailableNotified) {
-        unavailableNotified = true;
-        emitNotice('IndexedDB unavailable — session is in-memory only. Export JSON backups to save your data.');
-      }
-      emitSliceChange(ALL_STORE_REVS, 'hydrate');
-    }
-  }
-  const hydrate = (): Promise<void> => {
-    const epoch = scopeEpoch;
-    const opTransport = transport;
-    return opTransport.withStorageLock(() => hydrateUnlocked(epoch, opTransport));
-  };
-
-  async function requestPersistence(force = false): Promise<boolean> {
-    const sm = typeof navigator !== 'undefined' ? navigator.storage : null;
-    if (!sm || typeof sm.persist !== 'function') return false;
-    if (storagePersisted) return true;
-    if (persistAttempted && !force) return false;
-    persistAttempted = true;
-    try {
-      const already = typeof sm.persisted === 'function' ? Boolean(await sm.persisted()) : false;
-      const granted = already || Boolean(await sm.persist());
-      storagePersisted = granted;
-      if (granted && mode === 'idb' && hydrated && !flushCtrl.isCoreBusy() && !flushCtrl.hasUncommitted() && !notesInt.hasUncommitted() && !notesInt.isWriteFailed()) {
-        setStatus(idleIdbStatus(), false);
-      }
-      return granted;
-    } catch (_err) {
-      return false;
-    }
-  }
-
-  function dispose(): void {
-    scopeEpoch += 1;
-    flushCtrl.clearInFlightForDispose();
-    notesInt.clearInFlightForDispose();
-    daysHydrator.reset(true, null);
-    transport.dispose();
-  }
-
-  async function rebindScope(
-    nextScope: StorageScope,
-    opts?: { onBeforeSwap?: () => void }
-  ): Promise<boolean> {
-    if (rebindInFlight) return false;
-    rebindInFlight = true;
-    try {
-      if (hydrated && mode === 'idb') {
-        let flushed = true;
-        try {
-          flushed = await flushCtrl.flushPending();
-        } catch (err) {
-          recordDiagnostic('storage', 'rebind-flush-failed', err);
-          flushed = false;
-        }
-        const stillDirty = flushCtrl.hasUncommitted() || flushCtrl.isLocalBusyOrPending() || notesInt.hasUncommitted();
-        if (!flushed || stillDirty) return false;
-      }
-      if (typeof opts?.onBeforeSwap === 'function') opts.onBeforeSwap();
-      if (hydrated && mode === 'idb' && (flushCtrl.hasUncommitted() || flushCtrl.isLocalBusyOrPending() || notesInt.hasUncommitted())) {
-        try { await flushCtrl.flushPending(); } catch (err) { recordDiagnostic('storage', 'rebind-post-hook-flush-failed', err); }
-      }
-      const curDev = extractDevicePrefs(readMutableState());
-      const storedDev = readDevicePrefs();
-      const preservedDevice = storedDev ? sanitizeDevicePrefs(storedDev, curDev) : curDev;
-      dispose();
-      flushCtrl.resetForScopeSwitch();
-      unavailableNotified = false;
-      storagePersisted = false;
-      persistAttempted = false;
-      lastReadOnlyNotifyAt = 0;
-      lastBroadcastSeq = 0;
-      mode = 'init';
-      hydrated = false;
-
-      activeScope = nextScope;
-      transport = createIdbTransport(activeScope, engineTabId);
-      attachTransportListeners(transport);
-      notesInt.resetForScopeSwitch();
-      writeState(createDefaultState(preservedDevice));
-      bumpAllRevs(true);
-
-      await hydrate();
-      const ok = api.getMode() === 'idb';
-      emitWorkspaceReplaced({ source: 'profile-switch', committed: ok, hasNotes: true });
-      return ok;
-    } finally {
-      rebindInFlight = false;
-    }
-  }
-
-  const api: StorageEngine = {
-    hydrate, rebindScope, dispose,
-    ensureAllDaysHydrated: daysHydrator.ensureAllDaysHydrated,
+  return {
     mutateDevice, mutateDeviceWith, mutateLocal, mutateLocalWith,
     mutateConfig, mutateConfigWith, mutateWorkspace, mutateWorkspaceWith,
     mutateDay, mutateDayWith, mutateGoal, mutateGoalWith, mutateGoals, mutateGoalsWith,
-    mutateCalendarEvent, mutateCalendar, mutateCalendarWith, replaceAll,
+    mutateCalendarEvent, mutateCalendar, mutateCalendarWith
+  };
+}
+
+export function createStorageEngine(
+  initialScope: StorageScope = storageScope,
+  storeBinding?: StorageStoreBinding
+): StorageEngine {
+  const readMutableState = storeBinding?.getMutableState ?? getMutableState;
+  const writeState = storeBinding?.setState ?? setState;
+  const boundStore: StorageStoreBinding = { getMutableState: readMutableState, setState: writeState };
+  const engineTabId = makeId('tab');
+  const revs: Record<StoreRevName, number> = { days: 0, goals: 0, calendar: 0, config: 0, workspace: 0, device: 0, local: 0 };
+  const st: EngineMutableState = {
+    boundStore,
+    engineTabId,
+    scopeEpoch: 0,
+    activeScope: initialScope,
+    transport: createIdbTransport(initialScope, engineTabId),
+    mode: 'init',
+    hydrated: false,
+    rebindInFlight: false,
+    unavailableNotified: false,
+    storagePersisted: false,
+    persistAttempted: false,
+    lastStatus: { label: 'Storage: Connecting IndexedDB…', warn: false },
+    lastReadOnlyNotifyAt: 0,
+    lastBroadcastSeq: 0,
+    revs
+  };
+
+  const remoteSyncSlot: SingleListenerSlot<(hint: SyncHint) => void> = { current: null };
+  const remoteTimerSlot: SingleListenerSlot<(msg: TimerStartedMessage) => void> = { current: null };
+  const timerActiveSlot: SingleListenerSlot<() => boolean> = { current: null };
+  const readOnlySlot: SingleListenerSlot<() => void> = { current: null };
+  const statusSlot: SingleListenerSlot<(label: string, warn: boolean) => void> = { current: null };
+  const noticeSlot: SingleListenerSlot<(msg: string) => void> = { current: null };
+  const workspaceReplacedSlot: SingleListenerSlot<(payload: WorkspaceReplacedPayload) => void> = { current: null };
+  const stateCommitListeners = new Map<string | (() => void), () => void>();
+  const writeIdleListeners = new Map<string | (() => void), () => void>();
+  const sliceChangeListeners = new Map<string | SliceChangeListener, SliceChangeListener>();
+
+  const emitVoidListeners = (map: Map<string | (() => void), () => void>, diagCode: string): void => {
+    for (const fn of map.values()) {
+      try { fn(); } catch (err) { recordDiagnostic('storage', diagCode, err); }
+    }
+  };
+  const emitStateCommitted = (): void => emitVoidListeners(stateCommitListeners, 'commit-listener-failed');
+  const emitWriteIdle = (): void => emitVoidListeners(writeIdleListeners, 'write-idle-listener-failed');
+  const emitSliceChange = (slices: readonly StoreRevName[], source: SliceChangeSource, meta?: SliceChangeMeta): void => {
+    if (slices.length === 0 || sliceChangeListeners.size === 0) return;
+    for (const fn of sliceChangeListeners.values()) {
+      try { fn(slices, source, meta); } catch (err) { recordDiagnostic('storage', 'slice-listener-failed', err); }
+    }
+  };
+  const bumpAllRevs = (includeDevice = false): void => {
+    revs.days += 1;
+    revs.goals += 1;
+    revs.calendar += 1;
+    revs.config += 1;
+    revs.workspace += 1;
+    revs.local += 1;
+    if (includeDevice) revs.device += 1;
+  };
+  const attachTransportListeners = (tr: IdbTransport): void => {
+    if (remoteSyncSlot.current) tr.setRemoteSyncListener(remoteSyncSlot.current);
+    if (remoteTimerSlot.current) tr.setRemoteTimerListener(remoteTimerSlot.current);
+    if (timerActiveSlot.current) tr.setTimerActiveProvider(timerActiveSlot.current);
+  };
+  const idleIdbStatus = (): string => st.storagePersisted ? 'Storage: IndexedDB (Persistent)' : 'Storage: IndexedDB';
+  const setStatus = (label: string, warn: boolean): void => {
+    st.lastStatus = { label: String(label || ''), warn: Boolean(warn) };
+    if (statusSlot.current) {
+      try { statusSlot.current(st.lastStatus.label, st.lastStatus.warn); } catch (err) { recordDiagnostic('storage', 'status-listener-failed', err); }
+    }
+  };
+  const emitNotice = (msg: string): void => {
+    if (noticeSlot.current && msg) {
+      try { noticeSlot.current(String(msg)); } catch (err) { recordDiagnostic('storage', 'notice-listener-failed', err); }
+    }
+  };
+  const emitWorkspaceReplaced = (payload: WorkspaceReplacedPayload): void => {
+    if (!workspaceReplacedSlot.current) return;
+    try { workspaceReplacedSlot.current(payload); } catch (err) { recordDiagnostic('storage', 'workspace-replaced-listener-failed', err); }
+  };
+  const isReadOnlyMode = (): boolean => st.mode === 'readonly' || api.getMode() === 'readonly';
+  const isInitMode = (): boolean => st.mode === 'init' || api.getMode() === 'init';
+  const notifyReadOnly = (): void => {
+    const now = Date.now();
+    if (readOnlySlot.current && now - st.lastReadOnlyNotifyAt >= 1200) {
+      st.lastReadOnlyNotifyAt = now;
+      readOnlySlot.current();
+    }
+  };
+
+  const flushCtrl = createDirtyFlushController({
+    store: boundStore,
+    getScopeEpoch: () => st.scopeEpoch,
+    getTransport: () => st.transport,
+    getMode: () => st.mode,
+    isHydrated: () => st.hydrated,
+    isReadOnlyMode,
+    getIdleStatus: idleIdbStatus,
+    setStatus,
+    getLastBroadcastSeq: () => st.lastBroadcastSeq,
+    setLastBroadcastSeq: (seq) => { st.lastBroadcastSeq = seq; },
+    getNotesApi: () => notesApi,
+    getNotesInt: () => notesInt,
+    emitStateCommitted,
+    emitWriteIdle
+  });
+  const { api: notesApi, internal: notesInt } = createNoteRepo({
+    getTransport: () => st.transport,
+    getMode: () => api.getMode(),
+    isHydrated: () => st.hydrated,
+    isReadOnlyMode,
+    notifyReadOnly,
+    flushCorePendingUnlocked: () => flushCtrl.flushNowUnlocked(),
+    getIdleStatus: idleIdbStatus,
+    setStatus,
+    emitNotice,
+    hasUncommittedCore: flushCtrl.hasUncommitted,
+    getLastBroadcastSeq: () => st.lastBroadcastSeq,
+    broadcastCommit: (kind, changed, prevSeq, seq) => st.transport.broadcastCommit(kind, changed, prevSeq, seq),
+    getNotesUpdatedAt: () => readMutableState().clock.notesUpdatedAt,
+    setNotesUpdatedAt: (ts) => { readMutableState().clock.notesUpdatedAt = ts; },
+    onNotesWriteIdle: emitWriteIdle
+  });
+  const daysHydrator = createWindowedDaysHydrator({
+    store: boundStore,
+    getScopeEpoch: () => st.scopeEpoch,
+    getTransport: () => st.transport,
+    getMode: () => st.mode,
+    isDayDirty: flushCtrl.isDayDirty,
+    getNotesApi: () => notesApi,
+    onOlderDaysMerged: () => {
+      revs.days += 1;
+      emitSliceChange(['days'], 'hydrate-older');
+    }
+  });
+  const remoteSync = createRemoteSyncCoordinator({
+    store: boundStore,
+    getScopeEpoch: () => st.scopeEpoch,
+    getTransport: () => st.transport,
+    getMode: () => st.mode,
+    setMode: (next) => { st.mode = next; },
+    isHydrated: () => st.hydrated,
+    setHydrated: (next) => { st.hydrated = next; },
+    revs,
+    bumpAllRevs,
+    emitSliceChange,
+    setLastBroadcastSeq: (seq) => { st.lastBroadcastSeq = seq; },
+    flushCtrl,
+    daysHydrator,
+    getNotesApi: () => notesApi,
+    getNotesInt: () => notesInt,
+    setStatus,
+    emitNotice,
+    emitWorkspaceReplaced
+  });
+
+  const lifecycleDeps: EngineLifecycleDeps = {
+    st, flushCtrl, notesApi, notesInt, daysHydrator, remoteSync,
+    apiMode: () => api.getMode(),
+    setStatus, emitNotice, emitWorkspaceReplaced, emitStateCommitted,
+    emitSliceChange, bumpAllRevs, isReadOnlyMode, isInitMode,
+    notifyReadOnly, idleIdbStatus, attachTransportListeners
+  };
+
+  const mutations = createStorageMutations(lifecycleDeps);
+
+  const hydrate = (): Promise<void> => {
+    const epoch = st.scopeEpoch;
+    const opTransport = st.transport;
+    return opTransport.withStorageLock(() => executeHydrateUnlocked(lifecycleDeps, epoch, opTransport));
+  };
+  const replaceAll = (
+    nextState: WorkspaceState = readMutableState(),
+    nextNotes: unknown = undefined,
+    opts?: ReplaceAllOptions
+  ): Promise<boolean> => executeReplaceAll(lifecycleDeps, nextState, nextNotes, opts);
+  const rebindScope = (
+    nextScope: StorageScope,
+    opts?: { onBeforeSwap?: () => void }
+  ): Promise<boolean> => executeRebindScope(lifecycleDeps, nextScope, hydrate, opts);
+
+  const api: StorageEngine = {
+    hydrate, rebindScope,
+    dispose: () => disposeEngineDeps(lifecycleDeps),
+    ensureAllDaysHydrated: daysHydrator.ensureAllDaysHydrated,
+    ...mutations,
+    replaceAll,
     flushPending: flushCtrl.flushPending, notes: notesApi,
-    requestPersistence,
+    requestPersistence: (force = false) => requestStoragePersistence(lifecycleDeps, force),
     syncFromRemote: remoteSync.syncFromRemote,
-    broadcastTimerStart: (phase) => transport.broadcastTimerStart(phase),
-    probeRemoteActiveTimer: (targetTabId, timeoutMs) => transport.probeRemoteActiveTimer(targetTabId, timeoutMs),
-    getScope: () => activeScope,
-    getStatus: () => ({ ...lastStatus }),
-    getMode: () => mode,
-    getTabId: () => transport.getTabId(),
+    broadcastTimerStart: (phase) => st.transport.broadcastTimerStart(phase),
+    probeRemoteActiveTimer: (targetTabId, timeoutMs) => st.transport.probeRemoteActiveTimer(targetTabId, timeoutMs),
+    getScope: () => st.activeScope,
+    getStatus: () => ({ ...st.lastStatus }),
+    getMode: () => st.mode,
+    getTabId: () => st.transport.getTabId(),
     getRev: (store) => revs[store] || 0,
-    isPersisted: () => storagePersisted,
+    isPersisted: () => st.storagePersisted,
     isAllDaysHydrated: daysHydrator.isAllHydrated,
     isSyncBusyOrDirty: remoteSync.isBlocked,
     getDaysWindowCutoff: daysHydrator.getCutoff,
     recordDiagnostic,
     getDiagnostics,
     clearDiagnostics,
-    setStatusListener: (fn) => {
-      const prev = onStatusChange;
-      const next = typeof fn === 'function' ? fn : null;
-      onStatusChange = next;
-      return () => { if (onStatusChange === next) onStatusChange = prev; };
-    },
-    setNoticeListener: (fn) => {
-      const prev = onNotice;
-      const next = typeof fn === 'function' ? fn : null;
-      onNotice = next;
-      return () => { if (onNotice === next) onNotice = prev; };
-    },
-    setWorkspaceReplacedListener: (fn) => {
-      const prev = onWorkspaceReplaced;
-      const next = typeof fn === 'function' ? fn : null;
-      onWorkspaceReplaced = next;
-      return () => { if (onWorkspaceReplaced === next) onWorkspaceReplaced = prev; };
-    },
+    setStatusListener: (fn) => setSingleListener(statusSlot, fn),
+    setNoticeListener: (fn) => setSingleListener(noticeSlot, fn),
+    setWorkspaceReplacedListener: (fn) => setSingleListener(workspaceReplacedSlot, fn),
     setDaysHydratedListener: daysHydrator.setDaysHydratedListener,
     onStateCommit: (keyOrFn, maybeFn) => registerKeyedListener(stateCommitListeners, keyOrFn, maybeFn),
     onWriteIdle: (keyOrFn, maybeFn) => registerKeyedListener(writeIdleListeners, keyOrFn, maybeFn),
     onSliceChange: (keyOrFn, maybeFn) => registerKeyedListener(sliceChangeListeners, keyOrFn, maybeFn),
-    setRemoteSyncListener: (fn) => {
-      const prev = remoteSyncCb;
-      const next = typeof fn === 'function' ? fn : null;
-      remoteSyncCb = next;
-      transport.setRemoteSyncListener(remoteSyncCb);
-      return () => { if (remoteSyncCb === next) { remoteSyncCb = prev; transport.setRemoteSyncListener(prev); } };
-    },
-    setRemoteTimerListener: (fn) => {
-      const prev = remoteTimerCb;
-      const next = typeof fn === 'function' ? fn : null;
-      remoteTimerCb = next;
-      transport.setRemoteTimerListener(remoteTimerCb);
-      return () => { if (remoteTimerCb === next) { remoteTimerCb = prev; transport.setRemoteTimerListener(prev); } };
-    },
-    setReadOnlyListener: (fn) => {
-      const prev = onReadOnlyBlocked;
-      const next = typeof fn === 'function' ? fn : null;
-      onReadOnlyBlocked = next;
-      lastReadOnlyNotifyAt = 0;
-      return () => { if (onReadOnlyBlocked === next) { onReadOnlyBlocked = prev; lastReadOnlyNotifyAt = 0; } };
-    },
-    setTimerActiveProvider: (fn) => {
-      const prev = timerActiveProviderCb;
-      const next = typeof fn === 'function' ? fn : null;
-      timerActiveProviderCb = next;
-      transport.setTimerActiveProvider(timerActiveProviderCb);
-      return () => { if (timerActiveProviderCb === next) { timerActiveProviderCb = prev; transport.setTimerActiveProvider(prev); } };
-    }
+    setRemoteSyncListener: (fn) => setSingleListener(remoteSyncSlot, fn, (next) => st.transport.setRemoteSyncListener(next)),
+    setRemoteTimerListener: (fn) => setSingleListener(remoteTimerSlot, fn, (next) => st.transport.setRemoteTimerListener(next)),
+    setReadOnlyListener: (fn) => setSingleListener(readOnlySlot, fn, () => { st.lastReadOnlyNotifyAt = 0; }),
+    setTimerActiveProvider: (fn) => setSingleListener(timerActiveSlot, fn, (next) => st.transport.setTimerActiveProvider(next))
   };
   return api;
 }

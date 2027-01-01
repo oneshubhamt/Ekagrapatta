@@ -81,6 +81,7 @@ import {
   resetReactiveScheduler,
   runViewTransition,
   scheduleReactiveRender,
+  scheduleReactiveSurface,
   setWorkspaceView,
   showToastImpl,
   syncFocusIfActive
@@ -103,7 +104,7 @@ import {
   teardownAppNavigation,
   teardownPwaListeners
 } from '../platform/pwa';
-import { clearRemoteSyncBlurTimer, resetFocusHeadlineDirty, teardownModalEvents, wireModalEventsOnce } from './core';
+import { clearRemoteSyncBlurTimer, clearStaleWakeTimer, resetFocusHeadlineDirty, teardownModalEvents, wireModalEventsOnce } from './core';
 import { clearTemporalUiTimers, resetPlanHeadlineDirty, teardownDomEvents } from './temporal';
 import type { Unsubscribe } from '../types/index';
 
@@ -137,7 +138,8 @@ export function wireAppHooks(): void {
     showToast: showToastImpl,
     getActiveFocusedDiaryNoteKey,
     syncNav: syncAppNavImpl,
-    isNavVtSuppressed: isAppNavVtSuppressedImpl
+    isNavVtSuppressed: isAppNavVtSuppressedImpl,
+    onUiSurfaceDirty: scheduleReactiveSurface
   });
 
   registerTimerHooks({
@@ -218,8 +220,9 @@ export function wireAppHooks(): void {
   registerRuntimeResetHook('focus-headline-dirty', resetFocusHeadlineDirty, 'both');
   registerRuntimeResetHook('plan-headline-dirty', resetPlanHeadlineDirty, 'both');
   registerRuntimeResetHook('remote-sync-blur-timer', clearRemoteSyncBlurTimer, 'both');
+  registerRuntimeResetHook('stale-wake-timer', clearStaleWakeTimer, 'both');
   registerRuntimeResetHook('temporal-ui-timers', clearTemporalUiTimers, 'both');
-  registerRuntimeResetHook('toast-timer', () => clearToastTimer(true), 'dispose');
+  registerRuntimeResetHook('toast-timer', () => clearToastTimer(true), 'both');
   registerRuntimeResetHook('cues', disposeCues, 'dispose');
   registerRuntimeResetHook('dom-events', teardownDomEvents, 'dispose');
   registerRuntimeResetHook('pwa-listeners', teardownPwaListeners, 'dispose');

@@ -340,12 +340,37 @@ function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
   let onRemoteSync: ((hint: SyncHint) => void) | null = null;
   let onRemoteTimerStart: ((msg: TimerStartedMessage) => void) | null = null;
   let isLocalTimerRunning: () => boolean = () => false;
+  let syncChannelInitLogged = false;
+  let syncChannelPostLogged = false;
+
+  function postSyncMessage(payload: Record<string, unknown>, channelOverride?: BroadcastChannel | null): boolean {
+    const ch = channelOverride ?? ensureSyncChannel();
+    if (!ch) return false;
+    try {
+      ch.postMessage(payload);
+      syncChannelPostLogged = false;
+      return true;
+    } catch (err) {
+      if (!disposed) {
+        if (!syncChannelPostLogged) {
+          syncChannelPostLogged = true;
+          recordDiagnostic('idb', 'sync-channel-post', err);
+        }
+        if (syncChannel === ch) {
+          try { ch.onmessage = null; ch.close(); } catch (_closeErr) { /* ignore */ }
+          syncChannel = null;
+        }
+      }
+      return false;
+    }
+  }
 
   function ensureSyncChannel(): BroadcastChannel | null {
     if (disposed || syncChannel || typeof BroadcastChannel !== 'function') return disposed ? null : syncChannel;
     try {
       const ch = new BroadcastChannel(scope.syncChannelName);
       syncChannel = ch;
+      syncChannelInitLogged = false;
       ch.onmessage = (ev: unknown) => {
         const msg = isRecord(ev) ? ev['data'] : null;
         if (!isRecord(msg) || msg['tabId'] === tabId) return;
@@ -359,7 +384,7 @@ function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
           const targetTabId = typeof msg['targetTabId'] === 'string' ? msg['targetTabId'] : '';
           if (isLocalTimerRunning() && (!targetTabId || targetTabId === tabId)) {
             const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
-            try { ch.postMessage({ type: 'timer-alive', tabId, probeId }); } catch (_err) { /* ignore */ }
+            postSyncMessage({ type: 'timer-alive', tabId, probeId }, ch);
           }
         } else if (msg['type'] === 'timer-alive') {
           const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
@@ -367,23 +392,25 @@ function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
           if (finish) finish(true);
         } else if (msg['type'] === 'profile-ping') {
           const probeId = typeof msg['probeId'] === 'string' ? msg['probeId'] : '';
-          try { ch.postMessage({ type: 'profile-alive', tabId, probeId }); } catch (_err) { /* ignore */ }
+          postSyncMessage({ type: 'profile-alive', tabId, probeId }, ch);
         }
       };
-    } catch (_err) { syncChannel = null; }
+    } catch (err) {
+      syncChannel = null;
+      if (!syncChannelInitLogged) {
+        syncChannelInitLogged = true;
+        recordDiagnostic('idb', 'sync-channel-init', err);
+      }
+    }
     return syncChannel;
   }
 
   function broadcastCommit(kind: SyncCommitKind, changed: SyncChangedSummary, prevSeq: number, commitSeq: number): void {
-    const ch = ensureSyncChannel();
-    if (!ch) return;
-    try { ch.postMessage({ type: 'committed', tabId, kind, prevSeq, seq: commitSeq, ts: Date.now(), changed }); } catch (_err) { /* ignore closed channel */ }
+    postSyncMessage({ type: 'committed', tabId, kind, prevSeq, seq: commitSeq, ts: Date.now(), changed });
   }
 
   function broadcastTimerStart(phase: 'focus' | 'rest'): void {
-    const ch = ensureSyncChannel();
-    if (!ch) return;
-    try { ch.postMessage({ type: 'timer-started', tabId, phase: phase === 'rest' ? 'rest' : 'focus', ts: Date.now() }); } catch (_err) { /* ignore closed channel */ }
+    postSyncMessage({ type: 'timer-started', tabId, phase: phase === 'rest' ? 'rest' : 'focus', ts: Date.now() });
   }
 
   function probeRemoteActiveTimer(targetTabId = '', timeoutMs = TIMER_PROBE_MS): Promise<boolean> {
@@ -402,9 +429,7 @@ function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
       };
       pendingTimerProbes.set(probeId, finish);
       timerId = setTimeout(() => finish(false), timeoutMs);
-      try {
-        ch.postMessage({ type: 'timer-ping', tabId, targetTabId: String(targetTabId || ''), probeId });
-      } catch (_err) {
+      if (!postSyncMessage({ type: 'timer-ping', tabId, targetTabId: String(targetTabId || ''), probeId }, ch)) {
         finish(false);
       }
     });
@@ -454,6 +479,7 @@ function createSyncChannelBridge(scope: StorageScope, tabId = makeId('tab')): {
 
 function createStorageLockRunner(scope: StorageScope): <T>(fn: () => Promise<T> | T) => Promise<T> {
   let localLockChain: Promise<unknown> = Promise.resolve();
+  let lockFallbackLogged = false;
   return async function withStorageLock<T>(fn: () => Promise<T> | T): Promise<T> {
     const run = async (): Promise<T> => {
       const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
@@ -466,6 +492,10 @@ function createStorageLockRunner(scope: StorageScope): <T>(fn: () => Promise<T> 
           })) as T;
         } catch (err) {
           if (entered) throw err;
+          if (!lockFallbackLogged) {
+            lockFallbackLogged = true;
+            recordDiagnostic('idb', 'web-lock-fallback', err);
+          }
           return await fn();
         }
       }
@@ -601,7 +631,8 @@ function makeDaysKeyRange(kind: 'lower' | 'upper', bound: IsoDateKey | null, ope
   if (typeof IDBKeyRange === 'undefined' || !bound) return null;
   try {
     return kind === 'lower' ? IDBKeyRange.lowerBound(bound, open) : IDBKeyRange.upperBound(bound, open);
-  } catch (_err) {
+  } catch (err) {
+    recordDiagnostic('idb', 'idb-keyrange-failed', err);
     return null;
   }
 }

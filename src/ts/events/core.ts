@@ -13,11 +13,10 @@ import {
 import {
   byId,
   byInput,
-  bySelect,
-  byTextArea,
   closestEl,
   closestFromEvent,
   closestFromEventAs,
+  createModalBinder,
   createScopedListener,
   dataDateKey,
   dataId,
@@ -25,10 +24,7 @@ import {
   getData,
   getVisibleFocusables,
   onChange as domOnChange,
-  onClick as domOnClick,
-  onInput as domOnInput,
-  onSelectChange as domOnSelectChange,
-  onTextAreaInput as domOnTextAreaInput
+  onClick as domOnClick
 } from '../core/dom';
 import { getFrictionRules, getRestActivities, isGoalTerminal, parseNoteKey } from '../core/schema';
 import { activeDateKey, findDomainById, findGoalById, state } from '../core/store';
@@ -72,7 +68,6 @@ import {
 } from '../timer/engine';
 import { isDaylineDragActive, renderTodayDayline } from '../views/dayline';
 import { renderDurations, renderGuardrails, renderRestView, renderSessionLog } from '../views/focus';
-import { renderGoalManager } from '../views/goal-manager';
 import { renderManualLogModal, syncManualLogControls } from '../views/modals';
 import { getNotesDiaryDateKey, renderNotesSearch } from '../views/notes';
 import { renderPlanView } from '../views/plan-sheet';
@@ -159,11 +154,9 @@ import { closeDaylineComposer } from '../actions/dayline';
 import { closeCalendarEventEditor, closePlanSketchEditor, openPlanForDate, togglePlanRhythmPicker, togglePlanTools } from '../actions/plan';
 import type {
   CycleId,
-  DomHtmlId,
-  DomInputId,
-  DomSelectId,
-  DomTextAreaId,
   DomainId,
+  EagerDomHtmlId,
+  EagerDomInputId,
   GoalId,
   IsoDateKey,
   ModalId,
@@ -198,11 +191,8 @@ function withEventSignal(signal: AbortSignal | undefined, fn: () => void): void 
 
 const listen = createScopedListener(() => activeEventSignal);
 
-const onClick = (id: DomHtmlId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, activeEventSignal);
-const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnInput(id, fn, activeEventSignal);
-const onTextAreaInput = (id: DomTextAreaId, fn: (node: HTMLTextAreaElement, ev: Event) => void): void => domOnTextAreaInput(id, fn, activeEventSignal);
-const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, activeEventSignal);
-const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void): void => domOnSelectChange(id, fn, activeEventSignal);
+const onClick = (id: EagerDomHtmlId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, activeEventSignal);
+const onChange = (id: EagerDomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, activeEventSignal);
 
 export function teardownModalEvents(id?: ModalId): void {
   if (id) {
@@ -262,38 +252,39 @@ function wireSyncAndNotesEvents(): void {
 }
 
 function wireNotesDrawerEvents(): void {
-  onClick('btn-close-notes', () => closeModal('notes-drawer'));
-  onClick('tab-notes-scratch', () => setNotesTab('scratch'));
-  onClick('tab-notes-domain', () => setNotesTab('domain'));
-  onClick('tab-notes-diary', () => setNotesTab('diary'));
-  onClick('btn-notes-diary-prev', (ev) => shiftDiaryDate(-1, Boolean(ev.shiftKey)));
-  onClick('btn-notes-diary-next', (ev) => shiftDiaryDate(1, Boolean(ev.shiftKey)));
-  onClick('btn-notes-diary-today', () => setDiaryDate(getActiveDateKey()));
-  onChange('notes-diary-date', (inp) => {
+  const m = createModalBinder('notes-drawer', () => activeEventSignal);
+  m.onClick('btn-close-notes', () => closeModal('notes-drawer'));
+  m.onClick('tab-notes-scratch', () => setNotesTab('scratch'));
+  m.onClick('tab-notes-domain', () => setNotesTab('domain'));
+  m.onClick('tab-notes-diary', () => setNotesTab('diary'));
+  m.onClick('btn-notes-diary-prev', (ev) => shiftDiaryDate(-1, Boolean(ev.shiftKey)));
+  m.onClick('btn-notes-diary-next', (ev) => shiftDiaryDate(1, Boolean(ev.shiftKey)));
+  m.onClick('btn-notes-diary-today', () => setDiaryDate(getActiveDateKey()));
+  m.onChange('notes-diary-date', (inp) => {
     if (isValidIsoDate(inp.value)) setDiaryDate(inp.value);
     else inp.value = getNotesDiaryDateKey();
   });
-  onSelectChange('notes-domain-select', (sel) => {
+  m.onSelectChange('notes-domain-select', (sel) => {
     selectNotesDomain(parseEntityId<DomainId>(sel.value));
   });
-  onClick('btn-notes-jump-active', jumpNotesToActiveDomain);
-  onTextAreaInput('notes-textarea', (ta) => saveActiveNoteDraft(ta.value));
-  onClick('btn-notes-search', () => toggleNotesSearch());
-  onInput('notes-search-input', (inp) => {
+  m.onClick('btn-notes-jump-active', jumpNotesToActiveDomain);
+  m.onTextAreaInput('notes-textarea', (ta) => saveActiveNoteDraft(ta.value));
+  m.onClick('btn-notes-search', () => toggleNotesSearch());
+  m.onInput('notes-search-input', (inp) => {
     setNotesDrawerState({ searchQuery: inp.value });
     renderNotesSearch(false);
   });
-  listen(byId('notes-search-results'), 'click', (ev) => {
+  listen(m.byId('notes-search-results'), 'click', (ev) => {
     const hit = closestFromEvent(ev, '[data-note-hit-key]');
     if (!hit) return;
     const key = parseNoteKey(getData(hit, 'noteHitKey'));
     if (!key) return;
     openNotesSearchHit(key, dataId<DomainId>(hit, 'noteHitDomain'), getData(hit, 'noteHitDate') || '');
   });
-  onClick('btn-notes-stamp', insertScratchStamp);
-  onClick('btn-notes-move', moveScratchToActiveDomain);
-  onClick('btn-notes-export-md', exportCurrentNoteMd);
-  onClick('btn-notes-export-all-md', exportAllNotesMd);
+  m.onClick('btn-notes-stamp', insertScratchStamp);
+  m.onClick('btn-notes-move', moveScratchToActiveDomain);
+  m.onClick('btn-notes-export-md', exportCurrentNoteMd);
+  m.onClick('btn-notes-export-all-md', exportAllNotesMd);
 
 }
 
@@ -310,88 +301,89 @@ function wireGoalStripEvents(): void {
 }
 
 function wireGoalManagerEvents(): void {
-  onClick('btn-close-goals', () => closeModal('goal-manager-modal'));
-  onClick('btn-gm-view-manage', () => setGoalManagerView('manage'));
-  onClick('btn-gm-view-archive', () => setGoalManagerView('archive'));
-  onClick('gm-archive-gallery', (ev) => {
+  const m = createModalBinder('goal-manager-modal', () => activeEventSignal);
+  m.onClick('btn-close-goals', () => closeModal('goal-manager-modal'));
+  m.onClick('btn-gm-view-manage', () => setGoalManagerView('manage'));
+  m.onClick('btn-gm-view-archive', () => setGoalManagerView('archive'));
+  m.onClick('gm-archive-gallery', (ev) => {
     const plateGoalId = dataId<GoalId>(closestFromEvent(ev, '[data-gm-open-plate-goal]'), 'gmOpenPlateGoal');
     if (plateGoalId) openGoalFromArchivePlate(plateGoalId);
   });
-  onClick('gm-accent-picker', (ev) => {
+  m.onClick('gm-accent-picker', (ev) => {
     const btn = closestFromEvent(ev, '[data-gm-accent]');
     const accent = getData(btn, 'gmAccent');
     if (isOneOf(GOAL_ACCENT_TOKENS, accent)) setSelectedGoalAccent(accent);
   });
-  onClick('btn-gm-companion', () => { const g = getSelectedGoal(); if (g) toggleCompanionTrack(g.id); });
-  onClick('btn-gm-open-last-note', () => { const g = getSelectedGoal(); if (g) openGoalLastDomainNote(g.id); });
+  m.onClick('btn-gm-companion', () => { const g = getSelectedGoal(); if (g) toggleCompanionTrack(g.id); });
+  m.onClick('btn-gm-open-last-note', () => { const g = getSelectedGoal(); if (g) openGoalLastDomainNote(g.id); });
 
-  onClick('gm-goal-list', (ev) => {
+  m.onClick('gm-goal-list', (ev) => {
     const tabGoalId = dataId<GoalId>(closestFromEvent(ev, '[data-gm-goal-id]'), 'gmGoalId');
     if (tabGoalId) selectGoalInManager(tabGoalId);
   });
 
-  onClick('btn-gm-new', startNewGoalInManager);
-  onClick('gm-new-kind-goal', () => setNewGoalKindInManager('goal'));
-  onClick('gm-new-kind-track', () => setNewGoalKindInManager('track'));
-  onClick('btn-gm-create-cancel', cancelNewGoalInManager);
-  onClick('btn-gm-create-save', createGoalFromModal);
-  listen(byId('gm-create-panel'), 'keydown', (ev) => {
+  m.onClick('btn-gm-new', startNewGoalInManager);
+  m.onClick('gm-new-kind-goal', () => setNewGoalKindInManager('goal'));
+  m.onClick('gm-new-kind-track', () => setNewGoalKindInManager('track'));
+  m.onClick('btn-gm-create-cancel', cancelNewGoalInManager);
+  m.onClick('btn-gm-create-save', createGoalFromModal);
+  listen(m.byId('gm-create-panel'), 'keydown', (ev) => {
     if (ev.key === 'Enter' && eventEl(ev)?.tagName === 'INPUT') {
       ev.preventDefault();
       createGoalFromModal();
     }
   });
 
-  onClick('gm-edit-kind-goal', () => setSelectedGoalKind('goal'));
-  onClick('gm-edit-kind-track', () => setSelectedGoalKind('track'));
-  onClick('btn-gm-save', saveSelectedGoalDetails);
+  m.onClick('gm-edit-kind-goal', () => setSelectedGoalKind('goal'));
+  m.onClick('gm-edit-kind-track', () => setSelectedGoalKind('track'));
+  m.onClick('btn-gm-save', saveSelectedGoalDetails);
   (['gm-edit-name', 'gm-edit-tentative'] as const).forEach((id) => {
-    listen(byId(id), 'keydown', (ev) => {
+    listen(m.byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveSelectedGoalDetails(); }
     });
   });
-  listen(byId('gm-edit-start-date'), 'change', () => {
-    const st = byInput('gm-edit-start-date').value;
-    const en = byInput('gm-edit-date');
+  listen(m.byId('gm-edit-start-date'), 'change', () => {
+    const st = m.byInput('gm-edit-start-date').value;
+    const en = m.byInput('gm-edit-date');
     if (st && en.value && en.value < st) en.value = st;
   });
-  onClick('btn-gm-activate', () => {
+  m.onClick('btn-gm-activate', () => {
     if (!ensureWritable()) return;
     const g = getSelectedGoal();
     if (!g || !activateGoal(g.id, false)) return;
     showToast(`"${g.name}" is now your Active Focus.`);
   });
-  onClick('btn-gm-pause', toggleGoalPausePanel);
-  onClick('btn-gm-pause-cancel', () => { setGoalManagerState({ pauseOpen: false }); renderGoalManager(false); });
-  onClick('btn-gm-pause-confirm', () => pauseSelectedGoal());
-  listen(byId('gm-pause-note'), 'keydown', (ev) => {
+  m.onClick('btn-gm-pause', toggleGoalPausePanel);
+  m.onClick('btn-gm-pause-cancel', () => { setGoalManagerState({ pauseOpen: false }); });
+  m.onClick('btn-gm-pause-confirm', () => pauseSelectedGoal());
+  listen(m.byId('gm-pause-note'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); pauseSelectedGoal(); }
   });
-  onClick('btn-gm-plan', setSelectedGoalPlanned);
-  onClick('btn-gm-complete', toggleGoalCompletePanel);
-  onClick('btn-gm-complete-cancel', () => { setGoalManagerState({ completeOpen: false }); renderGoalManager(false); });
-  onClick('btn-gm-complete-confirm', () => completeSelectedGoal());
-  onClick('btn-gm-archive', archiveSelectedGoal);
-  onClick('btn-gm-restore', restoreSelectedGoal);
-  onClick('btn-gm-delete', deleteSelectedGoal);
+  m.onClick('btn-gm-plan', setSelectedGoalPlanned);
+  m.onClick('btn-gm-complete', toggleGoalCompletePanel);
+  m.onClick('btn-gm-complete-cancel', () => { setGoalManagerState({ completeOpen: false }); });
+  m.onClick('btn-gm-complete-confirm', () => completeSelectedGoal());
+  m.onClick('btn-gm-archive', archiveSelectedGoal);
+  m.onClick('btn-gm-restore', restoreSelectedGoal);
+  m.onClick('btn-gm-delete', deleteSelectedGoal);
 
-  onClick('btn-gm-phase-add', () => {
+  m.onClick('btn-gm-phase-add', () => {
     if (gm.phaseFormOpen && !gm.editingPhaseId) closeGoalPhaseEditor();
     else openGoalPhaseEditor(null);
   });
-  onClick('btn-gm-phase-cancel', closeGoalPhaseEditor);
-  onClick('btn-gm-phase-save', saveGoalPhase);
+  m.onClick('btn-gm-phase-cancel', closeGoalPhaseEditor);
+  m.onClick('btn-gm-phase-save', saveGoalPhase);
   (['gm-phase-name', 'gm-phase-note'] as const).forEach((id) => {
-    listen(byId(id), 'keydown', (ev) => {
+    listen(m.byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveGoalPhase(); }
     });
   });
-  listen(byId('gm-phase-start'), 'change', () => {
-    const st = byInput('gm-phase-start').value;
-    const en = byInput('gm-phase-end');
+  listen(m.byId('gm-phase-start'), 'change', () => {
+    const st = m.byInput('gm-phase-start').value;
+    const en = m.byInput('gm-phase-end');
     if (st && en.value && en.value < st) en.value = st;
   });
-  onClick('gm-phases-list', (ev) => {
+  m.onClick('gm-phases-list', (ev) => {
     const editBtn = closestFromEvent(ev, '[data-gm-edit-phase]');
     const editPhaseId = dataId<PhaseId>(editBtn, 'gmEditPhase');
     if (editPhaseId) { openGoalPhaseEditor(editPhaseId); return; }
@@ -400,25 +392,25 @@ function wireGoalManagerEvents(): void {
     if (delPhaseId) deleteGoalPhase(delPhaseId);
   });
 
-  onClick('btn-gm-cycle-add', () => {
+  m.onClick('btn-gm-cycle-add', () => {
     if (gm.cycleFormOpen && !gm.editingCycleId) closeTrackCycleEditor();
     else openTrackCycleEditor(null);
   });
-  onClick('btn-gm-cycle-cancel', closeTrackCycleEditor);
-  onClick('btn-gm-cycle-save', saveTrackCycle);
+  m.onClick('btn-gm-cycle-cancel', closeTrackCycleEditor);
+  m.onClick('btn-gm-cycle-save', saveTrackCycle);
   (['gm-cycle-name', 'gm-cycle-target-days', 'gm-cycle-target-blocks'] as const).forEach((id) => {
-    listen(byId(id), 'keydown', (ev) => {
+    listen(m.byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveTrackCycle(); }
     });
   });
-  listen(byId('gm-cycle-start'), 'change', () => {
-    const st = byInput('gm-cycle-start').value;
-    const en = byInput('gm-cycle-end');
+  listen(m.byId('gm-cycle-start'), 'change', () => {
+    const st = m.byInput('gm-cycle-start').value;
+    const en = m.byInput('gm-cycle-end');
     if (st && en.value && en.value < st) en.value = st;
   });
-  onClick('btn-gm-cycle-close-cancel', () => { setGoalManagerState({ closingCycleId: null }); renderGoalManager(false); });
-  onClick('btn-gm-cycle-close-confirm', () => { if (gm.closingCycleId) closeTrackCycle(gm.closingCycleId); });
-  onClick('gm-cycles-list', (ev) => {
+  m.onClick('btn-gm-cycle-close-cancel', () => { setGoalManagerState({ closingCycleId: null }); });
+  m.onClick('btn-gm-cycle-close-confirm', () => { if (gm.closingCycleId) closeTrackCycle(gm.closingCycleId); });
+  m.onClick('gm-cycles-list', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const closeCycleId = dataId<CycleId>(closestEl(target, '[data-gm-close-cycle]'), 'gmCloseCycle');
@@ -429,16 +421,16 @@ function wireGoalManagerEvents(): void {
     if (delCycleId) deleteTrackCycle(delCycleId);
   });
 
-  onClick('btn-gm-add-posture', () => {
+  m.onClick('btn-gm-add-posture', () => {
     setGoalManagerState({ addDomainPosture: gm.addDomainPosture === 'seated' ? 'standing' : 'seated' });
-    byId('btn-gm-add-posture').textContent = gm.addDomainPosture === 'standing' ? 'Standing' : 'Seated';
+    m.byId('btn-gm-add-posture').textContent = gm.addDomainPosture === 'standing' ? 'Standing' : 'Seated';
   });
-  onClick('btn-gm-add-domain', addDomainToSelectedGoal);
-  listen(byId('gm-add-domain-input'), 'keydown', (ev) => {
+  m.onClick('btn-gm-add-domain', addDomainToSelectedGoal);
+  listen(m.byId('gm-add-domain-input'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addDomainToSelectedGoal(); }
   });
 
-  onClick('gm-domain-list', (ev) => {
+  m.onClick('gm-domain-list', (ev) => {
     const target = eventEl(ev);
     const g = getSelectedGoal();
     if (!target || !g) return;
@@ -454,7 +446,7 @@ function wireGoalManagerEvents(): void {
     if (arcDomId) archiveDomain(g.id, arcDomId);
   });
 
-  listen(byId('gm-domain-list'), 'keydown', (ev) => {
+  listen(m.byId('gm-domain-list'), 'keydown', (ev) => {
     const inp = closestFromEvent(ev, '[data-gm-rename-input]');
     const domId = dataId<DomainId>(inp, 'gmRenameInput');
     if (!domId) return;
@@ -465,7 +457,7 @@ function wireGoalManagerEvents(): void {
     }
   });
 
-  onClick('gm-archived-domains', (ev) => {
+  m.onClick('gm-archived-domains', (ev) => {
     const resBtn = closestFromEvent(ev, '[data-gm-restore-domain]');
     const restoreDomId = dataId<DomainId>(resBtn, 'gmRestoreDomain');
     const g = getSelectedGoal();
@@ -473,7 +465,7 @@ function wireGoalManagerEvents(): void {
   });
 }
 
-function bindDurationInput(id: DomInputId, isFocus: boolean): void {
+function bindDurationInput(id: EagerDomInputId, isFocus: boolean): void {
   const inp = byInput(id);
   const apply = (val: number): boolean => isFocus
     ? setDurations(val, state.config.restMin)
@@ -719,9 +711,10 @@ function wireFooterModalTriggers(): void {
 }
 
 function wireManualLogEvents(): void {
-  onClick('btn-close-manual-log', () => closeModal('manual-log-modal'));
-  onClick('btn-ml-cancel', () => closeModal('manual-log-modal'));
-  onSelectChange('ml-goal-select', (sel) => {
+  const m = createModalBinder('manual-log-modal', () => activeEventSignal);
+  m.onClick('btn-close-manual-log', () => closeModal('manual-log-modal'));
+  m.onClick('btn-ml-cancel', () => closeModal('manual-log-modal'));
+  m.onSelectChange('ml-goal-select', (sel) => {
     const parsedGoalId = parseEntityId<GoalId>(sel.value);
     const g = parsedGoalId ? findGoalById(parsedGoalId) : null;
     if (!g || isGoalTerminal(g)) return;
@@ -732,11 +725,11 @@ function wireManualLogEvents(): void {
     });
     renderManualLogModal();
   });
-  onClick('ml-domain-chips', (ev) => {
+  m.onClick('ml-domain-chips', (ev) => {
     const chip = closestFromEvent(ev, '[data-ml-domain-id]');
     const domId = dataId<DomainId>(chip, 'mlDomainId');
     if (!domId) return;
-    const rawGoalId = mlUi.goalId || parseEntityId<GoalId>(bySelect('ml-goal-select').value);
+    const rawGoalId = mlUi.goalId || parseEntityId<GoalId>(m.bySelect('ml-goal-select').value);
     const rawGoal = rawGoalId ? findGoalById(rawGoalId) : null;
     const g = (rawGoal && !isGoalTerminal(rawGoal)) ? rawGoal : getActiveGoal();
     const dom = findDomainById(g.id, domId);
@@ -744,23 +737,23 @@ function wireManualLogEvents(): void {
     setManualLogTarget({ goalId: g.id, domainId: dom.id, posture: dom.defaultPosture });
     renderManualLogModal();
   });
-  onClick('ml-dur-presets', (ev) => {
+  m.onClick('ml-dur-presets', (ev) => {
     const btn = closestFromEvent(ev, '[data-ml-preset-min]');
     if (!btn) return;
     setManualLogTarget({ minutes: clampInt(getData(btn, 'mlPresetMin'), 1, 180, 25) });
-    byInput('ml-minutes').value = String(mlUi.minutes);
+    m.byInput('ml-minutes').value = String(mlUi.minutes);
     syncManualLogControls();
   });
-  onInput('ml-minutes', (inp) => {
+  m.onInput('ml-minutes', (inp) => {
     const n = Number(inp.value);
     if (Number.isInteger(n) && n >= 1 && n <= 180) {
       setManualLogTarget({ minutes: n });
       syncManualLogControls();
     }
   });
-  onClick('ml-posture-seated', () => { setManualLogTarget({ posture: 'seated' }); syncManualLogControls(); });
-  onClick('ml-posture-standing', () => { setManualLogTarget({ posture: 'standing' }); syncManualLogControls(); });
-  onClick('ml-rating-pills', (ev) => {
+  m.onClick('ml-posture-seated', () => { setManualLogTarget({ posture: 'seated' }); syncManualLogControls(); });
+  m.onClick('ml-posture-standing', () => { setManualLogTarget({ posture: 'standing' }); syncManualLogControls(); });
+  m.onClick('ml-rating-pills', (ev) => {
     const btn = closestFromEvent(ev, '[data-ml-rating]');
     if (!btn) return;
     const n = clampInt(getData(btn, 'mlRating'), 1, 5, 0);
@@ -769,67 +762,68 @@ function wireManualLogEvents(): void {
       syncManualLogControls();
     }
   });
-  onClick('btn-ml-save', saveManualLog);
-  listen(byId('ml-minutes'), 'keydown', (ev) => {
+  m.onClick('btn-ml-save', saveManualLog);
+  listen(m.byId('ml-minutes'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
   });
-  listen(byId('ml-intent'), 'keydown', (ev) => {
+  listen(m.byId('ml-intent'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
   });
-  listen(byId('ml-time'), 'keydown', (ev) => {
+  listen(m.byId('ml-time'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); saveManualLog(); }
   });
 }
 
 function wireSettingsModalEvents(): void {
-  onClick('btn-close-settings', () => closeModal('settings-modal'));
-  onClick('tab-settings-prefs', () => setSettingsTab('prefs'));
-  onClick('tab-settings-guide', () => setSettingsTab('guide'));
-  onClick('btn-voice-calm', () => setAppVoice('calm'));
-  onClick('btn-voice-direct', () => setAppVoice('direct'));
-  onClick('btn-rail-auto', () => setRailState('auto'));
-  onClick('btn-rail-open', () => setRailState('open'));
-  onClick('btn-rail-collapsed', () => setRailState('collapsed'));
-  onChange('chk-mod-posture', (cb) => setRailModule('posture', cb.checked));
-  onChange('chk-mod-cues', (cb) => setRailModule('cues', cb.checked));
-  onChange('chk-mod-sleep', (cb) => setRailModule('sleep', cb.checked));
-  onChange('chk-rest-rating-prompt', (cb) => setRestRatingPrompt(cb.checked));
-  onClick('btn-floor-unit-blocks', () => setFloorUnit('blocks'));
-  onClick('btn-floor-unit-minutes', () => setFloorUnit('minutes'));
-  onClick('btn-mode-calc-explicit', () => setFloorModeCalc('explicit'));
-  onClick('btn-mode-calc-relative', () => setFloorModeCalc('relative'));
-  onClick('settings-floor-modes-grid', (ev) => {
+  const m = createModalBinder('settings-modal', () => activeEventSignal);
+  m.onClick('btn-close-settings', () => closeModal('settings-modal'));
+  m.onClick('tab-settings-prefs', () => setSettingsTab('prefs'));
+  m.onClick('tab-settings-guide', () => setSettingsTab('guide'));
+  m.onClick('btn-voice-calm', () => setAppVoice('calm'));
+  m.onClick('btn-voice-direct', () => setAppVoice('direct'));
+  m.onClick('btn-rail-auto', () => setRailState('auto'));
+  m.onClick('btn-rail-open', () => setRailState('open'));
+  m.onClick('btn-rail-collapsed', () => setRailState('collapsed'));
+  m.onChange('chk-mod-posture', (cb) => setRailModule('posture', cb.checked));
+  m.onChange('chk-mod-cues', (cb) => setRailModule('cues', cb.checked));
+  m.onChange('chk-mod-sleep', (cb) => setRailModule('sleep', cb.checked));
+  m.onChange('chk-rest-rating-prompt', (cb) => setRestRatingPrompt(cb.checked));
+  m.onClick('btn-floor-unit-blocks', () => setFloorUnit('blocks'));
+  m.onClick('btn-floor-unit-minutes', () => setFloorUnit('minutes'));
+  m.onClick('btn-mode-calc-explicit', () => setFloorModeCalc('explicit'));
+  m.onClick('btn-mode-calc-relative', () => setFloorModeCalc('relative'));
+  m.onClick('settings-floor-modes-grid', (ev) => {
     const btn = closestFromEventAs(ev, '[data-floor-mode-step]', HTMLButtonElement);
     const modeKey = getData(btn, 'floorModeStep');
     if (btn && !btn.disabled && isOneOf(DAY_MODES, modeKey)) stepDefaultFloorMode(modeKey, Number(getData(btn, 'floorStepDelta')));
   });
-  onClick('settings-week-rhythm-grid', (ev) => {
+  m.onClick('settings-week-rhythm-grid', (ev) => {
     const btn = closestFromEventAs(ev, '[data-floor-week-day]', HTMLButtonElement);
     const dowKey = getData(btn, 'floorWeekDay');
     if (btn && !btn.disabled && isOneOf(WEEKDAY_KEYS, dowKey)) cycleDefaultWeekdayMode(dowKey);
   });
-  onClick('btn-reset-week-rhythm', resetDefaultWeekRhythm);
-  onClick('btn-toggle-settings-seasons', () => toggleSettingsAccordion('seasons'));
-  onClick('btn-season-add', () => openRhythmSeasonForm(null));
-  onClick('btn-season-clone', cloneCurrentRhythmIntoSeasonForm);
-  onClick('btn-season-save', saveRhythmSeason);
-  onClick('btn-season-cancel', closeRhythmSeasonForm);
-  onClick('btn-season-unit-blocks', () => setSeasonDraftUnit('blocks'));
-  onClick('btn-season-unit-minutes', () => setSeasonDraftUnit('minutes'));
-  onClick('btn-season-calc-explicit', () => setSeasonDraftModeCalc('explicit'));
-  onClick('btn-season-calc-relative', () => setSeasonDraftModeCalc('relative'));
-  onClick('season-modes-grid', (ev) => {
+  m.onClick('btn-reset-week-rhythm', resetDefaultWeekRhythm);
+  m.onClick('btn-toggle-settings-seasons', () => toggleSettingsAccordion('seasons'));
+  m.onClick('btn-season-add', () => openRhythmSeasonForm(null));
+  m.onClick('btn-season-clone', cloneCurrentRhythmIntoSeasonForm);
+  m.onClick('btn-season-save', saveRhythmSeason);
+  m.onClick('btn-season-cancel', closeRhythmSeasonForm);
+  m.onClick('btn-season-unit-blocks', () => setSeasonDraftUnit('blocks'));
+  m.onClick('btn-season-unit-minutes', () => setSeasonDraftUnit('minutes'));
+  m.onClick('btn-season-calc-explicit', () => setSeasonDraftModeCalc('explicit'));
+  m.onClick('btn-season-calc-relative', () => setSeasonDraftModeCalc('relative'));
+  m.onClick('season-modes-grid', (ev) => {
     const btn = closestFromEventAs(ev, '[data-floor-mode-step]', HTMLButtonElement);
     const modeKey = getData(btn, 'floorModeStep');
     if (btn && !btn.disabled && isOneOf(DAY_MODES, modeKey)) stepSeasonDraftMode(modeKey, Number(getData(btn, 'floorStepDelta')));
   });
-  onChange('chk-season-custom-week', (cb) => setSeasonDraftCustomWeek(cb.checked));
-  onClick('season-week-grid', (ev) => {
+  m.onChange('chk-season-custom-week', (cb) => setSeasonDraftCustomWeek(cb.checked));
+  m.onClick('season-week-grid', (ev) => {
     const btn = closestFromEventAs(ev, '[data-floor-week-day]', HTMLButtonElement);
     const dowKey = getData(btn, 'floorWeekDay');
     if (btn && !btn.disabled && isOneOf(WEEKDAY_KEYS, dowKey)) cycleSeasonDraftWeekday(dowKey);
   });
-  onClick('settings-seasons-list', (ev) => {
+  m.onClick('settings-seasons-list', (ev) => {
     const editBtn = closestFromEvent(ev, '[data-season-edit]');
     const editSeaId = dataId<SeasonId>(editBtn, 'seasonEdit');
     if (editSeaId) { openRhythmSeasonForm(editSeaId); return; }
@@ -837,46 +831,46 @@ function wireSettingsModalEvents(): void {
     const delSeaId = dataId<SeasonId>(delBtn, 'seasonDel');
     if (delSeaId) deleteRhythmSeason(delSeaId);
   });
-  listen(byId('season-start-input'), 'change', () => {
-    const st = byInput('season-start-input').value;
-    const en = byInput('season-end-input');
+  listen(m.byId('season-start-input'), 'change', () => {
+    const st = m.byInput('season-start-input').value;
+    const en = m.byInput('season-end-input');
     if (st && (!en.value || en.value < st)) en.value = st;
   });
   (['season-name-input', 'season-note-input'] as const).forEach((id) => {
-    listen(byId(id), 'keydown', (ev) => {
+    listen(m.byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); saveRhythmSeason(); }
     });
   });
 
-  onClick('settings-day-presets', (ev) => {
+  m.onClick('settings-day-presets', (ev) => {
     const btn = closestFromEventAs(ev, '[data-day-rhythm-preset]', HTMLButtonElement);
     const presetId = btn && !btn.disabled ? getData(btn, 'dayRhythmPreset') : undefined;
     if (presetId) applyDayRhythmPreset(presetId);
   });
-  onSelectChange('settings-day-start', (sel) => { setDayRhythm({ dayStartMin: Number(sel.value) }); });
-  onSelectChange('settings-day-end', (sel) => { setDayRhythm({ dayEndMin: Number(sel.value) }); });
-  onSelectChange('settings-day-cutoff', (sel) => { setDayRhythm({ dayCutoffMin: Number(sel.value) }); });
-  onClick('btn-text-scale-dec', () => stepTextScale(-1));
-  onClick('btn-text-scale-reset', () => setTextScale(100));
-  onClick('btn-text-scale-inc', () => stepTextScale(1));
-  listen(byId('settings-craft-list'), 'change', (ev) => {
+  m.onSelectChange('settings-day-start', (sel) => { setDayRhythm({ dayStartMin: Number(sel.value) }); });
+  m.onSelectChange('settings-day-end', (sel) => { setDayRhythm({ dayEndMin: Number(sel.value) }); });
+  m.onSelectChange('settings-day-cutoff', (sel) => { setDayRhythm({ dayCutoffMin: Number(sel.value) }); });
+  m.onClick('btn-text-scale-dec', () => stepTextScale(-1));
+  m.onClick('btn-text-scale-reset', () => setTextScale(100));
+  m.onClick('btn-text-scale-inc', () => stepTextScale(1));
+  listen(m.byId('settings-craft-list'), 'change', (ev) => {
     const inp = closestFromEventAs(ev, '[data-craft-key]', HTMLInputElement);
     const craftKey = getData(inp, 'craftKey');
     if (inp && isOneOf(DESIGN_CRAFT_KEYS, craftKey)) setDesignCraft(craftKey, inp.checked);
   });
-  onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
-  onClick('btn-toggle-settings-cues', () => toggleSettingsAccordion('cues'));
-  onClick('btn-rituals-reset-default', resetRestActivitiesToDefault);
-  onClick('btn-rituals-add', addRestRitualFromSettings);
+  m.onClick('btn-toggle-settings-rituals', () => toggleSettingsAccordion('rituals'));
+  m.onClick('btn-toggle-settings-cues', () => toggleSettingsAccordion('cues'));
+  m.onClick('btn-rituals-reset-default', resetRestActivitiesToDefault);
+  m.onClick('btn-rituals-add', addRestRitualFromSettings);
   for (const id of ['settings-ritual-add-title', 'settings-ritual-add-desc'] as const) {
-    listen(byId(id), 'keydown', (ev) => {
+    listen(m.byId(id), 'keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
         addRestRitualFromSettings();
       }
     });
   }
-  listen(byId('settings-rituals-list'), 'click', (ev) => {
+  listen(m.byId('settings-rituals-list'), 'click', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const editRitId = dataId<RestActivityId>(closestEl(target, '[data-ritual-edit]'), 'ritualEdit');
@@ -903,7 +897,7 @@ function wireSettingsModalEvents(): void {
     const delRitId = dataId<RestActivityId>(closestEl(target, '[data-ritual-del]'), 'ritualDel');
     if (delRitId) deleteSettingsRowAndFocus(delRitId, () => getRestActivities(state), deleteRestActivity, 'settings-rituals-list', 'data-ritual-edit', 'settings-ritual-add-title');
   });
-  listen(byId('settings-rituals-list'), 'keydown', (ev) => {
+  listen(m.byId('settings-rituals-list'), 'keydown', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const tInp = closestEl(target, '[data-ritual-title-input]');
@@ -918,14 +912,14 @@ function wireSettingsModalEvents(): void {
     }
   });
 
-  onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
-  onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
-  onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
-  onClick('btn-cues-add', addCueItemFromSettings);
-  listen(byId('settings-cue-add-input'), 'keydown', (ev) => {
+  m.onClick('btn-cues-preset-calm', () => applyFrictionPreset('calm'));
+  m.onClick('btn-cues-preset-direct', () => applyFrictionPreset('direct'));
+  m.onClick('btn-cues-reset-default', () => applyFrictionPreset('default'));
+  m.onClick('btn-cues-add', addCueItemFromSettings);
+  listen(m.byId('settings-cue-add-input'), 'keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); addCueItemFromSettings(); }
   });
-  listen(byId('settings-cues-list'), 'click', (ev) => {
+  listen(m.byId('settings-cues-list'), 'click', (ev) => {
     const target = eventEl(ev);
     if (!target) return;
     const editCueId = dataId<RuleId>(closestEl(target, '[data-cue-edit]'), 'cueEdit');
@@ -952,7 +946,7 @@ function wireSettingsModalEvents(): void {
     const delCueId = dataId<RuleId>(closestEl(target, '[data-cue-del]'), 'cueDel');
     if (delCueId) deleteSettingsRowAndFocus(delCueId, () => getFrictionRules(state), deleteFrictionRule, 'settings-cues-list', 'data-cue-edit', 'settings-cue-add-input');
   });
-  listen(byId('settings-cues-list'), 'keydown', (ev) => {
+  listen(m.byId('settings-cues-list'), 'keydown', (ev) => {
     const inp = closestFromEvent(ev, '[data-cue-input]');
     const cueId = dataId<RuleId>(inp, 'cueInput');
     if (!cueId) return;
@@ -966,23 +960,25 @@ function wireSettingsModalEvents(): void {
 }
 
 function wireRecoveryModalEvents(): void {
-  onClick('btn-close-recovery', () => closeModal('recovery-modal'));
-  onClick('btn-launch-10m', () => launchRecoverySprint(10, byInput('input-recovery-intent').value));
-  onClick('btn-launch-15m', () => launchRecoverySprint(15, byInput('input-recovery-intent').value));
-  const recIntentInp = byInput('input-recovery-intent');
+  const m = createModalBinder('recovery-modal', () => activeEventSignal);
+  m.onClick('btn-close-recovery', () => closeModal('recovery-modal'));
+  m.onClick('btn-launch-10m', () => launchRecoverySprint(10, m.byInput('input-recovery-intent').value));
+  m.onClick('btn-launch-15m', () => launchRecoverySprint(15, m.byInput('input-recovery-intent').value));
+  const recIntentInp = m.byInput('input-recovery-intent');
   listen(recIntentInp, 'keydown', (ev) => { if (ev.key === 'Enter') recIntentInp.blur(); });
 }
 
 function wireDataModalEvents(): void {
-  onClick('btn-close-data', () => closeModal('data-modal'));
-  onClick('btn-export-csv', () => { void exportCsv(); });
-  onClick('btn-copy-diagnostics', () => { void copyDiagnostics(); });
-  onClick('btn-copy-json', () => { void copyBackupJson(); });
-  onClick('btn-paste-json', () => toggleDataPasteDrawer());
-  onClick('btn-paste-backup-cancel', () => toggleDataPasteDrawer(false));
-  onClick('btn-paste-backup-apply', () => { void applyBackupJsonText(byTextArea('input-paste-backup').value); });
-  onClick('btn-export', exportBackup);
-  onClick('btn-import', triggerBackupImportFile);
+  const m = createModalBinder('data-modal', () => activeEventSignal);
+  m.onClick('btn-close-data', () => closeModal('data-modal'));
+  m.onClick('btn-export-csv', () => { void exportCsv(); });
+  m.onClick('btn-copy-diagnostics', () => { void copyDiagnostics(); });
+  m.onClick('btn-copy-json', () => { void copyBackupJson(); });
+  m.onClick('btn-paste-json', () => toggleDataPasteDrawer());
+  m.onClick('btn-paste-backup-cancel', () => toggleDataPasteDrawer(false));
+  m.onClick('btn-paste-backup-apply', () => { void applyBackupJsonText(m.byTextArea('input-paste-backup').value); });
+  m.onClick('btn-export', exportBackup);
+  m.onClick('btn-import', triggerBackupImportFile);
   onChange('input-import-file', (inp) => { importBackup(inp.files?.[0]); inp.value = ''; });
 
 }
@@ -1039,12 +1035,10 @@ function wireGlobalLifecycleEvents(): void {
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.renamingDomainId) {
         cancelDomainRename(gm.renamingDomainId);
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && (gm.creating || gm.pauseOpen || gm.completeOpen || gm.phaseFormOpen || gm.cycleFormOpen || gm.closingCycleId)) {
-        setGoalManagerState({ creating: false });
         resetGmSubpanels();
-        renderGoalManager(false);
+        setGoalManagerState({ creating: false });
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.confirmDeleteId) {
         setGoalManagerState({ confirmDeleteId: null });
-        renderGoalManager(false);
       } else if (openModalEl && openModalEl.id === 'goal-manager-modal' && gm.viewMode === 'archive') {
         setGoalManagerView('manage');
       } else if (openModalEl && openModalEl.id === 'settings-modal' && settingsUi.tab !== 'guide' && (settingsUi.editingRestId || settingsUi.editingRuleId || settingsUi.seasonFormOpen)) {

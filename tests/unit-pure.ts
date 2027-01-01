@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va176 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va184 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
  * Imports DOM-free pure TS modules directly (core/*, storage/*, and runtime/container)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
@@ -316,7 +316,7 @@ unit('8. core/analytics: Insights baselines, streaks, correlations, staleness & 
 });
 
 unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a176');
+  assert.equal(constants.APP_VERSION, 'a184');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);
@@ -436,6 +436,36 @@ unit('10. storage/idb: ProfileRegistry sanitization, MAX_PROFILES cap, CRUD & Id
   assert.equal(piiEntry.detail.includes('alice@example.com'), false);
   assert.equal(piiEntry.detail.includes('[email]'), true);
   assert.equal(piiEntry.detail.includes('secret'), false);
+  // BroadcastChannel postSyncMessage auto-recovers closed channels & deduplicates sync-channel-post diagnostics
+  storageDiag.clearDiagnostics();
+  const origBcGlobal = globalThis.BroadcastChannel;
+  let bcCreations = 0;
+  let bcPosted = 0;
+  class FlakyBroadcastChannel {
+    onmessage: ((ev: MessageEvent) => void) | null = null;
+    constructor(_name: string) { bcCreations += 1; }
+    postMessage(_msg: unknown): void {
+      if (bcCreations === 1) throw new Error('Channel is closed');
+      bcPosted += 1;
+    }
+    close(): void {}
+  }
+  Reflect.set(globalThis, 'BroadcastChannel', FlakyBroadcastChannel);
+  const diagTr = storageIdb.createIdbTransport(storageScopeMod.createStorageScope('diag_bc'), 'tab_diag');
+  try {
+    diagTr.broadcastTimerStart('focus');
+    assert.equal(bcCreations, 1);
+    assert.equal(bcPosted, 0);
+    assert.equal(storageDiag.getDiagnostics().filter((d) => d.code === 'sync-channel-post').length, 1);
+    // Next broadcast recreates channel automatically and succeeds
+    diagTr.broadcastTimerStart('rest');
+    assert.equal(bcCreations, 2);
+    assert.equal(bcPosted, 1);
+  } finally {
+    diagTr.dispose();
+    if (origBcGlobal === undefined) Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+    else Reflect.set(globalThis, 'BroadcastChannel', origBcGlobal);
+  }
   storageDiag.clearDiagnostics();
   assert.equal(storageDiag.getDiagnostics().length, 0);
 });
@@ -533,7 +563,7 @@ unit('12. storage/windowed-hydrator + remote-sync: chunked older-day sanitizatio
 
   const cur = schema.createDefaultState();
   cur.clock.seq = 1;
-  const revs = { days: 0, goals: 0, calendar: 0, config: 0, workspace: 0, device: 0 };
+  const revs = { days: 0, goals: 0, calendar: 0, config: 0, workspace: 0, device: 0, local: 0 };
   const appliedNotes: Array<[string, unknown]> = [];
   const dk = utils.formatIsoParts(2026, 12, 20);
   const patchRes = storageRemoteSync.applyRemoteTargetedPatch(
@@ -542,7 +572,7 @@ unit('12. storage/windowed-hydrator + remote-sync: chunked older-day sanitizatio
       clock: { version: 6, seq: 2, updatedAt: 5000, notesUpdatedAt: 100 },
       config: { ...cur.config, focusMin: 35 },
       workspace: null,
-      local: null,
+      local: { ...cur.local, intentText: 'Synced intent' },
       goals: [],
       days: [[dk, { headline: 'Synced day', blocks: [] }]],
       calendar: [],
@@ -559,6 +589,7 @@ unit('12. storage/windowed-hydrator + remote-sync: chunked older-day sanitizatio
   assert.equal(cur.days[dk]?.headline, 'Synced day');
   assert.equal(revs.config, 1);
   assert.equal(revs.days, 1);
+  assert.equal(revs.local, 1);
   assert.equal(appliedNotes.length, 1);
 
   const snap: IdbCoreSnapshot = {

@@ -90,10 +90,10 @@ import type {
   AnchoredFocusBlock,
   BlockId,
   DomElement,
-  DomHtmlId,
-  DomInputId,
-  DomSelectId,
   DomainId,
+  EagerDomHtmlId,
+  EagerDomInputId,
+  EagerDomSelectId,
   EventId,
   GoalId,
   InsightsUi,
@@ -106,14 +106,14 @@ let unsubPlanHeadlineCommit: Unsubscribe | null = null;
 
 const listen = createScopedListener(() => domEventsAbort?.signal);
 
-const onClick = (id: DomHtmlId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, domEventsAbort?.signal);
-const onInput = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnInput(id, fn, domEventsAbort?.signal);
-const onChange = (id: DomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, domEventsAbort?.signal);
-const onSelectChange = (id: DomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void): void => domOnSelectChange(id, fn, domEventsAbort?.signal);
+const onClick = (id: EagerDomHtmlId, fn: (ev: MouseEvent) => void): void => domOnClick(id, fn, domEventsAbort?.signal);
+const onInput = (id: EagerDomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnInput(id, fn, domEventsAbort?.signal);
+const onChange = (id: EagerDomInputId, fn: (node: HTMLInputElement, ev: Event) => void): void => domOnChange(id, fn, domEventsAbort?.signal);
+const onSelectChange = (id: EagerDomSelectId, fn: (node: HTMLSelectElement, ev: Event) => void): void => domOnSelectChange(id, fn, domEventsAbort?.signal);
 
 interface LinearChartOptions {
-  wrapId: DomHtmlId;
-  readoutId: DomHtmlId;
+  wrapId: EagerDomHtmlId;
+  readoutId: EagerDomHtmlId;
   selector: string;
   resolveHit: (target: Element) => { key: string; text: string } | null;
   resolveDefault: () => string;

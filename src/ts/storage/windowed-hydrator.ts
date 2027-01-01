@@ -52,7 +52,16 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
   let daysHydrateEpoch = 0;
   let olderDaysUrgent = false;
   let wakeBackgroundSlice: (() => void) | null = null;
+  let cancelDeferredNotesKick: (() => void) | null = null;
   let onAllDaysHydrated: ((addedCount: number) => void) | null = null;
+
+  function clearDeferredNotesKick(): void {
+    if (cancelDeferredNotesKick) {
+      const cancel = cancelDeferredNotesKick;
+      cancelDeferredNotesKick = null;
+      cancel();
+    }
+  }
 
   function reset(markHydrated = true, cutoff: IsoDateKey | null = null): void {
     daysHydrateEpoch += 1;
@@ -60,6 +69,7 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
     daysWindowCutoff = allDaysHydrated ? null : cutoff;
     olderDaysPromise = null;
     olderDaysUrgent = false;
+    clearDeferredNotesKick();
     if (wakeBackgroundSlice) {
       const wake = wakeBackgroundSlice;
       wakeBackgroundSlice = null;
@@ -169,13 +179,25 @@ export function createWindowedDaysHydrator(ctx: WindowedDaysContext): WindowedDa
   function scheduleDeferredHydration(): void {
     if (ctx.getMode() !== 'idb') return;
     const notesApi = ctx.getNotesApi();
-    if (!notesApi.isIndexHydrated()) {
-      const kickNotes = (): void => { if (!notesApi.isIndexHydrated()) void notesApi.ensureIndex(); };
-      if (typeof requestIdleCallback === 'function') {
-        requestIdleCallback(kickNotes, { timeout: 600 });
-      } else {
-        setTimeout(kickNotes, 40);
-      }
+    if (notesApi.isIndexHydrated()) return;
+    clearDeferredNotesKick();
+    const startEpoch = daysHydrateEpoch;
+    const startScopeEpoch = ctx.getScopeEpoch();
+    const startTransport = ctx.getTransport();
+    const kickNotes = (): void => {
+      cancelDeferredNotesKick = null;
+      if (ctx.getMode() !== 'idb' || daysHydrateEpoch !== startEpoch
+        || ctx.getScopeEpoch() !== startScopeEpoch || ctx.getTransport() !== startTransport) return;
+      if (!notesApi.isIndexHydrated()) void notesApi.ensureIndex();
+    };
+    if (typeof requestIdleCallback === 'function') {
+      const idleId = requestIdleCallback(kickNotes, { timeout: 600 });
+      cancelDeferredNotesKick = () => {
+        if (typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId);
+      };
+    } else {
+      const timerId = setTimeout(kickNotes, 40);
+      cancelDeferredNotesKick = () => { clearTimeout(timerId); };
     }
   }
 

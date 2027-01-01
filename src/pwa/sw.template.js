@@ -23,6 +23,17 @@ function isCacheableStaticAsset(pathname) {
   return /^app\.[a-f0-9]{10}\.(?:js|css)$/.test(rel);
 }
 
+function isOAuthCallback(url) {
+  if (!url.pathname.startsWith(SCOPE_PATH)) return false;
+  const rel = url.pathname.slice(SCOPE_PATH.length);
+  if (rel.startsWith('oauth/') || rel.startsWith('__/auth/')) return true;
+  return url.searchParams.has('state') && (url.searchParams.has('code') || url.searchParams.has('error'));
+}
+
+function isCanonicalAppShell(url) {
+  return (url.pathname === SCOPE_PATH || url.pathname === `${SCOPE_PATH}index.html`) && !url.search;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
@@ -68,11 +79,12 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname === `${SCOPE_PATH}sw.js`) return;
 
   if (req.mode === 'navigate') {
+    if (isOAuthCallback(url)) return;
     event.respondWith(
       caches.match('./', { cacheName: CACHE_NAME, ignoreSearch: true }).then((cached) => {
         if (cached) return cached;
         return fetch(req).then((res) => {
-          if (res && res.ok && res.type === 'basic' && !res.redirected) {
+          if (res && res.ok && res.type === 'basic' && !res.redirected && isCanonicalAppShell(url)) {
             const copy = res.clone();
             event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put('./', copy)).catch(() => {}));
           }

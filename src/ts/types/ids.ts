@@ -38,7 +38,7 @@ export type GoalNoteKey = `goal:${GoalId}`;
 export type DiaryNoteKey = `diary:${IsoDateKey}`;
 export type NoteKey = ScratchNoteKey | DomainNoteKey | GoalNoteKey | DiaryNoteKey;
 
-export type StoreRevName = 'days' | 'goals' | 'calendar' | 'config' | 'workspace' | 'device';
+export type StoreRevName = 'days' | 'goals' | 'calendar' | 'config' | 'workspace' | 'device' | 'local';
 export type WorkspaceViewId = 'plan' | 'focus' | 'insights';
 export type InvalidateScope = WorkspaceViewId | 'all' | 'shell' | 'modals' | 'notes';
 export type InsightsRangeKey = '7d' | '30d' | '90d' | 'all';

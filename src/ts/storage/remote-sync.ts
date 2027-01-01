@@ -54,7 +54,7 @@ import type {
   WorkspaceState
 } from '../types/index';
 
-export const ALL_STORE_REVS: readonly StoreRevName[] = ['days', 'goals', 'calendar', 'config', 'workspace', 'device'];
+export const ALL_STORE_REVS: readonly StoreRevName[] = ['days', 'goals', 'calendar', 'config', 'workspace', 'device', 'local'];
 
 function emptyRecord(): Record<string, unknown> {
   return {};
@@ -118,6 +118,7 @@ export function applyRemoteTargetedPatch(
     const locRaw = patch.local || curState.local;
     const defPos = getActiveDomain(curState)?.defaultPosture || 'seated';
     curState.local = sanitizeLocalMeta(locRaw, curState.config.restActivities, defPos);
+    if (patch.local) revs.local += 1;
   }
 
   const delDays = Array.isArray(ch.deletedDays) ? ch.deletedDays : [];

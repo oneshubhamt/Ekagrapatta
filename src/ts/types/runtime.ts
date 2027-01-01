@@ -37,6 +37,7 @@ import type {
   MlUi,
   NotesUi,
   PlanUi,
+  ReactiveModalSurfaceId,
   ReadonlyDataUi,
   ReadonlyFocusUi,
   ReadonlyGmUi,
@@ -104,6 +105,7 @@ export interface RuntimeHooks {
   getActiveFocusedDiaryNoteKey: () => string;
   syncNav: (intent?: 'push' | 'replace' | 'pop-if-match') => void;
   isNavVtSuppressed: () => boolean;
+  onUiSurfaceDirty: (surfaceId: ReactiveModalSurfaceId, syncInputs?: boolean) => void;
 }
 
 export interface GoalLookupResult {

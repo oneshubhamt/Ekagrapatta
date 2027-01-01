@@ -1,5 +1,5 @@
 import type { BlockLifecycleEventType, GoalId } from '../../src/ts/types/index.ts';
-import { asGoal, asInscribed, asRaw, at, blkId, domId, evtId, goalId, iso, must, phsId, restId, ruleId, seaId, unsafeButtonId, unsafeDomId, unsafeInputId, unsafeSelectId, unsafeTextAreaId } from '../types.ts';
+import { asGoal, asInscribed, asRaw, at, blkId, domId, evtId, goalId, iso, must, phsId, restId, ruleId, seaId, unsafeButtonId, unsafeDomId, unsafeEagerDomId, unsafeInputId, unsafeNotesTextAreaId, unsafeSelectId } from '../types.ts';
 import type { BlockLifecyclePayload, MockBroadcastChannelInstance, MockEventListener, SuiteContext } from '../types.ts';
 /**
  * Ekagra Patta — Behavioral Suite: PWA, Voice/Cues, Right Panel, Settings, Modals, Veil, Transitions & Pass 1B Architecture
@@ -1504,21 +1504,29 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     ctx.document.activeElement = null;
     getMockEl('settings-modal').hidden = true;
 
-    // Runtime-checked DOM getters (core/dom.ts byId / byIdAs) fail loud on missing IDs and wrong tags
+    // Runtime-checked eager & modal-scoped DOM getters fail loud on unmounted modals, missing IDs, and wrong tags
+    const errMsg = (err: unknown): string => (err && typeof err === 'object' && 'message' in err) ? String(err.message) : String(err);
+    const errName = (err: unknown): string => (err && typeof err === 'object' && 'name' in err) ? String(err.name) : '';
+    const mlDomTest = EP.modalDom('manual-log-modal');
+    const notesDomTest = EP.modalDom('notes-drawer');
+    EP.resetMountedModals();
+    assert.throws(() => notesDomTest.byTextArea('notes-textarea'), (err) => /Missing lazy DOM element: #notes-textarea \(modal #notes-drawer not mounted\)/.test(errMsg(err)));
+    assert.throws(() => notesDomTest.setActiveTab('tab-notes-scratch', true), (err) => /Missing lazy DOM element: #tab-notes-scratch \(modal #notes-drawer not mounted\)/.test(errMsg(err)));
     EP.ensureModalMounted('manual-log-modal');
     EP.ensureModalMounted('notes-drawer');
     assert.equal(EP.byId('clock-display'), getMockEl('clock-display'));
     assert.equal(EP.byInput('input-intent'), getMockEl('input-intent'));
-    assert.equal(EP.bySelect('ml-goal-select'), getMockEl('ml-goal-select'));
-    assert.equal(EP.byTextArea('notes-textarea'), getMockEl('notes-textarea'));
+    assert.equal(EP.bySelect('dl-bucket-select'), getMockEl('dl-bucket-select'));
+    assert.equal(mlDomTest.bySelect('ml-goal-select'), getMockEl('ml-goal-select'));
+    assert.equal(notesDomTest.byTextArea('notes-textarea'), getMockEl('notes-textarea'));
+    notesDomTest.setActiveTab('tab-notes-scratch', true);
+    assert.equal(getMockEl('tab-notes-scratch').getAttribute('aria-selected'), 'true');
     assert.equal(EP.byButton('btn-theme'), getMockEl('btn-theme'));
-    const errMsg = (err: unknown): string => (err && typeof err === 'object' && 'message' in err) ? String(err.message) : String(err);
-    const errName = (err: unknown): string => (err && typeof err === 'object' && 'name' in err) ? String(err.name) : '';
-    assert.throws(() => EP.byId(unsafeDomId('nonexistent-dom-id')), (err) => /Missing required DOM element: #nonexistent-dom-id/.test(errMsg(err)));
+    assert.throws(() => EP.byId(unsafeEagerDomId('nonexistent-dom-id')), (err) => /Missing required DOM element: #nonexistent-dom-id/.test(errMsg(err)));
     assert.throws(() => EP.byInput(unsafeInputId('btn-theme')), (err) => errName(err) === 'TypeError' && /expected <input>, got <button>/.test(errMsg(err)));
     assert.throws(() => EP.byButton(unsafeButtonId('input-intent')), (err) => errName(err) === 'TypeError' && /expected <button>, got <input>/.test(errMsg(err)));
     assert.throws(() => EP.bySelect(unsafeSelectId('clock-display')), (err) => errName(err) === 'TypeError' && /expected <select>, got <div>/.test(errMsg(err)));
-    assert.throws(() => EP.byTextArea(unsafeTextAreaId('btn-theme')), (err) => errName(err) === 'TypeError' && /expected <textarea>, got <button>/.test(errMsg(err)));
+    assert.throws(() => notesDomTest.byTextArea(unsafeNotesTextAreaId('btn-theme')), (err) => errName(err) === 'TypeError' && /expected <textarea>, got <button>/.test(errMsg(err)));
 
     // Runtime-checked optional lookup (byIdOrNullAs) returns null on missing ID or tag mismatch
     assert.equal(EP.byIdOrNullAs('notes-textarea', ctx.HTMLTextAreaElement), getMockEl('notes-textarea'));
@@ -1550,10 +1558,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     assert.equal(getMockEl('rest-featured-box').classList.contains('is-done'), false);
     assert.equal(EP.returnToFocusView(), true);
 
-    // Runtime-checked event wrappers (onInput/onTextAreaInput/onChange/onSelectChange) enforce element tags
+    // Runtime-checked event wrappers (onInput/onChange/onSelectChange & createModalBinder) enforce element tags
+    const notesBinderTest = EP.createModalBinder('notes-drawer', () => undefined);
     assert.throws(() => EP.onInput(unsafeInputId('btn-theme'), () => {}), (err) => errName(err) === 'TypeError' && /expected <input>, got <button>/.test(errMsg(err)));
-    assert.throws(() => EP.onTextAreaInput(unsafeTextAreaId('input-intent'), () => {}), (err) => errName(err) === 'TypeError' && /expected <textarea>, got <input>/.test(errMsg(err)));
-    assert.throws(() => EP.onChange(unsafeInputId('ml-goal-select'), () => {}), (err) => errName(err) === 'TypeError' && /expected <input>, got <select>/.test(errMsg(err)));
+    assert.throws(() => notesBinderTest.onTextAreaInput(unsafeNotesTextAreaId('input-intent'), () => {}), (err) => errName(err) === 'TypeError' && /expected <textarea>, got <input>/.test(errMsg(err)));
+    assert.throws(() => EP.onChange(unsafeInputId('dl-bucket-select'), () => {}), (err) => errName(err) === 'TypeError' && /expected <input>, got <select>/.test(errMsg(err)));
     assert.throws(() => EP.onSelectChange(unsafeSelectId('input-intent'), () => {}), (err) => errName(err) === 'TypeError' && /expected <select>, got <input>/.test(errMsg(err)));
 
     // Validated DOM extractors reject malformed dates & malformed/whitespace entity IDs
@@ -1642,6 +1651,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     const dayRevBefore = EP.runtime.storage.getRev('days');
     const goalsRevBefore = EP.runtime.storage.getRev('goals');
     const calRevBefore = EP.runtime.storage.getRev('calendar');
+    const locRevBefore = EP.runtime.storage.getRev('local');
     const prevAtomTheme = EP.runtime.store.getMutableState().device.theme;
     const prevIntent = EP.runtime.store.getMutableState().local.intentText;
     const prevFocusMin = EP.runtime.store.getMutableState().config.focusMin;
@@ -1668,6 +1678,7 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
       });
     }, /boom-local/);
     assert.equal(EP.runtime.store.getMutableState().local.intentText, prevIntent);
+    assert.equal(EP.runtime.storage.getRev('local'), locRevBefore);
 
     assert.throws(() => {
       EP.runtime.storage.mutateConfig((draft) => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va176 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va184 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Compiles src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/bootstrap.ts) into:
@@ -27,6 +27,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -90,28 +91,59 @@ class _DomIdCollector(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.id_tags: dict[str, str] = {}
         self.lazy_ids: set[str] = set()
-        self._tpl_stack: list[bool] = []
+        self.modal_lazy_ids: dict[str, set[str]] = {}
+        self._dialog_stack: list[str] = []
+        self._tag_stack: list[tuple[str, bool]] = []
+        self._tpl_modal_stack: list[str | None] = []
 
-    def _record(self, tag: str, attrs: list[tuple[str, str | None]]) -> str | None:
+    def _active_lazy_modal(self) -> str | None:
+        for m in reversed(self._tpl_modal_stack):
+            if m:
+                return m
+        return None
+
+    def _record(self, tag: str, attrs: list[tuple[str, str | None]]) -> tuple[str | None, str]:
         t = tag.lower()
         found_id: str | None = None
+        role = ""
         for k, v in attrs:
-            if k.lower() == "id" and v:
+            kl = k.lower()
+            if kl == "id" and v:
                 found_id = v
-                if v not in self.id_tags:
-                    self.id_tags[v] = t
-                    if any(self._tpl_stack):
-                        self.lazy_ids.add(v)
-        return found_id
+            elif kl == "role" and v:
+                role = v
+        if found_id and found_id not in self.id_tags:
+            self.id_tags[found_id] = t
+            owner_modal = self._active_lazy_modal()
+            if owner_modal:
+                self.lazy_ids.add(found_id)
+                self.modal_lazy_ids.setdefault(owner_modal, set()).add(found_id)
+        return found_id, role
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        found_id = self._record(tag, attrs)
-        if tag.lower() == "template":
-            self._tpl_stack.append(bool(found_id and found_id.startswith("tpl-modal-")))
+        t = tag.lower()
+        found_id, role = self._record(t, attrs)
+        is_dialog = bool(role == "dialog" and found_id)
+        if t not in VOID_TAGS:
+            self._tag_stack.append((t, is_dialog))
+            if is_dialog and found_id:
+                self._dialog_stack.append(found_id)
+        if t == "template":
+            owner = self._dialog_stack[-1] if (found_id and found_id.startswith("tpl-modal-") and self._dialog_stack) else None
+            self._tpl_modal_stack.append(owner)
+            if owner:
+                self.modal_lazy_ids.setdefault(owner, set())
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() == "template" and self._tpl_stack:
-            self._tpl_stack.pop()
+        t = tag.lower()
+        if t == "template" and self._tpl_modal_stack:
+            self._tpl_modal_stack.pop()
+        for idx in range(len(self._tag_stack) - 1, -1, -1):
+            if self._tag_stack[idx][0] == t:
+                _, was_dialog = self._tag_stack.pop(idx)
+                if was_dialog and self._dialog_stack:
+                    self._dialog_stack.pop()
+                break
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._record(tag, attrs)
@@ -139,8 +171,11 @@ def generate_dom_ids_ts(template_text: str) -> str:
         f"  '{dom_id}': {DOM_TAG_TS_TYPES.get(tag, 'HTMLElement')};"
         for dom_id, tag in sorted(collector.id_tags.items())
     ]
-    lazy_entries = [f"  | '{dom_id}'" for dom_id in sorted(collector.lazy_ids)]
-    lazy_union = "\n".join(lazy_entries) if lazy_entries else "  never"
+    modal_blocks: list[str] = []
+    for modal_id in sorted(collector.modal_lazy_ids):
+        m_ids = sorted(collector.modal_lazy_ids[modal_id])
+        m_union = "\n".join(f"    | '{dom_id}'" for dom_id in m_ids) if m_ids else "    never"
+        modal_blocks.append(f"  '{modal_id}':\n{m_union};")
     return (
         "/* =========================================================================\n"
         " * AUTO-GENERATED DOM ELEMENT ID MAP (DO NOT EDIT MANUALLY — RUN build.py)\n"
@@ -148,10 +183,12 @@ def generate_dom_ids_ts(template_text: str) -> str:
         "export interface DomElementMap {\n"
         + "\n".join(entries)
         + "\n}\n\n"
+        "export interface ModalDomIdMap {\n"
+        + "\n".join(modal_blocks)
+        + "\n}\n\n"
         "export type DomId = keyof DomElementMap;\n"
-        "export type LazyDomId =\n"
-        + lazy_union
-        + ";\n"
+        "export type LazyModalId = keyof ModalDomIdMap;\n"
+        "export type LazyDomId = ModalDomIdMap[LazyModalId];\n"
         "export type EagerDomId = Exclude<DomId, LazyDomId>;\n"
         "export type DomHtmlId = {\n"
         "  [K in DomId]: DomElementMap[K] extends HTMLElement ? K : never;\n"
@@ -164,6 +201,16 @@ def generate_dom_ids_ts(template_text: str) -> str:
         "export type DomTextAreaId = DomIdsOf<HTMLTextAreaElement>;\n"
         "export type DomButtonId = DomIdsOf<HTMLButtonElement>;\n"
         "export type DomTemplateId = DomIdsOf<HTMLTemplateElement>;\n"
+        "export type EagerDomHtmlId = Extract<EagerDomId, DomHtmlId>;\n"
+        "export type EagerDomInputId = Extract<EagerDomId, DomInputId>;\n"
+        "export type EagerDomSelectId = Extract<EagerDomId, DomSelectId>;\n"
+        "export type EagerDomButtonId = Extract<EagerDomId, DomButtonId>;\n"
+        "export type ModalDomId<M extends LazyModalId> = ModalDomIdMap[M];\n"
+        "export type ModalDomHtmlId<M extends LazyModalId> = Extract<ModalDomIdMap[M], DomHtmlId>;\n"
+        "export type ModalDomInputId<M extends LazyModalId> = Extract<ModalDomIdMap[M], DomInputId>;\n"
+        "export type ModalDomSelectId<M extends LazyModalId> = Extract<ModalDomIdMap[M], DomSelectId>;\n"
+        "export type ModalDomTextAreaId<M extends LazyModalId> = Extract<ModalDomIdMap[M], DomTextAreaId>;\n"
+        "export type ModalDomButtonId<M extends LazyModalId> = Extract<ModalDomIdMap[M], DomButtonId>;\n"
     )
 
 
@@ -314,8 +361,18 @@ def run_tsc_check() -> tuple[list[str], str]:
         ], "MISSING node_modules"
     configs = [p for p in (TSCONFIG_PATH, TSCONFIG_TESTS_PATH) if p.is_file()]
     errors: list[str] = []
-    for cfg in configs:
-        res = subprocess.run([*tsc_cmd, "--noEmit", "-p", str(cfg)], cwd=ROOT, capture_output=True, text=True)
+    if len(configs) > 1:
+        def _run_cfg(cfg: Path) -> tuple[Path, subprocess.CompletedProcess[str]]:
+            return cfg, subprocess.run([*tsc_cmd, "--noEmit", "-p", str(cfg)], cwd=ROOT, capture_output=True, text=True)
+
+        with ThreadPoolExecutor(max_workers=len(configs)) as ex:
+            results = list(ex.map(_run_cfg, configs))
+    else:
+        results = [
+            (cfg, subprocess.run([*tsc_cmd, "--noEmit", "-p", str(cfg)], cwd=ROOT, capture_output=True, text=True))
+            for cfg in configs
+        ]
+    for cfg, res in results:
         if res.returncode != 0:
             out = (res.stdout + "\n" + res.stderr).strip()
             errors.append(f"tsc --noEmit -p {cfg.name} failed:\n{out}")
@@ -355,9 +412,18 @@ def assemble(
     raw_css = "\n\n".join(
         indent_block(p.read_text(encoding="utf-8")) for p in css_files
     )
-    unmin_js = bundle_ts_entry(TS_BOOT_ENTRY, minify=False).rstrip("\n") if (include_qa or not minify) else ""
-    css_bundle = minify_css_with_esbuild(raw_css) if minify else raw_css
-    js_bundle = bundle_ts_entry(TS_BOOT_ENTRY, minify=True).rstrip("\n") if minify else unmin_js
+    if minify:
+        with ThreadPoolExecutor(max_workers=3 if include_qa else 2) as ex:
+            unmin_fut = ex.submit(bundle_ts_entry, TS_BOOT_ENTRY, minify=False) if include_qa else None
+            css_fut = ex.submit(minify_css_with_esbuild, raw_css)
+            js_fut = ex.submit(bundle_ts_entry, TS_BOOT_ENTRY, minify=True)
+            unmin_js = unmin_fut.result().rstrip("\n") if unmin_fut else ""
+            css_bundle = css_fut.result()
+            js_bundle = js_fut.result().rstrip("\n")
+    else:
+        unmin_js = bundle_ts_entry(TS_BOOT_ENTRY, minify=False).rstrip("\n")
+        css_bundle = raw_css
+        js_bundle = unmin_js
 
     app_version = extract_app_version((TS_DIR / "core" / "constants.ts").read_text(encoding="utf-8"))
     css_hash = hashlib.sha256(css_bundle.encode("utf-8")).hexdigest()[:10]
@@ -713,6 +779,8 @@ def run_pwa_qa(pwa_dir: Path, app_version: str, expected_html: str) -> tuple[lis
             ("cache.put('./', copy)", "sw.js navigate cache-miss fetch must repopulate './' in CACHE_NAME"),
             ("Offline — reload once connected.", "sw.js navigate offline fallback must return explicit 503 Response (never undefined)"),
             ("isCacheableStaticAsset(url.pathname)", "sw.js non-navigation dynamic cache.put must restrict caching to known static app paths"),
+            ("if (isOAuthCallback(url)) return;", "sw.js navigate handler must bypass OAuth callback URLs"),
+            ("isCanonicalAppShell(url)", "sw.js navigate cache.put must restrict shell caching to canonical app entry URLs"),
         ):
             if req_frag not in sw_txt:
                 errors.append(msg)
@@ -1160,7 +1228,7 @@ def run_e2e_smoke() -> tuple[list[str], str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va176 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va184 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/ for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")
@@ -1184,28 +1252,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  TS modules ({len(js_files)}): " + ", ".join(p.relative_to(TS_DIR).as_posix() for p in js_files))
 
     errors: list[str] = []
+    e2e_already_ran = False
     if args.check:
-        errors.extend(sync_dom_ids_types(TEMPLATE_PATH.read_text(encoding="utf-8"), check_only=True))
-        errors.extend(sync_firebase_csp(pwa_html, check_only=True))
-        tsc_errs, tsc_status = run_tsc_check()
-        qa_errs, stats = run_qa(qa_html)
-        errors.extend(qa_errs)
-        errors.extend(tsc_errs)
-        errors.extend(verify_shipped_artifacts(pwa_html, extra_assets))
-        print(f"TypeScript QA: {tsc_status}")
-        ship_blobs = [pwa_html.encode("utf-8"), *(v.encode("utf-8") for v in extra_assets.values())]
-        ship_raw = sum(len(b) for b in ship_blobs)
-        ship_gz = sum(len(gzip.compress(b, 9)) for b in ship_blobs)
-        print(
-            f"QA Stats: {ship_raw:,} B raw | {ship_gz:,} B gzip | "
-            f"IDs {stats['dom_ids_referenced']}/{stats['dom_ids_total']} | "
-            f"CSS vars {stats['css_vars_used']}/{stats['css_vars_defined']} | "
-            f"JS fns {stats['js_functions']}"
-        )
-        pwa_errs, pwa_stats = run_pwa_qa(args.pwa_dir, app_version, pwa_html)
-        print(f"PWA QA: {pwa_stats['pwa_files']} files | {pwa_stats['pwa_icons']} manifest icons | {len(pwa_errs)} errors")
-        errors.extend(pwa_errs)
-
+        qa_mod = None
         qa_mod_path = ROOT / "tests" / "qa_full.py"
         if qa_mod_path.is_file():
             import importlib.util
@@ -1213,15 +1262,77 @@ def main(argv: list[str] | None = None) -> int:
             if spec and spec.loader:
                 qa_mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(qa_mod)
-                full_errs, full_stats = qa_mod.run_full_qa(qa_html)
-                print(
-                    f"Full QA: WCAG {full_stats['wcag_checks']} checks (min {full_stats['wcag_min_ratio']:.2f}:1 Day/Night/Gray) | "
-                    f"Domain QA {full_stats['domain_passed']}/{full_stats['domain_checks']} | "
-                    f"Delegates {full_stats['delegates_verified']} | Node: {full_stats['node_behavioral']}"
-                )
-                errors.extend(full_errs)
 
-    if args.e2e:
+        # Wave 1 (balanced across cores): 2x tsc + ast-audit + unit-pure + Python static/PWA/WCAG/domain QA
+        with ThreadPoolExecutor(max_workers=2) as qa_ex:
+            tsc_fut = qa_ex.submit(run_tsc_check)
+            full_qa_fut = qa_ex.submit(qa_mod.run_full_qa, qa_html, include_behavioral=False) if qa_mod is not None else None
+
+            dom_ids_errs = sync_dom_ids_types(TEMPLATE_PATH.read_text(encoding="utf-8"), check_only=True)
+            csp_errs = sync_firebase_csp(pwa_html, check_only=True)
+            qa_errs, stats = run_qa(qa_html)
+            ship_errs = verify_shipped_artifacts(pwa_html, extra_assets)
+            ship_blobs = [pwa_html.encode("utf-8"), *(v.encode("utf-8") for v in extra_assets.values())]
+            ship_raw = sum(len(b) for b in ship_blobs)
+            ship_gz = sum(len(gzip.compress(b, 9)) for b in ship_blobs)
+            pwa_errs, pwa_stats = run_pwa_qa(args.pwa_dir, app_version, pwa_html)
+
+            tsc_errs, tsc_status = tsc_fut.result()
+            full_res = full_qa_fut.result() if full_qa_fut is not None else None
+
+        # Wave 2 (uncontended): behavioral.ts runs single-process without Wave 1 CPU contention (plus optional Playwright E2E)
+        e2e_res: tuple[list[str], str] | None = None
+        if full_res is not None and qa_mod is not None and shutil.which("node"):
+            if args.e2e:
+                e2e_already_ran = True
+                with ThreadPoolExecutor(max_workers=2) as wave2_ex:
+                    beh_fut = wave2_ex.submit(qa_mod.run_behavioral_suite)
+                    e2e_fut = wave2_ex.submit(run_e2e_smoke)
+                    beh_errs, beh_status = beh_fut.result()
+                    e2e_res = e2e_fut.result()
+            else:
+                beh_errs, beh_status = qa_mod.run_behavioral_suite()
+            full_errs_w1, full_stats = full_res
+            full_errs_combined = [*full_errs_w1, *beh_errs]
+            w1_node = str(full_stats.get("node_behavioral", ""))
+            if beh_errs or w1_node == "FAILED":
+                full_stats["node_behavioral"] = "FAILED"
+            elif w1_node and not w1_node.startswith("skipped"):
+                full_stats["node_behavioral"] = f"{w1_node} | {beh_status}"
+            else:
+                full_stats["node_behavioral"] = beh_status
+            full_res = (full_errs_combined, full_stats)
+
+        errors.extend(dom_ids_errs)
+        errors.extend(csp_errs)
+        errors.extend(qa_errs)
+        errors.extend(tsc_errs)
+        errors.extend(ship_errs)
+        print(f"TypeScript QA: {tsc_status}")
+        print(
+            f"QA Stats: {ship_raw:,} B raw | {ship_gz:,} B gzip | "
+            f"IDs {stats['dom_ids_referenced']}/{stats['dom_ids_total']} | "
+            f"CSS vars {stats['css_vars_used']}/{stats['css_vars_defined']} | "
+            f"JS fns {stats['js_functions']}"
+        )
+        print(f"PWA QA: {pwa_stats['pwa_files']} files | {pwa_stats['pwa_icons']} manifest icons | {len(pwa_errs)} errors")
+        errors.extend(pwa_errs)
+
+        if full_res is not None:
+            full_errs, full_stats = full_res
+            print(
+                f"Full QA: WCAG {full_stats['wcag_checks']} checks (min {full_stats['wcag_min_ratio']:.2f}:1 Day/Night/Gray) | "
+                f"Domain QA {full_stats['domain_passed']}/{full_stats['domain_checks']} | "
+                f"Delegates {full_stats['delegates_verified']} | Node: {full_stats['node_behavioral']}"
+            )
+            errors.extend(full_errs)
+
+        if e2e_res is not None:
+            e2e_errs, e2e_status = e2e_res
+            print(f"E2E QA: {e2e_status}")
+            errors.extend(e2e_errs)
+
+    if args.e2e and not e2e_already_ran:
         e2e_errs, e2e_status = run_e2e_smoke()
         print(f"E2E QA: {e2e_status}")
         errors.extend(e2e_errs)

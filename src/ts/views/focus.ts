@@ -89,6 +89,7 @@ import type {
   DeepReadonly,
   DomHtmlId,
   DurationPreset,
+  EagerDomHtmlId,
   ReadonlyGoalRecord,
   RestActivity,
   TimerPhase
@@ -179,7 +180,7 @@ export function syncFocusDoneButton(force = false): void {
   btn.title = title;
 }
 
-function syncHorizonTicks(elId: DomHtmlId, mins: number): void {
+function syncHorizonTicks(elId: EagerDomHtmlId, mins: number): void {
   const host = byId(elId);
   const cleanMins = Math.max(1, Math.round(Number(mins) || 5));
   const sig = String(cleanMins);

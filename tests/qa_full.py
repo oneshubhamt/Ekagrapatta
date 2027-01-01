@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va176 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
+Ekagra Patta va184 — Full Codebase & Behavioral QA Suite (100% Strict TypeScript)
 ---------------------------------------------------------------------------------
 Runs automatically inside `python3 build.py --check` or standalone:
   python3 tests/qa_full.py
@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -100,21 +101,47 @@ def compute_percentile_ref(sorted_nums: list[float], p: float) -> float:
     return sorted_nums[lo] + (sorted_nums[hi] - sorted_nums[lo]) * (idx - lo)
 
 
-def check_node_suites(cache: SourceCache, suite_files: list[Path]) -> tuple[list[str], str, str, str]:
+def _run_node_script(label: str, script_path: Path, timeout_sec: int = 60) -> tuple[list[str], str]:
+    try:
+        r = subprocess.run(["node", str(script_path)], cwd=ROOT, capture_output=True, text=True, timeout=timeout_sec)
+    except subprocess.TimeoutExpired as exc:
+        return [f"Node {label} timed out after {exc.timeout}s ({script_path.name})"], "FAILED"
+    if r.returncode != 0:
+        return [f"Node {label} failed ({script_path.name}):\n{r.stdout}\n{r.stderr}"], "FAILED"
+    out_line = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else f"{label} passed"
+    return [], out_line
+
+
+def run_behavioral_suite() -> tuple[list[str], str]:
+    if not BEHAVIORAL_TS.is_file():
+        return ["Missing behavioral test harness: tests/behavioral.ts"], "FAILED"
+    if not shutil.which("node"):
+        return [], "skipped (node not on PATH; static checks verified)"
+    return _run_node_script("behavioral tests", BEHAVIORAL_TS)
+
+
+def check_node_suites(
+    cache: SourceCache,
+    suite_files: list[Path],
+    *,
+    mjs_text: str | None = None,
+    suites_text: str | None = None,
+    include_behavioral: bool = True,
+) -> tuple[list[str], str, str, str]:
     errors: list[str] = []
     node_status = "skipped (node not on PATH; static checks verified)"
-    mjs_text = ""
-    suites_text = ""
     if not AST_AUDIT_TS.is_file():
         errors.append("Missing Compiler-API AST audit script: tests/ast-audit.ts")
     if not UNIT_PURE_TS.is_file():
         errors.append("Missing pure-module unit test runner: tests/unit-pure.ts")
     if not BEHAVIORAL_TS.is_file():
         errors.append("Missing behavioral test harness: tests/behavioral.ts")
-        return errors, node_status, mjs_text, suites_text
+        return errors, node_status, mjs_text or "", suites_text or ""
 
-    mjs_text = cache.read(BEHAVIORAL_TS)
-    suites_text = "\n".join(cache.read(p) for p in suite_files)
+    if mjs_text is None:
+        mjs_text = cache.read(BEHAVIORAL_TS)
+    if suites_text is None:
+        suites_text = "\n".join(cache.read(p) for p in suite_files)
     if (
         not suite_files
         or "assert." not in suites_text
@@ -123,27 +150,40 @@ def check_node_suites(cache: SourceCache, suite_files: list[Path]) -> tuple[list
         or "__EKAGRA__" not in mjs_text
         or "'pwa', 'index.html'" not in mjs_text
         or "runProdBootSmokeTest" not in mjs_text
-        or "va176" not in mjs_text
+        or "va184" not in mjs_text
     ):
-        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va176) target")
+        errors.append("tests/behavioral.ts missing expected esbuild harness-entry.ts, runProdBootSmokeTest, assertions, or dist/pwa/index.html (va184) target")
 
     if shutil.which("node"):
+        # Wave 1: lightweight AST audit + pure unit tests in parallel
+        wave1_specs = [
+            (label, script_path)
+            for label, script_path in (
+                ("AST audit", AST_AUDIT_TS),
+                ("pure unit tests", UNIT_PURE_TS),
+            )
+            if script_path.is_file()
+        ]
         parts: list[str] = []
         failed_any = False
-        for label, script_path in (
-            ("AST audit", AST_AUDIT_TS),
-            ("pure unit tests", UNIT_PURE_TS),
-            ("behavioral tests", BEHAVIORAL_TS),
-        ):
-            if not script_path.is_file():
-                continue
-            r = subprocess.run(["node", str(script_path)], cwd=ROOT, capture_output=True, text=True, timeout=60)
-            if r.returncode != 0:
-                errors.append(f"Node {label} failed ({script_path.name}):\n{r.stdout}\n{r.stderr}")
+        if wave1_specs:
+            with ThreadPoolExecutor(max_workers=len(wave1_specs)) as ex:
+                wave1_results = list(ex.map(lambda s: _run_node_script(s[0], s[1]), wave1_specs))
+            for errs_one, status_one in wave1_results:
+                if errs_one:
+                    errors.extend(errs_one)
+                    failed_any = True
+                else:
+                    parts.append(status_one)
+
+        # Wave 2: behavioral.ts runs uncontended in its single-process runner (unless caller schedules Wave 2 itself)
+        if include_behavioral and BEHAVIORAL_TS.is_file():
+            beh_errs, beh_status = run_behavioral_suite()
+            if beh_errs:
+                errors.extend(beh_errs)
                 failed_any = True
             else:
-                out_line = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else f"{label} passed"
-                parts.append(out_line)
+                parts.append(beh_status)
         node_status = "FAILED" if failed_any else " | ".join(parts)
     return errors, node_status, mjs_text, suites_text
 
@@ -489,7 +529,7 @@ def check_math_invariants(app_js: str) -> list[str]:
     return errors
 
 
-def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, object]]:
+def run_full_qa(html_text: str | None = None, *, include_behavioral: bool = True) -> tuple[list[str], dict[str, object]]:
     cache = SourceCache(ROOT)
     if html_text is None:
         html_text = cache.read(DIST_HTML)
@@ -506,24 +546,28 @@ def run_full_qa(html_text: str | None = None) -> tuple[list[str], dict[str, obje
     app_js = script_blocks[-1] if script_blocks else ""
     suite_files = sorted((ROOT / "tests" / "suites").glob("*.ts"))
 
+    # Pre-read behavioral files on main thread so SourceCache stays strictly single-threaded
+    # while Node subprocess suites run concurrently with Python static/WCAG/domain QA.
+    mjs_text = cache.read(BEHAVIORAL_TS) if BEHAVIORAL_TS.is_file() else ""
+    suites_text = "\n".join(cache.read(p) for p in suite_files) if suite_files else ""
+
+    with ThreadPoolExecutor(max_workers=1) as node_ex:
+        node_fut = node_ex.submit(check_node_suites, cache, suite_files, mjs_text=mjs_text, suites_text=suites_text, include_behavioral=include_behavioral)
+        modal_errs, modals_verified = check_modals_and_bridge(html_text, app_js, mjs_text, suites_text)
+        del_errs, delegates_verified = check_event_delegation(html_text, app_js)
+        wcag_errs, wcag_checks, wcag_min_ratio = check_wcag_matrix(cache)
+        all_beh_text = f"{mjs_text}\n{suites_text}"
+        dom_errs, domain_checks = check_domain_invariants(cache, html_text, app_js, mjs_text, suite_files, all_beh_text)
+        math_errs = check_math_invariants(app_js)
+        beh_errs, node_status, _mjs_text, _suites_text = node_fut.result()
+
     errors: list[str] = []
-    beh_errs, node_status, mjs_text, suites_text = check_node_suites(cache, suite_files)
     errors.extend(beh_errs)
-
-    modal_errs, modals_verified = check_modals_and_bridge(html_text, app_js, mjs_text, suites_text)
     errors.extend(modal_errs)
-
-    del_errs, delegates_verified = check_event_delegation(html_text, app_js)
     errors.extend(del_errs)
-
-    wcag_errs, wcag_checks, wcag_min_ratio = check_wcag_matrix(cache)
     errors.extend(wcag_errs)
-
-    all_beh_text = f"{mjs_text}\n{suites_text}"
-    dom_errs, domain_checks = check_domain_invariants(cache, html_text, app_js, mjs_text, suite_files, all_beh_text)
     errors.extend(dom_errs)
-
-    errors.extend(check_math_invariants(app_js))
+    errors.extend(math_errs)
 
     stats = {
         "node_behavioral": node_status,

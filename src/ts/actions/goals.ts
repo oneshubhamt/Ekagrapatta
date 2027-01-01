@@ -8,7 +8,7 @@ import {
 
 import { clampInt, formatDateNice, isOneOf, isValidIsoDate, makeId, typedValues } from '../core/utils';
 
-import { byId, byIdOrNull, byInput, byTextArea } from '../core/dom';
+import { byIdOrNull, modalDom } from '../core/dom';
 
 import { defaultAccentForKind, isGoalTerminal, sanitizeGoals } from '../core/schema';
 
@@ -77,6 +77,8 @@ import type {
   TrackItem
 } from '../types/index';
 
+const gmDom = modalDom('goal-manager-modal');
+
 export const getSelectedGoal = (): ReadonlyGoalRecord | null =>
   (gm.selectedGoalId ? findGoalById(gm.selectedGoalId) : null) || getActiveGoal();
 
@@ -93,7 +95,7 @@ export function openGoalManager(focusAddDomain = false, initialGoalId: GoalId | 
     { viewMode: 'manage', creating: false }
   );
   ensureModalMounted('goal-manager-modal');
-  byInput('gm-add-domain-input').value = '';
+  gmDom.byInput('gm-add-domain-input').value = '';
   if (storage.getMode() === 'idb' && !storage.isAllDaysHydrated()) void storage.ensureAllDaysHydrated();
   openModal('goal-manager-modal', focusAddDomain ? '#gm-add-domain-input' : '#gm-edit-name', renderGoalManager);
 }
@@ -102,7 +104,6 @@ export function setGoalManagerView(nextMode: GmUi['viewMode']): boolean {
   const clean: GmUi['viewMode'] = nextMode === 'archive' ? 'archive' : 'manage';
   if (gm.viewMode === clean) return false;
   setGoalManagerState({ viewMode: clean, ...(clean === 'archive' ? { creating: false } : {}) });
-  renderGoalManager(true);
   syncAppNav(clean === 'archive' ? 'push' : 'pop-if-match');
   return true;
 }
@@ -110,45 +111,40 @@ export function setGoalManagerView(nextMode: GmUi['viewMode']): boolean {
 export function openGoalFromArchivePlate(plateGoalId: GoalId): void {
   const wasArchive = gm.viewMode === 'archive';
   setGoalManagerSelection(plateGoalId, { viewMode: 'manage' });
-  renderGoalManager(true);
   if (wasArchive) syncAppNav('pop-if-match');
 }
 
 export function selectGoalInManager(goalId: GoalId): void {
   setGoalManagerSelection(goalId, { creating: false });
-  renderGoalManager(true);
 }
 
 export function startNewGoalInManager(): void {
   if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return; }
-  setGoalManagerState({ creating: true, newKind: 'goal' });
-  byInput('gm-new-name').value = '';
-  byInput('gm-new-date').value = '';
-  byInput('gm-new-domain').value = '';
-  byInput('gm-new-tentative').value = '';
-  renderGoalManager();
-  byId('gm-new-name').focus();
+  batchUiUpdates(() => {
+    setGoalManagerState({ creating: true, newKind: 'goal' });
+    gmDom.byInput('gm-new-name').value = '';
+    gmDom.byInput('gm-new-date').value = '';
+    gmDom.byInput('gm-new-domain').value = '';
+    gmDom.byInput('gm-new-tentative').value = '';
+  });
+  gmDom.byId('gm-new-name').focus();
 }
 
 export function setNewGoalKindInManager(kind: GoalKind): void {
   setGoalManagerState({ newKind: kind });
-  renderGoalManager();
 }
 
 export function cancelNewGoalInManager(): void {
   setGoalManagerState({ creating: false });
-  renderGoalManager();
 }
 
 export function startDomainRename(domainId: DomainId): void {
   setGoalManagerState({ renamingDomainId: domainId });
-  renderGoalManager(false);
-  byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-rename-input="${gm.renamingDomainId}"]`)?.focus();
+  gmDom.byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-rename-input="${gm.renamingDomainId}"]`)?.focus();
 }
 
 export function cancelDomainRename(domainId: DomainId): void {
   setGoalManagerState({ renamingDomainId: null });
-  renderGoalManager(false);
   focusDomainRenameBtn(domainId);
 }
 
@@ -202,7 +198,7 @@ function syncActiveDomainPosture(draft: ScopedDraft<'workspace' | 'local'>, goal
 
 export function addDomainToSelectedGoal(): void {
   if (!ensureWritable()) return;
-  const inp = byInput('gm-add-domain-input');
+  const inp = gmDom.byInput('gm-add-domain-input');
   const name = inp.value.trim().slice(0, 40);
   if (!name) {
     showToast('Enter a Focus Domain name.');
@@ -231,23 +227,21 @@ export function addDomainToSelectedGoal(): void {
 }
 
 function focusDomainRenameBtn(domainId: DomainId): void {
-  byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-start-rename="${domainId}"]`)?.focus();
+  gmDom.byId('gm-domain-list').querySelector<HTMLElement>(`[data-gm-start-rename="${domainId}"]`)?.focus();
 }
 
 export function saveDomainRename(domainId: DomainId): void {
   if (!ensureWritable()) {
     setGoalManagerState({ renamingDomainId: null });
-    renderGoalManager(false);
     focusDomainRenameBtn(domainId);
     return;
   }
   const g = getSelectedGoal();
-  const inp = byId('gm-domain-list').querySelector<HTMLInputElement>(`[data-gm-rename-input="${domainId}"]`);
+  const inp = gmDom.byId('gm-domain-list').querySelector<HTMLInputElement>(`[data-gm-rename-input="${domainId}"]`);
   const nextName = inp ? inp.value.trim().slice(0, 40) : '';
   if (!g || !nextName) {
     if (g && !nextName) showToast('Domain name cannot be empty — rename cancelled.');
     setGoalManagerState({ renamingDomainId: null });
-    renderGoalManager(false);
     focusDomainRenameBtn(domainId);
     return;
   }
@@ -269,23 +263,22 @@ export function saveDomainRename(domainId: DomainId): void {
     if (goalId === state.workspace.activeGoalContextId && domainId === state.workspace.activeDomainId) syncActiveFocusContext();
     setGoalManagerState({ renamingDomainId: null });
   });
-  if (!renamed) renderGoalManager(false);
   focusDomainRenameBtn(domainId);
 }
 
 export function createGoalFromModal(): boolean {
   if (!ensureWritable()) return false;
   if (state.goals.length >= MAX_GOALS) { showToast(`Limit of ${MAX_GOALS} Goals/Tracks reached.`); return false; }
-  const name = byInput('gm-new-name').value.trim().slice(0, 48);
+  const name = gmDom.byInput('gm-new-name').value.trim().slice(0, 48);
   if (!name) {
     showToast('Enter a Goal or Track name.');
-    byId('gm-new-name').focus();
+    gmDom.byId('gm-new-name').focus();
     return false;
   }
-  const rawDate = byInput('gm-new-date').value;
+  const rawDate = gmDom.byInput('gm-new-date').value;
   const targetDate: IsoDateKey | null = isValidIsoDate(rawDate) ? rawDate : null;
-  const firstDomName = byInput('gm-new-domain').value.trim().slice(0, 40) || 'Core Focus';
-  const tentative = byInput('gm-new-tentative').value.trim().slice(0, 40);
+  const firstDomName = gmDom.byInput('gm-new-domain').value.trim().slice(0, 40) || 'Core Focus';
+  const tentative = gmDom.byInput('gm-new-tentative').value.trim().slice(0, 40);
 
   const now = Date.now();
   const nextOrder = state.goals.reduce((m, item) => Math.max(m, Number.isInteger(item.sortOrder) ? item.sortOrder : -1), -1) + 1;
@@ -367,18 +360,18 @@ export function saveSelectedGoalDetails(): boolean {
   const g = getSelectedGoal();
   if (!g) return false;
   const goalId = g.id;
-  const name = byInput('gm-edit-name').value.trim().slice(0, 48);
+  const name = gmDom.byInput('gm-edit-name').value.trim().slice(0, 48);
   if (!name) {
     showToast('Name cannot be empty.');
-    byId('gm-edit-name').focus();
+    gmDom.byId('gm-edit-name').focus();
     return false;
   }
-  const rawStart = byInput('gm-edit-start-date').value;
+  const rawStart = gmDom.byInput('gm-edit-start-date').value;
   const startDate: IsoDateKey | null = isValidIsoDate(rawStart) ? rawStart : null;
-  const rawDate = byInput('gm-edit-date').value;
+  const rawDate = gmDom.byInput('gm-edit-date').value;
   const rawTarget: IsoDateKey | null = isValidIsoDate(rawDate) ? rawDate : null;
   const targetDate: IsoDateKey | null = (startDate && rawTarget && rawTarget < startDate) ? startDate : rawTarget;
-  const tentative = byInput('gm-edit-tentative').value.trim().slice(0, 40);
+  const tentative = gmDom.byInput('gm-edit-tentative').value.trim().slice(0, 40);
   if (g.name === name && g.startDate === startDate && g.targetDate === targetDate && g.tentative === tentative) {
     showToast('Saved details.');
     return true;
@@ -404,17 +397,20 @@ export function archiveSelectedGoal(): boolean {
   const g = getSelectedGoal();
   if (!g || g.id === state.workspace.activeGoalContextId || isGoalTerminal(g)) return false;
   const goalId = g.id;
-  setGoalManagerState({ confirmDeleteId: null });
-  resetGmSubpanels();
-  if (!storage.mutateGoal(goalId, (tgt, read) => {
-    if (tgt.id !== read.workspace.activeGoalContextId && !isGoalTerminal(tgt)) {
-      const now = Date.now();
-      tgt.status = 'retired';
-      tgt.pauseState = null;
-      tgt.closedAt = now;
-      tgt.updatedAt = now;
-    }
-  }, { immediate: true })) return false;
+  const ok = batchUiUpdates(() => {
+    resetGmSubpanels();
+    setGoalManagerState({ confirmDeleteId: null });
+    return storage.mutateGoal(goalId, (tgt, read) => {
+      if (tgt.id !== read.workspace.activeGoalContextId && !isGoalTerminal(tgt)) {
+        const now = Date.now();
+        tgt.status = 'retired';
+        tgt.pauseState = null;
+        tgt.closedAt = now;
+        tgt.updatedAt = now;
+      }
+    }, { immediate: true });
+  });
+  if (!ok) return false;
   showToast(`Retired "${g.name}".`);
   return true;
 }
@@ -430,15 +426,18 @@ export function restoreSelectedGoal(): boolean {
   const g = getSelectedGoal();
   if (!g || !isGoalTerminal(g) || !confirmClearCompletedSnapshot(g)) return false;
   const goalId = g.id;
-  setGoalManagerState({ confirmDeleteId: null });
-  if (!storage.mutateGoal(goalId, (tgt) => {
-    if (isGoalTerminal(tgt)) {
-      tgt.status = 'paused';
-      tgt.closedAt = null;
-      tgt.pattaSnapshot = null;
-      tgt.updatedAt = Date.now();
-    }
-  }, { immediate: true })) return false;
+  const ok = batchUiUpdates(() => {
+    setGoalManagerState({ confirmDeleteId: null });
+    return storage.mutateGoal(goalId, (tgt) => {
+      if (isGoalTerminal(tgt)) {
+        tgt.status = 'paused';
+        tgt.closedAt = null;
+        tgt.pattaSnapshot = null;
+        tgt.updatedAt = Date.now();
+      }
+    }, { immediate: true });
+  });
+  if (!ok) return false;
   showToast(`Restored "${g.name}" to Paused.`);
   return true;
 }
@@ -479,13 +478,14 @@ export function toggleGoalPausePanel(): boolean {
   const g = getSelectedGoal();
   if (!g || isGoalTerminal(g)) return false;
   const nextOpen = !gm.pauseOpen;
-  resetGmSubpanels();
-  setGoalManagerState({ pauseOpen: nextOpen });
-  if (gm.pauseOpen) {
-    byInput('gm-pause-resume-date').value = g.pauseState?.resumeDate || '';
-    byInput('gm-pause-note').value = g.pauseState?.note || '';
-  }
-  renderGoalManager(false);
+  batchUiUpdates(() => {
+    resetGmSubpanels();
+    setGoalManagerState({ pauseOpen: nextOpen });
+    if (gm.pauseOpen) {
+      gmDom.byInput('gm-pause-resume-date').value = g.pauseState?.resumeDate || '';
+      gmDom.byInput('gm-pause-note').value = g.pauseState?.note || '';
+    }
+  });
   if (gm.pauseOpen) byIdOrNull('gm-pause-resume-date')?.focus();
   return true;
 }
@@ -578,9 +578,9 @@ export function pauseSelectedGoal(resumeDateOverride: IsoDateKey | null = null, 
     showToast('Keep at least one active or planned Goal/Track before pausing this item.');
     return false;
   }
-  const rawResume = resumeDateOverride !== null ? resumeDateOverride : byInput('gm-pause-resume-date').value;
+  const rawResume = resumeDateOverride !== null ? resumeDateOverride : gmDom.byInput('gm-pause-resume-date').value;
   const resumeDate: IsoDateKey | null = isValidIsoDate(rawResume) ? rawResume : null;
-  const rawNote = noteOverride !== null ? noteOverride : byInput('gm-pause-note').value;
+  const rawNote = noteOverride !== null ? noteOverride : gmDom.byInput('gm-pause-note').value;
   const note = String(rawNote || '').trim().slice(0, 160);
   const goalId = g.id;
   const dirtyGoalIds: GoalId[] = [goalId];
@@ -628,10 +628,11 @@ export function toggleGoalCompletePanel(): boolean {
   const g = getSelectedGoal();
   if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
   const nextOpen = !gm.completeOpen;
-  resetGmSubpanels();
-  setGoalManagerState({ completeOpen: nextOpen });
-  if (gm.completeOpen) byTextArea('gm-complete-reflection').value = '';
-  renderGoalManager(false);
+  batchUiUpdates(() => {
+    resetGmSubpanels();
+    setGoalManagerState({ completeOpen: nextOpen });
+    if (gm.completeOpen) gmDom.byTextArea('gm-complete-reflection').value = '';
+  });
   if (gm.completeOpen) byIdOrNull('gm-complete-reflection')?.focus();
   return true;
 }
@@ -647,7 +648,7 @@ export function completeSelectedGoal(reflectionOverride: string | null = null): 
     showToast('Create or restore another Goal/Track before completing your only open focus.');
     return false;
   }
-  const reflection = String(reflectionOverride !== null ? reflectionOverride : byTextArea('gm-complete-reflection').value).trim().slice(0, 500);
+  const reflection = String(reflectionOverride !== null ? reflectionOverride : gmDom.byTextArea('gm-complete-reflection').value).trim().slice(0, 500);
   const stats = computeGoalCompletionStats(state, g);
   const goalId = g.id;
   const dirtyGoalIds: GoalId[] = [goalId];
@@ -683,37 +684,37 @@ export function openGoalPhaseEditor(phaseId: PhaseId | null = null): boolean {
     showToast(`Limit of ${MAX_PHASES_PER_GOAL} phases per Goal reached.`);
     return false;
   }
-  setGoalManagerState({ pauseOpen: false, completeOpen: false, phaseFormOpen: true, editingPhaseId: existing ? existing.id : null });
-  byInput('gm-phase-name').value = existing ? existing.name : '';
-  byInput('gm-phase-start').value = existing ? (existing.startDate || '') : '';
-  byInput('gm-phase-end').value = existing ? (existing.endDate || '') : '';
-  byInput('gm-phase-note').value = existing ? (existing.focusNote || '') : '';
-  renderGoalManager(false);
+  batchUiUpdates(() => {
+    setGoalManagerState({ pauseOpen: false, completeOpen: false, phaseFormOpen: true, editingPhaseId: existing ? existing.id : null });
+    gmDom.byInput('gm-phase-name').value = existing ? existing.name : '';
+    gmDom.byInput('gm-phase-start').value = existing ? (existing.startDate || '') : '';
+    gmDom.byInput('gm-phase-end').value = existing ? (existing.endDate || '') : '';
+    gmDom.byInput('gm-phase-note').value = existing ? (existing.focusNote || '') : '';
+  });
   byIdOrNull('gm-phase-name')?.focus();
   return true;
 }
 
 export function closeGoalPhaseEditor(): void {
   setGoalManagerState({ phaseFormOpen: false, editingPhaseId: null });
-  renderGoalManager(false);
 }
 
 export function saveGoalPhase(): boolean {
   if (!ensureWritable()) return false;
   const g = getSelectedGoal();
   if (!g || g.kind !== 'goal' || isGoalTerminal(g)) return false;
-  const name = byInput('gm-phase-name').value.trim().slice(0, 48);
+  const name = gmDom.byInput('gm-phase-name').value.trim().slice(0, 48);
   if (!name) {
     showToast('Enter a phase name.');
-    byId('gm-phase-name').focus();
+    gmDom.byId('gm-phase-name').focus();
     return false;
   }
-  const rawStart = byInput('gm-phase-start').value;
+  const rawStart = gmDom.byInput('gm-phase-start').value;
   const startDate: IsoDateKey | null = isValidIsoDate(rawStart) ? rawStart : null;
-  const rawEnd = byInput('gm-phase-end').value;
+  const rawEnd = gmDom.byInput('gm-phase-end').value;
   const validEnd: IsoDateKey | null = isValidIsoDate(rawEnd) ? rawEnd : null;
   const endDate: IsoDateKey | null = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
-  const focusNote = byInput('gm-phase-note').value.trim().slice(0, 160);
+  const focusNote = gmDom.byInput('gm-phase-note').value.trim().slice(0, 160);
   const editId = gm.editingPhaseId;
   const goalId = g.id;
   if (!editId && (g.phases?.length || 0) >= MAX_PHASES_PER_GOAL) {
@@ -771,48 +772,48 @@ export function openTrackCycleEditor(cycleId: CycleId | null = null): boolean {
     showToast('Closed cycles keep a frozen snapshot and cannot be edited.');
     return false;
   }
-  resetGmSubpanels();
-  setGoalManagerState({ cycleFormOpen: true, editingCycleId: existing ? existing.id : null });
-  if (existing) {
-    byInput('gm-cycle-name').value = existing.name;
-    byInput('gm-cycle-start').value = existing.startDate || '';
-    byInput('gm-cycle-end').value = existing.endDate || '';
-    byInput('gm-cycle-target-days').value = String(existing.weeklyTargetDays || 4);
-    byInput('gm-cycle-target-blocks').value = String(existing.weeklyTargetBlocks || 12);
-  } else {
-    byInput('gm-cycle-name').value = '';
-    byInput('gm-cycle-start').value = getActiveDateKey();
-    byInput('gm-cycle-end').value = '';
-    byInput('gm-cycle-target-days').value = '4';
-    byInput('gm-cycle-target-blocks').value = '12';
-  }
-  renderGoalManager(false);
+  batchUiUpdates(() => {
+    resetGmSubpanels();
+    setGoalManagerState({ cycleFormOpen: true, editingCycleId: existing ? existing.id : null });
+    if (existing) {
+      gmDom.byInput('gm-cycle-name').value = existing.name;
+      gmDom.byInput('gm-cycle-start').value = existing.startDate || '';
+      gmDom.byInput('gm-cycle-end').value = existing.endDate || '';
+      gmDom.byInput('gm-cycle-target-days').value = String(existing.weeklyTargetDays || 4);
+      gmDom.byInput('gm-cycle-target-blocks').value = String(existing.weeklyTargetBlocks || 12);
+    } else {
+      gmDom.byInput('gm-cycle-name').value = '';
+      gmDom.byInput('gm-cycle-start').value = getActiveDateKey();
+      gmDom.byInput('gm-cycle-end').value = '';
+      gmDom.byInput('gm-cycle-target-days').value = '4';
+      gmDom.byInput('gm-cycle-target-blocks').value = '12';
+    }
+  });
   byIdOrNull('gm-cycle-name')?.focus();
   return true;
 }
 
 export function closeTrackCycleEditor(): void {
   setGoalManagerState({ cycleFormOpen: false, editingCycleId: null });
-  renderGoalManager(false);
 }
 
 export function saveTrackCycle(): boolean {
   if (!ensureWritable()) return false;
   const g = getSelectedGoal();
   if (!g || g.kind !== 'track' || isGoalTerminal(g)) return false;
-  const name = byInput('gm-cycle-name').value.trim().slice(0, 48);
+  const name = gmDom.byInput('gm-cycle-name').value.trim().slice(0, 48);
   if (!name) {
     showToast('Enter a cycle name.');
-    byId('gm-cycle-name').focus();
+    gmDom.byId('gm-cycle-name').focus();
     return false;
   }
-  const rawStart = byInput('gm-cycle-start').value;
+  const rawStart = gmDom.byInput('gm-cycle-start').value;
   const startDate: IsoDateKey | null = isValidIsoDate(rawStart) ? rawStart : null;
-  const rawEnd = byInput('gm-cycle-end').value;
+  const rawEnd = gmDom.byInput('gm-cycle-end').value;
   const validEnd: IsoDateKey | null = isValidIsoDate(rawEnd) ? rawEnd : null;
   const endDate: IsoDateKey | null = (startDate && validEnd && validEnd < startDate) ? startDate : validEnd;
-  const weeklyTargetDays = clampInt(byInput('gm-cycle-target-days').value, 1, 7, 4);
-  const weeklyTargetBlocks = clampInt(byInput('gm-cycle-target-blocks').value, 1, 112, 12);
+  const weeklyTargetDays = clampInt(gmDom.byInput('gm-cycle-target-days').value, 1, 7, 4);
+  const weeklyTargetBlocks = clampInt(gmDom.byInput('gm-cycle-target-blocks').value, 1, 112, 12);
   const editId = gm.editingCycleId;
   const goalId = g.id;
   if (!editId && (g.cycles?.length || 0) >= MAX_CYCLES_PER_TRACK) {
@@ -862,10 +863,11 @@ export function openCloseTrackCyclePanel(cycleId: CycleId): boolean {
   if (!ensureWritable()) return false;
   const hit = findActiveCycleForSelectedTrack(cycleId);
   if (!hit) return false;
-  resetGmSubpanels();
-  setGoalManagerState({ closingCycleId: hit.cycle.id });
-  byTextArea('gm-cycle-close-reflection').value = '';
-  renderGoalManager(false);
+  batchUiUpdates(() => {
+    resetGmSubpanels();
+    setGoalManagerState({ closingCycleId: hit.cycle.id });
+    gmDom.byTextArea('gm-cycle-close-reflection').value = '';
+  });
   byIdOrNull('gm-cycle-close-reflection')?.focus();
   return true;
 }
@@ -877,7 +879,7 @@ export function closeTrackCycle(cycleId: CycleId, reflectionOverride: string | n
   if (!hit) return false;
   const { goal: g, cycle: cy } = hit;
   const todayKey = getActiveDateKey();
-  const reflection = String(reflectionOverride !== null ? reflectionOverride : byTextArea('gm-cycle-close-reflection').value).trim().slice(0, 500);
+  const reflection = String(reflectionOverride !== null ? reflectionOverride : gmDom.byTextArea('gm-cycle-close-reflection').value).trim().slice(0, 500);
   const stats = computeCycleStats(state, g, cy, todayKey);
   const goalId = g.id;
   const closedName = batchUiUpdates(() => {
@@ -969,7 +971,6 @@ export function deleteSelectedGoal(): boolean {
   if (gm.confirmDeleteId !== g.id) {
     setGoalManagerState({ confirmDeleteId: g.id });
     const noteCnt = g.domains.filter((d) => noteRepo.hasKey(domainNoteKey(d.id))).length + (noteRepo.hasKey(goalNoteKey(g.id)) ? 1 : 0);
-    renderGoalManager(false);
     const stateWord = g.status === 'completed' ? 'completed' : 'retired';
     showToast(noteCnt > 0
       ? `Tap "Confirm Delete" again to permanently remove this ${stateWord} item and its ${noteCnt} ${noteCnt === 1 ? 'note' : 'notes'}.`

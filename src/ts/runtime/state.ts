@@ -34,6 +34,7 @@ import type {
   NavIntent,
   NotesUi,
   PlanUi,
+  ReactiveModalSurfaceId,
   ReadonlyDataUi,
   ReadonlyFocusUi,
   ReadonlyGmUi,
@@ -132,454 +133,524 @@ function scheduleInlineEditorRemoteFlush(): void {
   });
 }
 
-function createUiStoreSet(opts: {
+interface UiStoreBacking {
+  readonly gm: GmUi;
+  readonly notesUi: NotesUi;
+  readonly shellUi: ShellUi;
+  readonly focusUi: FocusUi;
+  readonly insightsUi: InsightsUi;
+  readonly planUi: PlanUi;
+  readonly settingsUi: SettingsUi;
+  readonly dataUi: DataUi;
+  readonly mlUi: MlUi;
+}
+
+interface UiStoreSetOptions {
   onInlineEditorClosed?: () => void;
   onClearSessionDeleteArm?: () => void;
   onResetEphemeralBackup?: () => void;
   getPinnedDiaryKey?: () => string;
-} = {}): UiStoreInternal {
-  const _gm: GmUi = {
-    viewMode: 'manage',
-    creating: false,
-    selectedGoalId: null,
-    newKind: 'goal',
-    addDomainPosture: 'seated',
-    renamingDomainId: null,
-    confirmDeleteId: null,
-    pauseOpen: false,
-    completeOpen: false,
-    phaseFormOpen: false,
-    editingPhaseId: null,
-    cycleFormOpen: false,
-    editingCycleId: null,
-    closingCycleId: null
-  };
-  const _notesUi: NotesUi = {
-    tab: 'scratch',
-    pinnedDomainId: null,
-    diaryDateKey: null,
-    searchOpen: false,
-    searchQuery: ''
-  };
-  const _shellUi: ShellUi = {
-    activeView: 'focus',
-    focusMode: false,
-    dirtyViews: new Set(['plan', 'insights'])
-  };
-  const _focusUi: FocusUi = {
-    frictionExpanded: false,
-    confirmDeleteSessionKey: null,
-    ratingSessionKey: null,
-    intervalsOpen: false,
-    restListOpen: false,
-    igniteFloorIdx: null,
-    skipMorphOnce: false,
-    daylineMode: 'stream',
-    daylineSelectedId: null,
-    daylineComposerOpen: false,
-    daylineEditId: null,
-    daylineDraftKind: 'anchored',
-    daylineDraftBucket: 'anytime',
-    daylineLegendOpen: false
-  };
-  const _insightsUi: InsightsUi = {
-    range: '30d',
-    domainScope: 'active',
-    heatSpan: 90,
-    selectedHeatKey: null,
-    pinnedBaseKey: null,
-    pinnedRhythmKey: null,
-    rhythmTab: 'hour'
-  };
-  const _planUi: PlanUi = {
-    mode: 'month',
-    dayTab: 'agenda',
-    rhythmOpen: false,
-    horizonOpen: true,
-    horizonMonths: 6,
-    stampMode: null,
-    toolsOpen: false,
-    cursorDateKey: null,
-    selectedDateKey: null,
-    selectedBlockId: null,
-    eventFormOpen: false,
-    evtMoreOpen: false,
-    editingEventId: null,
-    evtDraftGoalId: null,
-    evtDraftTimeMode: 'interval',
-    evtRecWeekdays: [],
-    sketchFormOpen: false,
-    editingBlockId: null,
-    sketchDraftKind: 'anchored',
-    sketchDraftBucket: 'anytime',
-    studioPadBeforeMin: 0,
-    studioPadAfterMin: 0
-  };
-  const _settingsUi: SettingsUi = {
-    tab: 'prefs',
-    editingRuleId: null,
-    editingRestId: null,
-    ritualsOpen: false,
-    cuesOpen: false,
-    seasonsOpen: false,
-    seasonFormOpen: false,
-    editingSeasonId: null,
-    seasonDraftUnit: 'blocks',
-    seasonDraftModeCalc: 'explicit',
-    seasonDraftModes: null,
-    seasonDraftOffsets: null,
-    seasonDraftCustomWeek: false,
-    seasonDraftWeek: null
-  };
-  const _dataUi: DataUi = { pasteOpen: false };
-  const _mlUi: MlUi = {
-    dateKey: null,
-    goalId: null,
-    domainId: null,
-    minutes: 25,
-    posture: 'seated',
-    rating: null
-  };
+  onUiSurfaceDirty?: (surfaceId: ReactiveModalSurfaceId, syncInputs?: boolean) => void;
+}
 
-  const resetGmSubpanelsLocal = (): void => {
-    _gm.pauseOpen = false;
-    _gm.completeOpen = false;
-    _gm.phaseFormOpen = false;
-    _gm.editingPhaseId = null;
-    _gm.cycleFormOpen = false;
-    _gm.editingCycleId = null;
-    _gm.closingCycleId = null;
-  };
-
-  const resetSettingsSubpanelsLocal = (): void => {
-    _settingsUi.editingRuleId = null;
-    _settingsUi.editingRestId = null;
-    _settingsUi.ritualsOpen = false;
-    _settingsUi.cuesOpen = false;
-    _settingsUi.seasonsOpen = false;
-    _settingsUi.seasonFormOpen = false;
-    _settingsUi.editingSeasonId = null;
-  };
-
-  const resetPlanEventFormStateLocal = (): void => {
-    const wasOpen = _planUi.eventFormOpen;
-    _planUi.eventFormOpen = false;
-    _planUi.evtMoreOpen = false;
-    _planUi.editingEventId = null;
-    _planUi.evtDraftGoalId = null;
-    _planUi.evtDraftTimeMode = 'interval';
-    _planUi.evtRecWeekdays = [];
-    if (wasOpen) opts.onInlineEditorClosed?.();
-  };
-
-  const resetPlanSketchFormStateLocal = (resetDraftStyle = false): void => {
-    const wasOpen = _planUi.sketchFormOpen;
-    _planUi.sketchFormOpen = false;
-    _planUi.editingBlockId = null;
-    if (resetDraftStyle) {
-      _planUi.sketchDraftKind = 'anchored';
-      _planUi.sketchDraftBucket = 'anytime';
+function createInitialUiStoreBacking(): UiStoreBacking {
+  return {
+    gm: {
+      viewMode: 'manage',
+      creating: false,
+      selectedGoalId: null,
+      newKind: 'goal',
+      addDomainPosture: 'seated',
+      renamingDomainId: null,
+      confirmDeleteId: null,
+      pauseOpen: false,
+      completeOpen: false,
+      phaseFormOpen: false,
+      editingPhaseId: null,
+      cycleFormOpen: false,
+      editingCycleId: null,
+      closingCycleId: null
+    },
+    notesUi: {
+      tab: 'scratch',
+      pinnedDomainId: null,
+      diaryDateKey: null,
+      searchOpen: false,
+      searchQuery: ''
+    },
+    shellUi: {
+      activeView: 'focus',
+      focusMode: false,
+      dirtyViews: new Set(['plan', 'insights'])
+    },
+    focusUi: {
+      frictionExpanded: false,
+      confirmDeleteSessionKey: null,
+      ratingSessionKey: null,
+      intervalsOpen: false,
+      restListOpen: false,
+      igniteFloorIdx: null,
+      skipMorphOnce: false,
+      daylineMode: 'stream',
+      daylineSelectedId: null,
+      daylineComposerOpen: false,
+      daylineEditId: null,
+      daylineDraftKind: 'anchored',
+      daylineDraftBucket: 'anytime',
+      daylineLegendOpen: false
+    },
+    insightsUi: {
+      range: '30d',
+      domainScope: 'active',
+      heatSpan: 90,
+      selectedHeatKey: null,
+      pinnedBaseKey: null,
+      pinnedRhythmKey: null,
+      rhythmTab: 'hour'
+    },
+    planUi: {
+      mode: 'month',
+      dayTab: 'agenda',
+      rhythmOpen: false,
+      horizonOpen: true,
+      horizonMonths: 6,
+      stampMode: null,
+      toolsOpen: false,
+      cursorDateKey: null,
+      selectedDateKey: null,
+      selectedBlockId: null,
+      eventFormOpen: false,
+      evtMoreOpen: false,
+      editingEventId: null,
+      evtDraftGoalId: null,
+      evtDraftTimeMode: 'interval',
+      evtRecWeekdays: [],
+      sketchFormOpen: false,
+      editingBlockId: null,
+      sketchDraftKind: 'anchored',
+      sketchDraftBucket: 'anytime',
+      studioPadBeforeMin: 0,
+      studioPadAfterMin: 0
+    },
+    settingsUi: {
+      tab: 'prefs',
+      editingRuleId: null,
+      editingRestId: null,
+      ritualsOpen: false,
+      cuesOpen: false,
+      seasonsOpen: false,
+      seasonFormOpen: false,
+      editingSeasonId: null,
+      seasonDraftUnit: 'blocks',
+      seasonDraftModeCalc: 'explicit',
+      seasonDraftModes: null,
+      seasonDraftOffsets: null,
+      seasonDraftCustomWeek: false,
+      seasonDraftWeek: null
+    },
+    dataUi: { pasteOpen: false },
+    mlUi: {
+      dateKey: null,
+      goalId: null,
+      domainId: null,
+      minutes: 25,
+      posture: 'seated',
+      rating: null
     }
-    if (wasOpen) opts.onInlineEditorClosed?.();
   };
+}
 
-  const resetPlanTransientUiLocal = (): void => {
-    _planUi.selectedBlockId = null;
-    _planUi.rhythmOpen = false;
-    resetPlanEventFormStateLocal();
-    resetPlanSketchFormStateLocal(true);
-    _planUi.studioPadBeforeMin = 0;
-    _planUi.studioPadAfterMin = 0;
+function resetGmSubpanelsOn(gm: GmUi): void {
+  gm.pauseOpen = false;
+  gm.completeOpen = false;
+  gm.phaseFormOpen = false;
+  gm.editingPhaseId = null;
+  gm.cycleFormOpen = false;
+  gm.editingCycleId = null;
+  gm.closingCycleId = null;
+}
+
+function resetSettingsSubpanelsOn(settingsUi: SettingsUi): void {
+  settingsUi.editingRuleId = null;
+  settingsUi.editingRestId = null;
+  settingsUi.ritualsOpen = false;
+  settingsUi.cuesOpen = false;
+  settingsUi.seasonsOpen = false;
+  settingsUi.seasonFormOpen = false;
+  settingsUi.editingSeasonId = null;
+}
+
+function resetPlanEventFormOn(planUi: PlanUi, onInlineEditorClosed?: () => void): void {
+  const wasOpen = planUi.eventFormOpen;
+  planUi.eventFormOpen = false;
+  planUi.evtMoreOpen = false;
+  planUi.editingEventId = null;
+  planUi.evtDraftGoalId = null;
+  planUi.evtDraftTimeMode = 'interval';
+  planUi.evtRecWeekdays = [];
+  if (wasOpen) onInlineEditorClosed?.();
+}
+
+function resetPlanSketchFormOn(planUi: PlanUi, resetDraftStyle = false, onInlineEditorClosed?: () => void): void {
+  const wasOpen = planUi.sketchFormOpen;
+  planUi.sketchFormOpen = false;
+  planUi.editingBlockId = null;
+  if (resetDraftStyle) {
+    planUi.sketchDraftKind = 'anchored';
+    planUi.sketchDraftBucket = 'anytime';
+  }
+  if (wasOpen) onInlineEditorClosed?.();
+}
+
+function resetPlanTransientUiOn(planUi: PlanUi, onInlineEditorClosed?: () => void): void {
+  planUi.selectedBlockId = null;
+  planUi.rhythmOpen = false;
+  resetPlanEventFormOn(planUi, onInlineEditorClosed);
+  resetPlanSketchFormOn(planUi, true, onInlineEditorClosed);
+  planUi.studioPadBeforeMin = 0;
+  planUi.studioPadAfterMin = 0;
+}
+
+function resetFocusDaylineComposerOn(focusUi: FocusUi, onInlineEditorClosed?: () => void): void {
+  const wasOpen = focusUi.daylineComposerOpen;
+  focusUi.daylineComposerOpen = false;
+  focusUi.daylineEditId = null;
+  focusUi.daylineDraftKind = 'anchored';
+  focusUi.daylineDraftBucket = 'anytime';
+  if (wasOpen) onInlineEditorClosed?.();
+}
+
+function resetEphemeralForMidnightOn(b: UiStoreBacking, opts: UiStoreSetOptions, preserveActiveDiary = true): void {
+  const activeDiaryKey = (preserveActiveDiary && b.notesUi.tab === 'diary')
+    ? (opts.getPinnedDiaryKey?.() ?? '')
+    : '';
+  const pinnedDiaryDate = activeDiaryKey.startsWith('diary:') ? activeDiaryKey.slice(6) : '';
+  b.notesUi.diaryDateKey = (pinnedDiaryDate && isValidIsoDate(pinnedDiaryDate) && pinnedDiaryDate !== activeDateKey)
+    ? pinnedDiaryDate
+    : null;
+  b.mlUi.dateKey = null;
+  b.insightsUi.selectedHeatKey = null;
+  b.insightsUi.pinnedBaseKey = null;
+  b.insightsUi.pinnedRhythmKey = null;
+  if (opts.onClearSessionDeleteArm) opts.onClearSessionDeleteArm();
+  else b.focusUi.confirmDeleteSessionKey = null;
+  b.focusUi.ratingSessionKey = null;
+  b.focusUi.daylineSelectedId = null;
+  b.focusUi.igniteFloorIdx = null;
+  resetFocusDaylineComposerOn(b.focusUi, opts.onInlineEditorClosed);
+  b.planUi.cursorDateKey = null;
+  b.planUi.selectedDateKey = null;
+  resetPlanTransientUiOn(b.planUi, opts.onInlineEditorClosed);
+}
+
+function resetEphemeralForBackupOn(b: UiStoreBacking, opts: UiStoreSetOptions): void {
+  resetEphemeralForMidnightOn(b, opts, false);
+  resetGmSubpanelsOn(b.gm);
+  resetSettingsSubpanelsOn(b.settingsUi);
+  b.shellUi.focusMode = false;
+  b.shellUi.dirtyViews.clear();
+  b.notesUi.pinnedDomainId = null;
+  b.notesUi.searchOpen = false;
+  b.notesUi.searchQuery = '';
+  opts.onResetEphemeralBackup?.();
+  b.insightsUi.rhythmTab = 'hour';
+  b.focusUi.frictionExpanded = false;
+  b.focusUi.intervalsOpen = false;
+  b.focusUi.restListOpen = false;
+  b.focusUi.igniteFloorIdx = null;
+  b.focusUi.daylineMode = 'stream';
+  b.focusUi.daylineLegendOpen = false;
+  b.dataUi.pasteOpen = false;
+  b.planUi.mode = 'month';
+  b.planUi.dayTab = 'agenda';
+  b.planUi.horizonOpen = true;
+  b.planUi.horizonMonths = 6;
+  b.planUi.stampMode = null;
+  b.planUi.toolsOpen = false;
+  b.gm.viewMode = 'manage';
+  b.gm.creating = false;
+  b.gm.renamingDomainId = null;
+  b.gm.confirmDeleteId = null;
+  b.settingsUi.tab = 'prefs';
+  b.settingsUi.seasonDraftModes = null;
+  b.settingsUi.seasonDraftOffsets = null;
+  b.settingsUi.seasonDraftCustomWeek = false;
+  b.settingsUi.seasonDraftWeek = null;
+}
+
+function resetAllUiStoresOn(b: UiStoreBacking, opts: UiStoreSetOptions): void {
+  resetEphemeralForBackupOn(b, opts);
+  b.shellUi.activeView = 'focus';
+  b.shellUi.dirtyViews.add('plan');
+  b.shellUi.dirtyViews.add('insights');
+  b.focusUi.skipMorphOnce = false;
+  b.insightsUi.range = '30d';
+  b.insightsUi.domainScope = 'active';
+  b.insightsUi.heatSpan = 90;
+  b.notesUi.tab = 'scratch';
+  b.gm.selectedGoalId = null;
+  b.gm.newKind = 'goal';
+  b.gm.addDomainPosture = 'seated';
+  b.settingsUi.seasonDraftUnit = 'blocks';
+  b.settingsUi.seasonDraftModeCalc = 'explicit';
+  b.mlUi.goalId = null;
+  b.mlUi.domainId = null;
+  b.mlUi.minutes = 25;
+  b.mlUi.posture = 'seated';
+  b.mlUi.rating = null;
+}
+
+function applyShellPatch(shellUi: ShellUi, patch: Partial<Pick<ShellUi, 'activeView' | 'focusMode'>>): void {
+  if (patch.activeView !== undefined) {
+    shellUi.activeView = patch.activeView;
+    if (patch.activeView !== 'focus' && patch.focusMode === undefined) shellUi.focusMode = false;
+  }
+  if (patch.focusMode !== undefined) {
+    shellUi.focusMode = shellUi.activeView === 'focus' ? patch.focusMode : false;
+  }
+}
+
+function applyFocusUiPatch(
+  focusUi: FocusUi,
+  patch: Partial<Omit<FocusUi, 'confirmDeleteSessionKey'>>,
+  onInlineEditorClosed?: () => void
+): void {
+  const wasComposerOpen = focusUi.daylineComposerOpen;
+  if (patch.frictionExpanded !== undefined) focusUi.frictionExpanded = patch.frictionExpanded;
+  if (patch.ratingSessionKey !== undefined) focusUi.ratingSessionKey = patch.ratingSessionKey;
+  if (patch.intervalsOpen !== undefined) focusUi.intervalsOpen = patch.intervalsOpen;
+  if (patch.restListOpen !== undefined) focusUi.restListOpen = patch.restListOpen;
+  if (patch.igniteFloorIdx !== undefined) focusUi.igniteFloorIdx = patch.igniteFloorIdx;
+  if (patch.skipMorphOnce !== undefined) focusUi.skipMorphOnce = patch.skipMorphOnce;
+  if (patch.daylineMode !== undefined) focusUi.daylineMode = patch.daylineMode;
+  if (patch.daylineSelectedId !== undefined) focusUi.daylineSelectedId = patch.daylineSelectedId;
+  if (patch.daylineComposerOpen !== undefined) {
+    focusUi.daylineComposerOpen = patch.daylineComposerOpen;
+    if (!patch.daylineComposerOpen && patch.daylineEditId === undefined) focusUi.daylineEditId = null;
+  }
+  if (patch.daylineEditId !== undefined) focusUi.daylineEditId = patch.daylineEditId;
+  if (patch.daylineDraftKind !== undefined) focusUi.daylineDraftKind = patch.daylineDraftKind;
+  if (patch.daylineDraftBucket !== undefined) focusUi.daylineDraftBucket = patch.daylineDraftBucket;
+  if (patch.daylineLegendOpen !== undefined) focusUi.daylineLegendOpen = patch.daylineLegendOpen;
+  if (wasComposerOpen && !focusUi.daylineComposerOpen) onInlineEditorClosed?.();
+}
+
+function applyPlanUiPatch(planUi: PlanUi, patch: Partial<PlanUi>, onInlineEditorClosed?: () => void): void {
+  const prevDate = planUi.selectedDateKey;
+  if (patch.mode !== undefined) planUi.mode = patch.mode;
+  if (patch.dayTab !== undefined) planUi.dayTab = patch.dayTab;
+  if (patch.rhythmOpen !== undefined) planUi.rhythmOpen = patch.rhythmOpen;
+  if (patch.horizonOpen !== undefined) planUi.horizonOpen = patch.horizonOpen;
+  if (patch.horizonMonths !== undefined) planUi.horizonMonths = patch.horizonMonths;
+  if (patch.stampMode !== undefined) planUi.stampMode = patch.stampMode;
+  if (patch.toolsOpen !== undefined) planUi.toolsOpen = patch.toolsOpen;
+  if (patch.cursorDateKey !== undefined) planUi.cursorDateKey = patch.cursorDateKey;
+  if (patch.selectedDateKey !== undefined) {
+    planUi.selectedDateKey = patch.selectedDateKey;
+    if (patch.selectedDateKey !== prevDate) {
+      if (patch.selectedBlockId === undefined) planUi.selectedBlockId = null;
+      if (patch.eventFormOpen === undefined && patch.editingEventId === undefined && planUi.editingEventId !== null) {
+        resetPlanEventFormOn(planUi, onInlineEditorClosed);
+      }
+      if (patch.sketchFormOpen === undefined && patch.editingBlockId === undefined && planUi.editingBlockId !== null) {
+        resetPlanSketchFormOn(planUi, false, onInlineEditorClosed);
+      }
+    }
+  }
+  if (patch.selectedBlockId !== undefined) planUi.selectedBlockId = patch.selectedBlockId;
+  if (patch.eventFormOpen !== undefined) planUi.eventFormOpen = patch.eventFormOpen;
+  if (patch.evtMoreOpen !== undefined) planUi.evtMoreOpen = patch.evtMoreOpen;
+  if (patch.editingEventId !== undefined) planUi.editingEventId = patch.editingEventId;
+  if (patch.evtDraftGoalId !== undefined) planUi.evtDraftGoalId = patch.evtDraftGoalId;
+  if (patch.evtDraftTimeMode !== undefined) planUi.evtDraftTimeMode = patch.evtDraftTimeMode;
+  if (patch.evtRecWeekdays !== undefined) planUi.evtRecWeekdays = [...patch.evtRecWeekdays];
+  if (patch.sketchFormOpen !== undefined) planUi.sketchFormOpen = patch.sketchFormOpen;
+  if (patch.editingBlockId !== undefined) planUi.editingBlockId = patch.editingBlockId;
+  if (patch.sketchDraftKind !== undefined) planUi.sketchDraftKind = patch.sketchDraftKind;
+  if (patch.sketchDraftBucket !== undefined) planUi.sketchDraftBucket = patch.sketchDraftBucket;
+  if (patch.studioPadBeforeMin !== undefined) planUi.studioPadBeforeMin = patch.studioPadBeforeMin;
+  if (patch.studioPadAfterMin !== undefined) planUi.studioPadAfterMin = patch.studioPadAfterMin;
+}
+
+function applyGoalManagerPatch(gm: GmUi, patch: Partial<GmUi>): boolean {
+  const goalSwitched = patch.selectedGoalId !== undefined && patch.selectedGoalId !== gm.selectedGoalId;
+  const viewSwitched = patch.viewMode !== undefined && patch.viewMode !== gm.viewMode;
+  const creatingChanged = patch.creating !== undefined && patch.creating !== gm.creating;
+  const enteredCreate = patch.creating === true && !gm.creating;
+  if (goalSwitched || viewSwitched || enteredCreate) {
+    resetGmSubpanelsOn(gm);
+    if (patch.renamingDomainId === undefined) gm.renamingDomainId = null;
+    if (patch.confirmDeleteId === undefined) gm.confirmDeleteId = null;
+  }
+  if (patch.viewMode !== undefined) gm.viewMode = patch.viewMode;
+  if (patch.creating !== undefined) gm.creating = patch.creating;
+  if (patch.selectedGoalId !== undefined) gm.selectedGoalId = patch.selectedGoalId;
+  if (patch.newKind !== undefined) gm.newKind = patch.newKind;
+  if (patch.addDomainPosture !== undefined) gm.addDomainPosture = patch.addDomainPosture;
+  if (patch.renamingDomainId !== undefined) gm.renamingDomainId = patch.renamingDomainId;
+  if (patch.confirmDeleteId !== undefined) gm.confirmDeleteId = patch.confirmDeleteId;
+  if (patch.pauseOpen !== undefined) gm.pauseOpen = patch.pauseOpen;
+  if (patch.completeOpen !== undefined) gm.completeOpen = patch.completeOpen;
+  if (patch.phaseFormOpen !== undefined) {
+    gm.phaseFormOpen = patch.phaseFormOpen;
+    if (!patch.phaseFormOpen && patch.editingPhaseId === undefined) gm.editingPhaseId = null;
+  }
+  if (patch.editingPhaseId !== undefined) gm.editingPhaseId = patch.editingPhaseId;
+  if (patch.cycleFormOpen !== undefined) {
+    gm.cycleFormOpen = patch.cycleFormOpen;
+    if (!patch.cycleFormOpen && patch.editingCycleId === undefined) gm.editingCycleId = null;
+  }
+  if (patch.editingCycleId !== undefined) gm.editingCycleId = patch.editingCycleId;
+  if (patch.closingCycleId !== undefined) gm.closingCycleId = patch.closingCycleId;
+  return goalSwitched || viewSwitched || creatingChanged;
+}
+
+function applyNotesDrawerPatch(notesUi: NotesUi, patch: Partial<NotesUi>): boolean {
+  const targetChanged = (patch.tab !== undefined && patch.tab !== notesUi.tab)
+    || (patch.pinnedDomainId !== undefined && patch.pinnedDomainId !== notesUi.pinnedDomainId)
+    || (patch.diaryDateKey !== undefined && patch.diaryDateKey !== notesUi.diaryDateKey);
+  if (patch.tab !== undefined) notesUi.tab = patch.tab;
+  if (patch.pinnedDomainId !== undefined) notesUi.pinnedDomainId = patch.pinnedDomainId;
+  if (patch.diaryDateKey !== undefined) notesUi.diaryDateKey = patch.diaryDateKey;
+  if (patch.searchOpen !== undefined) {
+    notesUi.searchOpen = patch.searchOpen;
+    if (!patch.searchOpen && patch.searchQuery === undefined) notesUi.searchQuery = '';
+  }
+  if (patch.searchQuery !== undefined) notesUi.searchQuery = patch.searchQuery;
+  return targetChanged;
+}
+
+function applySettingsUiPatch(settingsUi: SettingsUi, patch: Partial<SettingsUi>): void {
+  const tabSwitched = patch.tab !== undefined && patch.tab !== settingsUi.tab;
+  if (tabSwitched) {
+    if (patch.editingRuleId === undefined) settingsUi.editingRuleId = null;
+    if (patch.editingRestId === undefined) settingsUi.editingRestId = null;
+    if (patch.seasonFormOpen === undefined) settingsUi.seasonFormOpen = false;
+    if (patch.editingSeasonId === undefined) settingsUi.editingSeasonId = null;
+  }
+  if (patch.tab !== undefined) settingsUi.tab = patch.tab;
+  if (patch.ritualsOpen !== undefined) {
+    settingsUi.ritualsOpen = patch.ritualsOpen;
+    if (!patch.ritualsOpen && patch.editingRestId === undefined) settingsUi.editingRestId = null;
+  }
+  if (patch.cuesOpen !== undefined) {
+    settingsUi.cuesOpen = patch.cuesOpen;
+    if (!patch.cuesOpen && patch.editingRuleId === undefined) settingsUi.editingRuleId = null;
+  }
+  if (patch.seasonsOpen !== undefined) {
+    settingsUi.seasonsOpen = patch.seasonsOpen;
+    if (!patch.seasonsOpen) {
+      if (patch.seasonFormOpen === undefined) settingsUi.seasonFormOpen = false;
+      if (patch.editingSeasonId === undefined) settingsUi.editingSeasonId = null;
+    }
+  }
+  if (patch.seasonFormOpen !== undefined) {
+    settingsUi.seasonFormOpen = patch.seasonFormOpen;
+    if (!patch.seasonFormOpen && patch.editingSeasonId === undefined) settingsUi.editingSeasonId = null;
+  }
+  if (patch.editingRuleId !== undefined) settingsUi.editingRuleId = patch.editingRuleId;
+  if (patch.editingRestId !== undefined) settingsUi.editingRestId = patch.editingRestId;
+  if (patch.editingSeasonId !== undefined) settingsUi.editingSeasonId = patch.editingSeasonId;
+  if (patch.seasonDraftUnit !== undefined) settingsUi.seasonDraftUnit = patch.seasonDraftUnit;
+  if (patch.seasonDraftModeCalc !== undefined) settingsUi.seasonDraftModeCalc = patch.seasonDraftModeCalc;
+  if (patch.seasonDraftModes !== undefined) settingsUi.seasonDraftModes = patch.seasonDraftModes ? { ...patch.seasonDraftModes } : null;
+  if (patch.seasonDraftOffsets !== undefined) settingsUi.seasonDraftOffsets = patch.seasonDraftOffsets ? { ...patch.seasonDraftOffsets } : null;
+  if (patch.seasonDraftCustomWeek !== undefined) settingsUi.seasonDraftCustomWeek = patch.seasonDraftCustomWeek;
+  if (patch.seasonDraftWeek !== undefined) settingsUi.seasonDraftWeek = patch.seasonDraftWeek ? { ...patch.seasonDraftWeek } : null;
+}
+
+function applyInsightsFilterPatch(insightsUi: InsightsUi, patch: Partial<InsightsUi>): void {
+  if (patch.range !== undefined) {
+    insightsUi.range = patch.range;
+    if (patch.pinnedRhythmKey === undefined) insightsUi.pinnedRhythmKey = null;
+    if (patch.pinnedBaseKey === undefined) insightsUi.pinnedBaseKey = null;
+  }
+  if (patch.domainScope !== undefined) {
+    insightsUi.domainScope = patch.domainScope;
+    if (patch.pinnedRhythmKey === undefined) insightsUi.pinnedRhythmKey = null;
+    if (patch.pinnedBaseKey === undefined) insightsUi.pinnedBaseKey = null;
+    if (patch.selectedHeatKey === undefined) insightsUi.selectedHeatKey = null;
+  }
+  if (patch.heatSpan !== undefined) {
+    insightsUi.heatSpan = patch.heatSpan;
+    if (patch.selectedHeatKey === undefined) insightsUi.selectedHeatKey = null;
+  }
+  if (patch.selectedHeatKey !== undefined) insightsUi.selectedHeatKey = patch.selectedHeatKey;
+  if (patch.pinnedBaseKey !== undefined) insightsUi.pinnedBaseKey = patch.pinnedBaseKey;
+  if (patch.rhythmTab !== undefined) {
+    insightsUi.rhythmTab = patch.rhythmTab;
+    if (patch.pinnedRhythmKey === undefined) insightsUi.pinnedRhythmKey = null;
+  }
+  if (patch.pinnedRhythmKey !== undefined) insightsUi.pinnedRhythmKey = patch.pinnedRhythmKey;
+}
+
+function applyManualLogPatch(mlUi: MlUi, patch: Partial<MlUi>): void {
+  if (patch.dateKey !== undefined) mlUi.dateKey = patch.dateKey;
+  if (patch.goalId !== undefined) mlUi.goalId = patch.goalId;
+  if (patch.domainId !== undefined) mlUi.domainId = patch.domainId;
+  if (patch.minutes !== undefined) mlUi.minutes = patch.minutes;
+  if (patch.posture !== undefined) mlUi.posture = patch.posture;
+  if (patch.rating !== undefined) mlUi.rating = patch.rating;
+}
+
+function createUiStoreSet(opts: UiStoreSetOptions = {}): UiStoreInternal {
+  const b = createInitialUiStoreBacking();
+  const resetGmSubpanelsLocal = (): void => { resetGmSubpanelsOn(b.gm); };
+  const resetSettingsSubpanelsLocal = (): void => { resetSettingsSubpanelsOn(b.settingsUi); };
+  const resetPlanEventFormStateLocal = (): void => { resetPlanEventFormOn(b.planUi, opts.onInlineEditorClosed); };
+  const resetPlanSketchFormStateLocal = (resetDraftStyle = false): void => {
+    resetPlanSketchFormOn(b.planUi, resetDraftStyle, opts.onInlineEditorClosed);
   };
-
-  const resetFocusDaylineComposerLocal = (): void => {
-    const wasOpen = _focusUi.daylineComposerOpen;
-    _focusUi.daylineComposerOpen = false;
-    _focusUi.daylineEditId = null;
-    _focusUi.daylineDraftKind = 'anchored';
-    _focusUi.daylineDraftBucket = 'anytime';
-    if (wasOpen) opts.onInlineEditorClosed?.();
-  };
-
+  const resetPlanTransientUiLocal = (): void => { resetPlanTransientUiOn(b.planUi, opts.onInlineEditorClosed); };
+  const resetFocusDaylineComposerLocal = (): void => { resetFocusDaylineComposerOn(b.focusUi, opts.onInlineEditorClosed); };
   const resetEphemeralForMidnightLocal = (preserveActiveDiary = true): void => {
-    const activeDiaryKey = (preserveActiveDiary && _notesUi.tab === 'diary')
-      ? (opts.getPinnedDiaryKey?.() ?? '')
-      : '';
-    const pinnedDiaryDate = activeDiaryKey.startsWith('diary:') ? activeDiaryKey.slice(6) : '';
-    _notesUi.diaryDateKey = (pinnedDiaryDate && isValidIsoDate(pinnedDiaryDate) && pinnedDiaryDate !== activeDateKey)
-      ? pinnedDiaryDate
-      : null;
-    _mlUi.dateKey = null;
-    _insightsUi.selectedHeatKey = null;
-    _insightsUi.pinnedBaseKey = null;
-    _insightsUi.pinnedRhythmKey = null;
-    if (opts.onClearSessionDeleteArm) opts.onClearSessionDeleteArm();
-    else _focusUi.confirmDeleteSessionKey = null;
-    _focusUi.ratingSessionKey = null;
-    _focusUi.daylineSelectedId = null;
-    _focusUi.igniteFloorIdx = null;
-    resetFocusDaylineComposerLocal();
-    _planUi.cursorDateKey = null;
-    _planUi.selectedDateKey = null;
-    resetPlanTransientUiLocal();
+    resetEphemeralForMidnightOn(b, opts, preserveActiveDiary);
   };
-
-  const resetEphemeralForBackupLocal = (): void => {
-    resetEphemeralForMidnightLocal(false);
-    resetGmSubpanelsLocal();
-    resetSettingsSubpanelsLocal();
-    _shellUi.focusMode = false;
-    _shellUi.dirtyViews.clear();
-    _notesUi.pinnedDomainId = null;
-    _notesUi.searchOpen = false;
-    _notesUi.searchQuery = '';
-    opts.onResetEphemeralBackup?.();
-    _insightsUi.rhythmTab = 'hour';
-    _focusUi.frictionExpanded = false;
-    _focusUi.intervalsOpen = false;
-    _focusUi.restListOpen = false;
-    _focusUi.igniteFloorIdx = null;
-    _focusUi.daylineMode = 'stream';
-    _focusUi.daylineLegendOpen = false;
-    _dataUi.pasteOpen = false;
-    _planUi.mode = 'month';
-    _planUi.dayTab = 'agenda';
-    _planUi.horizonOpen = true;
-    _planUi.horizonMonths = 6;
-    _planUi.stampMode = null;
-    _planUi.toolsOpen = false;
-    _gm.viewMode = 'manage';
-    _gm.creating = false;
-    _gm.renamingDomainId = null;
-    _gm.confirmDeleteId = null;
-    _settingsUi.tab = 'prefs';
-    _settingsUi.seasonDraftModes = null;
-    _settingsUi.seasonDraftOffsets = null;
-    _settingsUi.seasonDraftCustomWeek = false;
-    _settingsUi.seasonDraftWeek = null;
-  };
-
-  const resetAllLocal = (): void => {
-    resetEphemeralForBackupLocal();
-    _shellUi.activeView = 'focus';
-    _shellUi.dirtyViews.add('plan');
-    _shellUi.dirtyViews.add('insights');
-    _focusUi.skipMorphOnce = false;
-    _insightsUi.range = '30d';
-    _insightsUi.domainScope = 'active';
-    _insightsUi.heatSpan = 90;
-    _notesUi.tab = 'scratch';
-    _gm.selectedGoalId = null;
-    _gm.newKind = 'goal';
-    _gm.addDomainPosture = 'seated';
-    _settingsUi.seasonDraftUnit = 'blocks';
-    _settingsUi.seasonDraftModeCalc = 'explicit';
-    _mlUi.goalId = null;
-    _mlUi.domainId = null;
-    _mlUi.minutes = 25;
-    _mlUi.posture = 'seated';
-    _mlUi.rating = null;
-  };
+  const resetEphemeralForBackupLocal = (): void => { resetEphemeralForBackupOn(b, opts); };
+  const resetAllLocal = (): void => { resetAllUiStoresOn(b, opts); };
 
   const setShellStateLocal = (patch: Partial<Pick<ShellUi, 'activeView' | 'focusMode'>>): void => {
-    if (patch.activeView !== undefined) {
-      _shellUi.activeView = patch.activeView;
-      if (patch.activeView !== 'focus' && patch.focusMode === undefined) _shellUi.focusMode = false;
-    }
-    if (patch.focusMode !== undefined) {
-      _shellUi.focusMode = _shellUi.activeView === 'focus' ? patch.focusMode : false;
-    }
+    applyShellPatch(b.shellUi, patch);
   };
-
   const setFocusUiStateLocal = (patch: Partial<Omit<FocusUi, 'confirmDeleteSessionKey'>>): void => {
-    const wasComposerOpen = _focusUi.daylineComposerOpen;
-    if (patch.frictionExpanded !== undefined) _focusUi.frictionExpanded = patch.frictionExpanded;
-    if (patch.ratingSessionKey !== undefined) _focusUi.ratingSessionKey = patch.ratingSessionKey;
-    if (patch.intervalsOpen !== undefined) _focusUi.intervalsOpen = patch.intervalsOpen;
-    if (patch.restListOpen !== undefined) _focusUi.restListOpen = patch.restListOpen;
-    if (patch.igniteFloorIdx !== undefined) _focusUi.igniteFloorIdx = patch.igniteFloorIdx;
-    if (patch.skipMorphOnce !== undefined) _focusUi.skipMorphOnce = patch.skipMorphOnce;
-    if (patch.daylineMode !== undefined) _focusUi.daylineMode = patch.daylineMode;
-    if (patch.daylineSelectedId !== undefined) _focusUi.daylineSelectedId = patch.daylineSelectedId;
-    if (patch.daylineComposerOpen !== undefined) {
-      _focusUi.daylineComposerOpen = patch.daylineComposerOpen;
-      if (!patch.daylineComposerOpen && patch.daylineEditId === undefined) _focusUi.daylineEditId = null;
-    }
-    if (patch.daylineEditId !== undefined) _focusUi.daylineEditId = patch.daylineEditId;
-    if (patch.daylineDraftKind !== undefined) _focusUi.daylineDraftKind = patch.daylineDraftKind;
-    if (patch.daylineDraftBucket !== undefined) _focusUi.daylineDraftBucket = patch.daylineDraftBucket;
-    if (patch.daylineLegendOpen !== undefined) _focusUi.daylineLegendOpen = patch.daylineLegendOpen;
-    if (wasComposerOpen && !_focusUi.daylineComposerOpen) opts.onInlineEditorClosed?.();
+    applyFocusUiPatch(b.focusUi, patch, opts.onInlineEditorClosed);
   };
-
   const setPlanUiStateLocal = (patch: Partial<PlanUi>): void => {
-    const prevDate = _planUi.selectedDateKey;
-    if (patch.mode !== undefined) _planUi.mode = patch.mode;
-    if (patch.dayTab !== undefined) _planUi.dayTab = patch.dayTab;
-    if (patch.rhythmOpen !== undefined) _planUi.rhythmOpen = patch.rhythmOpen;
-    if (patch.horizonOpen !== undefined) _planUi.horizonOpen = patch.horizonOpen;
-    if (patch.horizonMonths !== undefined) _planUi.horizonMonths = patch.horizonMonths;
-    if (patch.stampMode !== undefined) _planUi.stampMode = patch.stampMode;
-    if (patch.toolsOpen !== undefined) _planUi.toolsOpen = patch.toolsOpen;
-    if (patch.cursorDateKey !== undefined) _planUi.cursorDateKey = patch.cursorDateKey;
-    if (patch.selectedDateKey !== undefined) {
-      _planUi.selectedDateKey = patch.selectedDateKey;
-      if (patch.selectedDateKey !== prevDate) {
-        if (patch.selectedBlockId === undefined) _planUi.selectedBlockId = null;
-        if (patch.eventFormOpen === undefined && patch.editingEventId === undefined && _planUi.editingEventId !== null) {
-          resetPlanEventFormStateLocal();
-        }
-        if (patch.sketchFormOpen === undefined && patch.editingBlockId === undefined && _planUi.editingBlockId !== null) {
-          resetPlanSketchFormStateLocal();
-        }
-      }
-    }
-    if (patch.selectedBlockId !== undefined) _planUi.selectedBlockId = patch.selectedBlockId;
-    if (patch.eventFormOpen !== undefined) _planUi.eventFormOpen = patch.eventFormOpen;
-    if (patch.evtMoreOpen !== undefined) _planUi.evtMoreOpen = patch.evtMoreOpen;
-    if (patch.editingEventId !== undefined) _planUi.editingEventId = patch.editingEventId;
-    if (patch.evtDraftGoalId !== undefined) _planUi.evtDraftGoalId = patch.evtDraftGoalId;
-    if (patch.evtDraftTimeMode !== undefined) _planUi.evtDraftTimeMode = patch.evtDraftTimeMode;
-    if (patch.evtRecWeekdays !== undefined) _planUi.evtRecWeekdays = [...patch.evtRecWeekdays];
-    if (patch.sketchFormOpen !== undefined) _planUi.sketchFormOpen = patch.sketchFormOpen;
-    if (patch.editingBlockId !== undefined) _planUi.editingBlockId = patch.editingBlockId;
-    if (patch.sketchDraftKind !== undefined) _planUi.sketchDraftKind = patch.sketchDraftKind;
-    if (patch.sketchDraftBucket !== undefined) _planUi.sketchDraftBucket = patch.sketchDraftBucket;
-    if (patch.studioPadBeforeMin !== undefined) _planUi.studioPadBeforeMin = patch.studioPadBeforeMin;
-    if (patch.studioPadAfterMin !== undefined) _planUi.studioPadAfterMin = patch.studioPadAfterMin;
+    applyPlanUiPatch(b.planUi, patch, opts.onInlineEditorClosed);
   };
-
   const setGoalManagerStateLocal = (patch: Partial<GmUi>): void => {
-    const goalSwitched = patch.selectedGoalId !== undefined && patch.selectedGoalId !== _gm.selectedGoalId;
-    const viewSwitched = patch.viewMode !== undefined && patch.viewMode !== _gm.viewMode;
-    const enteredCreate = patch.creating === true && !_gm.creating;
-    if (goalSwitched || viewSwitched || enteredCreate) {
-      resetGmSubpanelsLocal();
-      if (patch.renamingDomainId === undefined) _gm.renamingDomainId = null;
-      if (patch.confirmDeleteId === undefined) _gm.confirmDeleteId = null;
-    }
-    if (patch.viewMode !== undefined) _gm.viewMode = patch.viewMode;
-    if (patch.creating !== undefined) _gm.creating = patch.creating;
-    if (patch.selectedGoalId !== undefined) _gm.selectedGoalId = patch.selectedGoalId;
-    if (patch.newKind !== undefined) _gm.newKind = patch.newKind;
-    if (patch.addDomainPosture !== undefined) _gm.addDomainPosture = patch.addDomainPosture;
-    if (patch.renamingDomainId !== undefined) _gm.renamingDomainId = patch.renamingDomainId;
-    if (patch.confirmDeleteId !== undefined) _gm.confirmDeleteId = patch.confirmDeleteId;
-    if (patch.pauseOpen !== undefined) _gm.pauseOpen = patch.pauseOpen;
-    if (patch.completeOpen !== undefined) _gm.completeOpen = patch.completeOpen;
-    if (patch.phaseFormOpen !== undefined) {
-      _gm.phaseFormOpen = patch.phaseFormOpen;
-      if (!patch.phaseFormOpen && patch.editingPhaseId === undefined) _gm.editingPhaseId = null;
-    }
-    if (patch.editingPhaseId !== undefined) _gm.editingPhaseId = patch.editingPhaseId;
-    if (patch.cycleFormOpen !== undefined) {
-      _gm.cycleFormOpen = patch.cycleFormOpen;
-      if (!patch.cycleFormOpen && patch.editingCycleId === undefined) _gm.editingCycleId = null;
-    }
-    if (patch.editingCycleId !== undefined) _gm.editingCycleId = patch.editingCycleId;
-    if (patch.closingCycleId !== undefined) _gm.closingCycleId = patch.closingCycleId;
+    const syncInputs = applyGoalManagerPatch(b.gm, patch);
+    opts.onUiSurfaceDirty?.('goal-manager', syncInputs);
   };
-
   const setNotesDrawerStateLocal = (patch: Partial<NotesUi>): void => {
-    if (patch.tab !== undefined) _notesUi.tab = patch.tab;
-    if (patch.pinnedDomainId !== undefined) _notesUi.pinnedDomainId = patch.pinnedDomainId;
-    if (patch.diaryDateKey !== undefined) _notesUi.diaryDateKey = patch.diaryDateKey;
-    if (patch.searchOpen !== undefined) {
-      _notesUi.searchOpen = patch.searchOpen;
-      if (!patch.searchOpen && patch.searchQuery === undefined) _notesUi.searchQuery = '';
-    }
-    if (patch.searchQuery !== undefined) _notesUi.searchQuery = patch.searchQuery;
+    if (applyNotesDrawerPatch(b.notesUi, patch)) opts.onUiSurfaceDirty?.('notes-drawer');
   };
-
   const setSettingsUiStateLocal = (patch: Partial<SettingsUi>): void => {
-    const tabSwitched = patch.tab !== undefined && patch.tab !== _settingsUi.tab;
-    if (tabSwitched) {
-      if (patch.editingRuleId === undefined) _settingsUi.editingRuleId = null;
-      if (patch.editingRestId === undefined) _settingsUi.editingRestId = null;
-      if (patch.seasonFormOpen === undefined) _settingsUi.seasonFormOpen = false;
-      if (patch.editingSeasonId === undefined) _settingsUi.editingSeasonId = null;
-    }
-    if (patch.tab !== undefined) _settingsUi.tab = patch.tab;
-    if (patch.ritualsOpen !== undefined) {
-      _settingsUi.ritualsOpen = patch.ritualsOpen;
-      if (!patch.ritualsOpen && patch.editingRestId === undefined) _settingsUi.editingRestId = null;
-    }
-    if (patch.cuesOpen !== undefined) {
-      _settingsUi.cuesOpen = patch.cuesOpen;
-      if (!patch.cuesOpen && patch.editingRuleId === undefined) _settingsUi.editingRuleId = null;
-    }
-    if (patch.seasonsOpen !== undefined) {
-      _settingsUi.seasonsOpen = patch.seasonsOpen;
-      if (!patch.seasonsOpen) {
-        if (patch.seasonFormOpen === undefined) _settingsUi.seasonFormOpen = false;
-        if (patch.editingSeasonId === undefined) _settingsUi.editingSeasonId = null;
-      }
-    }
-    if (patch.seasonFormOpen !== undefined) {
-      _settingsUi.seasonFormOpen = patch.seasonFormOpen;
-      if (!patch.seasonFormOpen && patch.editingSeasonId === undefined) _settingsUi.editingSeasonId = null;
-    }
-    if (patch.editingRuleId !== undefined) _settingsUi.editingRuleId = patch.editingRuleId;
-    if (patch.editingRestId !== undefined) _settingsUi.editingRestId = patch.editingRestId;
-    if (patch.editingSeasonId !== undefined) _settingsUi.editingSeasonId = patch.editingSeasonId;
-    if (patch.seasonDraftUnit !== undefined) _settingsUi.seasonDraftUnit = patch.seasonDraftUnit;
-    if (patch.seasonDraftModeCalc !== undefined) _settingsUi.seasonDraftModeCalc = patch.seasonDraftModeCalc;
-    if (patch.seasonDraftModes !== undefined) _settingsUi.seasonDraftModes = patch.seasonDraftModes ? { ...patch.seasonDraftModes } : null;
-    if (patch.seasonDraftOffsets !== undefined) _settingsUi.seasonDraftOffsets = patch.seasonDraftOffsets ? { ...patch.seasonDraftOffsets } : null;
-    if (patch.seasonDraftCustomWeek !== undefined) _settingsUi.seasonDraftCustomWeek = patch.seasonDraftCustomWeek;
-    if (patch.seasonDraftWeek !== undefined) _settingsUi.seasonDraftWeek = patch.seasonDraftWeek ? { ...patch.seasonDraftWeek } : null;
+    applySettingsUiPatch(b.settingsUi, patch);
+    opts.onUiSurfaceDirty?.('settings-modal');
   };
-
   const setInsightsFiltersLocal = (patch: Partial<InsightsUi>): void => {
-    if (patch.range !== undefined) {
-      _insightsUi.range = patch.range;
-      if (patch.pinnedRhythmKey === undefined) _insightsUi.pinnedRhythmKey = null;
-      if (patch.pinnedBaseKey === undefined) _insightsUi.pinnedBaseKey = null;
-    }
-    if (patch.domainScope !== undefined) {
-      _insightsUi.domainScope = patch.domainScope;
-      if (patch.pinnedRhythmKey === undefined) _insightsUi.pinnedRhythmKey = null;
-      if (patch.pinnedBaseKey === undefined) _insightsUi.pinnedBaseKey = null;
-      if (patch.selectedHeatKey === undefined) _insightsUi.selectedHeatKey = null;
-    }
-    if (patch.heatSpan !== undefined) {
-      _insightsUi.heatSpan = patch.heatSpan;
-      if (patch.selectedHeatKey === undefined) _insightsUi.selectedHeatKey = null;
-    }
-    if (patch.selectedHeatKey !== undefined) _insightsUi.selectedHeatKey = patch.selectedHeatKey;
-    if (patch.pinnedBaseKey !== undefined) _insightsUi.pinnedBaseKey = patch.pinnedBaseKey;
-    if (patch.rhythmTab !== undefined) {
-      _insightsUi.rhythmTab = patch.rhythmTab;
-      if (patch.pinnedRhythmKey === undefined) _insightsUi.pinnedRhythmKey = null;
-    }
-    if (patch.pinnedRhythmKey !== undefined) _insightsUi.pinnedRhythmKey = patch.pinnedRhythmKey;
+    applyInsightsFilterPatch(b.insightsUi, patch);
   };
-
   const setManualLogTargetLocal = (patch: Partial<MlUi>): void => {
-    if (patch.dateKey !== undefined) _mlUi.dateKey = patch.dateKey;
-    if (patch.goalId !== undefined) _mlUi.goalId = patch.goalId;
-    if (patch.domainId !== undefined) _mlUi.domainId = patch.domainId;
-    if (patch.minutes !== undefined) _mlUi.minutes = patch.minutes;
-    if (patch.posture !== undefined) _mlUi.posture = patch.posture;
-    if (patch.rating !== undefined) _mlUi.rating = patch.rating;
+    applyManualLogPatch(b.mlUi, patch);
   };
-
   const setDataUiStateLocal = (patch: Partial<DataUi>): void => {
-    if (patch.pasteOpen !== undefined) _dataUi.pasteOpen = patch.pasteOpen;
+    if (patch.pasteOpen !== undefined) b.dataUi.pasteOpen = patch.pasteOpen;
+    opts.onUiSurfaceDirty?.('data-modal');
   };
-
-  const clearAllDirtyViewsLocal = (): void => { _shellUi.dirtyViews.clear(); };
+  const clearAllDirtyViewsLocal = (): void => { b.shellUi.dirtyViews.clear(); };
 
   const ui: AppRuntimeUi = {
-    shellUi: _shellUi,
-    focusUi: _focusUi,
-    insightsUi: _insightsUi,
-    planUi: _planUi,
-    gm: _gm,
-    notesUi: _notesUi,
-    settingsUi: _settingsUi,
-    dataUi: _dataUi,
-    mlUi: _mlUi,
+    shellUi: b.shellUi,
+    focusUi: b.focusUi,
+    insightsUi: b.insightsUi,
+    planUi: b.planUi,
+    gm: b.gm,
+    notesUi: b.notesUi,
+    settingsUi: b.settingsUi,
+    dataUi: b.dataUi,
+    mlUi: b.mlUi,
     setShellState: setShellStateLocal,
     setFocusUiState: setFocusUiStateLocal,
     setPlanUiState: setPlanUiStateLocal,
@@ -595,82 +666,83 @@ function createUiStoreSet(opts: {
   };
 
   return {
-    gm: _gm,
-    notesUi: _notesUi,
-    shellUi: _shellUi,
-    focusUi: _focusUi,
-    insightsUi: _insightsUi,
-    planUi: _planUi,
-    settingsUi: _settingsUi,
-    dataUi: _dataUi,
-    mlUi: _mlUi,
+    gm: b.gm,
+    notesUi: b.notesUi,
+    shellUi: b.shellUi,
+    focusUi: b.focusUi,
+    insightsUi: b.insightsUi,
+    planUi: b.planUi,
+    settingsUi: b.settingsUi,
+    dataUi: b.dataUi,
+    mlUi: b.mlUi,
     ui,
     getSeasonDraftProfile: (unitOverride: FloorUnit | null = null): RhythmProfile => {
-      const unit = sanitizeFloorUnit(unitOverride || _settingsUi.seasonDraftUnit);
+      const unit = sanitizeFloorUnit(unitOverride || b.settingsUi.seasonDraftUnit);
       return sanitizeRhythmProfile({
-        modeCalc: _settingsUi.seasonDraftModeCalc,
-        modes: _settingsUi.seasonDraftModes,
-        offsets: _settingsUi.seasonDraftOffsets,
-        week: _settingsUi.seasonDraftCustomWeek ? _settingsUi.seasonDraftWeek : null
+        modeCalc: b.settingsUi.seasonDraftModeCalc,
+        modes: b.settingsUi.seasonDraftModes,
+        offsets: b.settingsUi.seasonDraftOffsets,
+        week: b.settingsUi.seasonDraftCustomWeek ? b.settingsUi.seasonDraftWeek : null
       }, unit, true);
     },
-    markViewDirty: (view) => { _shellUi.dirtyViews.add(view); },
-    clearViewDirty: (view) => { _shellUi.dirtyViews.delete(view); },
+    markViewDirty: (view) => { b.shellUi.dirtyViews.add(view); },
+    clearViewDirty: (view) => { b.shellUi.dirtyViews.delete(view); },
     openFocusDaylineComposerState: (cfg) => {
-      _focusUi.daylineMode = 'stream';
-      _focusUi.daylineComposerOpen = true;
-      _focusUi.daylineEditId = cfg.editId;
-      _focusUi.daylineDraftKind = cfg.kind;
-      _focusUi.daylineDraftBucket = cfg.bucket;
+      b.focusUi.daylineMode = 'stream';
+      b.focusUi.daylineComposerOpen = true;
+      b.focusUi.daylineEditId = cfg.editId;
+      b.focusUi.daylineDraftKind = cfg.kind;
+      b.focusUi.daylineDraftBucket = cfg.bucket;
     },
     toggleFocusDrawer: (key, force) => {
-      const next = typeof force === 'boolean' ? force : !_focusUi[key];
-      _focusUi[key] = next;
+      const next = typeof force === 'boolean' ? force : !b.focusUi[key];
+      b.focusUi[key] = next;
       return next;
     },
     toggleFocusDaylineSelection: (id) => {
-      _focusUi.daylineSelectedId = (id !== null && _focusUi.daylineSelectedId === id) ? null : id;
-      return _focusUi.daylineSelectedId;
+      b.focusUi.daylineSelectedId = (id !== null && b.focusUi.daylineSelectedId === id) ? null : id;
+      return b.focusUi.daylineSelectedId;
     },
     toggleFocusRatingSessionKey: (key) => {
-      _focusUi.ratingSessionKey = (key !== null && _focusUi.ratingSessionKey === key) ? null : key;
-      return _focusUi.ratingSessionKey;
+      b.focusUi.ratingSessionKey = (key !== null && b.focusUi.ratingSessionKey === key) ? null : key;
+      return b.focusUi.ratingSessionKey;
     },
     setPlanSelection: (dateKey, cfg = {}) => {
-      _planUi.selectedDateKey = dateKey;
-      if (cfg.cursorDateKey !== undefined) _planUi.cursorDateKey = cfg.cursorDateKey;
+      b.planUi.selectedDateKey = dateKey;
+      if (cfg.cursorDateKey !== undefined) b.planUi.cursorDateKey = cfg.cursorDateKey;
       if (cfg.clearTransient) resetPlanTransientUiLocal();
-      else _planUi.selectedBlockId = null;
+      else b.planUi.selectedBlockId = null;
     },
     openPlanEventEditorState: (cfg) => {
-      _planUi.selectedDateKey = cfg.selectedDateKey;
-      _planUi.eventFormOpen = true;
+      b.planUi.selectedDateKey = cfg.selectedDateKey;
+      b.planUi.eventFormOpen = true;
       resetPlanSketchFormStateLocal();
-      _planUi.editingEventId = cfg.editingEventId;
-      _planUi.evtMoreOpen = cfg.evtMoreOpen;
-      _planUi.evtDraftGoalId = cfg.evtDraftGoalId;
-      _planUi.evtDraftTimeMode = cfg.evtDraftTimeMode;
-      _planUi.evtRecWeekdays = [...cfg.evtRecWeekdays];
+      b.planUi.editingEventId = cfg.editingEventId;
+      b.planUi.evtMoreOpen = cfg.evtMoreOpen;
+      b.planUi.evtDraftGoalId = cfg.evtDraftGoalId;
+      b.planUi.evtDraftTimeMode = cfg.evtDraftTimeMode;
+      b.planUi.evtRecWeekdays = [...cfg.evtRecWeekdays];
     },
     openPlanSketchEditorState: (cfg) => {
-      _planUi.selectedDateKey = cfg.selectedDateKey;
-      _planUi.sketchFormOpen = true;
+      b.planUi.selectedDateKey = cfg.selectedDateKey;
+      b.planUi.sketchFormOpen = true;
       resetPlanEventFormStateLocal();
-      _planUi.editingBlockId = cfg.editingBlockId;
-      _planUi.sketchDraftKind = cfg.kind;
-      _planUi.sketchDraftBucket = cfg.bucket;
+      b.planUi.editingBlockId = cfg.editingBlockId;
+      b.planUi.sketchDraftKind = cfg.kind;
+      b.planUi.sketchDraftBucket = cfg.bucket;
     },
     togglePlanBlockSelection: (id) => {
-      _planUi.selectedBlockId = (id !== null && _planUi.selectedBlockId === id) ? null : id;
-      return _planUi.selectedBlockId;
+      b.planUi.selectedBlockId = (id !== null && b.planUi.selectedBlockId === id) ? null : id;
+      return b.planUi.selectedBlockId;
     },
     setGoalManagerSelection: (goalId, cfg = {}) => {
       resetGmSubpanelsLocal();
-      if (cfg.viewMode !== undefined) _gm.viewMode = cfg.viewMode;
-      if (cfg.creating !== undefined) _gm.creating = cfg.creating;
-      _gm.selectedGoalId = goalId;
-      _gm.renamingDomainId = null;
-      _gm.confirmDeleteId = null;
+      if (cfg.viewMode !== undefined) b.gm.viewMode = cfg.viewMode;
+      if (cfg.creating !== undefined) b.gm.creating = cfg.creating;
+      b.gm.selectedGoalId = goalId;
+      b.gm.renamingDomainId = null;
+      b.gm.confirmDeleteId = null;
+      opts.onUiSurfaceDirty?.('goal-manager', true);
     },
     resetGmSubpanels: resetGmSubpanelsLocal,
     resetSettingsSubpanels: resetSettingsSubpanelsLocal,
@@ -694,7 +766,10 @@ const defaultUi = createUiStoreSet({
     inlineEditorFlushQueued = false;
     if (runtimeHooks) runtimeHooks.onResetNotesSearch();
   },
-  getPinnedDiaryKey: () => requireRuntimeHooks().getActiveFocusedDiaryNoteKey()
+  getPinnedDiaryKey: () => requireRuntimeHooks().getActiveFocusedDiaryNoteKey(),
+  onUiSurfaceDirty: (surfaceId, syncInputs) => {
+    if (runtimeHooks) runtimeHooks.onUiSurfaceDirty(surfaceId, syncInputs);
+  }
 });
 
 export const gm: ReadonlyGmUi = defaultUi.gm;

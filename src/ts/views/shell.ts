@@ -11,10 +11,10 @@ import {
   byButton,
   byId,
   byIdOrNull,
-  byInput,
   delData,
   el,
   getData,
+  modalDom,
   setActiveTab,
   setData
 } from '../core/dom';
@@ -62,9 +62,10 @@ import { renderPlanView } from './plan-sheet';
 import type {
   AppVoice,
   DevicePrefs,
-  DomButtonId,
   DomHtmlId,
+  EagerDomButtonId,
   InvalidateScope,
+  ReactiveModalSurfaceId,
   ReactiveSurfaceId,
   ReadonlyWorkspaceState,
   SliceChangeMeta,
@@ -77,6 +78,7 @@ import type {
 
 type VoiceBindingTarget = 'aria-label' | 'title' | 'placeholder';
 type VoiceDomBinding = readonly [DomHtmlId, (vc: VoiceCopy) => string, VoiceBindingTarget?];
+const recoveryDom = modalDom('recovery-modal');
 
 let themeSwitchRafId: number | null = null;
 export function readBootThemeHints(): Partial<DevicePrefs> {
@@ -236,7 +238,7 @@ export function setWorkspaceView(
   if (changed) syncAppNav('push');
 }
 
-function syncToggleBtn(id: DomButtonId, active: boolean, label: string): void {
+function syncToggleBtn(id: EagerDomButtonId, active: boolean, label: string): void {
   const btn = byButton(id);
   btn.setAttribute('aria-pressed', String(active));
   btn.setAttribute('aria-label', label);
@@ -352,9 +354,9 @@ export function syncRecoveryModalReadOnly(): void {
   if (!isModalMounted('recovery-modal')) return;
   const readOnly = storage.getMode() === 'readonly';
   document.querySelectorAll<HTMLInputElement>('.recovery-check').forEach((cb) => { cb.disabled = readOnly; });
-  byInput('input-recovery-intent').readOnly = readOnly;
-  byButton('btn-launch-10m').disabled = readOnly;
-  byButton('btn-launch-15m').disabled = readOnly;
+  recoveryDom.byInput('input-recovery-intent').readOnly = readOnly;
+  recoveryDom.byButton('btn-launch-10m').disabled = readOnly;
+  recoveryDom.byButton('btn-launch-15m').disabled = readOnly;
 }
 
 function renderOpenModals(): void {
@@ -458,7 +460,7 @@ const REACTIVE_SURFACES: Record<ReactiveSurfaceId, ReactiveSurfaceConfig> = {
     render: renderManualLogModal
   },
   'data-modal': {
-    revDeps: ['days', 'goals', 'calendar', 'config', 'workspace'],
+    revDeps: ['days', 'goals', 'calendar', 'config', 'workspace', 'local'],
     isOpen: () => !byId('data-modal').hidden,
     render: renderDataModal
   },
@@ -497,6 +499,11 @@ const pendingReactiveViews = new Set<WorkspaceViewId>();
 const pendingReactiveSurfaces = new Set<ReactiveSurfaceId>();
 
 export function resetReactiveScheduler(): void {
+  if (themeSwitchRafId !== null) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(themeSwitchRafId);
+    themeSwitchRafId = null;
+    document.documentElement?.classList?.remove('theme-switching');
+  }
   reactiveBatchDepth = 0;
   lastRenderedVoice = null;
   lastRenderedVoiceStateRef = null;
@@ -536,7 +543,10 @@ function flushScheduledRenders(): void {
 
 function triggerReactiveFlush(): void {
   if (reactiveBatchDepth > 0) return;
-  if (pendingReactiveViews.size === 0 && pendingReactiveSurfaces.size === 0) return;
+  if (pendingReactiveViews.size === 0 && pendingReactiveSurfaces.size === 0) {
+    gmSyncInputsOnce = false;
+    return;
+  }
   flushScheduledRenders();
 }
 
@@ -548,6 +558,17 @@ export function batchUiUpdates<T>(fn: () => T): T {
     reactiveBatchDepth -= 1;
     if (reactiveBatchDepth === 0) triggerReactiveFlush();
   }
+}
+
+export function scheduleReactiveSurface(
+  surfaceId: ReactiveModalSurfaceId,
+  syncInputs = false
+): void {
+  const cfg = REACTIVE_SURFACES[surfaceId];
+  if (!cfg.isOpen()) return;
+  if (surfaceId === 'goal-manager' && syncInputs) gmSyncInputsOnce = true;
+  pendingReactiveSurfaces.add(surfaceId);
+  triggerReactiveFlush();
 }
 
 export function scheduleReactiveRender(

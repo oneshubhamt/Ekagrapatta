@@ -11,11 +11,12 @@ import type {
   BrandedId,
   CalendarEvent,
   CycleId,
-  DomButtonId,
   DomId,
-  DomInputId,
-  DomSelectId,
-  DomTextAreaId,
+  EagerDomButtonId,
+  EagerDomId,
+  EagerDomInputId,
+  EagerDomSelectId,
+  ModalDomTextAreaId,
   DomainId,
   EventId,
   GoalId,
@@ -419,10 +420,11 @@ export const ruleId = (raw: string): RuleId => brand<RuleId>(raw);
 export const restId = (raw: string): RestActivityId => brand<RestActivityId>(raw);
 export const noteKey = (raw: string): NoteKey => raw as NoteKey;
 export const unsafeDomId = (raw: string): DomId => raw as DomId;
-export const unsafeInputId = (raw: string): DomInputId => raw as DomInputId;
-export const unsafeButtonId = (raw: string): DomButtonId => raw as DomButtonId;
-export const unsafeSelectId = (raw: string): DomSelectId => raw as DomSelectId;
-export const unsafeTextAreaId = (raw: string): DomTextAreaId => raw as DomTextAreaId;
+export const unsafeEagerDomId = (raw: string): EagerDomId => raw as EagerDomId;
+export const unsafeInputId = (raw: string): EagerDomInputId => raw as EagerDomInputId;
+export const unsafeButtonId = (raw: string): EagerDomButtonId => raw as EagerDomButtonId;
+export const unsafeSelectId = (raw: string): EagerDomSelectId => raw as EagerDomSelectId;
+export const unsafeNotesTextAreaId = (raw: string): ModalDomTextAreaId<'notes-drawer'> => raw as ModalDomTextAreaId<'notes-drawer'>;
 
 /** Runtime-checked Navigation API / History state snapshot narrowers for event suites. */
 export function asNavSnapshot(val: unknown, label = 'Expected NavSnapshot'): NavSnapshot {

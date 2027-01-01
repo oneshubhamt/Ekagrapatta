@@ -21,7 +21,7 @@ import {
   showToast
 } from '../runtime/state';
 import { isTimerIdle, writeLiveTimer } from '../timer/engine';
-import { getNotesDiaryDateKey, renderNotesDrawer } from '../views/notes';
+import { getNotesDiaryDateKey } from '../views/notes';
 import { WORKSPACE_VIEW_IDS, invalidateViews, setWorkspaceView } from '../views/shell';
 import {
   MODAL_IDS, closeModal, flushPendingDayHeadline, getOpenModal, openManualLogModal,
@@ -275,6 +275,10 @@ function isNavSnapshot(val: unknown): val is NavSnapshot {
   return isRecord(val) && val['__epNav'] === 1 && typeof val['view'] === 'string';
 }
 
+export function parseNavSnapshot(raw: unknown): NavSnapshot | null {
+  return isNavSnapshot(raw) ? raw : null;
+}
+
 function isFallbackNavHistoryState(val: unknown): val is FallbackNavHistoryState {
   return isRecord(val) && val['__epNav'] === 1 && typeof val['view'] === 'string' && typeof val['__epIdx'] === 'number';
 }
@@ -304,8 +308,8 @@ function captureNavSnapshot(): NavSnapshot {
   };
 }
 
-function navSnapshotsEqual(a: unknown, b: unknown): boolean {
-  if (!isNavSnapshot(a) || !isNavSnapshot(b)) return false;
+function navSnapshotsEqual(a: NavSnapshot | null, b: NavSnapshot | null): boolean {
+  if (!a || !b) return false;
   return a.view === b.view
     && Boolean(a.focusMode) === Boolean(b.focusMode)
     && a.planMode === b.planMode
@@ -322,8 +326,8 @@ function navSnapshotsEqual(a: unknown, b: unknown): boolean {
     && (a.gmView || null) === (b.gmView || null);
 }
 
-function canPopLayerToBase(curState: unknown, prevState: unknown, snap: unknown): boolean {
-  if (!isNavSnapshot(curState) || !isNavSnapshot(prevState) || !isNavSnapshot(snap)) return false;
+function canPopLayerToBase(curState: NavSnapshot | null, prevState: NavSnapshot | null, snap: NavSnapshot): boolean {
+  if (!curState || !prevState) return false;
   if (curState.view !== prevState.view || prevState.view !== snap.view) return false;
   if (Boolean(prevState.focusMode) !== Boolean(snap.focusMode)) return false;
   if (curState.modal === 'notes-drawer' && prevState.modal === 'notes-drawer' && snap.modal === 'notes-drawer') {
@@ -339,8 +343,8 @@ function canPopLayerToBase(curState: unknown, prevState: unknown, snap: unknown)
   return closedEditor || closedWeek || closedHours;
 }
 
-export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: boolean } = {}): boolean {
-  if (!isNavSnapshot(snap)) return false;
+export function applyNavSnapshot(snap: NavSnapshot | null, opts: { hasUAVisualTransition?: boolean } = {}): boolean {
+  if (!snap) return false;
   appNavApplying = true;
   appNavPendingIntent = null;
   appNavFlushScheduled = false;
@@ -427,7 +431,6 @@ export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: 
               ...(wantTab === 'diary' ? { diaryDateKey: targetDiary } : {}),
               pinnedDomainId: wantTab === 'domain' ? wantDom : null
             });
-            renderNotesDrawer(true);
           }
         }
         const wantSearch = Boolean(snap.notesSearch);
@@ -455,12 +458,17 @@ export function applyNavSnapshot(snap: unknown, opts: { hasUAVisualTransition?: 
   }
 }
 
-export function classifyNavTransition(intent: NavIntent, curSnap: unknown, prevSnap: unknown, nextSnap: NavSnapshot): NavTransitionDecision {
-  if (isNavSnapshot(curSnap) && navSnapshotsEqual(curSnap, nextSnap)) {
+export function classifyNavTransition(
+  intent: NavIntent,
+  curSnap: NavSnapshot | null,
+  prevSnap: NavSnapshot | null,
+  nextSnap: NavSnapshot
+): NavTransitionDecision {
+  if (curSnap && navSnapshotsEqual(curSnap, nextSnap)) {
     return { action: 'noop', dateSyncedPop: false };
   }
-  const closedModal = Boolean(isNavSnapshot(curSnap) && curSnap.modal && !nextSnap.modal);
-  const exactPrevMatch = isNavSnapshot(prevSnap) && navSnapshotsEqual(prevSnap, nextSnap);
+  const closedModal = Boolean(curSnap && curSnap.modal && !nextSnap.modal);
+  const exactPrevMatch = Boolean(prevSnap && navSnapshotsEqual(prevSnap, nextSnap));
   const dateSyncedPop = !exactPrevMatch && intent === 'pop-if-match' && canPopLayerToBase(curSnap, prevSnap, nextSnap);
   if (((intent === 'pop-if-match' || closedModal) && exactPrevMatch) || dateSyncedPop) {
     return { action: 'pop', dateSyncedPop };
@@ -484,10 +492,10 @@ export function flushAppNav(): boolean {
   const snap = captureNavSnapshot();
   if (nav) {
     const cur = nav.currentEntry;
-    const curState = cur?.getState?.();
+    const curState = parseNavSnapshot(cur?.getState?.());
     const entries = typeof nav.entries === 'function' ? nav.entries() : [];
     const prev = (cur && cur.index > 0) ? entries[cur.index - 1] : null;
-    const prevState = prev?.getState?.();
+    const prevState = parseNavSnapshot(prev?.getState?.());
     const decision = classifyNavTransition(intent, curState, prevState, snap);
     if (decision.action === 'noop') return false;
     if (decision.action === 'pop') {
@@ -516,7 +524,7 @@ export function flushAppNav(): boolean {
 
   const curRec = appNavFallbackIdx >= 0 ? appNavFallbackStack[appNavFallbackIdx] : null;
   const prevRec = appNavFallbackIdx > 0 ? appNavFallbackStack[appNavFallbackIdx - 1] : null;
-  const decision = classifyNavTransition(intent, curRec?.snap, prevRec?.snap, snap);
+  const decision = classifyNavTransition(intent, curRec?.snap ?? null, prevRec?.snap ?? null, snap);
   if (decision.action === 'noop') return false;
   if (decision.action === 'pop' && prevRec && typeof window.history?.back === 'function') {
     const savedPrevRec = prevRec;
@@ -592,7 +600,7 @@ export function initAppNavigation(): 'navigation' | 'history' | 'none' {
       if (ev.navigationType === 'reload') return;
       const info = isRecord(ev.info) ? ev.info : null;
       const src = info?.['epSource'];
-      const destState = ev.destination?.getState?.();
+      const destState = parseNavSnapshot(ev.destination?.getState?.());
       const interceptWith = (handler: () => void): void => {
         try {
           ev.intercept({ focusReset: 'manual', scroll: 'manual', handler });
@@ -601,15 +609,15 @@ export function initAppNavigation(): 'navigation' | 'history' | 'none' {
         }
       };
       if (src === 'push' || src === 'silent-pop') {
-        const nextSnap = info?.['epUpdateState'];
+        const nextSnap = parseNavSnapshot(info?.['epUpdateState']);
         interceptWith(() => {
-          if (isNavSnapshot(nextSnap)) {
+          if (nextSnap) {
             try { nav.updateCurrentEntry({ state: nextSnap }); } catch (_err) { /* ignore */ }
           }
         });
         return;
       }
-      if (!isNavSnapshot(destState)) return;
+      if (!destState) return;
       interceptWith(() => {
         applyNavSnapshot(destState, { hasUAVisualTransition: Boolean(ev.hasUAVisualTransition) });
       });
@@ -634,7 +642,7 @@ export function initAppNavigation(): 'navigation' | 'history' | 'none' {
       const nextSnap = appNavSilentPopState;
       appNavSilentPopIdx = null;
       appNavSilentPopState = null;
-      if (isNavSnapshot(nextSnap)) {
+      if (nextSnap) {
         const idx = appNavFallbackStack.findIndex((r) => r.idx === st.__epIdx);
         if (idx >= 0) appNavFallbackStack[idx] = { idx: st.__epIdx, snap: nextSnap };
         try { window.history?.replaceState?.({ ...nextSnap, __epIdx: st.__epIdx }, ''); } catch (_err) { /* ignore */ }

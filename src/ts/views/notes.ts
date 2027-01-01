@@ -8,16 +8,12 @@ import {
 } from '../core/constants';
 import { formatDateNice, formatTimeFromTs, isValidIsoDate, parseEntityId } from '../core/utils';
 import {
-  byButton,
   byId,
   byIdOrNull,
   byIdOrNullAs,
-  byInput,
-  bySelect,
-  byTextArea,
   el,
   getData,
-  setActiveTab,
+  modalDom,
   setData
 } from '../core/dom';
 import {
@@ -51,6 +47,8 @@ import type {
   ReadonlyGoalRecord,
   ReadonlyWorkspaceState
 } from '../types/index';
+
+const notesDom = modalDom('notes-drawer');
 
 type EffectiveNoteTarget =
   | { kind: 'scratch'; key: NoteKey; goal: null; domain: null; dateKey: null; isActiveDomain: true }
@@ -125,7 +123,7 @@ function resetNotesSearchState(): void {
 
 export function cancelNotesSearchPending(): void {
   resetNotesSearchState();
-  if (isModalMounted('notes-drawer')) byInput('notes-search-input').value = '';
+  if (isModalMounted('notes-drawer')) notesDom.byInput('notes-search-input').value = '';
 }
 
 export function renderNotesStatus(): void {
@@ -134,7 +132,7 @@ export function renderNotesStatus(): void {
   const target = getEffectiveNoteTarget();
   const rec = noteRepo.getCached(target.key);
   const len = rec ? rec.body.length : 0;
-  const statusEl = byId('notes-meta-status');
+  const statusEl = notesDom.byId('notes-meta-status');
 
   const mode = storage.getMode();
   const readOnly = mode === 'readonly';
@@ -189,18 +187,18 @@ export function renderNotesStatus(): void {
 
   const hasText = Boolean(rec && rec.body.trim().length > 0);
   const knownCount = noteRepo.listKeys().length;
-  const stampBtn = byButton('btn-notes-stamp');
+  const stampBtn = notesDom.byButton('btn-notes-stamp');
   stampBtn.hidden = notesUi.tab === 'domain';
   stampBtn.disabled = readOnly || noteLoading;
-  const moveBtn = byButton('btn-notes-move');
+  const moveBtn = notesDom.byButton('btn-notes-move');
   moveBtn.hidden = notesUi.tab !== 'scratch';
   moveBtn.disabled = readOnly || noteLoading || !hasText;
-  byButton('btn-notes-export-md').disabled = noteLoading || !hasText;
-  byId('btn-notes-export-all-md').hidden = knownCount < 2;
+  notesDom.byButton('btn-notes-export-md').disabled = noteLoading || !hasText;
+  notesDom.byId('btn-notes-export-all-md').hidden = knownCount < 2;
 }
 
 function renderNotesSearchHits(rawHits: readonly NoteSearchHit[], rawQuery: string): void {
-  const resultsEl = byId('notes-search-results');
+  const resultsEl = notesDom.byId('notes-search-results');
   resultsEl.hidden = false;
   if (!rawHits || rawHits.length === 0) {
     resultsEl.replaceChildren(el('div', { className: 'txt-xs muted' }, `No matches for "${rawQuery}".`));
@@ -237,9 +235,9 @@ function renderNotesSearchHits(rawHits: readonly NoteSearchHit[], rawQuery: stri
 
 export function renderNotesSearch(immediate = true, force = false): void {
   if (!isModalMounted('notes-drawer')) return;
-  const wrap = byId('notes-search-wrap');
-  const btn = byId('btn-notes-search');
-  const resultsEl = byId('notes-search-results');
+  const wrap = notesDom.byId('notes-search-wrap');
+  const btn = notesDom.byId('btn-notes-search');
+  const resultsEl = notesDom.byId('notes-search-results');
   wrap.hidden = !notesUi.searchOpen;
   btn.setAttribute('aria-expanded', String(notesUi.searchOpen));
   btn.classList.toggle('is-on', notesUi.searchOpen);
@@ -314,32 +312,32 @@ export function renderNotesDrawer(syncTextarea = true): void {
   const isDomain = target.kind === 'domain';
   const activeDom = getActiveDomain();
 
-  setActiveTab('tab-notes-scratch', isScratch);
-  setActiveTab('tab-notes-domain', isDomain);
-  setActiveTab('tab-notes-diary', isDiary);
+  notesDom.setActiveTab('tab-notes-scratch', isScratch);
+  notesDom.setActiveTab('tab-notes-domain', isDomain);
+  notesDom.setActiveTab('tab-notes-diary', isDiary);
 
-  byId('notes-domain-bar').hidden = !isDomain;
-  byId('notes-diary-bar').hidden = !isDiary;
-  byId('btn-notes-jump-active').hidden = !isDomain || target.isActiveDomain;
+  notesDom.byId('notes-domain-bar').hidden = !isDomain;
+  notesDom.byId('notes-diary-bar').hidden = !isDiary;
+  notesDom.byId('btn-notes-jump-active').hidden = !isDomain || target.isActiveDomain;
 
   let diaryCount = 0;
   if (target.kind === 'diary') {
-    byInput('notes-diary-date').value = target.dateKey;
-    byId('btn-notes-diary-today').hidden = target.dateKey === activeDateKey;
+    notesDom.byInput('notes-diary-date').value = target.dateKey;
+    notesDom.byId('btn-notes-diary-today').hidden = target.dateKey === activeDateKey;
     for (const k of noteRepo.listKeys()) {
       if (k.startsWith('diary:')) diaryCount += 1;
     }
   }
   const diaryCountBit = diaryCount > 0 ? ` · ${diaryCount} ${diaryCount === 1 ? 'entry' : 'entries'}` : '';
 
-  byId('notes-drawer-sub').textContent = target.kind === 'scratch'
+  notesDom.byId('notes-drawer-sub').textContent = target.kind === 'scratch'
     ? 'Global cognitive parking lot · cleared or moved when ready'
     : (target.kind === 'diary'
         ? `Daily Diary · ${formatDateNice(target.dateKey, true)}${target.dateKey === activeDateKey ? ' (Today)' : ''}${diaryCountBit}`
         : `${target.goal.name} · ${target.domain.name}${target.isActiveDomain ? ' (Active)' : ' (Peek)'}`);
 
   if (target.kind === 'domain') {
-    const sel = bySelect('notes-domain-select');
+    const sel = notesDom.bySelect('notes-domain-select');
     const orderedGoals = orderedGoalsList();
     const targetDomId = target.domain.id;
     const groupSpecs: Array<{ grpLabel: string; domItems: Array<{ id: string; label: string }> }> = [];
@@ -365,7 +363,7 @@ export function renderNotesDrawer(syncTextarea = true): void {
     if (sel.value !== targetDomId) sel.value = targetDomId;
   }
 
-  const ta = byTextArea('notes-textarea');
+  const ta = notesDom.byTextArea('notes-textarea');
   const mode = storage.getMode();
   const noteLoading = mode === 'init' || (mode === 'idb' && !noteRepo.isLoaded(target.key));
   ta.maxLength = NOTE_MAX_CHARS;
@@ -388,7 +386,7 @@ export function renderNotesDrawer(syncTextarea = true): void {
   }
 
   const shortDom = activeDom.name.length > 16 ? `${activeDom.name.slice(0, 15)}…` : activeDom.name;
-  const moveBtn = byId('btn-notes-move');
+  const moveBtn = notesDom.byId('btn-notes-move');
   moveBtn.textContent = `→ ${shortDom}`;
   moveBtn.title = `Append highlighted text (or entire Scratchpad) to ${activeDom.name} Note`;
   renderNotesSearch();

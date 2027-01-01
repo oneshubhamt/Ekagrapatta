@@ -2,8 +2,16 @@
  * PARTITIONED EPHEMERAL UI STORES, NAVIGATION SNAPSHOT & DOM HELPER TYPES
  * ========================================================================= */
 import type {
-  DomButtonId,
-  DomHtmlId,
+  DomElementMap,
+  EagerDomButtonId,
+  EagerDomHtmlId,
+  LazyModalId,
+  ModalDomButtonId,
+  ModalDomHtmlId,
+  ModalDomId,
+  ModalDomInputId,
+  ModalDomSelectId,
+  ModalDomTextAreaId
 } from './dom-ids.generated';
 import type {
   BlockId,
@@ -188,14 +196,16 @@ export interface ModalMountHooks {
 /* --- Workspace Views Registry --- */
 
 interface WorkspaceViewConfig {
-  panelId: DomHtmlId;
-  tabId: DomButtonId;
+  panelId: EagerDomHtmlId;
+  tabId: EagerDomButtonId;
   allowFocusMode: boolean;
   readonly revDeps: readonly StoreRevName[];
   render: () => void;
 }
 
 export type WorkspaceViewsRegistry = Record<WorkspaceViewId, WorkspaceViewConfig>;
+
+export type ReactiveModalSurfaceId = 'goal-manager' | 'settings-modal' | 'data-modal' | 'notes-drawer';
 
 /* --- Navigation API / History Fallback Contracts --- */
 
@@ -439,6 +449,23 @@ export interface ScopedListenFn {
     fn: (ev: Event) => void,
     extra?: AddEventListenerOptions
   ): void;
+}
+
+export interface ModalDomAccessor<M extends LazyModalId> {
+  readonly byId: <K extends ModalDomId<M>>(id: K) => DomElementMap[K];
+  readonly byInput: (id: ModalDomInputId<M>) => HTMLInputElement;
+  readonly bySelect: (id: ModalDomSelectId<M>) => HTMLSelectElement;
+  readonly byTextArea: (id: ModalDomTextAreaId<M>) => HTMLTextAreaElement;
+  readonly byButton: (id: ModalDomButtonId<M>) => HTMLButtonElement;
+  readonly setActiveTab: (id: ModalDomHtmlId<M>, active: boolean, ariaAttr?: string) => void;
+}
+
+export interface ModalEventBinder<M extends LazyModalId> extends ModalDomAccessor<M> {
+  readonly onClick: (id: ModalDomHtmlId<M>, fn: (ev: MouseEvent) => void) => void;
+  readonly onInput: (id: ModalDomInputId<M>, fn: (node: HTMLInputElement, ev: Event) => void) => void;
+  readonly onTextAreaInput: (id: ModalDomTextAreaId<M>, fn: (node: HTMLTextAreaElement, ev: Event) => void) => void;
+  readonly onChange: (id: ModalDomInputId<M>, fn: (node: HTMLInputElement, ev: Event) => void) => void;
+  readonly onSelectChange: (id: ModalDomSelectId<M>, fn: (node: HTMLSelectElement, ev: Event) => void) => void;
 }
 
 /* --- Shared Dayline & Plan Geometry Contracts --- */

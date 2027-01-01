@@ -1,5 +1,5 @@
 /* =========================================================================
- * 4C. APP RUNTIME CONTAINER (L3 RUNTIME, 100% DOM-FREE, ZERO UPWARD EDGES)
+ * 4C. APP RUNTIME LIFECYCLE & TEARDOWN COORDINATOR (L3 RUNTIME, DOM-FREE)
  * ========================================================================= */
 import { localDateKey } from '../core/utils';
 import { createDefaultState } from '../core/schema';

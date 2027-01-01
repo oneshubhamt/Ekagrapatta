@@ -1149,6 +1149,7 @@ export async function restoreLiveTimerIfUnowned(opts?: { suppressToast?: boolean
 
 export function detachTimerForProfileSwitch(): void {
   if (!isTimerIdle()) writeLiveTimer();
+  clearLiveContextDebounce();
   stopActiveClock(true);
   patchTimerState({
     phase: 'focus', status: 'idle', targetSec: state.config.focusMin * 60,

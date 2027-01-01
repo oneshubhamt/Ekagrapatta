@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va176 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
+ * Ekagra Patta va184 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
  * -------------------------------------------------------------------------------------------------
  * Uses the TypeScript 7.1 modular Compiler API (`typescript/sync`, `typescript/ast`,
  * `typescript/ast/is`) to enforce structural, encapsulation, security, and type-boundary
@@ -60,6 +60,7 @@ import {
   isPrefixUnaryExpression,
   isPropertyAccessExpression,
   isPropertyAssignment,
+  isShorthandPropertyAssignment,
   isSatisfiesExpression,
   isSetAccessorDeclaration,
   isSourceFile,
@@ -103,7 +104,7 @@ const CENTRAL_HOOK_MEMBERS = new Set([
   'noteRepo.setChangeListener', 'noteRepo.setCommitListener'
 ]);
 const FORBIDDEN_SINKS = new Set(['innerHTML', 'outerHTML', 'insertAdjacentHTML']);
-const NON_NULLABLE_DOM = new Set(['byId', 'byInput', 'bySelect', 'byTextArea', 'byButton']);
+const NON_NULLABLE_DOM = new Set(['byId', 'byInput', 'bySelect', 'byButton', 'modalDom', 'createModalBinder']);
 const DOM_FREE_CORE_STORAGE = new Set([
   'core/utils', 'core/schema', 'core/store',
   'storage/diagnostics', 'storage/scope', 'storage/idb', 'storage/note-repo',
@@ -366,6 +367,11 @@ try {
     const importedVals = new Map<string, Set<string>>();
     const runtimeExportedTypes = new Map<string, Set<string>>();
     const topLevelLets = new Map<string, Set<string>>();
+    const timerHandleLets = new Map<string, Set<string>>();
+    const fnClearedTimerLets = new Map<string, Map<string, Set<string>>>();
+    const fnLocalCalls = new Map<string, Map<string, Set<string>>>();
+    const profileSwitchRootsByMod = new Map<string, Set<string>>();
+    const disposeRootsByMod = new Map<string, Set<string>>();
     const fnDeclsByMod = new Map<string, Map<string, FunctionDeclaration>>();
     const constInitsByMod = new Map<string, Map<string, Expression>>();
 
@@ -520,10 +526,149 @@ try {
         }
       }
 
+      const ownTopLets = topLevelLets.get(id) ?? new Set<string>();
+      const modTimerLets = getSet(timerHandleLets, id);
+      const modClearedByFn = new Map<string, Set<string>>();
+      fnClearedTimerLets.set(id, modClearedByFn);
+      const modCallsByFn = new Map<string, Set<string>>();
+      fnLocalCalls.set(id, modCallsByFn);
+      const TIMER_ALLOC_FNS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame']);
+      const TIMER_CLEAR_FNS = new Set(['clearTimeout', 'clearInterval', 'cancelAnimationFrame']);
+      const isTimerAllocCall = (expr: Expression): boolean => {
+        if (!isCallExpression(expr)) return false;
+        const c = expr.expression;
+        if (isIdentifier(c)) return TIMER_ALLOC_FNS.has(c.text);
+        if (isPropertyAccessExpression(c) && isIdentifier(c.expression)
+          && (c.expression.text === 'window' || c.expression.text === 'globalThis')) {
+          return TIMER_ALLOC_FNS.has(c.name.text);
+        }
+        return false;
+      };
+      const isTimerClearCall = (expr: Expression): string | null => {
+        if (!isCallExpression(expr)) return null;
+        const c = expr.expression;
+        const ok = (isIdentifier(c) && TIMER_CLEAR_FNS.has(c.text))
+          || (isPropertyAccessExpression(c) && isIdentifier(c.expression)
+            && (c.expression.text === 'window' || c.expression.text === 'globalThis')
+            && TIMER_CLEAR_FNS.has(c.name.text));
+        if (!ok) return null;
+        const a0 = expr.arguments[0];
+        return a0 && isIdentifier(a0) ? a0.text : null;
+      };
+      const isTopLevelVarDecl = (node: Node): boolean => {
+        const list = parentOf.get(node);
+        const stmt = list ? parentOf.get(list) : undefined;
+        const root = stmt ? parentOf.get(stmt) : undefined;
+        return Boolean(list && isVariableDeclarationList(list) && stmt && isVariableStatement(stmt) && root && isSourceFile(root));
+      };
+      const enclosingTopFn = (node: Node): string | null => {
+        let cur: Node | undefined = parentOf.get(node);
+        let topFn: string | null = null;
+        while (cur && !isSourceFile(cur)) {
+          const curParent = parentOf.get(cur);
+          if (isFunctionDeclaration(cur) && cur.name && curParent && isSourceFile(curParent)) {
+            topFn = cur.name.text;
+          } else if (isVariableDeclaration(cur) && isIdentifier(cur.name) && cur.initializer
+            && (isArrowFunction(cur.initializer) || isFunctionExpression(cur.initializer))
+            && isTopLevelVarDecl(cur)) {
+            topFn = cur.name.text;
+          }
+          cur = curParent;
+        }
+        return topFn;
+      };
+      const localImportOrigins = new Map<string, { mod: string; orig: string }>();
+      if (id === 'events/wire-hooks' || id === 'runtime/container') {
+        for (const stmt of sf.statements) {
+          if (isImportDeclaration(stmt) && isStringLiteral(stmt.moduleSpecifier)
+            && stmt.importClause && stmt.importClause.phaseModifier !== SyntaxKind.TypeKeyword
+            && stmt.importClause.namedBindings && isNamedImports(stmt.importClause.namedBindings)) {
+            const spec = stmt.moduleSpecifier.text;
+            if (spec.startsWith('.')) {
+              const tgtId = resolvedToModId.get(path.resolve(path.dirname(f), `${spec}.ts`));
+              if (tgtId) {
+                for (const el of stmt.importClause.namedBindings.elements) {
+                  if (!el.isTypeOnly) {
+                    localImportOrigins.set(el.name.text, { mod: tgtId, orig: (el.propertyName ?? el.name).text });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      const recordTeardownRefs = (node: Node, phase: 'both' | 'profile-switch' | 'dispose'): void => {
+        const walkRef = (cur: Node): void => {
+          if (isIdentifier(cur)) {
+            const origin = localImportOrigins.get(cur.text);
+            if (origin) {
+              if (phase === 'both' || phase === 'profile-switch') getSet(profileSwitchRootsByMod, origin.mod).add(origin.orig);
+              if (phase === 'both' || phase === 'dispose') getSet(disposeRootsByMod, origin.mod).add(origin.orig);
+            }
+          }
+          cur.forEachChild(walkRef);
+        };
+        walkRef(node);
+      };
+
       const visit = (n: Node): void => {
         const ln = lineOf(sf, n.getStart(sf));
         if (isFunctionDeclaration(n) && n.name && n.body && fnMap && !fnMap.has(n.name.text)) {
           fnMap.set(n.name.text, n);
+        }
+        if (isVariableDeclaration(n) && isIdentifier(n.name) && ownTopLets.has(n.name.text)
+          && isTopLevelVarDecl(n)
+          && n.initializer && isTimerAllocCall(unwrapExpr(n.initializer) ?? n.initializer)) {
+          modTimerLets.add(n.name.text);
+        }
+        if (isBinaryExpression(n) && n.operatorToken.kind === SyntaxKind.EqualsToken
+          && isIdentifier(n.left) && ownTopLets.has(n.left.text) && !isShadowedInScope(n.left)
+          && isTimerAllocCall(unwrapExpr(n.right) ?? n.right)) {
+          modTimerLets.add(n.left.text);
+        }
+        if (isCallExpression(n)) {
+          const encFn = enclosingTopFn(n);
+          const clearedVar = isTimerClearCall(n);
+          if (clearedVar && ownTopLets.has(clearedVar) && encFn) {
+            getSet(modClearedByFn, encFn).add(clearedVar);
+          }
+          if (encFn && isIdentifier(n.expression)) {
+            getSet(modCallsByFn, encFn).add(n.expression.text);
+          }
+          if (id === 'events/wire-hooks' && isIdentifier(n.expression)) {
+            const calleeName = n.expression.text;
+            if (calleeName === 'registerRuntimeResetHook' && n.arguments[1]) {
+              const arg2 = n.arguments[2];
+              const rawPhase = arg2 && isStringLiteral(arg2) ? arg2.text : 'both';
+              const phase = rawPhase === 'dispose' ? 'dispose' : (rawPhase === 'profile-switch' ? 'profile-switch' : 'both');
+              recordTeardownRefs(n.arguments[1], phase);
+            } else if ((calleeName === 'registerRuntimeHooks' || calleeName === 'registerTimerRuntime')
+              && n.arguments[0] && isObjectLiteralExpression(n.arguments[0])) {
+              for (const prop of n.arguments[0].properties) {
+                if (isPropertyAssignment(prop) && isIdentifier(prop.name)
+                  && (prop.name.text === 'onResetNotesSearch' || prop.name.text === 'detachForProfileSwitch')) {
+                  recordTeardownRefs(prop.initializer, 'both');
+                } else if (isShorthandPropertyAssignment(prop) && isIdentifier(prop.name)
+                  && (prop.name.text === 'onResetNotesSearch' || prop.name.text === 'detachForProfileSwitch')) {
+                  recordTeardownRefs(prop.name, 'both');
+                }
+              }
+            }
+          }
+          if (id === 'runtime/container' && encFn === 'createAppRuntime' && isIdentifier(n.expression)) {
+            const origin = localImportOrigins.get(n.expression.text);
+            if (origin && origin.mod === 'runtime/state') {
+              getSet(disposeRootsByMod, origin.mod).add(origin.orig);
+              if (origin.orig === 'clearSessionDeleteArm') {
+                getSet(profileSwitchRootsByMod, origin.mod).add(origin.orig);
+              }
+            }
+          }
+          if (id === 'runtime/container' && encFn === 'createAppRuntime' && isPropertyAccessExpression(n.expression)
+            && n.expression.name.text === 'resetEphemeralForBackup') {
+            // boundUi.resetEphemeralForBackup() invokes defaultUi's onClearSessionDeleteArm -> clearSessionDeleteArm()
+            getSet(profileSwitchRootsByMod, 'runtime/state').add('clearSessionDeleteArm');
+          }
         }
         if (n.kind === SyntaxKind.AnyKeyword) fail(`${rel}:${ln}: forbidden 'any'`);
         if (isNonNullExpression(n)) fail(`${rel}:${ln}: forbidden non-null assertion '!'`);
@@ -538,9 +683,14 @@ try {
           const prop = n.name.text;
           if (FORBIDDEN_SINKS.has(prop)) fail(`${rel}:${ln}: forbidden DOM sink '.${prop}'`);
           if (prop === 'dataset' && id !== 'core/dom') fail(`${rel}:${ln}: raw '.dataset' outside core/dom.ts`);
-          if (n.questionDotToken && isCallExpression(n.expression) && isIdentifier(n.expression.expression)
-            && NON_NULLABLE_DOM.has(n.expression.expression.text)) {
-            fail(`${rel}:${ln}: redundant optional chain on non-nullable '${n.expression.expression.text}()'`);
+          if (n.questionDotToken && isCallExpression(n.expression)) {
+            const callExpr = n.expression.expression;
+            if (isIdentifier(callExpr) && NON_NULLABLE_DOM.has(callExpr.text)) {
+              fail(`${rel}:${ln}: redundant optional chain on non-nullable '${callExpr.text}()'`);
+            } else if (isPropertyAccessExpression(callExpr)
+              && (NON_NULLABLE_DOM.has(callExpr.name.text) || callExpr.name.text === 'byTextArea')) {
+              fail(`${rel}:${ln}: redundant optional chain on non-nullable '.${callExpr.name.text}()'`);
+            }
           }
           if (isIdentifier(n.expression)) {
             const obj = n.expression.text;
@@ -623,6 +773,9 @@ try {
             if (layer === 'actions' && name === 'renderActiveViewIf') fail(`${rel}:${ln}: 'renderActiveViewIf()' forbidden in actions/`);
             if (id === 'actions/goals' && name === 'invalidateViews') fail(`${rel}:${ln}: 'invalidateViews()' forbidden in actions/goals.ts`);
           } else if (isPropertyAccessExpression(callee)) {
+            if (id !== 'core/dom' && n.typeArguments && n.typeArguments.length > 0 && callee.name.text === 'byId') {
+              fail(`${rel}:${ln}: explicit type arg on '.byId<...>()' outside core/dom.ts`);
+            }
             const ch = chainOf(callee);
             const joined = ch.join('.');
             const rootName = ch[0];
@@ -897,11 +1050,71 @@ try {
     if (!fnText('actions/data', 'switchProfile').includes('getAppRuntime().resetForProfileSwitch()')) {
       fail('actions/data.ts:switchProfile() must delegate teardown/reset to getAppRuntime().resetForProfileSwitch()');
     }
-    if (runtimeFiles.length !== 43) {
-      fail(`Expected 43 runtime TS modules under src/ts/ (excluding types/), found ${runtimeFiles.length}`);
+    // Phase-aware timer-handle teardown governance: every top-level let assigned setTimeout/setInterval/requestAnimationFrame
+    // must be cleared on BOTH 'dispose' AND 'profile-switch' (except explicitly app-global wall-clock handles)
+    const DISPOSE_ONLY_TIMER_HANDLES = new Set(['runtime/state:calendarGuardId', 'runtime/state:calendarMinuteId']);
+    const collectCleared = (
+      roots: ReadonlySet<string>,
+      clearedByFn: ReadonlyMap<string, Set<string>>,
+      callsByFn: ReadonlyMap<string, Set<string>>
+    ): Set<string> => {
+      const reachable = new Set<string>();
+      const seen = new Set<string>();
+      const q = Array.from(roots);
+      while (q.length > 0) {
+        const curFn = q.pop();
+        if (!curFn || seen.has(curFn)) continue;
+        seen.add(curFn);
+        for (const h of clearedByFn.get(curFn) ?? []) reachable.add(h);
+        for (const callee of callsByFn.get(curFn) ?? []) {
+          if (!seen.has(callee)) q.push(callee);
+        }
+      }
+      return reachable;
+    };
+    for (const [modId, handles] of timerHandleLets) {
+      if (handles.size === 0) continue;
+      const clearedByFn = fnClearedTimerLets.get(modId) ?? new Map<string, Set<string>>();
+      const callsByFn = fnLocalCalls.get(modId) ?? new Map<string, Set<string>>();
+      const disposeCleared = collectCleared(disposeRootsByMod.get(modId) ?? new Set(), clearedByFn, callsByFn);
+      const switchCleared = collectCleared(profileSwitchRootsByMod.get(modId) ?? new Set(), clearedByFn, callsByFn);
+      for (const handle of Array.from(handles).sort()) {
+        const fq = `${modId}:${handle}`;
+        if (!disposeCleared.has(handle)) {
+          fail(`${modId}.ts: top-level timer/rAF handle '${handle}' is not cleared on 'dispose' via events/wire-hooks.ts (or runtime/container.ts)`);
+        }
+        if (!DISPOSE_ONLY_TIMER_HANDLES.has(fq) && !switchCleared.has(handle)) {
+          fail(`${modId}.ts: top-level timer/rAF handle '${handle}' is not cleared on 'profile-switch' (register phase 'both' in events/wire-hooks.ts)`);
+        }
+      }
     }
-    if (typeFiles.length !== 12) {
-      fail(`Expected 12 type TS modules under src/ts/types/, found ${typeFiles.length}`);
+    // Directory & layer-prefix governance (extensible for v3 modules without brittle hardcoded file counts)
+    const REQUIRED_RUNTIME_LAYERS = ['core', 'storage', 'runtime', 'timer', 'views', 'actions', 'platform', 'events'] as const;
+    const layerCounts = new Map<string, number>();
+    let hasBootstrap = false;
+    for (const f of runtimeFiles) {
+      const id = modRelId(f);
+      const parts = id.split('/');
+      if (id === 'bootstrap') {
+        hasBootstrap = true;
+        continue;
+      }
+      if (parts.length !== 2 || !(parts[0] && Object.prototype.hasOwnProperty.call(LAYER_RANK, parts[0]))) {
+        fail(`src/ts/${id}.ts: runtime module must live directly inside a canonical layer directory (${REQUIRED_RUNTIME_LAYERS.join(', ')}) or bootstrap.ts`);
+        continue;
+      }
+      layerCounts.set(parts[0], (layerCounts.get(parts[0]) ?? 0) + 1);
+    }
+    if (!hasBootstrap) fail('src/ts/bootstrap.ts entry module missing');
+    for (const lyr of REQUIRED_RUNTIME_LAYERS) {
+      if ((layerCounts.get(lyr) ?? 0) < 1) fail(`Canonical runtime layer src/ts/${lyr}/ must contain at least 1 module`);
+    }
+    const typeRelNames = new Set(typeFiles.map((f) => path.relative(TYPES_DIR, f).replace(/\\/g, '/')));
+    if (!typeRelNames.has('index.ts') || !typeRelNames.has('dom-ids.generated.ts') || typeFiles.length < 10) {
+      fail(`src/ts/types/ must include index.ts, dom-ids.generated.ts, and canonical type modules (found ${typeFiles.length})`);
+    }
+    for (const relType of typeRelNames) {
+      if (relType.includes('/')) fail(`src/ts/types/${relType}: nested subdirectories forbidden under src/ts/types/`);
     }
     // Restored K17 structural & resilience invariants
     const idbTxt = parsed.get(path.join(TS_DIR, 'storage', 'idb.ts'))?.text ?? '';

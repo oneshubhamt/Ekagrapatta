@@ -1783,9 +1783,11 @@ export function registerSuite({ test, assert, deepEq, withReadOnly, patchTimer, 
     deepEq(EP.classifyNavTransition('pop-if-match', editPlanSnap, basePlanSnap, mkNavSnap({ planDate: yestKey, planCursor: yestKey })), { action: 'pop', dateSyncedPop: true });
     deepEq(EP.classifyNavTransition('replace', basePlanSnap, null, editPlanSnap), { action: 'replace', dateSyncedPop: false });
     deepEq(EP.classifyNavTransition('push', basePlanSnap, null, editPlanSnap), { action: 'push', dateSyncedPop: false });
-    assert.equal(EP.applyNavSnapshot({ __epNav: 1 }), false);
-    assert.equal(EP.applyNavSnapshot({ __epNav: 1, view: 42 }), false);
-    deepEq(EP.classifyNavTransition('push', { __epNav: 1 }, null, basePlanSnap), { action: 'push', dateSyncedPop: false });
+    assert.equal(EP.parseNavSnapshot({ __epNav: 1 }), null);
+    assert.equal(EP.parseNavSnapshot({ __epNav: 1, view: 42 }), null);
+    assert.equal(EP.applyNavSnapshot(EP.parseNavSnapshot({ __epNav: 1 })), false);
+    assert.equal(EP.applyNavSnapshot(EP.parseNavSnapshot({ __epNav: 1, view: 42 })), false);
+    deepEq(EP.classifyNavTransition('push', EP.parseNavSnapshot({ __epNav: 1 }), null, basePlanSnap), { action: 'push', dateSyncedPop: false });
 
     // applyNavSnapshot() into an open Plan editor renders Plan exactly once (both same-view and cross-view)
     EP.setWorkspaceView('plan');
