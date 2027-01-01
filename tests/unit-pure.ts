@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va184 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
+ * Ekagra Patta va185 — Direct Pure-Module TypeScript Unit Test Runner (Node 24+)
  * -----------------------------------------------------------------------------
  * Imports DOM-free pure TS modules directly (core/*, storage/*, and runtime/container)
  * using Node 24 native TypeScript stripping + module.registerHooks() for
@@ -316,7 +316,7 @@ unit('8. core/analytics: Insights baselines, streaks, correlations, staleness & 
 });
 
 unit('9. core/constants & storage/idb: satisfies-verified seeds, StorageScope profile sanitization & sparse extractDay', () => {
-  assert.equal(constants.APP_VERSION, 'a184');
+  assert.equal(constants.APP_VERSION, 'a185');
   assert.equal(constants.REST_ACTIVITIES.length, 5);
   assert.equal(constants.CALM_FRICTION_RULES.length, 7);
   assert.equal(constants.DIRECT_FRICTION_RULES.length, 7);

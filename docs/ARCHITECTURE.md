@@ -100,7 +100,7 @@ src/
     └── bootstrap.ts      # Calls wireAppHooks() + bindAppRuntime() + initBootDevicePrefs() -> renderAll() -> synchronous wireEvents() -> initPwa() -> startCalendarGuard() -> diagnostic-guarded storage.hydrate()
 tests/
 ├── unit-pure.ts             # Direct pure-module Node 24+ native TS unit tests (core/*, storage/{diagnostics,scope,idb,*}, runtime/container, timer/fsm via module.registerHooks; 14 suites)
-├── e2e-smoke.mjs            # Standalone Playwright real-browser smoke (CSP/Trusted Types, 360px/1280px overflow, Focus/Plan/Insights/Notes)
+├── e2e-smoke.mjs            # Standalone Playwright real-browser smoke (`npx -p playwright`/cached `_npx` resolution, system Chrome fallback, ViewTransition-safe waits, CSP/Trusted Types, 360px/1280px overflow, Focus/Plan/Insights/Notes)
 ├── harness-entry.ts         # Standalone TS test entry importing core..events, calling wireAppHooks() + bindAppRuntime(createAppRuntime()), and mounting all 416 __EKAGRA__ exports (with runtime/store/storage/noteRepo/timer/UI/caches consolidated under `EP.runtime`) (verified by tsconfig.tests.json)
 ├── types.ts                 # Shared strict TS contracts (MockElementLike, MockAddEventListenerOptions, SandboxContext, SuiteContext, RegisterSuiteFn), runtime narrowers, brand helpers & bounded asRaw<T>
 ├── behavioral.ts            # Native Node 24+ TypeScript VM behavioral harness with AbortController/{ signal } support (bundles harness-entry.ts once; runs each of the 88 tests sequentially in a fresh pre-hydrated VmSandbox + AppRuntime with dispose() + smoke-boots dist/pwa/index.html)
@@ -143,9 +143,9 @@ All charts and micro-visuals are pure inline SVG constructed safely via `svgEl()
 
 ## 4b. v3 Architecture Launchpad Seams
 
-`epva184` intentionally establishes clean, zero-churn extension seams for the v3 roadmap without adding speculative runtime code:
+`epva185` intentionally establishes clean, zero-churn extension seams for the v3 roadmap without adding speculative runtime code:
 
-| v3 Capability | Designated Module / Store Seam | Existing Foundation in `epva184` |
+| v3 Capability | Designated Module / Store Seam | Existing Foundation in `epva185` |
 | --- | --- | --- |
 | **Client-Side Encrypted Backups (`ep-enc-v1`)** | `src/ts/storage/crypto.ts` (L2 storage, Web Crypto `crypto.subtle`) + `src/ts/actions/data.ts` | `buildBackupPayload()`, `hasEkagraBackupSignature()`, `applyBackupJsonText()`, and lock-serialized `storage.replaceAll()`. |
 | **Manual Google Drive Sync** | `src/ts/platform/sync-drive.ts` (L7 platform) + `meta:'sync'` record in `STORE_META` (`storage/idb.ts`) | `STORE_META` (`keyPath: 'key'`) accepts `'sync'` with zero IDB version bump; `storage/scope.ts` isolates per-profile sync metadata; `sw.template.js` bypasses OAuth callbacks (`isOAuthCallback`) and guards shell caching (`isCanonicalAppShell`); `batchUiUpdates()` coalesces multi-slice pulls into one DOM flush. |

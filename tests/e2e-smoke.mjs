@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va184 — Pre-Release Real-Browser Playwright Smoke & Computed-Style QA
+ * Ekagra Patta va185 — Pre-Release Real-Browser Playwright Smoke & Computed-Style QA
  * ----------------------------------------------------------------------------------
  * Run on demand or via `python3 build.py --minify --check --e2e` (`npm run check:release`):
  *   node tests/e2e-smoke.mjs
+ *   npx --yes -p playwright node tests/e2e-smoke.mjs
+ * Optional env overrides:
+ *   EP_PLAYWRIGHT_PATH=/path/to/playwright    # Explicit playwright package or node_modules dir
+ *   EP_CHROME_PATH=/path/to/chrome            # Explicit Chrome/Chromium executable path
+ *
  * Serves `dist/pwa/` locally with exact `firebase.json` security/CSP/Cache-Control
  * headers (serving `index.html` + hashed `app.<hash>.css/js`) and verifies:
  *   1. Cold boot, 0 console/page/CSP/Trusted-Types/HTTP errors, and IDB hydration
@@ -18,6 +23,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,16 +33,192 @@ const rootDir = path.resolve(__dirname, '..');
 const pwaDir = path.join(rootDir, 'dist', 'pwa');
 const firebaseCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'firebase.json'), 'utf8'));
 const headerRules = firebaseCfg?.hosting?.headers || [];
+const UI_WAIT_MS = 5000;
 
 if (!fs.existsSync(path.join(pwaDir, 'index.html'))) {
   throw new Error('dist/pwa/index.html not found — run `python3 build.py` first.');
 }
 
-let playwright;
-try {
-  playwright = await import('playwright');
-} catch {
-  console.error('Playwright not installed. Run with: npx --yes -p playwright node tests/e2e-smoke.mjs');
+function tryRequirePlaywrightFromNodeModules(nmDir) {
+  const pkgDir = nmDir ? path.join(nmDir, 'playwright') : '';
+  if (!pkgDir || !fs.existsSync(path.join(pkgDir, 'package.json'))) return null;
+  try {
+    const req = createRequire(import.meta.url);
+    const mod = req(pkgDir);
+    return mod?.chromium?.launch ? mod : null;
+  } catch {
+    return null;
+  }
+}
+
+function collectCandidateNodeModulesDirs() {
+  const dirs = [];
+  const seen = new Set();
+  const addDir = (dir) => {
+    if (!dir) return;
+    const norm = path.resolve(dir);
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      dirs.push(norm);
+    }
+  };
+
+  // 1) Active `npx --yes -p playwright ...` prepends `<cache>/_npx/<hash>/node_modules/.bin` to PATH
+  for (const entry of (process.env.PATH || '').split(path.delimiter)) {
+    if (!entry) continue;
+    const base = path.basename(entry);
+    const parent = path.dirname(entry);
+    if (base === '.bin' && path.basename(parent) === 'node_modules') {
+      addDir(parent);
+    }
+  }
+
+  // 2) Explicit NODE_PATH directories
+  for (const entry of (process.env.NODE_PATH || '').split(path.delimiter)) {
+    if (entry) addDir(entry);
+  }
+
+  // 3) Cached npm `_npx` installs (newest first) so bare `node tests/e2e-smoke.mjs` works too
+  const npmCache = process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE || path.join(os.homedir(), '.npm');
+  const npxRoot = path.join(npmCache, '_npx');
+  if (fs.existsSync(npxRoot)) {
+    try {
+      const cached = [];
+      for (const ent of fs.readdirSync(npxRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const nm = path.join(npxRoot, ent.name, 'node_modules');
+        const pkg = path.join(nm, 'playwright', 'package.json');
+        if (fs.existsSync(pkg)) {
+          cached.push({ nm, mtimeMs: fs.statSync(pkg).mtimeMs });
+        }
+      }
+      cached.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const item of cached) addDir(item.nm);
+    } catch {
+      // Ignore unreadable npm cache directory
+    }
+  }
+
+  return dirs;
+}
+
+async function loadPlaywright() {
+  // 0) Explicit override via EP_PLAYWRIGHT_PATH (either playwright package dir, entry file, or node_modules dir)
+  const explicit = (process.env.EP_PLAYWRIGHT_PATH || '').trim();
+  if (explicit) {
+    const resolved = path.resolve(explicit);
+    const fromNm = tryRequirePlaywrightFromNodeModules(resolved);
+    if (fromNm) return fromNm;
+    try {
+      const req = createRequire(import.meta.url);
+      const mod = req(resolved);
+      if (mod?.chromium?.launch) return mod;
+    } catch {
+      // Fall through to clear error below
+    }
+    throw new Error(`EP_PLAYWRIGHT_PATH="${explicit}" did not resolve to a valid playwright module.`);
+  }
+
+  // 1) Standard ESM resolution (local repo or ancestor node_modules)
+  try {
+    const mod = await import('playwright');
+    if (mod?.chromium?.launch) return mod;
+  } catch {
+    // Fall through to CJS / npx resolution
+  }
+
+  // 2) CJS require (honors NODE_PATH natively)
+  try {
+    const req = createRequire(import.meta.url);
+    const mod = req('playwright');
+    if (mod?.chromium?.launch) return mod;
+  } catch {
+    // Fall through to PATH / _npx discovery
+  }
+
+  // 3) npx PATH (`node_modules/.bin`), NODE_PATH, and cached `~/.npm/_npx/*`
+  for (const nmDir of collectCandidateNodeModulesDirs()) {
+    const mod = tryRequirePlaywrightFromNodeModules(nmDir);
+    if (mod) return mod;
+  }
+
+  return null;
+}
+
+function getSystemChromeCandidates() {
+  if (process.platform === 'darwin') {
+    return [
+      { label: 'system Google Chrome', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
+      { label: 'system Chromium', path: '/Applications/Chromium.app/Contents/MacOS/Chromium' },
+      { label: 'system Brave', path: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser' },
+      { label: 'system Edge', path: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge' }
+    ];
+  }
+  if (process.platform === 'win32') {
+    const pf = process.env.PROGRAMFILES || 'C:\\Program Files';
+    const pf86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+    const local = process.env.LOCALAPPDATA || '';
+    return [
+      { label: 'system Google Chrome', path: path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe') },
+      { label: 'system Google Chrome', path: path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe') },
+      ...(local ? [{ label: 'system Google Chrome', path: path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe') }] : []),
+      { label: 'system Edge', path: path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe') }
+    ];
+  }
+  return [
+    { label: 'system Google Chrome', path: '/usr/bin/google-chrome' },
+    { label: 'system Google Chrome', path: '/usr/bin/google-chrome-stable' },
+    { label: 'system Chromium', path: '/usr/bin/chromium' },
+    { label: 'system Chromium', path: '/usr/bin/chromium-browser' }
+  ];
+}
+
+async function launchBrowser(pw) {
+  const explicitExe = (process.env.EP_CHROME_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '').trim();
+  if (explicitExe) {
+    if (!fs.existsSync(explicitExe)) {
+      throw new Error(`Configured Chrome executable not found: ${explicitExe}`);
+    }
+    return { browser: await pw.chromium.launch({ executablePath: explicitExe }), label: path.basename(explicitExe) };
+  }
+
+  let primaryErr = null;
+  try {
+    return { browser: await pw.chromium.launch(), label: 'bundled Chromium' };
+  } catch (err) {
+    primaryErr = err;
+  }
+
+  // Fallback 1: Playwright built-in Chrome channel
+  try {
+    return { browser: await pw.chromium.launch({ channel: 'chrome' }), label: 'Chrome channel' };
+  } catch {
+    // Continue to explicit system browser binary scan
+  }
+
+  // Fallback 2: Installed system Chrome/Chromium binary (avoids revision mismatch downloads)
+  for (const cand of getSystemChromeCandidates()) {
+    if (!fs.existsSync(cand.path)) continue;
+    try {
+      return { browser: await pw.chromium.launch({ executablePath: cand.path }), label: cand.label };
+    } catch {
+      // Try next installed browser candidate
+    }
+  }
+
+  const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+  throw new Error(
+    `Unable to launch Chromium or system Chrome.\n${msg}\n`
+    + 'Fix by setting EP_CHROME_PATH=/path/to/chrome or running: npx --yes playwright install chromium'
+  );
+}
+
+const playwright = await loadPlaywright();
+if (!playwright) {
+  console.error(
+    'Playwright not installed. Run with: npx --yes -p playwright node tests/e2e-smoke.mjs '
+    + '(or set EP_PLAYWRIGHT_PATH=/path/to/playwright)'
+  );
   process.exit(2);
 }
 
@@ -84,10 +267,12 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const baseUrl = `http://127.0.0.1:${port}/`;
 
-const browser = await playwright.chromium.launch();
+let browser = null;
 const errors = [];
 const failedHttp = [];
 try {
+  const launched = await launchBrowser(playwright);
+  browser = launched.browser;
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`); });
@@ -122,6 +307,7 @@ try {
 
   // 2) Real-browser computed-style & CSS cascade invariants (Day/Night/Grayscale, R-1 tide pill, Aa text scale)
   await page.click('#btn-dayline-legend');
+  await page.locator('.dl-swatch.dl-swatch-tide').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   const dayStyles = await page.evaluate(() => {
     const rootStyle = getComputedStyle(document.documentElement);
     const bodyStyle = getComputedStyle(document.body);
@@ -168,7 +354,7 @@ try {
     }
     // Data Vault modal smoke at both desktop & 360px mobile
     await page.click('#btn-open-data');
-    await page.locator('#btn-copy-diagnostics').waitFor({ state: 'visible' });
+    await page.locator('#btn-copy-diagnostics').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
     const modalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(modalOverflow <= 1, `Data Vault modal overflow ${modalOverflow}px at ${vp.width}px`);
     await page.click('#btn-close-data');
@@ -180,6 +366,7 @@ try {
 
   // Aa Text Scale (100% -> 110% -> reset to 100%)
   await page.click('#btn-open-settings');
+  await page.locator('#btn-text-scale-inc').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   await page.click('#btn-text-scale-inc');
   const scaledPx = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   assert.ok(scaledPx > dayStyles.rootFontPx, `Expected scaled root font-size > ${dayStyles.rootFontPx}px, got ${scaledPx}px`);
@@ -189,21 +376,22 @@ try {
   // 3) Live Focus block start -> advance virtual clock 26m -> finish -> inscribed on Dayline
   await page.click('#btn-start-pause');
   await page.clock.fastForward('26:00');
-  await page.locator('#btn-focus-done').waitFor({ state: 'visible' });
+  await page.locator('#btn-focus-done').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   await page.click('#btn-focus-done');
   await page.waitForFunction(() => document.querySelectorAll('#today-dayline-card [data-dl-block-id]').length >= 1);
 
-  // 4) Plan Month -> Week -> Day Sheet & Insights render (incl. R-1 `.swatch.swatch-tide` cascade check)
+  // 4) Plan Month -> Week -> Day Sheet & Insights render (waitFor handles async document.startViewTransition callbacks)
   await page.click('#nav-tab-plan');
-  assert.equal(await page.locator('#main-view-plan').isVisible(), true);
+  await page.locator('#main-view-plan').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   await page.click('#btn-plan-week');
-  assert.equal(await page.locator('#plan-week-ledger').isVisible(), true);
-  assert.equal(await page.locator('#plan-day-sheet').isVisible(), true);
+  await page.locator('#plan-week-ledger').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
+  await page.locator('#plan-day-sheet').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   await page.click('#btn-plan-month');
-  assert.equal(await page.locator('#plan-month-grid').isVisible(), true);
+  await page.locator('#plan-month-grid').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
 
   await page.click('#nav-tab-insights');
-  assert.equal(await page.locator('#main-view-insights').isVisible(), true);
+  await page.locator('#main-view-insights').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
+  await page.locator('.swatch.swatch-tide').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   const insTide = await page.evaluate(() => {
     const el = document.querySelector('.swatch.swatch-tide');
     const st = el ? getComputedStyle(el) : null;
@@ -224,7 +412,9 @@ try {
 
   // 5) Notes persistence across reload (wait for IDB commit badge before reload & async noteRepo.load() after reload)
   await page.click('#nav-tab-focus');
+  await page.locator('#main-view-focus').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   await page.click('#btn-open-notes');
+  await page.locator('#notes-textarea').waitFor({ state: 'visible', timeout: UI_WAIT_MS });
   await page.fill('#notes-textarea', 'E2E persisted scratchpad note');
   await page.clock.fastForward('00:01');
   await page.waitForFunction(() => document.getElementById('notes-meta-status')?.classList.contains('is-saved') === true);
@@ -251,7 +441,7 @@ try {
   ];
   for (const item of lazyChecks) {
     await page.click(item.open);
-    await page.locator(item.probe).waitFor({ state: 'visible' });
+    await page.locator(item.probe).waitFor({ state: 'visible', timeout: UI_WAIT_MS });
     const trapOk = await page.evaluate((mSel) => {
       const m = document.querySelector(mSel);
       return Boolean(m && document.activeElement && m.contains(document.activeElement));
@@ -264,8 +454,8 @@ try {
 
   assert.deepEqual(failedHttp, [], `Failed HTTP responses: ${failedHttp.join('; ')}`);
   assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
-  console.log(`Playwright E2E smoke passed: cold boot (${coldDom.liveNodes} -> ${postMountNodes} DOM nodes across 6 lazy modals), 0 CSP/HTTP/console errors, computed CSS tokens/cascade, 360px/1280px overflow, Data Vault, Focus->Dayline, Plan, Insights & Notes reload.`);
+  console.log(`Playwright E2E smoke passed (${launched.label}): cold boot (${coldDom.liveNodes} -> ${postMountNodes} DOM nodes across 6 lazy modals), 0 CSP/HTTP/console errors, computed CSS tokens/cascade, 360px/1280px overflow, Data Vault, Focus->Dayline, Plan, Insights & Notes reload.`);
 } finally {
-  await browser.close();
+  if (browser) await browser.close();
   server.close();
 }

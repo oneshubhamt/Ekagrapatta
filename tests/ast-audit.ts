@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ekagra Patta va184 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
+ * Ekagra Patta va185 — Compiler-API TypeScript AST Architecture & Safety Audit (Node 24+ / TS 7.1+)
  * -------------------------------------------------------------------------------------------------
  * Uses the TypeScript 7.1 modular Compiler API (`typescript/sync`, `typescript/ast`,
  * `typescript/ast/is`) to enforce structural, encapsulation, security, and type-boundary

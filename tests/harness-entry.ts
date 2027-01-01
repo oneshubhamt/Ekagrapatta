@@ -1,5 +1,5 @@
 /* =========================================================================
- * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva184)
+ * TYPED BEHAVIORAL TEST HARNESS ENTRY (epva185)
  * -------------------------------------------------------------------------
  * Standalone TypeScript test entry point bundled in-memory by esbuild inside
  * tests/behavioral.ts. Imports all 38 pre-bootstrap runtime modules (core..events;

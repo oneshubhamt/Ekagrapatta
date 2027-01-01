@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ekagra Patta va184 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
+Ekagra Patta va185 — Modular PWA Builder (v2.5 Strict TypeScript Pipeline)
 --------------------------------------------------------------------------
 Compiles src/index.template.html + src/css/*.css + esbuild-bundled
 src/ts/ ES modules (standalone IIFE via src/ts/bootstrap.ts) into:
@@ -1228,7 +1228,7 @@ def run_e2e_smoke() -> tuple[list[str], str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build Ekagra Patta va184 PWA from modular sources.")
+    ap = argparse.ArgumentParser(description="Build Ekagra Patta va185 PWA from modular sources.")
     ap.add_argument("--pwa-dir", type=Path, default=DEFAULT_PWA_DIR, help="Output PWA directory (default: dist/pwa)")
     ap.add_argument("--minify", action="store_true", help="Minify HTML/CSS/JS in dist/pwa/ for production deploy")
     ap.add_argument("--check", action="store_true", help="Run full CLEER static, PWA & behavioral QA verification after build")

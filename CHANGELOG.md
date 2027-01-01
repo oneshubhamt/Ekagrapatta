@@ -2,6 +2,11 @@
 
 All notable changes to **Ekagra Patta** (*ekāgra-paṭṭa*) are documented here. Release tags use `epv<tag>` (`APP_VERSION = '<tag>'`).
 
+## va185 (`epva185`, `SCHEMA_VERSION = 6`) — Playwright E2E Runner Reliability & ViewTransition Race Fixes
+
+- **ViewTransition-Safe Visibility Waits (`tests/e2e-smoke.mjs`):** Replaced non-retrying `isVisible()` assertions after ViewTransition-driven tab/mode switches (`#main-view-plan`, `#plan-week-ledger`, `#plan-day-sheet`, `#plan-month-grid`, `#main-view-insights`, `#main-view-focus`) and legend/modal opens (`.dl-swatch.dl-swatch-tide`, `.swatch.swatch-tide`, `#btn-text-scale-inc`, `#notes-textarea`) with `waitFor({ state: 'visible', timeout: 5000 })`, eliminating flakes while `document.startViewTransition()` queues its callback.
+- **Zero-Wrapper `npx` Resolution & System Chrome Fallback (`tests/e2e-smoke.mjs`, `docs/ARCHITECTURE.md`):** Added `loadPlaywright()` resolving `EP_PLAYWRIGHT_PATH`, ESM, CJS/`NODE_PATH`, active `npx --yes -p playwright` `PATH` (`node_modules/.bin`), and newest cached `~/.npm/_npx/*` installs; added `launchBrowser()` with `EP_CHROME_PATH` / `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, bundled Chromium, Playwright `'chrome'` channel, and OS-aware system Chrome/Chromium/Brave/Edge binary fallback (plus `try/finally` server-close safety if browser launch throws).
+
 ## va184 (`epva184`, `SCHEMA_VERSION = 6`) — Lean Single-Process Behavioral Runner & Retained 2-Wave Parallel QA Pipeline
 
 - **Lean Rollback of `worker_threads` (`tests/behavioral.ts`, `docs/ARCHITECTURE.md`):** Restored `tests/behavioral.ts` to the clean, single-process VM harness (`38.9` KB, `-12.2` KB vs. `va183`), removing the `node:worker_threads` / `cachedData` / lazy-loader machinery that showed negative scaling on 2-physical-core/4-thread hosts while preserving 100% per-test `VmSandbox` + `AppRuntime` + `dispose()` isolation and zero test weakening.
